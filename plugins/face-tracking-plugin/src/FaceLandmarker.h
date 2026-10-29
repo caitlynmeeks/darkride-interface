@@ -24,9 +24,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-struct TfLiteModel;
-struct TfLiteInterpreter;
-struct TfLiteDelegate;
+#include "LandmarkerCommon.h"
 
 class FaceLandmarker {
 public:
@@ -46,7 +44,6 @@ public:
     FaceLandmarker() = default;
     FaceLandmarker(const FaceLandmarker&) = delete;
     FaceLandmarker& operator=(const FaceLandmarker&) = delete;
-    ~FaceLandmarker();
 
     // false, with error saying why, unless the bundle's three models and its canonical face load
     bool load(const QByteArray& task, int threads, QString& error);
@@ -58,33 +55,17 @@ public:
     void reset() { _tracking = false; }
 
 private:
-    // a square in the frame, in pixels, turned clockwise (the frame's y points down) by rotation, in radians
-    struct Square {
-        glm::vec2 center;
-        float size { 0.0f };
-        float rotation { 0.0f };
-    };
-
-    struct Model {
-        QByteArray data;
-        TfLiteModel* model { nullptr };
-        TfLiteInterpreter* interpreter { nullptr };
-        TfLiteDelegate* delegate { nullptr };
-    };
-
-    bool loadModel(Model& model, const QByteArray& data, int threads, QString& error);
-    void freeModel(Model& model);
     bool loadGeometry(const QByteArray& metadata, QString& error);
 
-    bool detect(const QImage& frame, Square& face);
-    bool landmarks(const QImage& frame, const Square& face);
+    bool detect(const QImage& frame, CropSquare& face);
+    bool landmarks(const QImage& frame, const CropSquare& face);
     bool blendshapes(Result& result);
     glm::quat headRotation() const;
-    Square squareAroundLandmarks() const;
+    CropSquare squareAroundLandmarks() const;
 
-    Model _detector;
-    Model _landmarker;
-    Model _blendshaper;
+    TfliteRunner _detector;
+    TfliteRunner _landmarker;
+    TfliteRunner _blendshaper;
     std::vector<glm::vec4> _anchors;  // the detector's: x and y of each anchor's center, then its width and height
 
     // the canonical face's points (cm; y up, z toward the viewer) and weights for the head's fit, by landmark
@@ -95,5 +76,5 @@ private:
     std::array<glm::vec3, NUM_LANDMARKS> _landmarks;  // the frame's pixels; z in pixels, smaller is nearer the camera
     std::vector<float> _input;
     bool _tracking { false };
-    Square _face;
+    CropSquare _face;
 };

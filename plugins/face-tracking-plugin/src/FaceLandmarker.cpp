@@ -18,9 +18,6 @@
 #include <cmath>
 #include <cstring>
 
-#include <tensorflow/lite/c/c_api.h>
-#include <tensorflow/lite/delegates/xnnpack/xnnpack_delegate.h>
-
 #include "TaskBundle.h"
 
 const char* const FaceLandmarker::BLENDSHAPE_NAMES[NUM_BLENDSHAPES] = {
@@ -36,15 +33,12 @@ const char* const FaceLandmarker::BLENDSHAPE_NAMES[NUM_BLENDSHAPES] = {
 
 namespace {
 
-const float PI = 3.14159265358979f;
-
 // the detector: 128 x 128, values -1 to 1, 896 anchors, each a box and six points (the eyes, the nose, the mouth, the
 // ears), the subject's right eye first
 const int DETECTOR_SIZE = 128;
 const int NUM_ANCHORS = 896;
 const int DETECTOR_COORDINATES = 16;
 const float DETECTOR_MIN_SCORE = 0.5f;
-const float DETECTOR_SCORE_CLIP = 100.0f;
 const float DETECTOR_MIN_OVERLAP = 0.3f;  // boxes overlapping the best by more are averaged into it
 const int RIGHT_EYE_POINT = 0;
 const int LEFT_EYE_POINT = 1;
@@ -68,87 +62,6 @@ const int BLENDSHAPE_LANDMARKS[] = {
 };
 const int NUM_BLENDSHAPE_LANDMARKS = sizeof(BLENDSHAPE_LANDMARKS) / sizeof(BLENDSHAPE_LANDMARKS[0]);
 static_assert(NUM_BLENDSHAPE_LANDMARKS == 146, "the blendshape model reads 146 landmarks");
-
-float sigmoid(float x) {
-    return 1.0f / (1.0f + std::exp(-x));
-}
-
-float normalizeRadians(float angle) {
-    return angle - 2.0f * PI * std::floor((angle + PI) / (2.0f * PI));
-}
-
-// The short-range detector's anchors (MediaPipe's SsdAnchorsCalculator: four layers of strides 8, 16, 16 and 16, two
-// anchors a layer, the layers of one stride sharing a grid; fixed size, so only the centers differ): 16 x 16 cells of 2,
-// then 8 x 8 cells of 6.
-std::vector<glm::vec4> detectorAnchors() {
-    const int strides[] = { 8, 16, 16, 16 };
-    const int numLayers = 4;
-    const int anchorsPerLayer = 2;
-    std::vector<glm::vec4> anchors;
-    for (int layer = 0; layer < numLayers;) {
-        int perCell = 0;
-        int last = layer;
-        while (last < numLayers && strides[last] == strides[layer]) {
-            perCell += anchorsPerLayer;
-            last++;
-        }
-        const int cells = (int)std::ceil((float)DETECTOR_SIZE / strides[layer]);
-        for (int y = 0; y < cells; y++) {
-            for (int x = 0; x < cells; x++) {
-                for (int i = 0; i < perCell; i++) {
-                    anchors.push_back(glm::vec4((x + 0.5f) / cells, (y + 0.5f) / cells, 1.0f, 1.0f));
-                }
-            }
-        }
-        layer = last;
-    }
-    return anchors;
-}
-
-// The square's pixels into a width x height x 3 tensor: bilinear, black outside the frame, 0 to 255 mapped to low to
-// high. The frame is RGB32.
-void sample(const QImage& frame, glm::vec2 center, float size, float rotation, int width, int height, float low,
-            float high, float* out) {
-    const float scale = (high - low) / 255.0f;
-    const float c = std::cos(rotation);
-    const float s = std::sin(rotation);
-    const int frameWidth = frame.width();
-    const int frameHeight = frame.height();
-    const uchar* bits = frame.constBits();
-    const int stride = frame.bytesPerLine();
-    auto pixel = [&](int x, int y) -> QRgb {
-        if (x < 0 || y < 0 || x >= frameWidth || y >= frameHeight) {
-            return 0;
-        }
-        return reinterpret_cast<const QRgb*>(bits + y * stride)[x];
-    };
-    for (int v = 0; v < height; v++) {
-        const float ny = ((v + 0.5f) / height - 0.5f) * size;
-        for (int u = 0; u < width; u++) {
-            const float nx = ((u + 0.5f) / width - 0.5f) * size;
-            // the pixel's center in the frame, then the four pixels around it
-            const float x = center.x + c * nx - s * ny - 0.5f;
-            const float y = center.y + s * nx + c * ny - 0.5f;
-            const int x0 = (int)std::floor(x);
-            const int y0 = (int)std::floor(y);
-            const float fx = x - x0;
-            const float fy = y - y0;
-            const QRgb p00 = pixel(x0, y0);
-            const QRgb p10 = pixel(x0 + 1, y0);
-            const QRgb p01 = pixel(x0, y0 + 1);
-            const QRgb p11 = pixel(x0 + 1, y0 + 1);
-            auto mix = [&](int (*channel)(QRgb)) {
-                const float top = channel(p00) + (channel(p10) - channel(p00)) * fx;
-                const float bottom = channel(p01) + (channel(p11) - channel(p01)) * fx;
-                return top + (bottom - top) * fy;
-            };
-            float* rgb = out + 3 * (v * width + u);
-            rgb[0] = low + mix(qRed) * scale;
-            rgb[1] = low + mix(qGreen) * scale;
-            rgb[2] = low + mix(qBlue) * scale;
-        }
-    }
-}
 
 // A minimal protobuf reader: the canonical face's metadata needs varints, 32-bit floats and nested messages.
 struct ProtoReader {
@@ -237,51 +150,6 @@ glm::mat3 nearestRotation(const glm::mat3& m) {
 
 }  // namespace
 
-FaceLandmarker::~FaceLandmarker() {
-    freeModel(_detector);
-    freeModel(_landmarker);
-    freeModel(_blendshaper);
-}
-
-bool FaceLandmarker::loadModel(Model& model, const QByteArray& data, int threads, QString& error) {
-    freeModel(model);
-    // TensorFlow Lite reads the model in place for as long as it lives
-    model.data = data;
-    model.model = TfLiteModelCreate(model.data.constData(), (size_t)model.data.size());
-    if (!model.model) {
-        error = "a model didn't load";
-        return false;
-    }
-    TfLiteXNNPackDelegateOptions xnnpack = TfLiteXNNPackDelegateOptionsDefault();
-    xnnpack.num_threads = threads;
-    model.delegate = TfLiteXNNPackDelegateCreate(&xnnpack);
-    TfLiteInterpreterOptions* options = TfLiteInterpreterOptionsCreate();
-    TfLiteInterpreterOptionsSetNumThreads(options, threads);
-    if (model.delegate) {
-        TfLiteInterpreterOptionsAddDelegate(options, model.delegate);
-    }
-    model.interpreter = TfLiteInterpreterCreate(model.model, options);
-    TfLiteInterpreterOptionsDelete(options);
-    if (!model.interpreter || TfLiteInterpreterAllocateTensors(model.interpreter) != kTfLiteOk) {
-        error = "a model didn't start";
-        return false;
-    }
-    return true;
-}
-
-void FaceLandmarker::freeModel(Model& model) {
-    if (model.interpreter) {
-        TfLiteInterpreterDelete(model.interpreter);
-    }
-    if (model.delegate) {
-        TfLiteXNNPackDelegateDelete(model.delegate);
-    }
-    if (model.model) {
-        TfLiteModelDelete(model.model);
-    }
-    model = Model();
-}
-
 bool FaceLandmarker::loadGeometry(const QByteArray& metadata, QString& error) {
     // GeometryPipelineMetadata: 1 the canonical mesh (1 vertex type, 2 primitive type, 3 the vertices' x, y, z, u and v,
     // 4 the triangles), 2 the weighted landmarks the head is fitted on (1 landmark, 2 weight), 3 the input source
@@ -362,97 +230,45 @@ bool FaceLandmarker::load(const QByteArray& task, int threads, QString& error) {
         error = "the face model is damaged: " + bundle.error();
         return false;
     }
-    if (!loadModel(_detector, bundle.file("face_detector.tflite"), threads, error) ||
-        !loadModel(_landmarker, bundle.file("face_landmarks_detector.tflite"), threads, error) ||
-        !loadModel(_blendshaper, bundle.file("face_blendshapes.tflite"), threads, error) ||
+    if (!_detector.load(bundle.file("face_detector.tflite"), threads, error) ||
+        !_landmarker.load(bundle.file("face_landmarks_detector.tflite"), threads, error) ||
+        !_blendshaper.load(bundle.file("face_blendshapes.tflite"), threads, error) ||
         !loadGeometry(bundle.file("geometry_pipeline_metadata_landmarks.binarypb"), error)) {
         return false;
     }
 
     // the models are the ones this code was written for: their inputs' and outputs' sizes
-    auto floats = [](const TfLiteTensor* tensor) {
-        return tensor && TfLiteTensorType(tensor) == kTfLiteFloat32 ? (int)(TfLiteTensorByteSize(tensor) / sizeof(float))
-                                                                     : -1;
-    };
-    if (floats(TfLiteInterpreterGetInputTensor(_detector.interpreter, 0)) != DETECTOR_SIZE * DETECTOR_SIZE * 3 ||
-        TfLiteInterpreterGetOutputTensorCount(_detector.interpreter) < 2 ||
-        floats(TfLiteInterpreterGetOutputTensor(_detector.interpreter, 0)) != NUM_ANCHORS * DETECTOR_COORDINATES ||
-        floats(TfLiteInterpreterGetOutputTensor(_detector.interpreter, 1)) != NUM_ANCHORS ||
-        floats(TfLiteInterpreterGetInputTensor(_landmarker.interpreter, 0)) != LANDMARKER_SIZE * LANDMARKER_SIZE * 3 ||
-        TfLiteInterpreterGetOutputTensorCount(_landmarker.interpreter) < 2 ||
-        floats(TfLiteInterpreterGetOutputTensor(_landmarker.interpreter, 0)) != NUM_LANDMARKS * 3 ||
-        floats(TfLiteInterpreterGetOutputTensor(_landmarker.interpreter, 1)) != 1 ||
-        floats(TfLiteInterpreterGetInputTensor(_blendshaper.interpreter, 0)) != NUM_BLENDSHAPE_LANDMARKS * 2 ||
-        floats(TfLiteInterpreterGetOutputTensor(_blendshaper.interpreter, 0)) != NUM_BLENDSHAPES) {
+    if (_detector.inputFloats(0) != DETECTOR_SIZE * DETECTOR_SIZE * 3 ||
+        _detector.outputFloats(0) != NUM_ANCHORS * DETECTOR_COORDINATES || _detector.outputFloats(1) != NUM_ANCHORS ||
+        _landmarker.inputFloats(0) != LANDMARKER_SIZE * LANDMARKER_SIZE * 3 ||
+        _landmarker.outputFloats(0) != NUM_LANDMARKS * 3 || _landmarker.outputFloats(1) != 1 ||
+        _blendshaper.inputFloats(0) != NUM_BLENDSHAPE_LANDMARKS * 2 || _blendshaper.outputFloats(0) != NUM_BLENDSHAPES) {
         error = "the face model isn't the expected version";
         return false;
     }
-    _anchors = detectorAnchors();
+    // the short-range detector's: 16 x 16 cells of 2, then 8 x 8 cells of 6
+    _anchors = ssdAnchors(DETECTOR_SIZE, { 8, 16, 16, 16 }, 2);
     _tracking = false;
     return true;
 }
 
-bool FaceLandmarker::detect(const QImage& frame, Square& face) {
+bool FaceLandmarker::detect(const QImage& frame, CropSquare& face) {
     // the whole frame, letterboxed into the detector's square
     const glm::vec2 frameCenter(frame.width() * 0.5f, frame.height() * 0.5f);
     const float frameSize = (float)std::max(frame.width(), frame.height());
     _input.resize(DETECTOR_SIZE * DETECTOR_SIZE * 3);
-    sample(frame, frameCenter, frameSize, 0.0f, DETECTOR_SIZE, DETECTOR_SIZE, -1.0f, 1.0f, _input.data());
-    TfLiteTensor* input = TfLiteInterpreterGetInputTensor(_detector.interpreter, 0);
-    if (TfLiteTensorCopyFromBuffer(input, _input.data(), _input.size() * sizeof(float)) != kTfLiteOk ||
-        TfLiteInterpreterInvoke(_detector.interpreter) != kTfLiteOk) {
+    sampleSquare(frame, { frameCenter, frameSize, 0.0f }, DETECTOR_SIZE, DETECTOR_SIZE, -1.0f, 1.0f, _input.data());
+    if (!_detector.run(_input)) {
         return false;
     }
-    const float* boxes = static_cast<const float*>(TfLiteTensorData(TfLiteInterpreterGetOutputTensor(_detector.interpreter, 0)));
-    const float* logits = static_cast<const float*>(TfLiteTensorData(TfLiteInterpreterGetOutputTensor(_detector.interpreter, 1)));
-
-    // each anchor's box (x, y of its center, width, height) and points, in the detector's square, 0 to 1
-    auto decode = [&](int i, int coordinate) {
-        const float value = boxes[i * DETECTOR_COORDINATES + coordinate] / DETECTOR_SIZE;
-        const bool isSize = coordinate == 2 || coordinate == 3;
-        return isSize ? value * _anchors[i][2 + (coordinate & 1)] : value + _anchors[i][coordinate & 1];
-    };
-    auto score = [&](int i) {
-        return sigmoid(glm::clamp(logits[i], -DETECTOR_SCORE_CLIP, DETECTOR_SCORE_CLIP));
-    };
-    int best = -1;
-    for (int i = 0; i < NUM_ANCHORS; i++) {
-        if (score(i) >= DETECTOR_MIN_SCORE && (best < 0 || score(i) > score(best))) {
-            best = i;
-        }
-    }
-    if (best < 0) {
+    // MediaPipe's weighted non-maximum suppression, for the best face only
+    const std::vector<Detection> detections =
+        decodeDetections(_detector.output(0), _detector.output(1), _anchors, DETECTOR_COORDINATES, DETECTOR_SIZE,
+                         DETECTOR_MIN_SCORE, DETECTOR_MIN_OVERLAP, 1);
+    if (detections.empty()) {
         return false;
     }
-    auto overlap = [&](int a, int b) {
-        const float ax0 = decode(a, 0) - decode(a, 2) * 0.5f, ax1 = decode(a, 0) + decode(a, 2) * 0.5f;
-        const float ay0 = decode(a, 1) - decode(a, 3) * 0.5f, ay1 = decode(a, 1) + decode(a, 3) * 0.5f;
-        const float bx0 = decode(b, 0) - decode(b, 2) * 0.5f, bx1 = decode(b, 0) + decode(b, 2) * 0.5f;
-        const float by0 = decode(b, 1) - decode(b, 3) * 0.5f, by1 = decode(b, 1) + decode(b, 3) * 0.5f;
-        const float w = std::max(0.0f, std::min(ax1, bx1) - std::max(ax0, bx0));
-        const float h = std::max(0.0f, std::min(ay1, by1) - std::max(ay0, by0));
-        const float both = w * h;
-        const float either = (ax1 - ax0) * (ay1 - ay0) + (bx1 - bx0) * (by1 - by0) - both;
-        return either > 0.0f ? both / either : 0.0f;
-    };
-    // MediaPipe's weighted non-maximum suppression, for the best face only: the boxes over it, averaged by score
-    float total = 0.0f;
-    float merged[DETECTOR_COORDINATES] = {};
-    for (int i = 0; i < NUM_ANCHORS; i++) {
-        if (score(i) >= DETECTOR_MIN_SCORE && overlap(best, i) > DETECTOR_MIN_OVERLAP) {
-            const float weight = score(i);
-            total += weight;
-            for (int k = 0; k < DETECTOR_COORDINATES; k++) {
-                merged[k] += weight * decode(i, k);
-            }
-        }
-    }
-    if (total <= 0.0f) {
-        return false;
-    }
-    for (int k = 0; k < DETECTOR_COORDINATES; k++) {
-        merged[k] /= total;
-    }
+    const std::vector<float>& merged = detections[0].values;
 
     // back into the frame's pixels; the crop is 1.5 times the box's longer side, turned so the eyes are level
     auto toFrame = [&](float x, float y) {
@@ -466,16 +282,14 @@ bool FaceLandmarker::detect(const QImage& frame, Square& face) {
     return true;
 }
 
-bool FaceLandmarker::landmarks(const QImage& frame, const Square& face) {
+bool FaceLandmarker::landmarks(const QImage& frame, const CropSquare& face) {
     _input.resize(LANDMARKER_SIZE * LANDMARKER_SIZE * 3);
-    sample(frame, face.center, face.size, face.rotation, LANDMARKER_SIZE, LANDMARKER_SIZE, 0.0f, 1.0f, _input.data());
-    TfLiteTensor* input = TfLiteInterpreterGetInputTensor(_landmarker.interpreter, 0);
-    if (TfLiteTensorCopyFromBuffer(input, _input.data(), _input.size() * sizeof(float)) != kTfLiteOk ||
-        TfLiteInterpreterInvoke(_landmarker.interpreter) != kTfLiteOk) {
+    sampleSquare(frame, face, LANDMARKER_SIZE, LANDMARKER_SIZE, 0.0f, 1.0f, _input.data());
+    if (!_landmarker.run(_input)) {
         return false;
     }
-    const float* points = static_cast<const float*>(TfLiteTensorData(TfLiteInterpreterGetOutputTensor(_landmarker.interpreter, 0)));
-    const float presence = *static_cast<const float*>(TfLiteTensorData(TfLiteInterpreterGetOutputTensor(_landmarker.interpreter, 1)));
+    const float* points = _landmarker.output(0);
+    const float presence = *_landmarker.output(1);
     if (sigmoid(presence) < MIN_FACE_PRESENCE) {
         return false;
     }
@@ -492,7 +306,7 @@ bool FaceLandmarker::landmarks(const QImage& frame, const Square& face) {
     return true;
 }
 
-FaceLandmarker::Square FaceLandmarker::squareAroundLandmarks() const {
+CropSquare FaceLandmarker::squareAroundLandmarks() const {
     glm::vec2 low(_landmarks[0]);
     glm::vec2 high(_landmarks[0]);
     for (const glm::vec3& point : _landmarks) {
@@ -501,7 +315,7 @@ FaceLandmarker::Square FaceLandmarker::squareAroundLandmarks() const {
     }
     const glm::vec3& rightEye = _landmarks[RIGHT_EYE_OUTER];
     const glm::vec3& leftEye = _landmarks[LEFT_EYE_OUTER];
-    Square square;
+    CropSquare square;
     square.center = (low + high) * 0.5f;
     square.size = std::max(high.x - low.x, high.y - low.y) * FACE_SCALE;
     square.rotation = normalizeRadians(-std::atan2(-(leftEye.y - rightEye.y), leftEye.x - rightEye.x));
@@ -514,13 +328,11 @@ bool FaceLandmarker::blendshapes(Result& result) {
         _input[2 * i] = _landmarks[BLENDSHAPE_LANDMARKS[i]].x;
         _input[2 * i + 1] = _landmarks[BLENDSHAPE_LANDMARKS[i]].y;
     }
-    TfLiteTensor* input = TfLiteInterpreterGetInputTensor(_blendshaper.interpreter, 0);
-    if (TfLiteTensorCopyFromBuffer(input, _input.data(), _input.size() * sizeof(float)) != kTfLiteOk ||
-        TfLiteInterpreterInvoke(_blendshaper.interpreter) != kTfLiteOk) {
+    if (!_blendshaper.run(_input)) {
         return false;
     }
-    const TfLiteTensor* output = TfLiteInterpreterGetOutputTensor(_blendshaper.interpreter, 0);
-    return TfLiteTensorCopyToBuffer(output, result.blendshapes.data(), NUM_BLENDSHAPES * sizeof(float)) == kTfLiteOk;
+    memcpy(result.blendshapes.data(), _blendshaper.output(0), NUM_BLENDSHAPES * sizeof(float));
+    return true;
 }
 
 // The head's rotation: the canonical face's weighted points fitted to the landmarks (the weighted orthogonal Procrustes
@@ -552,7 +364,7 @@ glm::quat FaceLandmarker::headRotation() const {
 
 FaceLandmarker::Result FaceLandmarker::process(const QImage& image) {
     Result result;
-    if (!_landmarker.interpreter || image.isNull()) {
+    if (!_landmarker.isLoaded() || image.isNull()) {
         return result;
     }
     const QImage frame = image.format() == QImage::Format_RGB32 || image.format() == QImage::Format_ARGB32
