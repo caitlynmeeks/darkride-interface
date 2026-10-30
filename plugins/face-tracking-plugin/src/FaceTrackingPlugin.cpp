@@ -176,8 +176,23 @@ const int FINGER_LANDMARKS[NUM_FINGERS][JOINTS_PER_FINGER] = {
 const float WEBCAM_FIELD_OF_VIEW = 65.0f;  // degrees across; most laptop and desk webcams are 60 to 78
 const float FACE_WIDTH = 0.14f;            // meters across the cheekbones, an adult's
 const float MIN_HAND_PRESENCE = 0.6f;
-const float HAND_LOST_SECONDS = 0.3f;      // the animation takes the arm back after this long without the hand
-const float HAND_DEPTH_EASE_SECONDS = 0.15f;  // nearer and farther is the least sure, so it eases more
+const float SURE_HANDEDNESS = 0.65f;     // below it, which hand it is may come from the hands followed instead
+const int MAX_LANDMARKS_OUTSIDE = 4;     // more of the hand out of the frame (typing, at its edge) and it's left out
+const float HAND_ARRIVE_SECONDS = 0.25f;  // a hand rises from the arm's rest to where it's seen
+const float HAND_HOLD_SECONDS = 0.15f;    // a hand lost this long is held where it was
+const float HAND_LEAVE_SECONDS = 0.3f;    // then goes back to the arm's rest, and the animation has the arm again
+
+// the One Euro filter (Casiez, Roussel and Vogel, CHI 2012) on each camera frame: a low-pass filter whose cutoff rises
+// with speed, so a hand held still doesn't shake and a moving one doesn't lag. The cutoffs in Hz; the betas per meter
+// per second, or per radian per second. Nearer and farther is the least sure, so it's held lower
+const float ACROSS_MIN_CUTOFF = 1.5f;
+const float ACROSS_BETA = 4.0f;
+const float DEPTH_MIN_CUTOFF = 0.7f;
+const float DEPTH_BETA = 2.0f;
+const float TURN_MIN_CUTOFF = 1.5f;
+const float TURN_BETA = 0.5f;
+const float FINGER_MIN_CUTOFF = 2.0f;
+const float FINGER_BETA = 0.5f;
 
 // the camera's frame (x right, y up, z toward the camera) as the avatar's: the person faces the camera, the avatar
 // faces -z with +x to its right, so a half turn about y
@@ -195,6 +210,22 @@ glm::quat jointFrame(const glm::vec3& along, const glm::vec3& palmOut) {
     }
     z = glm::normalize(z);
     return glm::normalize(glm::quat_cast(glm::mat3(glm::cross(y, z), y, z)));
+}
+
+// the One Euro filter's weight for a new value that moved distance from the last filtered one; speed is its filtered
+// speed, kept between calls
+float oneEuroWeight(float& speed, float distance, float deltaTime, float minCutoff, float beta) {
+    auto weight = [deltaTime](float cutoff) {
+        const float timeConstant = 1.0f / (TWO_PI * cutoff);
+        return 1.0f / (1.0f + timeConstant / deltaTime);
+    };
+    const float SPEED_CUTOFF = 1.0f;
+    speed += (distance / deltaTime - speed) * weight(SPEED_CUTOFF);
+    return weight(minCutoff + beta * speed);
+}
+
+float angleBetween(const glm::quat& a, const glm::quat& b) {
+    return 2.0f * std::acos(glm::clamp(std::abs(glm::dot(a, b)), 0.0f, 1.0f));
 }
 
 using HandShape = std::array<glm::vec3, HandLandmarker::NUM_LANDMARKS>;  // the landmarks from the wrist, avatar's frame
@@ -257,6 +288,15 @@ struct Body {
         chestBottom = hips.y;
         chestTop = 0.5f * (shoulders[0].y + shoulders[1].y);
         chestRadius = 0.38f * shoulderWidth;
+    }
+
+    // the arm at rest, as the animation mostly has it: hanging a little out and ahead, fingers down, palm to the leg
+    glm::vec3 restPosition(int side) const {
+        const float outward = side == 0 ? -1.0f : 1.0f;
+        return shoulders[side] + 0.95f * reach[side] * glm::normalize(glm::vec3(0.15f * outward, -1.0f, -0.1f));
+    }
+    static glm::quat restRotation(int side) {
+        return jointFrame(glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f));
     }
 
     // where a hand's wrist is shown: within the arm's reach, then out of the head and the chest; behind says which way
@@ -466,6 +506,7 @@ void FaceTrackingPlugin::releaseHand(int side) {
     }
     _handShown[side] = false;
     _handBehind[side] = false;
+    _handIn[side] = 0.0f;
 }
 
 void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
@@ -491,11 +532,34 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
     const float scale = extractUniformScale(inputCalibrationData.sensorToWorldMat);
     const glm::vec3 eyes = scale * extractTranslation(inputCalibrationData.defaultCenterEyeMat);
 
+    // the hands to follow, and which is which: the model's word for it, unless two say the same (the less sure is the
+    // other), or an unsure one is alone while one hand is followed (it's that one)
+    const float width = (float)output.frameSize.width();
+    const float height = (float)output.frameSize.height();
+    std::vector<std::pair<const HandLandmarker::Hand*, int>> seen;
     for (const HandLandmarker::Hand& hand : output.hands.hands) {
-        if (hand.presence < MIN_HAND_PRESENCE) {
-            continue;
+        int outside = 0;
+        for (const glm::vec3& landmark : hand.landmarks) {
+            if (landmark.x < 0.0f || landmark.x > width || landmark.y < 0.0f || landmark.y > height) {
+                outside++;
+            }
         }
-        const int side = hand.right ? 1 : 0;
+        if (hand.presence >= MIN_HAND_PRESENCE && outside <= MAX_LANDMARKS_OUTSIDE) {
+            seen.emplace_back(&hand, hand.right ? 1 : 0);
+        }
+    }
+    if (seen.size() == 2 && seen[0].second == seen[1].second) {
+        auto& lessSure = seen[0].first->handednessScore < seen[1].first->handednessScore ? seen[0] : seen[1];
+        lessSure.second = 1 - lessSure.second;
+    } else if (seen.size() == 1 && seen[0].first->handednessScore < SURE_HANDEDNESS &&
+               _handShown[0] != _handShown[1]) {
+        seen[0].second = _handShown[0] ? 0 : 1;
+    }
+
+    const float deltaTime = std::max(_sinceHandsFrame, 1.0f / 120.0f);
+    _sinceHandsFrame = 0.0f;
+    for (const auto& [handPointer, side] : seen) {
+        const HandLandmarker::Hand& hand = *handPointer;
         // the palm's size, measured both ways; the landmarks' z (pixels from the wrist's depth) keeps a tilted palm the
         // same size
         const int PALM[][2] = { { HandLandmarker::WRIST, HandLandmarker::INDEX_FINGER_MCP },
@@ -521,60 +585,96 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
         const glm::vec3 acrossIndex = points[HandLandmarker::INDEX_FINGER_MCP] - fromWrist;
         const glm::vec3 acrossPinky = points[HandLandmarker::PINKY_MCP] - fromWrist;
         // out of the palm: a right hand's index knuckle, wrist and little finger's knuckle go round it one way, a
-        // left's the other
-        const glm::vec3 palmOut = glm::normalize(hand.right ? glm::cross(acrossIndex, acrossPinky)
-                                                            : glm::cross(acrossPinky, acrossIndex));
+        // left's the other (the side it's followed as)
+        const glm::vec3 palmOut = glm::normalize(side == 1 ? glm::cross(acrossIndex, acrossPinky)
+                                                           : glm::cross(acrossPinky, acrossIndex));
 
-        HandTarget& target = _handTargets[side];
-        target.position = eyes + scale * cameraToAvatar(wrist - face);
-        target.rotation = jointFrame(points[HandLandmarker::MIDDLE_FINGER_MCP] - fromWrist, palmOut);
+        HandTarget measured;
+        measured.position = eyes + scale * cameraToAvatar(wrist - face);
+        measured.rotation = jointFrame(points[HandLandmarker::MIDDLE_FINGER_MCP] - fromWrist, palmOut);
         for (int i = 0; i < HandLandmarker::NUM_LANDMARKS; i++) {
-            target.shape[i] = scale * (points[i] - fromWrist);
+            measured.shape[i] = scale * (points[i] - fromWrist);
         }
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
             for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
                 const int at = FINGER_LANDMARKS[finger][std::min(joint, JOINTS_PER_FINGER - 2)];
                 const int next = FINGER_LANDMARKS[finger][std::min(joint, JOINTS_PER_FINGER - 2) + 1];
-                target.fingers[finger][joint] = jointFrame(points[next] - points[at], palmOut);
+                measured.fingers[finger][joint] = jointFrame(points[next] - points[at], palmOut);
             }
         }
+
+        HandTarget& target = _handTargets[side];
+        HandSpeeds& speeds = _handSpeeds[side];
         if (!_handShown[side]) {
+            // a hand coming in starts where it's seen, and rises there from the arm's rest
+            target = measured;
+            speeds = HandSpeeds();
             _handPoses[side] = target;
             _handShown[side] = true;
+        } else {
+            const glm::vec2 across(measured.position.x - target.position.x, measured.position.y - target.position.y);
+            const float acrossWeight = oneEuroWeight(speeds.across, glm::length(across), deltaTime, ACROSS_MIN_CUTOFF,
+                                                     ACROSS_BETA);
+            const float depthWeight = oneEuroWeight(speeds.depth, std::abs(measured.position.z - target.position.z),
+                                                    deltaTime, DEPTH_MIN_CUTOFF, DEPTH_BETA);
+            target.position.x += acrossWeight * across.x;
+            target.position.y += acrossWeight * across.y;
+            target.position.z += depthWeight * (measured.position.z - target.position.z);
+            const float turnWeight = oneEuroWeight(speeds.turn, angleBetween(target.rotation, measured.rotation),
+                                                   deltaTime, TURN_MIN_CUTOFF, TURN_BETA);
+            target.rotation = glm::slerp(target.rotation, measured.rotation, turnWeight);
+            for (int finger = 0; finger < NUM_FINGERS; finger++) {
+                for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
+                    glm::quat& rotation = target.fingers[finger][joint];
+                    const glm::quat& to = measured.fingers[finger][joint];
+                    const float weight = oneEuroWeight(speeds.fingers[finger][joint], angleBetween(rotation, to),
+                                                       deltaTime, FINGER_MIN_CUTOFF, FINGER_BETA);
+                    rotation = glm::slerp(rotation, to, weight);
+                }
+            }
+            target.shape = measured.shape;
         }
         _sinceHand[side] = 0.0f;
     }
 }
 
 void FaceTrackingPlugin::updateHands(float deltaTime, const controller::InputCalibrationData& inputCalibrationData) {
+    _sinceHandsFrame += deltaTime;
     const Body body(inputCalibrationData);
     const float ease = 1.0f - std::exp(-deltaTime / EASE_SECONDS);
-    const float depthEase = 1.0f - std::exp(-deltaTime / HAND_DEPTH_EASE_SECONDS);
     for (int side = 0; side < 2; side++) {
-        _sinceHand[side] = std::min(_sinceHand[side] + deltaTime, 2.0f * HAND_LOST_SECONDS);
+        _sinceHand[side] = std::min(_sinceHand[side] + deltaTime, HAND_HOLD_SECONDS + HAND_LEAVE_SECONDS);
         if (!_handShown[side]) {
             continue;
         }
-        if (_sinceHand[side] > HAND_LOST_SECONDS) {
-            releaseHand(side);
-            continue;
+        // in while it's seen, held a moment once it isn't, then out; the animation takes the arm back at its rest
+        if (_sinceHand[side] < HAND_HOLD_SECONDS) {
+            _handIn[side] = std::min(_handIn[side] + deltaTime / HAND_ARRIVE_SECONDS, 1.0f);
+        } else {
+            _handIn[side] = std::max(_handIn[side] - deltaTime / HAND_LEAVE_SECONDS, 0.0f);
+            if (_handIn[side] <= 0.0f) {
+                releaseHand(side);
+                continue;
+            }
         }
+        const float in = glm::smoothstep(0.0f, 1.0f, _handIn[side]);
+
+        // the filtered target comes at the camera's rate: eased toward at the display's
         HandTarget& pose = _handPoses[side];
         const HandTarget& target = _handTargets[side];
-        // the avatar's forward and back is z
-        pose.position.x += (target.position.x - pose.position.x) * ease;
-        pose.position.y += (target.position.y - pose.position.y) * ease;
-        pose.position.z += (target.position.z - pose.position.z) * depthEase;
+        pose.position += (target.position - pose.position) * ease;
         pose.rotation = glm::slerp(pose.rotation, target.rotation, ease);
         // the eased place is kept as is, and only what's shown is kept out of the body
-        const glm::vec3 wrist = body.place(side, pose.position, target.shape, _handBehind[side]);
-        _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose(wrist, pose.rotation);
+        const glm::vec3 wrist = glm::mix(body.restPosition(side),
+                                         body.place(side, pose.position, target.shape, _handBehind[side]), in);
+        const glm::quat rest = Body::restRotation(side);
+        _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose(wrist, glm::slerp(rest, pose.rotation, in));
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
             for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
                 glm::quat& rotation = pose.fingers[finger][joint];
                 rotation = glm::slerp(rotation, target.fingers[finger][joint], ease);
                 const controller::StandardPoseChannel channel = FINGER_CHANNELS[side][finger][joint];
-                _inputDevice->_poseStateMap[channel] = controller::Pose(wrist, rotation);
+                _inputDevice->_poseStateMap[channel] = controller::Pose(wrist, glm::slerp(rest, rotation, in));
             }
         }
     }
