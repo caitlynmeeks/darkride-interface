@@ -79,6 +79,9 @@ private:
     void stopTracking(bool wait);
     void onOutput(quint64 generation, const FaceTracker::Output& output);
     void releaseFace();
+    void trackHands(const FaceTracker::Output& output, const controller::InputCalibrationData& inputCalibrationData);
+    void updateHands(float deltaTime);
+    void releaseHand(int side);
 
     std::shared_ptr<InputDevice> _inputDevice { std::make_shared<InputDevice>() };
 
@@ -108,4 +111,18 @@ private:
     glm::vec3 _head;
     glm::vec3 _straightAhead;  // the first second's average: that posture counts as straight ahead
     int _straightAheadFrames { 0 };
+
+    // the main thread's: each hand (left, right) as given to the avatar, eased toward the tracker's latest; in the
+    // avatar's frame, each joint's frame as OpenXrInputPlugin gives it
+    struct HandTarget {
+        glm::vec3 position;  // the wrist
+        glm::quat rotation;
+        std::array<std::array<glm::quat, 4>, 5> fingers;  // thumb to little finger, each from its base
+    };
+    std::array<HandTarget, 2> _handTargets;
+    std::array<HandTarget, 2> _handPoses;
+    std::array<bool, 2> _handShown { { false, false } };
+    std::array<float, 2> _sinceHand { { 0.0f, 0.0f } };
+    glm::vec2 _faceCenter;   // the last face seen: the point between the eyes, and its width, in the frame's pixels
+    float _faceWidth { 0.0f };
 };

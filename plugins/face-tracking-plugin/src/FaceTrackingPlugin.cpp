@@ -22,6 +22,7 @@
 #include <controllers/UserInputMapper.h>
 #include <plugins/DisplayPlugin.h>
 #include <ui-plugins/PluginContainer.h>
+#include <GLMHelpers.h>
 #include <NumericalConstants.h>
 #include <PathUtils.h>
 #include <SettingHandle.h>
@@ -128,6 +129,74 @@ const char* SETTING_CAMERA = "camera";
 const char* SETTING_MOUTH_STRENGTH = "mouthStrength";
 const char* SETTING_HANDS = "hands";
 
+// the hands as the avatar's joints, OpenXrInputPlugin's: the wrist, then each finger's four from its base
+const int NUM_FINGERS = 5;
+const int JOINTS_PER_FINGER = 4;
+const controller::StandardPoseChannel HAND_CHANNELS[2] = { controller::LEFT_HAND, controller::RIGHT_HAND };
+const controller::StandardPoseChannel FINGER_CHANNELS[2][NUM_FINGERS][JOINTS_PER_FINGER] = {
+    {
+        { controller::LEFT_HAND_THUMB1, controller::LEFT_HAND_THUMB2,
+          controller::LEFT_HAND_THUMB3, controller::LEFT_HAND_THUMB4 },
+        { controller::LEFT_HAND_INDEX1, controller::LEFT_HAND_INDEX2,
+          controller::LEFT_HAND_INDEX3, controller::LEFT_HAND_INDEX4 },
+        { controller::LEFT_HAND_MIDDLE1, controller::LEFT_HAND_MIDDLE2,
+          controller::LEFT_HAND_MIDDLE3, controller::LEFT_HAND_MIDDLE4 },
+        { controller::LEFT_HAND_RING1, controller::LEFT_HAND_RING2,
+          controller::LEFT_HAND_RING3, controller::LEFT_HAND_RING4 },
+        { controller::LEFT_HAND_PINKY1, controller::LEFT_HAND_PINKY2,
+          controller::LEFT_HAND_PINKY3, controller::LEFT_HAND_PINKY4 }
+    },
+    {
+        { controller::RIGHT_HAND_THUMB1, controller::RIGHT_HAND_THUMB2,
+          controller::RIGHT_HAND_THUMB3, controller::RIGHT_HAND_THUMB4 },
+        { controller::RIGHT_HAND_INDEX1, controller::RIGHT_HAND_INDEX2,
+          controller::RIGHT_HAND_INDEX3, controller::RIGHT_HAND_INDEX4 },
+        { controller::RIGHT_HAND_MIDDLE1, controller::RIGHT_HAND_MIDDLE2,
+          controller::RIGHT_HAND_MIDDLE3, controller::RIGHT_HAND_MIDDLE4 },
+        { controller::RIGHT_HAND_RING1, controller::RIGHT_HAND_RING2,
+          controller::RIGHT_HAND_RING3, controller::RIGHT_HAND_RING4 },
+        { controller::RIGHT_HAND_PINKY1, controller::RIGHT_HAND_PINKY2,
+          controller::RIGHT_HAND_PINKY3, controller::RIGHT_HAND_PINKY4 }
+    }
+};
+const char* HAND_NAMES[2] = { "Left", "Right" };
+const char* FINGER_NAMES[NUM_FINGERS] = { "Thumb", "Index", "Middle", "Ring", "Pinky" };
+// the landmark at each of those joints; the last joint, at the tip, keeps the one before it's direction
+const int FINGER_LANDMARKS[NUM_FINGERS][JOINTS_PER_FINGER] = {
+    { HandLandmarker::THUMB_CMC, HandLandmarker::THUMB_MCP, HandLandmarker::THUMB_IP, HandLandmarker::THUMB_TIP },
+    { HandLandmarker::INDEX_FINGER_MCP, HandLandmarker::INDEX_FINGER_PIP, HandLandmarker::INDEX_FINGER_DIP,
+      HandLandmarker::INDEX_FINGER_TIP },
+    { HandLandmarker::MIDDLE_FINGER_MCP, HandLandmarker::MIDDLE_FINGER_PIP, HandLandmarker::MIDDLE_FINGER_DIP,
+      HandLandmarker::MIDDLE_FINGER_TIP },
+    { HandLandmarker::RING_FINGER_MCP, HandLandmarker::RING_FINGER_PIP, HandLandmarker::RING_FINGER_DIP,
+      HandLandmarker::RING_FINGER_TIP },
+    { HandLandmarker::PINKY_MCP, HandLandmarker::PINKY_PIP, HandLandmarker::PINKY_DIP, HandLandmarker::PINKY_TIP },
+};
+
+const float WEBCAM_FIELD_OF_VIEW = 65.0f;  // degrees across; most laptop and desk webcams are 60 to 78
+const float FACE_WIDTH = 0.14f;            // meters across the cheekbones, an adult's
+const float MIN_HAND_PRESENCE = 0.6f;
+const float HAND_LOST_SECONDS = 0.3f;      // the animation takes the arm back after this long without the hand
+const float HAND_DEPTH_EASE_SECONDS = 0.15f;  // nearer and farther is the least sure, so it eases more
+
+// the camera's frame (x right, y up, z toward the camera) as the avatar's: the person faces the camera, the avatar
+// faces -z with +x to its right, so a half turn about y
+glm::vec3 cameraToAvatar(const glm::vec3& v) {
+    return glm::vec3(-v.x, v.y, -v.z);
+}
+
+// a hand or finger joint's frame as the avatar takes it (OpenXrInputPlugin.cpp): +Y along the bone towards the
+// fingertips, +Z out of the palm, X = Y x Z
+glm::quat jointFrame(const glm::vec3& along, const glm::vec3& palmOut) {
+    const glm::vec3 y = glm::normalize(along);
+    glm::vec3 z = palmOut - glm::dot(palmOut, y) * y;
+    if (glm::length(z) < 1.0e-4f) {
+        z = glm::cross(y, glm::vec3(1.0f, 0.0f, 0.0f));  // a bone straight out of the palm: any roll
+    }
+    z = glm::normalize(z);
+    return glm::normalize(glm::quat_cast(glm::mat3(glm::cross(y, z), y, z)));
+}
+
 // pitch, yaw and roll (degrees) of a rotation taken as pitch · yaw · roll about x, y and z, as MediaPipe's face
 // transform is read
 glm::vec3 pitchYawRoll(const glm::quat& rotation) {
@@ -177,6 +246,15 @@ controller::Input::NamedVector FaceTrackingPlugin::InputDevice::getAvailableInpu
     }
     inputs.push_back(controller::Input::NamedPair(
         controller::Input(_deviceID, HEAD_TURN_CHANNEL, controller::ChannelType::POSE), "HeadTurn"));
+    for (int side = 0; side < 2; side++) {
+        inputs.push_back(makePair(HAND_CHANNELS[side], QString(HAND_NAMES[side]) + "Hand"));
+        for (int finger = 0; finger < NUM_FINGERS; finger++) {
+            for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
+                inputs.push_back(makePair(FINGER_CHANNELS[side][finger][joint], QString("%1Hand%2%3")
+                                          .arg(HAND_NAMES[side]).arg(FINGER_NAMES[finger]).arg(joint + 1)));
+            }
+        }
+    }
     return inputs;
 }
 
@@ -202,6 +280,8 @@ bool FaceTrackingPlugin::activate() {
 void FaceTrackingPlugin::deactivate() {
     stopTracking(true);
     releaseFace();
+    releaseHand(0);
+    releaseHand(1);
     DependencyManager::get<controller::UserInputMapper>()->removeDevice(_inputDevice->getDeviceID());
     InputPlugin::deactivate();
 }
@@ -271,6 +351,123 @@ void FaceTrackingPlugin::releaseFace() {
     _faceShown = false;
 }
 
+void FaceTrackingPlugin::releaseHand(int side) {
+    // the animation takes the arm and fingers back
+    _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose();
+    for (int finger = 0; finger < NUM_FINGERS; finger++) {
+        for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
+            _inputDevice->_poseStateMap[FINGER_CHANNELS[side][finger][joint]] = controller::Pose();
+        }
+    }
+    _handShown[side] = false;
+}
+
+void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
+                                    const controller::InputCalibrationData& inputCalibrationData) {
+    // the face's place: the hands are placed from it, as the avatar's eyes are where yours are
+    if (output.result.face && output.result.width > 0.0f) {
+        _faceCenter = output.result.center;
+        _faceWidth = output.result.width;
+    }
+    if (_faceWidth <= 0.0f || output.frameSize.isEmpty()) {
+        return;
+    }
+    // one camera sees no depth: how big the face and each hand look says how far away they are (the hand's world points
+    // give its real size), from the camera's focal length in pixels
+    const glm::vec2 frameCenter(0.5f * output.frameSize.width(), 0.5f * output.frameSize.height());
+    const float focal = frameCenter.x / std::tan(glm::radians(0.5f * WEBCAM_FIELD_OF_VIEW));
+    auto inCamera = [&](const glm::vec2& pixel, float depth) {
+        return glm::vec3((pixel.x - frameCenter.x) * depth / focal, (frameCenter.y - pixel.y) * depth / focal, -depth);
+    };
+    const glm::vec3 face = inCamera(_faceCenter, focal * FACE_WIDTH / _faceWidth);
+    // the avatar's eyes in its own frame, from its default pose; the calibration has them at the sensor's scale, and
+    // the poses go out at the world's, as a headset's controllers do
+    const float scale = extractUniformScale(inputCalibrationData.sensorToWorldMat);
+    const glm::vec3 eyes = scale * extractTranslation(inputCalibrationData.defaultCenterEyeMat);
+
+    for (const HandLandmarker::Hand& hand : output.hands.hands) {
+        if (hand.presence < MIN_HAND_PRESENCE) {
+            continue;
+        }
+        const int side = hand.right ? 1 : 0;
+        // the palm's size, measured both ways; the landmarks' z (pixels from the wrist's depth) keeps a tilted palm the
+        // same size
+        const int PALM[][2] = { { HandLandmarker::WRIST, HandLandmarker::INDEX_FINGER_MCP },
+                                { HandLandmarker::WRIST, HandLandmarker::PINKY_MCP },
+                                { HandLandmarker::INDEX_FINGER_MCP, HandLandmarker::PINKY_MCP },
+                                { HandLandmarker::WRIST, HandLandmarker::MIDDLE_FINGER_MCP } };
+        float meters = 0.0f;
+        float pixels = 0.0f;
+        for (const auto& bone : PALM) {
+            meters += glm::distance(hand.world[bone[0]], hand.world[bone[1]]);
+            pixels += glm::distance(hand.landmarks[bone[0]], hand.landmarks[bone[1]]);
+        }
+        if (pixels <= 0.0f) {
+            continue;
+        }
+        const glm::vec3 wrist = inCamera(glm::vec2(hand.landmarks[HandLandmarker::WRIST]), focal * meters / pixels);
+
+        std::array<glm::vec3, HandLandmarker::NUM_LANDMARKS> points;
+        for (int i = 0; i < HandLandmarker::NUM_LANDMARKS; i++) {
+            points[i] = cameraToAvatar(hand.world[i]);
+        }
+        const glm::vec3 fromWrist = points[HandLandmarker::WRIST];
+        const glm::vec3 acrossIndex = points[HandLandmarker::INDEX_FINGER_MCP] - fromWrist;
+        const glm::vec3 acrossPinky = points[HandLandmarker::PINKY_MCP] - fromWrist;
+        // out of the palm: a right hand's index knuckle, wrist and little finger's knuckle go round it one way, a
+        // left's the other
+        const glm::vec3 palmOut = glm::normalize(hand.right ? glm::cross(acrossIndex, acrossPinky)
+                                                            : glm::cross(acrossPinky, acrossIndex));
+
+        HandTarget& target = _handTargets[side];
+        target.position = eyes + scale * cameraToAvatar(wrist - face);
+        target.rotation = jointFrame(points[HandLandmarker::MIDDLE_FINGER_MCP] - fromWrist, palmOut);
+        for (int finger = 0; finger < NUM_FINGERS; finger++) {
+            for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
+                const int at = FINGER_LANDMARKS[finger][std::min(joint, JOINTS_PER_FINGER - 2)];
+                const int next = FINGER_LANDMARKS[finger][std::min(joint, JOINTS_PER_FINGER - 2) + 1];
+                target.fingers[finger][joint] = jointFrame(points[next] - points[at], palmOut);
+            }
+        }
+        if (!_handShown[side]) {
+            _handPoses[side] = target;
+            _handShown[side] = true;
+        }
+        _sinceHand[side] = 0.0f;
+    }
+}
+
+void FaceTrackingPlugin::updateHands(float deltaTime) {
+    const float ease = 1.0f - std::exp(-deltaTime / EASE_SECONDS);
+    const float depthEase = 1.0f - std::exp(-deltaTime / HAND_DEPTH_EASE_SECONDS);
+    for (int side = 0; side < 2; side++) {
+        _sinceHand[side] = std::min(_sinceHand[side] + deltaTime, 2.0f * HAND_LOST_SECONDS);
+        if (!_handShown[side]) {
+            continue;
+        }
+        if (_sinceHand[side] > HAND_LOST_SECONDS) {
+            releaseHand(side);
+            continue;
+        }
+        HandTarget& pose = _handPoses[side];
+        const HandTarget& target = _handTargets[side];
+        // the avatar's forward and back is z
+        pose.position.x += (target.position.x - pose.position.x) * ease;
+        pose.position.y += (target.position.y - pose.position.y) * ease;
+        pose.position.z += (target.position.z - pose.position.z) * depthEase;
+        pose.rotation = glm::slerp(pose.rotation, target.rotation, ease);
+        _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose(pose.position, pose.rotation);
+        for (int finger = 0; finger < NUM_FINGERS; finger++) {
+            for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
+                glm::quat& rotation = pose.fingers[finger][joint];
+                rotation = glm::slerp(rotation, target.fingers[finger][joint], ease);
+                const controller::StandardPoseChannel channel = FINGER_CHANNELS[side][finger][joint];
+                _inputDevice->_poseStateMap[channel] = controller::Pose(pose.position, rotation);
+            }
+        }
+    }
+}
+
 void FaceTrackingPlugin::pluginUpdate(float deltaTime, const controller::InputCalibrationData& inputCalibrationData) {
     // on while it's switched on, except in VR: a headset hides the face, and the camera would run for nothing
     auto display = _container ? _container->getActiveDisplayPlugin() : DisplayPluginPointer();
@@ -289,6 +486,19 @@ void FaceTrackingPlugin::pluginUpdate(float deltaTime, const controller::InputCa
         output = _output;
         fresh = _outputFresh;
         _outputFresh = false;
+    }
+
+    if (_hands && wanted && fresh) {
+        trackHands(output, inputCalibrationData);
+    }
+    if (_hands && wanted) {
+        updateHands(deltaTime);
+    } else {
+        for (int side = 0; side < 2; side++) {
+            if (_handShown[side]) {
+                releaseHand(side);
+            }
+        }
     }
 
     _sinceFace = std::min(_sinceFace + deltaTime, 2.0f * FACE_LOST_SECONDS);

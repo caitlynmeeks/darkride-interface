@@ -39,6 +39,10 @@ public:
         std::array<float, NUM_BLENDSHAPES> blendshapes {};  // 0 to 1
         // the face's rotation from the canonical face, in the camera's frame: x right, y up, z toward the camera
         glm::quat rotation;
+        // where it is in the frame, for placing the hands from it: the point between the eyes (pixels), and the face's
+        // width across the cheekbones (pixels, with the landmarks' depth so a turned face measures the same)
+        glm::vec2 center;
+        float width { 0.0f };
     };
 
     FaceLandmarker() = default;

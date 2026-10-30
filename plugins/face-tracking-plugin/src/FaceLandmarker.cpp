@@ -383,5 +383,11 @@ FaceLandmarker::Result FaceLandmarker::process(const QImage& image) {
     _face = squareAroundLandmarks();
     result.face = blendshapes(result);
     result.rotation = headRotation();
+    // MediaPipe's face mesh: 168 between the eyes, 234 and 454 the face's sides at the cheekbones
+    const int BETWEEN_EYES = 168;
+    const int RIGHT_CHEEK = 234;
+    const int LEFT_CHEEK = 454;
+    result.center = glm::vec2(_landmarks[BETWEEN_EYES]);
+    result.width = glm::distance(_landmarks[RIGHT_CHEEK], _landmarks[LEFT_CHEEK]);
     return result;
 }
