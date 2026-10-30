@@ -224,7 +224,10 @@ Page {
             ListRow {
                 visible: face.isOn && face.hasHands
                 label: "Hands"
-                detail: "your hands and fingers, when the camera sees them; uses more power"
+                // while on: how many hands the camera sees, in the plugin's words ("" while it isn't tracking)
+                // (short: a longer detail than the row has room for stacks the switch under it)
+                detail: !face.settings.hands ? "your hands and fingers too; uses more power"
+                      : (face.settings.handsText || "your hands and fingers too")
                 Toggle {
                     checked: !!face.settings.hands
                     onToggled: face.change({ hands: checked })
