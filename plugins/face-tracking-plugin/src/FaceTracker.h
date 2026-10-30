@@ -119,6 +119,8 @@ private:
     std::array<int, 3> _handsFrames {};
     int _handsFound { 0 };
     int _handsLost { 0 };
+    int _handsSkipped { 0 };
+    bool _lowPower { false };  // the computer is in Low Power Mode, as last checked
     QTimer* _permissionCheck { nullptr };  // while macOS asks the user, whether they have answered
     std::vector<QImage> _still;  // DARKRIDE_FACE_TRACKING_STILL's picture or pictures, given in place of the camera's
     size_t _stillNext { 0 };

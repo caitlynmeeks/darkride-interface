@@ -57,6 +57,19 @@ const float HAND_SCALE = 2.0f;
 const float HAND_SHIFT = -0.1f;
 const float MIN_SAME_HAND = 0.5f;  // crops overlapping by more (intersection over union) hold the same hand
 
+// The hand model is most of tracking's cost (about 4 W of CPU for two hands on a Mac Studio, performance 10-30), and
+// a hand held still costs as much as one waving. Once every followed hand has been found barely moved this many times
+// in a row, the model skips every other frame; a hand found moving is measured every frame again from the next. Barely
+// moved: no landmark more than this share of its crop a frame, about 10 cm/s at arm's length on a 640 x 480 camera,
+// slow enough for the plugin's smoothing (1.5-2 Hz at such speeds) to hide 15 measurements a second instead of 30.
+const int STILL_RUNS = 10;
+const float STILL_MOTION = 0.02f;
+// In Low Power Mode it skips every other frame while each hand has moved slower than this for a few times in a row: a
+// fast wave measured every other frame is lost and found again several times a second (the palm detector's cost too),
+// and is measured every frame. A few, as a wave is slow for about four frames as it turns
+const float LOW_POWER_MAX_MOTION = 0.1f;
+const int LOW_POWER_SLOW_RUNS = 5;
+
 // MediaPipe looks for palms on every frame while fewer than two hands are followed. Most of the time no hand is in
 // view, so here every few frames: about 10 times a second with no hand, 3 with one.
 const int SEARCH_EVERY_NO_HAND = 3;
@@ -132,6 +145,8 @@ bool HandLandmarker::load(const QByteArray& task, int threads, QString& error) {
 void HandLandmarker::reset() {
     _tracks.clear();
     _framesToSearch = 0;
+    _lastHands.clear();
+    _skippedLast = false;
 }
 
 std::vector<CropSquare> HandLandmarker::palms(const QImage& frame) {
@@ -231,6 +246,32 @@ HandLandmarker::Result HandLandmarker::process(const QImage& image) {
                              ? image
                              : image.convertToFormat(QImage::Format_RGB32);
 
+    // every other frame skipped while the hands hold still (in Low Power Mode, while they move slowly), as long as none
+    // is missed and the palm detector isn't due to look for a second hand
+    for (Track& track : _tracks) {
+        track.framesSince++;
+    }
+    const bool noneMissed = std::all_of(_tracks.begin(), _tracks.end(), [](const Track& track) {
+        return track.misses == 0;
+    });
+    const bool still = std::all_of(_tracks.begin(), _tracks.end(), [](const Track& track) {
+        return track.stillRuns >= STILL_RUNS;
+    });
+    const bool slow = std::all_of(_tracks.begin(), _tracks.end(), [](const Track& track) {
+        return track.slowRuns >= LOW_POWER_SLOW_RUNS;
+    });
+    const bool searchDue = (int)_tracks.size() < MAX_HANDS && _framesToSearch <= 1;
+    if (!_tracks.empty() && noneMissed && !_skippedLast && (still || (_lowPower && slow)) && !searchDue) {
+        _skippedLast = true;
+        if ((int)_tracks.size() < MAX_HANDS) {
+            _framesToSearch--;
+        }
+        result.hands = _lastHands;
+        result.skipped = true;
+        return result;
+    }
+    _skippedLast = false;
+
     // each followed hand looked for where it's heading (wider for one missed), then any new palm that isn't one of
     // them; a palm where a missed hand was looked for is that hand, found again
     std::vector<CropSquare> squares;
@@ -238,7 +279,7 @@ HandLandmarker::Result HandLandmarker::process(const QImage& image) {
     bool anyMissed = false;
     for (size_t t = 0; t < _tracks.size(); t++) {
         CropSquare square = _tracks[t].crop;
-        square.center += _tracks[t].velocity * (float)(1 + _tracks[t].misses);
+        square.center += _tracks[t].velocity * (float)_tracks[t].framesSince;
         square.size *= 1.0f + MISSED_CROP_GROWTH * _tracks[t].misses;
         squares.push_back(square);
         owners.push_back((int)t);
@@ -296,14 +337,26 @@ HandLandmarker::Result HandLandmarker::process(const QImage& image) {
         Track track;
         if (owner >= 0) {
             track = _tracks[owner];
-            const glm::vec2 moved = (next.center - track.crop.center) / (float)(1 + track.misses);
+            const float frames = (float)std::max(track.framesSince, 1);
+            const glm::vec2 moved = (next.center - track.crop.center) / frames;
             track.velocity += VELOCITY_SMOOTHING * (moved - track.velocity);
+            float motion = 0.0f;
+            for (int i = 0; i < NUM_LANDMARKS; i++) {
+                motion = std::max(motion, glm::distance(glm::vec2(hand.landmarks[i]), track.landmarks[i]));
+            }
+            motion /= track.crop.size * frames;
+            track.stillRuns = motion < STILL_MOTION ? track.stillRuns + 1 : 0;
+            track.slowRuns = motion < LOW_POWER_MAX_MOTION ? track.slowRuns + 1 : 0;
         } else {
             track.number = _nextTrack++;
             result.found++;
         }
         track.crop = next;
         track.misses = 0;
+        track.framesSince = 0;
+        for (int i = 0; i < NUM_LANDMARKS; i++) {
+            track.landmarks[i] = glm::vec2(hand.landmarks[i]);
+        }
         const float sure = glm::clamp(rightness, 0.01f, 0.99f);
         const float vote = glm::clamp(std::log(sure / (1.0f - sure)), -MAX_VOTE, MAX_VOTE);
         track.rightVotes = glm::clamp(track.rightVotes + vote, -MAX_VOTES, MAX_VOTES);
@@ -315,5 +368,6 @@ HandLandmarker::Result HandLandmarker::process(const QImage& image) {
         result.hands.push_back(hand);
     }
     _tracks = std::move(tracks);
+    _lastHands = result.hands;
     return result;
 }

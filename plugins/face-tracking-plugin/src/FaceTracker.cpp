@@ -34,6 +34,7 @@
 #endif
 
 #include "CameraPermission.h"
+#include "LowPowerMode.h"
 
 Q_LOGGING_CATEGORY(faceTracking, "darkride.facetracking")
 
@@ -42,9 +43,12 @@ namespace {
 const char* MODEL_RESOURCE = ":/face-tracking/face_landmarker.task";
 const char* HAND_MODEL_RESOURCE = ":/face-tracking/hand_landmarker.task";
 const int MODEL_THREADS = 2;
+const char* MODEL_THREADS_VARIABLE = "DARKRIDE_FACE_TRACKING_MODEL_THREADS";  // another count, for measurements
 const int MIN_FRAME_INTERVAL_MS = 25;  // about 30 frames a second, at most, whatever the camera gives
 const int PERMISSION_CHECK_MS = 500;
 const char* STILL_VARIABLE = "DARKRIDE_FACE_TRACKING_STILL";
+const char* LOW_POWER_VARIABLE = "DARKRIDE_FACE_TRACKING_LOW_POWER";  // 1: as in Low Power Mode, for tests
+const quint64 LOW_POWER_CHECK_EVERY = 30;  // frames, about a second
 const int STILL_FRAME_MS = 33;
 // the face needs no more than this, and a smaller frame costs less to copy
 const QSize WANTED_RESOLUTION(640, 480);
@@ -64,6 +68,11 @@ bool isVirtualCamera(const QCameraDevice& camera) {
     return id.startsWith("\\\\?\\swd#", Qt::CaseInsensitive) || id.startsWith("\\\\?\\root#", Qt::CaseInsensitive);
 }
 #endif
+
+int modelThreads() {
+    const int threads = qEnvironmentVariableIntValue(MODEL_THREADS_VARIABLE);
+    return threads > 0 ? threads : MODEL_THREADS;
+}
 
 }  // namespace
 
@@ -143,7 +152,7 @@ void FaceTracker::start(const QString& cameraId) {
     }
     auto landmarker = std::make_unique<FaceLandmarker>();
     QString error;
-    if (!landmarker->load(file.readAll(), MODEL_THREADS, error)) {
+    if (!landmarker->load(file.readAll(), modelThreads(), error)) {
         qCWarning(faceTracking) << "the face model didn't load:" << error;
         report(Status::ModelFailed, error);
         return;
@@ -444,6 +453,16 @@ void FaceTracker::process(const QImage& image) {
     Output output;
     output.result = _landmarker->process(frame);
     if (_handLandmarker) {
+        if (_frames % LOW_POWER_CHECK_EVERY == 0) {
+            const bool lowPower = lowPowerMode() || qEnvironmentVariableIntValue(LOW_POWER_VARIABLE) == 1;
+            if (lowPower != _lowPower) {
+                _lowPower = lowPower;
+                qCInfo(faceTracking)
+                    << (lowPower ? "Low Power Mode: the hand model skips every other frame while the hands move slowly"
+                                 : "Low Power Mode off: the hand model skips frames only while the hands hold still");
+            }
+            _handLandmarker->setLowPower(_lowPower);
+        }
         output.hands = _handLandmarker->process(frame);
     }
     output.frameSize = image.size();
@@ -471,11 +490,12 @@ void FaceTracker::loadHands() {
     }
     auto landmarker = std::make_unique<HandLandmarker>();
     QString error;
-    if (!landmarker->load(file.readAll(), MODEL_THREADS, error)) {
+    if (!landmarker->load(file.readAll(), modelThreads(), error)) {
         qCWarning(faceTracking) << "the hand model didn't load:" << error;
         return;
     }
     _handLandmarker = std::move(landmarker);
+    _handLandmarker->setLowPower(_lowPower);
 }
 
 void FaceTracker::logFrame(const Output& output) {
@@ -487,13 +507,15 @@ void FaceTracker::logFrame(const Output& output) {
         _handsFrames[std::min((int)output.hands.hands.size(), 2)]++;
         _handsFound += output.hands.found;
         _handsLost += output.hands.lost;
+        _handsSkipped += output.hands.skipped ? 1 : 0;
         if (output.frame % HANDS_LOG_EVERY == 0) {
             qCDebug(faceTracking) << "frame" << output.frame << "hands: frames with 0/1/2" << _handsFrames[0]
                                   << _handsFrames[1] << _handsFrames[2] << "found" << _handsFound << "lost"
-                                  << _handsLost;
+                                  << _handsLost << "skipped" << _handsSkipped;
             _handsFrames = {};
             _handsFound = 0;
             _handsLost = 0;
+            _handsSkipped = 0;
         }
     }
     if (output.frame % LOG_EVERY != 1) {

@@ -509,6 +509,10 @@ void FaceTrackingPlugin::releaseHand(int side) {
 
 void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
                                     const controller::InputCalibrationData& inputCalibrationData) {
+    // a frame the hand model skipped has nothing new: the next one is measured over both frames' time
+    if (output.hands.skipped) {
+        return;
+    }
     // a hand is gone a frame longer for each camera frame without it: counted by the camera's frames, not the clock, so
     // a tracker that falls behind for a moment doesn't take the hands away (those seen are reset below)
     const float deltaTime = std::max(_sinceHandsFrame, 1.0f / 120.0f);

@@ -61,6 +61,7 @@ public:
         std::vector<Hand> hands;  // none, one or two; those followed from the last frame first
         int found { 0 };          // hands newly followed on this frame
         int lost { 0 };           // hands no longer followed after this frame
+        bool skipped { false };   // the model skipped this frame: the hands are the last frame's
     };
 
     HandLandmarker() = default;
@@ -76,6 +77,9 @@ public:
     // forget the hands: the next frame looks for them again
     void reset();
 
+    // in Low Power Mode, every other frame is skipped while the hands move slowly too, not only while they hold still
+    void setLowPower(bool on) { _lowPower = on; }
+
 private:
     // a hand followed from frame to frame
     struct Track {
@@ -84,6 +88,10 @@ private:
         glm::vec2 velocity;    // its crop's middle, pixels a frame, smoothed
         float rightVotes { 0.0f };  // the log-odds that it's a right hand, summed over its frames, held within a bound
         int misses { 0 };      // frames in a row it hasn't been found
+        int framesSince { 0 };  // camera frames since it was found, skipped ones included
+        std::array<glm::vec2, NUM_LANDMARKS> landmarks;  // where it was found
+        int stillRuns { 0 };   // times in a row it was found barely moved
+        int slowRuns { 0 };    // times in a row it was found moving slowly
     };
 
     std::vector<CropSquare> palms(const QImage& frame);
@@ -99,4 +107,7 @@ private:
     int _nextTrack { 1 };
     int _framesToSearch { 0 };          // until the palm detector looks again
     std::vector<float> _input;
+    std::vector<Hand> _lastHands;       // given again on a skipped frame
+    bool _skippedLast { false };
+    bool _lowPower { false };
 };
