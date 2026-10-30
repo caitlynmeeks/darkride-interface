@@ -197,6 +197,111 @@ glm::quat jointFrame(const glm::vec3& along, const glm::vec3& palmOut) {
     return glm::normalize(glm::quat_cast(glm::mat3(glm::cross(y, z), y, z)));
 }
 
+using HandShape = std::array<glm::vec3, HandLandmarker::NUM_LANDMARKS>;  // the landmarks from the wrist, avatar's frame
+
+// how far a hand must move along a direction for all its points to be out of a ball, or of a standing cylinder
+// (flat: the offsets from its axis without y, and only the points between bottom and top count; the direction level)
+float pushOut(const glm::vec3& wrist, const HandShape& shape, const glm::vec3& center, float radius,
+              const glm::vec3& direction, bool flat = false, float bottom = 0.0f, float top = 0.0f) {
+    float distance = 0.0f;
+    // a point pushed out can bring another in: a second look settles it
+    const int PASSES = 3;
+    for (int pass = 0; pass < PASSES; pass++) {
+        bool pushed = false;
+        for (const glm::vec3& offset : shape) {
+            glm::vec3 fromCenter = wrist + offset + distance * direction - center;
+            if (flat) {
+                if (fromCenter.y < bottom || fromCenter.y > top) {
+                    continue;
+                }
+                fromCenter.y = 0.0f;
+            }
+            const float inside = glm::dot(fromCenter, fromCenter) - radius * radius;
+            if (inside < 0.0f) {
+                const float along = glm::dot(fromCenter, direction);
+                distance += std::sqrt(along * along - inside) - along;
+                pushed = true;
+            }
+        }
+        if (!pushed) {
+            break;
+        }
+    }
+    return distance;
+}
+
+// the avatar's head, chest and arms, from its default pose, as far as a hand needs them: one camera is least sure of
+// how near a hand is, and a hand held to the face would otherwise go into it, or past an arm's reach
+struct Body {
+    explicit Body(const controller::InputCalibrationData& calibration) {
+        // the calibration's poses are in the avatar's frame at the sensor's scale
+        const float scale = extractUniformScale(calibration.sensorToWorldMat);
+        auto at = [scale](const glm::mat4& pose) { return scale * extractTranslation(pose); };
+        const glm::vec3 eyes = at(calibration.defaultCenterEyeMat);
+        // the head as two balls sized from the eyes' distance to the head joint (at the neck's top, ~6-9 cm): the
+        // skull, up to ~12 cm over the eyes and ~2 cm ahead of them, and the face and jaw, down to the chin; +z is
+        // behind
+        const float headSize = glm::distance(eyes, at(calibration.defaultHeadMat));
+        skullCenter = eyes + headSize * glm::vec3(0.0f, 0.45f, 1.1f);
+        skullRadius = 1.35f * headSize;
+        faceCenter = eyes + headSize * glm::vec3(0.0f, -0.9f, 0.5f);
+        faceRadius = headSize;
+        shoulders[0] = at(calibration.defaultLeftArm);
+        shoulders[1] = at(calibration.defaultRightArm);
+        reach[0] = glm::distance(shoulders[0], at(calibration.defaultLeftHand));
+        reach[1] = glm::distance(shoulders[1], at(calibration.defaultRightHand));
+        // the chest and belly: from the hips up to the shoulders, a little ahead of the spine, which runs at the back
+        const float shoulderWidth = glm::distance(shoulders[0], shoulders[1]);
+        const glm::vec3 hips = at(calibration.defaultHips);
+        chestAxis = glm::vec3(hips.x, 0.0f, hips.z - 0.12f * shoulderWidth);
+        chestBottom = hips.y;
+        chestTop = 0.5f * (shoulders[0].y + shoulders[1].y);
+        chestRadius = 0.38f * shoulderWidth;
+    }
+
+    // where a hand's wrist is shown: within the arm's reach, then out of the head and the chest; behind says which way
+    // out the hand went last time
+    glm::vec3 place(int side, glm::vec3 wrist, const HandShape& shape, bool& behind) const {
+        const float REACH = 0.98f;  // a straight arm's elbow flickers
+        const glm::vec3 fromShoulder = wrist - shoulders[side];
+        if (reach[side] > 0.0f && glm::length(fromShoulder) > REACH * reach[side]) {
+            wrist = shoulders[side] + REACH * reach[side] * glm::normalize(fromShoulder);
+        }
+        // only nearer or farther: the camera saw where the hand is across and up and down, and is unsure only of how
+        // near it is; ahead (a hand held to the face) or behind (behind the head), the other way only once it's much
+        // shorter, so a hand halfway doesn't jump from one to the other
+        const glm::vec3 AHEAD(0.0f, 0.0f, -1.0f);
+        const float SWITCH = 0.5f;
+        auto outAlongDepth = [&](const glm::vec3& center, float radius, bool flat, float bottom, float top) {
+            const float ahead = pushOut(wrist, shape, center, radius, AHEAD, flat, bottom, top);
+            const float back = pushOut(wrist, shape, center, radius, -AHEAD, flat, bottom, top);
+            if (behind ? ahead < SWITCH * back : back < SWITCH * ahead) {
+                behind = !behind;
+            }
+            wrist += behind ? -back * AHEAD : ahead * AHEAD;
+        };
+        // out of one, a hand may be pushed into another: twice round settles it
+        const int ROUNDS = 2;
+        for (int round = 0; round < ROUNDS; round++) {
+            outAlongDepth(faceCenter, faceRadius, false, 0.0f, 0.0f);
+            outAlongDepth(skullCenter, skullRadius, false, 0.0f, 0.0f);
+            outAlongDepth(chestAxis, chestRadius, true, chestBottom, chestTop);
+        }
+        return wrist;
+    }
+
+    glm::vec3 skullCenter;
+    float skullRadius;
+    glm::vec3 faceCenter;
+    float faceRadius;
+    glm::vec3 shoulders[2];
+    float reach[2];
+    glm::vec3 chestAxis;  // a point on it at y 0
+    float chestBottom;
+    float chestTop;
+    float chestRadius;
+};
+
 // pitch, yaw and roll (degrees) of a rotation taken as pitch · yaw · roll about x, y and z, as MediaPipe's face
 // transform is read
 glm::vec3 pitchYawRoll(const glm::quat& rotation) {
@@ -360,6 +465,7 @@ void FaceTrackingPlugin::releaseHand(int side) {
         }
     }
     _handShown[side] = false;
+    _handBehind[side] = false;
 }
 
 void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
@@ -422,6 +528,9 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
         HandTarget& target = _handTargets[side];
         target.position = eyes + scale * cameraToAvatar(wrist - face);
         target.rotation = jointFrame(points[HandLandmarker::MIDDLE_FINGER_MCP] - fromWrist, palmOut);
+        for (int i = 0; i < HandLandmarker::NUM_LANDMARKS; i++) {
+            target.shape[i] = scale * (points[i] - fromWrist);
+        }
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
             for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
                 const int at = FINGER_LANDMARKS[finger][std::min(joint, JOINTS_PER_FINGER - 2)];
@@ -437,7 +546,8 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
     }
 }
 
-void FaceTrackingPlugin::updateHands(float deltaTime) {
+void FaceTrackingPlugin::updateHands(float deltaTime, const controller::InputCalibrationData& inputCalibrationData) {
+    const Body body(inputCalibrationData);
     const float ease = 1.0f - std::exp(-deltaTime / EASE_SECONDS);
     const float depthEase = 1.0f - std::exp(-deltaTime / HAND_DEPTH_EASE_SECONDS);
     for (int side = 0; side < 2; side++) {
@@ -456,13 +566,15 @@ void FaceTrackingPlugin::updateHands(float deltaTime) {
         pose.position.y += (target.position.y - pose.position.y) * ease;
         pose.position.z += (target.position.z - pose.position.z) * depthEase;
         pose.rotation = glm::slerp(pose.rotation, target.rotation, ease);
-        _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose(pose.position, pose.rotation);
+        // the eased place is kept as is, and only what's shown is kept out of the body
+        const glm::vec3 wrist = body.place(side, pose.position, target.shape, _handBehind[side]);
+        _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose(wrist, pose.rotation);
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
             for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
                 glm::quat& rotation = pose.fingers[finger][joint];
                 rotation = glm::slerp(rotation, target.fingers[finger][joint], ease);
                 const controller::StandardPoseChannel channel = FINGER_CHANNELS[side][finger][joint];
-                _inputDevice->_poseStateMap[channel] = controller::Pose(pose.position, rotation);
+                _inputDevice->_poseStateMap[channel] = controller::Pose(wrist, rotation);
             }
         }
     }
@@ -492,7 +604,7 @@ void FaceTrackingPlugin::pluginUpdate(float deltaTime, const controller::InputCa
         trackHands(output, inputCalibrationData);
     }
     if (_hands && wanted) {
-        updateHands(deltaTime);
+        updateHands(deltaTime, inputCalibrationData);
     } else {
         for (int side = 0; side < 2; side++) {
             if (_handShown[side]) {
