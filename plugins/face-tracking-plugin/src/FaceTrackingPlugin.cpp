@@ -801,6 +801,10 @@ QJsonObject FaceTrackingPlugin::configurationSettings() {
         _camerasListed.start();
     }
     const bool paused = on && _inVR;
+    // the hands the avatar follows now, while hands are on and the camera runs, for a settings panel to show
+    const int handsSeen = (_handShown[0] ? 1 : 0) + (_handShown[1] ? 1 : 0);
+    const bool handsRunning = on && _hands && !paused && status == FaceTracker::Status::Tracking;
+    const char* HANDS_TEXT[] = { "No hands in view.", "One hand in view.", "Both hands in view." };
     return QJsonObject {
         { SETTING_ENABLED, on },
         { SETTING_CAMERA, _camera },
@@ -810,6 +814,8 @@ QJsonObject FaceTrackingPlugin::configurationSettings() {
         { "status", paused ? QString("pausedInVR") : statusName(status) },
         { "statusText", paused ? QString("Paused in VR.") : statusText(status) },
         { "detail", status == FaceTracker::Status::Off || paused ? QString() : output.detail },
+        { "handsSeen", handsRunning ? handsSeen : 0 },
+        { "handsText", handsRunning ? QString(HANDS_TEXT[handsSeen]) : QString() },
     };
 }
 
