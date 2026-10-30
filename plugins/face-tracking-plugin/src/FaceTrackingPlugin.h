@@ -131,10 +131,11 @@ private:
     std::array<HandTarget, 2> _handTargets;  // the tracker's, filtered
     std::array<HandTarget, 2> _handPoses;    // eased toward those at the display's rate
     std::array<HandSpeeds, 2> _handSpeeds;
+    std::array<HandTarget, 2> _handSent;  // as last given to the avatar, fingers relative to the joint before each
+    std::array<bool, 2> _handSentValid { { false, false } };
     std::array<bool, 2> _handShown { { false, false } };
     std::array<float, 2> _sinceHand { { 0.0f, 0.0f } };
     std::array<float, 2> _handIn { { 0.0f, 0.0f } };  // 0 at the arm's rest, 1 where the camera sees the hand
-    std::array<bool, 2> _handBehind { { false, false } };  // kept out of the head by moving it behind, not ahead
     float _sinceHandsFrame { 0.0f };  // since the tracker's last frame with the hands, for the filter
     glm::vec2 _faceCenter;   // the last face seen: the point between the eyes, and its width, in the frame's pixels
     float _faceWidth { 0.0f };

@@ -3,8 +3,12 @@
 //  plugins/face-tracking-plugin/src
 //
 //  MediaPipe's hand landmarker (hand_landmarker.task: a palm detector and 21 hand landmarks) on TensorFlow Lite, for up
-//  to two hands. The palm detector finds a hand; after that each frame's landmarks place the next frame's crop, until
-//  the hand is lost. While fewer than two hands are followed, the palm detector looks for more every few frames.
+//  to two hands. The palm detector finds a hand; after that each frame's landmarks place the next frame's crop, moved
+//  on by the hand's speed so a waving hand stays in it, until the hand is lost. A followed hand needs less certainty to
+//  be kept than a new one to be found, and one missed for a frame or two is looked for again in a wider crop before it
+//  counts as lost. Which hand it is (left or right) is voted on over every frame it's followed, so an unsure frame
+//  (a fist, a blur) doesn't swap it. While fewer than two hands are followed, the palm detector looks for more every
+//  few frames.
 //
 //  Copyright 2026 Darkride.
 //
@@ -45,6 +49,7 @@ public:
         // is of that, 0.5 to 1
         bool right { false };
         float handednessScore { 0.0f };
+        int track { 0 };  // the same number for as long as the hand is followed
         float presence { 0.0f };  // how sure the model is that the crop holds a hand, 0 to 1
         // the frame's pixels; z in pixels too, from the wrist's depth, smaller is nearer the camera
         std::array<glm::vec3, NUM_LANDMARKS> landmarks;
@@ -54,6 +59,8 @@ public:
 
     struct Result {
         std::vector<Hand> hands;  // none, one or two; those followed from the last frame first
+        int found { 0 };          // hands newly followed on this frame
+        int lost { 0 };           // hands no longer followed after this frame
     };
 
     HandLandmarker() = default;
@@ -70,15 +77,26 @@ public:
     void reset();
 
 private:
+    // a hand followed from frame to frame
+    struct Track {
+        int number { 0 };
+        CropSquare crop;       // around its landmarks on the last frame it was found
+        glm::vec2 velocity;    // its crop's middle, pixels a frame, smoothed
+        float rightVotes { 0.0f };  // the log-odds that it's a right hand, summed over its frames, held within a bound
+        int misses { 0 };      // frames in a row it hasn't been found
+    };
+
     std::vector<CropSquare> palms(const QImage& frame);
-    bool landmarks(const QImage& frame, const CropSquare& square, Hand& hand);
+    // false unless the crop holds a hand at least that sure; rightness is the model's probability of a right hand
+    bool landmarks(const QImage& frame, const CropSquare& square, float minPresence, Hand& hand, float& rightness);
     CropSquare squareAroundLandmarks(const Hand& hand) const;
 
     TfliteRunner _detector;
     TfliteRunner _landmarker;
     std::vector<glm::vec4> _anchors;  // the palm detector's: x and y of each anchor's center, then its width and height
 
-    std::vector<CropSquare> _followed;  // the next frame's crops, from this frame's hands
+    std::vector<Track> _tracks;
+    int _nextTrack { 1 };
     int _framesToSearch { 0 };          // until the palm detector looks again
     std::vector<float> _input;
 };

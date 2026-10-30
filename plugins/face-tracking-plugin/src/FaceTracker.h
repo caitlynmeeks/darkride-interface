@@ -10,7 +10,8 @@
 //  QMediaCaptureSession (Qt 6 has no video surface); the rest is the same on both.
 //
 //  For tests on a computer without a camera: DARKRIDE_FACE_TRACKING_STILL=<a picture file> gives that picture as every
-//  frame instead (FaceTrackingPlugin then also starts switched on).
+//  frame instead, or =<a folder of pictures> plays them in name order, over and over, as a 30 fps camera would
+//  (FaceTrackingPlugin then also starts switched on).
 //
 //  Copyright 2026 Darkride.
 //
@@ -20,7 +21,9 @@
 
 #pragma once
 
+#include <array>
 #include <functional>
+#include <vector>
 #include <memory>
 
 #include <QtCore/QElapsedTimer>
@@ -111,9 +114,13 @@ private:
     bool _processQueued { false };
     QElapsedTimer _sinceProcessed;
     quint64 _frames { 0 };
-    int _handsLogged { 0 };  // logFrame's: the number of hands it last logged, and when
-    quint64 _handsLoggedFrame { 0 };
+    // logFrame's, while hands are on: over the last second's frames, how many had 0, 1 and 2 hands, and the hands found
+    // and lost
+    std::array<int, 3> _handsFrames {};
+    int _handsFound { 0 };
+    int _handsLost { 0 };
     QTimer* _permissionCheck { nullptr };  // while macOS asks the user, whether they have answered
-    QImage _still;  // DARKRIDE_FACE_TRACKING_STILL's picture, given as every frame in place of the camera's
+    std::vector<QImage> _still;  // DARKRIDE_FACE_TRACKING_STILL's picture or pictures, given in place of the camera's
+    size_t _stillNext { 0 };
     QTimer* _stillFrames { nullptr };
 };

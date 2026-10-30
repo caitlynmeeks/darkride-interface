@@ -40,7 +40,18 @@ const float PALM_SHIFT = -0.5f;  // of the palm's height, toward the fingers
 
 // the landmarks: 224 x 224, values 0 to 1
 const int LANDMARKER_SIZE = 224;
+// MediaPipe's two bars (min_hand_presence_confidence and min_tracking_confidence): a new hand must be this sure, a
+// followed one only this sure to be kept
 const float MIN_HAND_PRESENCE = 0.5f;
+const float MIN_KEPT_PRESENCE = 0.35f;
+// a followed hand not found is looked for again this many frames, its crop moved on and widened each time
+const int MAX_MISSES = 2;
+const float MISSED_CROP_GROWTH = 0.25f;
+const float VELOCITY_SMOOTHING = 0.5f;  // of the newest frame's movement
+// a frame's vote on which hand it is, the log-odds of the model's probability, each bounded, and the sum bounded so a
+// hand followed a long time can still be corrected
+const float MAX_VOTE = 3.0f;
+const float MAX_VOTES = 8.0f;
 const float DEPTH_SCALE = 0.4f;  // MediaPipe's normalize_z for this model
 const float HAND_SCALE = 2.0f;
 const float HAND_SHIFT = -0.1f;
@@ -119,7 +130,7 @@ bool HandLandmarker::load(const QByteArray& task, int threads, QString& error) {
 }
 
 void HandLandmarker::reset() {
-    _followed.clear();
+    _tracks.clear();
     _framesToSearch = 0;
 }
 
@@ -147,7 +158,8 @@ std::vector<CropSquare> HandLandmarker::palms(const QImage& frame) {
     return squares;
 }
 
-bool HandLandmarker::landmarks(const QImage& frame, const CropSquare& square, Hand& hand) {
+bool HandLandmarker::landmarks(const QImage& frame, const CropSquare& square, float minPresence, Hand& hand,
+                               float& rightness) {
     _input.resize(LANDMARKER_SIZE * LANDMARKER_SIZE * 3);
     sampleSquare(frame, square, LANDMARKER_SIZE, LANDMARKER_SIZE, 0.0f, 1.0f, _input.data());
     if (!_landmarker.run(_input)) {
@@ -155,12 +167,10 @@ bool HandLandmarker::landmarks(const QImage& frame, const CropSquare& square, Ha
     }
     // this model gives its presence and handedness as probabilities already; handedness is the right hand's
     hand.presence = *_landmarker.output(1);
-    if (hand.presence < MIN_HAND_PRESENCE) {
+    if (hand.presence < minPresence) {
         return false;
     }
-    const float rightness = *_landmarker.output(2);
-    hand.right = rightness > 0.5f;
-    hand.handednessScore = hand.right ? rightness : 1.0f - rightness;
+    rightness = *_landmarker.output(2);
 
     // from the crop's pixels to the frame's; the world points turned back by the crop's turn
     const float* points = _landmarker.output(0);
@@ -221,34 +231,89 @@ HandLandmarker::Result HandLandmarker::process(const QImage& image) {
                              ? image
                              : image.convertToFormat(QImage::Format_RGB32);
 
-    // the hands followed from the last frame, then any new palm that isn't one of them
-    std::vector<CropSquare> squares = _followed;
-    const size_t numFollowed = _followed.size();
-    if ((int)squares.size() < MAX_HANDS && --_framesToSearch <= 0) {
-        _framesToSearch = squares.empty() ? SEARCH_EVERY_NO_HAND : SEARCH_EVERY_ONE_HAND;
+    // each followed hand looked for where it's heading (wider for one missed), then any new palm that isn't one of
+    // them; a palm where a missed hand was looked for is that hand, found again
+    std::vector<CropSquare> squares;
+    std::vector<int> owners;  // the track each crop is for, or -1 for a new palm
+    bool anyMissed = false;
+    for (size_t t = 0; t < _tracks.size(); t++) {
+        CropSquare square = _tracks[t].crop;
+        square.center += _tracks[t].velocity * (float)(1 + _tracks[t].misses);
+        square.size *= 1.0f + MISSED_CROP_GROWTH * _tracks[t].misses;
+        squares.push_back(square);
+        owners.push_back((int)t);
+        anyMissed = anyMissed || _tracks[t].misses > 0;
+    }
+    if (((int)_tracks.size() < MAX_HANDS || anyMissed) && --_framesToSearch <= 0) {
+        _framesToSearch = _tracks.empty() ? SEARCH_EVERY_NO_HAND : SEARCH_EVERY_ONE_HAND;
         for (const CropSquare& palm : palms(frame)) {
-            if ((int)squares.size() < MAX_HANDS && !overlapsAny(palm, squares)) {
+            // a palm on a hand still followed is that hand's, however near a missed one it is (crossed hands)
+            bool placed = false;
+            for (size_t i = 0; i < squares.size() && !placed; i++) {
+                placed = owners[i] >= 0 && _tracks[owners[i]].misses == 0 && overlap(palm, squares[i]) > MIN_SAME_HAND;
+            }
+            for (size_t i = 0; i < squares.size() && !placed; i++) {
+                const int owner = owners[i];
+                if (owner >= 0 && _tracks[owner].misses > 0 &&
+                    glm::distance(palm.center, squares[i].center) < 0.5f * squares[i].size) {
+                    squares[i] = palm;
+                    placed = true;
+                }
+            }
+            if (!placed && (int)squares.size() < MAX_HANDS && !overlapsAny(palm, squares)) {
                 squares.push_back(palm);
+                owners.push_back(-1);
             }
         }
     }
 
-    // each crop's hand, and its crop for the next frame; two crops that have closed on one hand keep the first
-    _followed.clear();
+    // each crop's hand; two crops that have closed on one hand keep the first
+    std::vector<Track> tracks;
+    std::vector<CropSquare> taken;
     for (size_t i = 0; i < squares.size(); i++) {
+        const int owner = owners[i];
         Hand hand;
-        if (!landmarks(frame, squares[i], hand)) {
-            if (i < numFollowed) {
-                _framesToSearch = 0;  // a hand lost may still be in view: looked for again on the next frame
+        float rightness = 0.5f;
+        if (!landmarks(frame, squares[i], owner >= 0 ? MIN_KEPT_PRESENCE : MIN_HAND_PRESENCE, hand, rightness)) {
+            if (owner >= 0) {
+                Track track = _tracks[owner];
+                if (++track.misses <= MAX_MISSES) {
+                    tracks.push_back(track);
+                } else {
+                    result.lost++;
+                }
+                _framesToSearch = 0;  // a hand missed may still be in view: the palm detector looks on the next frame
             }
             continue;
         }
         const CropSquare next = squareAroundLandmarks(hand);
-        if (overlapsAny(next, _followed)) {
+        if (overlapsAny(next, taken)) {
+            if (owner >= 0) {
+                result.lost++;
+            }
             continue;
         }
-        _followed.push_back(next);
+        Track track;
+        if (owner >= 0) {
+            track = _tracks[owner];
+            const glm::vec2 moved = (next.center - track.crop.center) / (float)(1 + track.misses);
+            track.velocity += VELOCITY_SMOOTHING * (moved - track.velocity);
+        } else {
+            track.number = _nextTrack++;
+            result.found++;
+        }
+        track.crop = next;
+        track.misses = 0;
+        const float sure = glm::clamp(rightness, 0.01f, 0.99f);
+        const float vote = glm::clamp(std::log(sure / (1.0f - sure)), -MAX_VOTE, MAX_VOTE);
+        track.rightVotes = glm::clamp(track.rightVotes + vote, -MAX_VOTES, MAX_VOTES);
+        hand.right = track.rightVotes > 0.0f;
+        hand.handednessScore = 1.0f / (1.0f + std::exp(-std::abs(track.rightVotes)));
+        hand.track = track.number;
+        tracks.push_back(track);
+        taken.push_back(next);
         result.hands.push_back(hand);
     }
+    _tracks = std::move(tracks);
     return result;
 }

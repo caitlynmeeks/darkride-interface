@@ -13,7 +13,9 @@
 #include <climits>
 #include <cstring>
 
+#include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QLoggingCategory>
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #include <QtMultimedia/QAbstractVideoSurface>
@@ -128,8 +130,9 @@ void FaceTracker::start(const QString& cameraId) {
     closeCamera();
     _cameraId = cameraId;
     _frames = 0;
-    _handsLogged = 0;
-    _handsLoggedFrame = 0;
+    _handsFrames = {};
+    _handsFound = 0;
+    _handsLost = 0;
     report(Status::Starting);
 
     // the models load only while tracking is on, and are freed when it stops
@@ -152,11 +155,28 @@ void FaceTracker::start(const QString& cameraId) {
 
     const QString still = qEnvironmentVariable(STILL_VARIABLE);
     if (!still.isEmpty()) {
-        _still = QImage(still);
-        if (_still.isNull()) {
-            report(Status::CameraFailed, "DARKRIDE_FACE_TRACKING_STILL isn't a picture: " + still);
+        QStringList paths { still };
+        if (QFileInfo(still).isDir()) {
+            const QDir folder(still);
+            paths.clear();
+            for (const QString& name : folder.entryList(QDir::Files, QDir::Name)) {
+                paths << folder.filePath(name);
+            }
+        }
+        for (const QString& path : paths) {
+            QImage picture(path);
+            if (picture.isNull()) {
+                report(Status::CameraFailed, "DARKRIDE_FACE_TRACKING_STILL isn't a picture: " + path);
+                _still.clear();
+                return;
+            }
+            _still.push_back(picture.convertToFormat(QImage::Format_RGB32));
+        }
+        if (_still.empty()) {
+            report(Status::CameraFailed, "DARKRIDE_FACE_TRACKING_STILL has no pictures: " + still);
             return;
         }
+        _stillNext = 0;
         qCInfo(faceTracking) << "a still picture in place of the camera:" << still;
         _stillFrames = new QTimer(this);
         connect(_stillFrames, &QTimer::timeout, this, &FaceTracker::processStill);
@@ -400,14 +420,31 @@ void FaceTracker::processLatest() {
 }
 
 void FaceTracker::processStill() {
-    process(_still);
+    if (!_still.empty()) {
+        process(_still[_stillNext++ % _still.size()]);
+    }
 }
 
 void FaceTracker::process(const QImage& image) {
+    // both models read RGB32 as it is: any other format is converted once, here. A camera's frame comes as
+    // premultiplied ARGB, which for an opaque picture is RGB32 byte for byte, so it's only looked at as that
+    QImage frame;
+    if (image.format() == QImage::Format_RGB32 || image.format() == QImage::Format_ARGB32) {
+        frame = image;
+    } else if (image.format() == QImage::Format_ARGB32_Premultiplied) {
+        frame = QImage(image.constBits(), image.width(), image.height(), image.bytesPerLine(), QImage::Format_RGB32);
+    } else {
+        frame = image.convertToFormat(QImage::Format_RGB32);
+    }
+    if (_frames == 0) {
+        const bool asTheyAre = frame.constBits() == image.constBits();
+        qCDebug(faceTracking) << "frames arrive as" << image.format()
+                              << (asTheyAre ? "and are used as they are" : "and are converted");
+    }
     Output output;
-    output.result = _landmarker->process(image);
+    output.result = _landmarker->process(frame);
     if (_handLandmarker) {
-        output.hands = _handLandmarker->process(image);
+        output.hands = _handLandmarker->process(frame);
     }
     output.frameSize = image.size();
     output.frame = ++_frames;
@@ -443,14 +480,21 @@ void FaceTracker::loadHands() {
 
 void FaceTracker::logFrame(const Output& output) {
     // the first frame and every 900th (about 30 s): whether there's a face, and a few of its weights, for the log; and
-    // when the number of hands seen changes, a second apart at most
+    // while hands are on, every 30th (about a second): how steadily they were followed over those frames
     const quint64 LOG_EVERY = 900;
-    const quint64 HANDS_LOG_FRAMES = 30;
-    const int hands = (int)output.hands.hands.size();
-    if (hands != _handsLogged && output.frame >= _handsLoggedFrame + HANDS_LOG_FRAMES) {
-        qCDebug(faceTracking) << "frame" << output.frame << "hands seen:" << hands << "(was" << _handsLogged << ")";
-        _handsLogged = hands;
-        _handsLoggedFrame = output.frame;
+    const quint64 HANDS_LOG_EVERY = 30;
+    if (_handLandmarker) {
+        _handsFrames[std::min((int)output.hands.hands.size(), 2)]++;
+        _handsFound += output.hands.found;
+        _handsLost += output.hands.lost;
+        if (output.frame % HANDS_LOG_EVERY == 0) {
+            qCDebug(faceTracking) << "frame" << output.frame << "hands: frames with 0/1/2" << _handsFrames[0]
+                                  << _handsFrames[1] << _handsFrames[2] << "found" << _handsFound << "lost"
+                                  << _handsLost;
+            _handsFrames = {};
+            _handsFound = 0;
+            _handsLost = 0;
+        }
     }
     if (output.frame % LOG_EVERY != 1) {
         return;
@@ -475,7 +519,7 @@ void FaceTracker::closeCamera() {
         delete _stillFrames;
         _stillFrames = nullptr;
     }
-    _still = QImage();
+    _still.clear();
     if (_permissionCheck) {
         delete _permissionCheck;
         _permissionCheck = nullptr;
