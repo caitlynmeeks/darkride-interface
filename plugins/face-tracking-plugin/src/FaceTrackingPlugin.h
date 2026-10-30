@@ -11,6 +11,7 @@
 //    enabled        whether it's on (saved)
 //    camera         the camera's id, "" for the system's default (saved)
 //    mouthStrength  how strongly the jaw and lips follow, 1 as tracked; small mouths want 2 to 3 (saved)
+//    hands          whether the camera moves your avatar's hands and fingers too, while face tracking is on (saved)
 //    cameras        (read only) [{ id, name }] the cameras there are
 //    status         (read only) off, starting, askingPermission, blocked, noCamera, cameraFailed, modelFailed,
 //                   lookingForFace, tracking or pausedInVR (a headset hides the face: the camera is off meanwhile);
@@ -84,6 +85,7 @@ private:
     bool _enabled { false };
     QString _camera;
     float _mouthStrength { 1.0f };
+    bool _hands { false };
 
     bool _stillTest { false };  // DARKRIDE_FACE_TRACKING_STILL
     bool _inVR { false };

@@ -38,6 +38,7 @@ Q_LOGGING_CATEGORY(faceTracking, "darkride.facetracking")
 namespace {
 
 const char* MODEL_RESOURCE = ":/face-tracking/face_landmarker.task";
+const char* HAND_MODEL_RESOURCE = ":/face-tracking/hand_landmarker.task";
 const int MODEL_THREADS = 2;
 const int MIN_FRAME_INTERVAL_MS = 25;  // about 30 frames a second, at most, whatever the camera gives
 const int PERMISSION_CHECK_MS = 500;
@@ -127,6 +128,8 @@ void FaceTracker::start(const QString& cameraId) {
     closeCamera();
     _cameraId = cameraId;
     _frames = 0;
+    _handsLogged = 0;
+    _handsLoggedFrame = 0;
     report(Status::Starting);
 
     // the models load only while tracking is on, and are freed when it stops
@@ -143,6 +146,9 @@ void FaceTracker::start(const QString& cameraId) {
         return;
     }
     _landmarker = std::move(landmarker);
+    if (_handsWanted) {
+        loadHands();
+    }
 
     const QString still = qEnvironmentVariable(STILL_VARIABLE);
     if (!still.isEmpty()) {
@@ -390,26 +396,62 @@ void FaceTracker::processLatest() {
         image = image.flipped(Qt::Vertical);
 #endif
     }
-    Output output;
-    output.result = _landmarker->process(image);
-    output.frame = ++_frames;
-    output.status = output.result.face ? Status::Tracking : Status::LookingForFace;
-    logFrame(output);
-    _listener(output);
+    process(image);
 }
 
 void FaceTracker::processStill() {
+    process(_still);
+}
+
+void FaceTracker::process(const QImage& image) {
     Output output;
-    output.result = _landmarker->process(_still);
+    output.result = _landmarker->process(image);
+    if (_handLandmarker) {
+        output.hands = _handLandmarker->process(image);
+    }
+    output.frameSize = image.size();
     output.frame = ++_frames;
     output.status = output.result.face ? Status::Tracking : Status::LookingForFace;
     logFrame(output);
     _listener(output);
 }
 
+void FaceTracker::setHands(bool on) {
+    _handsWanted = on;
+    if (!on) {
+        _handLandmarker.reset();
+    } else if (_landmarker && !_handLandmarker) {
+        loadHands();
+    }
+}
+
+void FaceTracker::loadHands() {
+    // without it the face goes on as before: the hands just aren't tracked
+    QFile file(HAND_MODEL_RESOURCE);
+    if (!file.open(QIODevice::ReadOnly)) {
+        qCWarning(faceTracking) << "the hand model isn't in this build";
+        return;
+    }
+    auto landmarker = std::make_unique<HandLandmarker>();
+    QString error;
+    if (!landmarker->load(file.readAll(), MODEL_THREADS, error)) {
+        qCWarning(faceTracking) << "the hand model didn't load:" << error;
+        return;
+    }
+    _handLandmarker = std::move(landmarker);
+}
+
 void FaceTracker::logFrame(const Output& output) {
-    // the first frame and every 900th (about 30 s): whether there's a face, and a few of its weights, for the log
+    // the first frame and every 900th (about 30 s): whether there's a face, and a few of its weights, for the log; and
+    // when the number of hands seen changes, a second apart at most
     const quint64 LOG_EVERY = 900;
+    const quint64 HANDS_LOG_FRAMES = 30;
+    const int hands = (int)output.hands.hands.size();
+    if (hands != _handsLogged && output.frame >= _handsLoggedFrame + HANDS_LOG_FRAMES) {
+        qCDebug(faceTracking) << "frame" << output.frame << "hands seen:" << hands << "(was" << _handsLogged << ")";
+        _handsLogged = hands;
+        _handsLoggedFrame = output.frame;
+    }
     if (output.frame % LOG_EVERY != 1) {
         return;
     }
@@ -424,7 +466,8 @@ void FaceTracker::logFrame(const Output& output) {
     };
     qCDebug(faceTracking) << "frame" << output.frame << (output.result.face ? "a face:" : "no face")
                           << "smile" << weight("mouthSmileLeft") << weight("mouthSmileRight") << "jaw" << weight("jawOpen")
-                          << "blink" << weight("eyeBlinkLeft") << weight("eyeBlinkRight");
+                          << "blink" << weight("eyeBlinkLeft") << weight("eyeBlinkRight")
+                          << (_handLandmarker ? "hands" : "hands off") << output.hands.hands.size();
 }
 
 void FaceTracker::closeCamera() {
@@ -466,4 +509,5 @@ void FaceTracker::closeCamera() {
     _processQueued = false;
     _sinceProcessed.invalidate();
     _landmarker.reset();
+    _handLandmarker.reset();
 }

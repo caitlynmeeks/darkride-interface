@@ -3,7 +3,8 @@
 //  plugins/face-tracking-plugin/src
 //
 //  The camera and the face landmarker, on a thread of their own: started when face tracking is switched on, stopped
-//  (camera off, models freed) when it's switched off. Each frame's result goes to a listener on that thread.
+//  (camera off, models freed) when it's switched off. Each frame's result goes to a listener on that thread. The hand
+//  landmarker runs on the same frame after the face, and is loaded, only while hands are switched on too.
 //
 //  The camera's frames come through Qt 5's QAbstractVideoSurface, or on Qt 6 through a QVideoSink on a
 //  QMediaCaptureSession (Qt 6 has no video surface); the rest is the same on both.
@@ -31,6 +32,7 @@
 #include <QtMultimedia/QVideoFrame>
 
 #include "FaceLandmarker.h"
+#include "HandLandmarker.h"
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 class FrameSurface;
@@ -58,7 +60,9 @@ public:
         Status status { Status::Off };
         QString detail;  // what failed, for CameraFailed and ModelFailed
         FaceLandmarker::Result result;
-        quint64 frame { 0 };  // counts the frames processed since the start
+        HandLandmarker::Result hands;  // none while hands are off
+        QSize frameSize;               // the frame's, in pixels: the hands' landmarks are in its pixels
+        quint64 frame { 0 };           // counts the frames processed since the start
     };
 
     using Listener = std::function<void(const Output&)>;
@@ -72,6 +76,7 @@ public:
 public slots:
     void start(const QString& cameraId);  // an empty id: the system's default camera
     void stop();
+    void setHands(bool on);  // the hand landmarker as well, from now on
 
 private:
     void report(Status status, const QString& detail = QString());
@@ -82,13 +87,17 @@ private:
     void onCameraStatus(QCamera::Status status);
 #endif
     void onFrame(const QVideoFrame& frame, bool bottomToTop);
+    void loadHands();
     void processLatest();
     void processStill();
+    void process(const QImage& image);
     void logFrame(const Output& output);
 
     Listener _listener;
     QString _cameraId;
     std::unique_ptr<FaceLandmarker> _landmarker;
+    bool _handsWanted { false };
+    std::unique_ptr<HandLandmarker> _handLandmarker;
     QCamera* _camera { nullptr };
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     FrameSurface* _surface { nullptr };
@@ -102,6 +111,8 @@ private:
     bool _processQueued { false };
     QElapsedTimer _sinceProcessed;
     quint64 _frames { 0 };
+    int _handsLogged { 0 };  // logFrame's: the number of hands it last logged, and when
+    quint64 _handsLoggedFrame { 0 };
     QTimer* _permissionCheck { nullptr };  // while macOS asks the user, whether they have answered
     QImage _still;  // DARKRIDE_FACE_TRACKING_STILL's picture, given as every frame in place of the camera's
     QTimer* _stillFrames { nullptr };

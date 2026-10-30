@@ -126,6 +126,7 @@ const float MAX_MOUTH_STRENGTH = 3.0f;
 const char* SETTING_ENABLED = "enabled";
 const char* SETTING_CAMERA = "camera";
 const char* SETTING_MOUTH_STRENGTH = "mouthStrength";
+const char* SETTING_HANDS = "hands";
 
 // pitch, yaw and roll (degrees) of a rotation taken as pitch · yaw · roll about x, y and z, as MediaPipe's face
 // transform is read
@@ -220,6 +221,7 @@ void FaceTrackingPlugin::startTracking() {
         _thread->start(QThread::LowPriority);
     }
     _straightAheadFrames = 0;
+    QMetaObject::invokeMethod(_tracker, "setHands", Qt::QueuedConnection, Q_ARG(bool, _hands));
     QMetaObject::invokeMethod(_tracker, "start", Qt::QueuedConnection, Q_ARG(QString, _camera));
 }
 
@@ -341,6 +343,7 @@ void FaceTrackingPlugin::saveSettings() const {
     settings.setValue(SETTING_ENABLED, _enabled);
     settings.setValue(SETTING_CAMERA, _camera);
     settings.setValue(SETTING_MOUTH_STRENGTH, _mouthStrength);
+    settings.setValue(SETTING_HANDS, _hands);
     settings.endGroup();
 }
 
@@ -351,6 +354,7 @@ void FaceTrackingPlugin::loadSettings() {
     _camera = settings.value(SETTING_CAMERA, QString()).toString();
     _mouthStrength = glm::clamp(settings.value(SETTING_MOUTH_STRENGTH, 1.0f).toFloat(), MIN_MOUTH_STRENGTH,
                                 MAX_MOUTH_STRENGTH);
+    _hands = settings.value(SETTING_HANDS, false).toBool();
     settings.endGroup();
 }
 
@@ -379,6 +383,7 @@ QJsonObject FaceTrackingPlugin::configurationSettings() {
         { SETTING_ENABLED, on },
         { SETTING_CAMERA, _camera },
         { SETTING_MOUTH_STRENGTH, _mouthStrength },
+        { SETTING_HANDS, _hands },
         { "cameras", _cameras },
         { "status", paused ? QString("pausedInVR") : statusName(status) },
         { "statusText", paused ? QString("Paused in VR.") : statusText(status) },
@@ -400,9 +405,15 @@ void FaceTrackingPlugin::setConfigurationSettings(const QJsonObject configuratio
         _mouthStrength = glm::clamp((float)configurationSettings[SETTING_MOUTH_STRENGTH].toDouble(1.0),
                                     MIN_MOUTH_STRENGTH, MAX_MOUTH_STRENGTH);
     }
+    if (configurationSettings.contains(SETTING_HANDS)) {
+        _hands = configurationSettings[SETTING_HANDS].toBool();
+        if (_tracker) {
+            QMetaObject::invokeMethod(_tracker, "setHands", Qt::QueuedConnection, Q_ARG(bool, _hands));
+        }
+    }
     saveSettings();
 
-    if (!_enabled && _thread) {
+    if (!_enabled && !_stillTest && _thread) {
         stopTracking(false);  // at once, so the camera's light goes out with the switch
     } else if (_thread && _camera != wasCamera) {
         startTracking();  // the new camera; pluginUpdate starts the tracker when it's switched on
