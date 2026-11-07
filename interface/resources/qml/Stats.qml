@@ -24,18 +24,65 @@ Item {
     implicitHeight: row.implicitHeight * row.fit
     implicitWidth: row.implicitWidth * row.fit
 
+    // The mic badge (AvatarInputsBar.qml: "Muted", "Hold T to talk", at the view's top left, draggable) is drawn over
+    // Stats: when the boxes' left edge would sit under it, they start just below it (qa 11-07: "Muted" covered the
+    // first box's top lines). Its widest is "Hold T to talk", about 5.5 times its height: that much is kept clear
+    // whatever it shows now, so the boxes don't move as the person starts and stops talking. A badge dragged down the
+    // view is clear of the boxes' top and leaves them where they are. This follows the badge's place and size and
+    // the boxes' (never every frame); y and the room below follow it.
+    property Item inputsBar: null
+    readonly property real clearTop: {
+        var bar = inputsBar;
+        if (!bar || !bar.visible || !parent || bar.y > parent.height / 4) {
+            return 0;
+        }
+        // the boxes' left edge at full size: a centred line, or near the view's left edge once they're in columns
+        var left = row.columns ? 0 : (parent.width - row.oneLine) / 2;
+        return left < bar.x + bar.height * 6 ? Math.ceil(bar.y + bar.height + 6) : 0;
+    }
+    y: clearTop
+    // centred on the view, on whole pixels; boxes wider than the view even at half size keep their left edge (the
+    // first box, the one docked panels cut off) and lose the right, never both sides
+    x: parent ? Math.max(0, Math.floor((parent.width - width) / 2)) : 0
+
+    function findInputsBar() {
+        if (inputsBar || !parent) {
+            return;
+        }
+        var items = parent.children;
+        for (var i = 0; i < items.length; i++) {
+            if (items[i].objectName === "AvatarInputsBar") {
+                inputsBar = items[i];
+                return;
+            }
+        }
+    }
+
     Component.onCompleted: {
         stats.parentChanged.connect(fill);
         fill();
     }
     Component.onDestruction: {
         stats.parentChanged.disconnect(fill);
+        if (watched) {
+            watched.childrenChanged.disconnect(findInputsBar);
+        }
     }
+    // the overlay whose items are searched for the badge (made before or after Stats)
+    property Item watched: null
 
     function fill() {
-        // This will cause a  warning at shutdown, need to find another way to remove
-        // the warning other than filling the anchors to the parent
-        anchors.horizontalCenter = parent.horizontalCenter
+        if (watched !== parent) {
+            if (watched) {
+                watched.childrenChanged.disconnect(findInputsBar);
+            }
+            watched = parent;
+            inputsBar = null;
+            if (watched) {
+                watched.childrenChanged.connect(findInputsBar);
+            }
+        }
+        findInputsBar();
     }
 
     Hifi.Stats {
@@ -62,8 +109,8 @@ Item {
             }
         }
 
-        // at the outer item's left edge, which is centred on the view (the outer item is as wide as the boxes are
-        // drawn), scaled from the top left
+        // at the outer item's left edge, which is centred on the view or at its left edge (the outer item is as wide
+        // as the boxes are drawn), scaled from the top left
         anchors.left: parent.left
         transformOrigin: Item.TopLeft
         scale: row.fit
@@ -79,8 +126,10 @@ Item {
             id: row
             spacing: 8
             readonly property real room: stats.parent ? stats.parent.width : 0
-            readonly property real roomHeight: stats.parent ? stats.parent.height : 0
-            readonly property bool columns: room > 0 && roomHeight > 0 && oneLine > room
+            // the view's height below the mic badge, when the boxes start below it (stats.clearTop)
+            readonly property real roomHeight: stats.parent ? Math.max(0, stats.parent.height - stats.clearTop) : 0
+            // whether to go to columns: the width alone decides it (clearTop follows it)
+            readonly property bool columns: room > 0 && stats.parent.height > 0 && oneLine > room
             // never smaller than half size, where it stops being readable: a view too small even for that keeps the
             // left edge and loses the right or the bottom
             readonly property real fit: room > 0 && roomHeight > 0 && implicitWidth > 0 && implicitHeight > 0 ?
