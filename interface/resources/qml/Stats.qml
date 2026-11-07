@@ -64,9 +64,27 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         readonly property string bgColor: "#AA111111"
 
-        Row {
+        // The boxes in one line, centred, while that line fits the 3D view (as before). When docked panels leave the
+        // view narrower than the line, the boxes start at the view's left edge and wrap onto more lines, so no line of
+        // text is cut off (Caity 11-07, via qa). The width follows the boxes' widths and whether each is shown, which
+        // change only when a box's widest text grows or Stats folds or unfolds: never every frame or every update.
+        Flow {
             id: row
             spacing: 8
+            readonly property real room: stats.parent ? stats.parent.width : 0
+            readonly property real oneLine: {
+                var line = 0;
+                var shown = 0;
+                for (var i = 0; i < children.length; i++) {
+                    if (children[i].visible) {
+                        line += children[i].width;
+                        shown++;
+                    }
+                }
+                // rounded up, so a line that fits exactly never wraps by a rounding error
+                return Math.ceil(line + spacing * Math.max(0, shown - 1));
+            }
+            width: room > 0 ? Math.min(oneLine, room) : oneLine
             Rectangle {
                 width: generalCol.widest + 8;
                 height: generalCol.height + 8;
