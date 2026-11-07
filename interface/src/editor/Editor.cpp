@@ -2215,11 +2215,17 @@ void Editor::applyLiveEdit(const QString& key, QVariant value) {
     _liveEditClock.restart();
     _liveEditValue = QVariant();
     auto entities = DependencyManager::get<EntityScriptingInterface>();
+    QVector<EntityItemProperties> edits;
+    for (int i = 0; i < _inspectorEditIds.size(); ++i) {
+        edits << inspectorEdit(key, value, _inspectorNatural[i], _inspectorBefore[i]);
+    }
+    if (refuseTooBig(key, _inspectorEditIds, edits)) {
+        return;   // a live value too big to save goes nowhere either (the commit then refuses it too)
+    }
     QVector<glm::vec3> ratios;
     for (int i = 0; i < _inspectorEditIds.size(); ++i) {
-        EntityItemProperties edit = inspectorEdit(key, value, _inspectorNatural[i], _inspectorBefore[i]);
-        entities->editEntity(_inspectorEditIds[i], edit);
-        ratios << sizeRatio(_inspectorBefore[i].getDimensions(), edit.getDimensions());
+        entities->editEntity(_inspectorEditIds[i], edits[i]);
+        ratios << sizeRatio(_inspectorBefore[i].getDimensions(), edits[i].getDimensions());
     }
     if (!_inspectorChildren.isEmpty()) {
         sendChildScale(_inspectorChildren, childScaleEdits(_inspectorChildren, ratios), true);
@@ -2341,8 +2347,16 @@ void Editor::commitInspectorEdit(const QString& key, const QVariant& value, cons
         after << inspectorEdit(key, value, naturalSizes[i], before[i]);
         ratios << sizeRatio(before[i].getDimensions(), after[i].getDimensions());
     }
-    if (!alreadyApplied && refuseTooBig(key, ids, after)) {
-        return;   // nothing changed, no undo step; the field keeps the person's text, the reason under it
+    if (refuseTooBig(key, ids, after)) {
+        // nothing changed, no undo step; the field keeps the person's text, the reason under it. A live edit's
+        // earlier values that did go out are taken back to where it began, as a cancel does
+        if (alreadyApplied) {
+            auto entities = DependencyManager::get<EntityScriptingInterface>();
+            for (int i = 0; i < ids.size(); ++i) {
+                entities->editEntity(ids[i], before[i]);
+            }
+        }
+        return;
     }
     // the children in the same undo step (sent already when the value went out live)
     QVector<EntityItemProperties> childEdits = childScaleEdits(children, ratios);
@@ -2431,6 +2445,9 @@ bool Editor::refuseTooBig(const QString& key, const QList<QUuid>& ids, const QVe
     // would show on this builder's screen alone, so it isn't sent, and the Inspector says why under the field
     auto tree = entityTree();
     for (int i = 0; i < ids.size() && i < after.size(); ++i) {
+        if (!EntitySizeCheck::mayCarryTooBigValue(after[i])) {
+            continue;   // most edits (every scrub of a number): no lookup, no measuring
+        }
         EntityTypes::EntityType type = EntityTypes::Unknown;
         if (tree) {
             tree->withReadLock([&] {
