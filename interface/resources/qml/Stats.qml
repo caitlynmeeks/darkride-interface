@@ -20,8 +20,9 @@ Item {
     anchors.leftMargin: 300
     objectName: "StatsItem"
     property int modality: Qt.NonModal
-    implicitHeight: row.height
-    implicitWidth: row.width
+    // the boxes' size as drawn (row.fit: shrunk only when nothing else makes them fit the view)
+    implicitHeight: row.implicitHeight * row.fit
+    implicitWidth: row.implicitWidth * row.fit
 
     Component.onCompleted: {
         stats.parentChanged.connect(fill);
@@ -61,17 +62,29 @@ Item {
             }
         }
 
-        anchors.horizontalCenter: parent.horizontalCenter
+        // at the outer item's left edge, which is centred on the view (the outer item is as wide as the boxes are
+        // drawn), scaled from the top left
+        anchors.left: parent.left
+        transformOrigin: Item.TopLeft
+        scale: row.fit
         readonly property string bgColor: "#AA111111"
 
-        // The boxes in one line, centred, while that line fits the 3D view (as before). When docked panels leave the
-        // view narrower than the line, the boxes start at the view's left edge and wrap onto more lines, so no line of
-        // text is cut off (Caity 11-07, via qa). The width follows the boxes' widths and whether each is shown, which
-        // change only when a box's widest text grows or Stats folds or unfolds: never every frame or every update.
+        // Every line inside the 3D view (Caity 11-07, via qa: docked panels cut the first box off). While the boxes fit
+        // in one line, one centred line, as before. When docked panels leave the view narrower than that line, columns
+        // as tall as the view, read top to bottom, then left to right. Only if even those don't fit, all of it drawn
+        // smaller, just enough (down to half size). All of this follows the boxes' sizes, which change only when a
+        // box's widest text grows, a line appears or Stats folds or unfolds, and the view's size: never every frame or
+        // every update.
         Flow {
             id: row
             spacing: 8
             readonly property real room: stats.parent ? stats.parent.width : 0
+            readonly property real roomHeight: stats.parent ? stats.parent.height : 0
+            readonly property bool columns: room > 0 && roomHeight > 0 && oneLine > room
+            // never smaller than half size, where it stops being readable: a view too small even for that keeps the
+            // left edge and loses the right or the bottom
+            readonly property real fit: room > 0 && roomHeight > 0 && implicitWidth > 0 && implicitHeight > 0 ?
+                Math.max(0.5, Math.min(1, room / implicitWidth, roomHeight / implicitHeight)) : 1
             readonly property real oneLine: {
                 var line = 0;
                 var shown = 0;
@@ -84,7 +97,9 @@ Item {
                 // rounded up, so a line that fits exactly never wraps by a rounding error
                 return Math.ceil(line + spacing * Math.max(0, shown - 1));
             }
-            width: room > 0 ? Math.min(oneLine, room) : oneLine
+            flow: columns ? Flow.TopToBottom : Flow.LeftToRight
+            width: columns ? implicitWidth : oneLine
+            height: columns ? roomHeight : implicitHeight
             Rectangle {
                 width: generalCol.widest + 8;
                 height: generalCol.height + 8;
