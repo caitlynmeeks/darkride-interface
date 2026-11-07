@@ -63,6 +63,7 @@
 #include <EntityItem.h>
 #include <EntityScriptingInterface.h>
 #include <EntityTree.h>
+#include <EntitySizeCheck.h>
 #include <EntityTreeElement.h>
 #include <EntityTreeRenderer.h>
 #include <RenderableEntityItem.h>
@@ -230,6 +231,14 @@ Editor::Editor() : _selection(this), _undo(this), _terrain(&_undo, this) {
     connect(&_selection, &EditorSelection::changed, this, &Editor::onSelectionChanged);
     connect(&_undo, &EditorUndo::terrainEdited, &_terrain, &EditorTerrain::markChanged);
     connect(&_terrain, &EditorTerrain::status, this, &Editor::setStatus);
+    // an add or edit refused for a value too big to save, made elsewhere than the Inspector (the person's own script,
+    // a paste, an import): said on the status line; a world's own script's refusals stay in the log (servers, #75)
+    connect(EntitySizeNotices::instance(), &EntitySizeNotices::refused, this,
+            [this](const QUuid&, const QString&, int, int, const QString& sentence, bool byWorldScript) {
+                if (!byWorldScript) {
+                    setStatus(sentence, STATUS_CLEAR_MS * 2);
+                }
+            });
     _undo.setSelectionApplier([this](const QList<QUuid>& ids) {
         ++_historyDepth;
         _selection.set(ids);
@@ -2332,6 +2341,9 @@ void Editor::commitInspectorEdit(const QString& key, const QVariant& value, cons
         after << inspectorEdit(key, value, naturalSizes[i], before[i]);
         ratios << sizeRatio(before[i].getDimensions(), after[i].getDimensions());
     }
+    if (!alreadyApplied && refuseTooBig(key, ids, after)) {
+        return;   // nothing changed, no undo step; the field keeps the person's text, the reason under it
+    }
     // the children in the same undo step (sent already when the value went out live)
     QVector<EntityItemProperties> childEdits = childScaleEdits(children, ratios);
     for (int i = 0; i < children.size(); ++i) {
@@ -2412,6 +2424,36 @@ QList<QUuid> Editor::collisionFileFollows(const QString& key, const QList<QUuid>
         }
     }
     return toBake;
+}
+
+bool Editor::refuseTooBig(const QString& key, const QList<QUuid>& ids, const QVector<EntityItemProperties>& after) {
+    // the server's own test, before anything is applied (servers' EntitySizeCheck, #75): a value too big for the world
+    // would show on this builder's screen alone, so it isn't sent, and the Inspector says why under the field
+    auto tree = entityTree();
+    for (int i = 0; i < ids.size() && i < after.size(); ++i) {
+        EntityTypes::EntityType type = EntityTypes::Unknown;
+        if (tree) {
+            tree->withReadLock([&] {
+                if (auto entity = tree->findEntityByEntityItemID(ids[i])) {
+                    type = entity->getType();
+                }
+            });
+        }
+        const EntitySizeProblem problem = EntitySizeCheck::findProblem(type, after[i]);
+        if (!problem.isEmpty()) {
+            auto spec = PropertySpecs::find(key);
+            // the field's own label when the problem is its property (an entry of User Data names User Data itself)
+            const QString label = spec && spec->key == problem.name ? spec->label : QString();
+            if (_inspector) {
+                _inspector->showSizeNote(key, problem.sentence(label));
+            }
+            return true;
+        }
+    }
+    if (_inspector) {
+        _inspector->showSizeNote(key, QString());
+    }
+    return false;
 }
 
 PickRay Editor::pickRay(const QPoint& viewportPos) const {
