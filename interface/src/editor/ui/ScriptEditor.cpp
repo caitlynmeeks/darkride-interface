@@ -181,7 +181,7 @@ void ScriptEditor::showInlineNote(const QString& text) {
         const EntitySizeProblem problem = EntitySizeCheck::findProblem(type, properties);
         if (!problem.isEmpty()) {
             const QLocale english(QLocale::English, QLocale::UnitedStates);
-            note = QString("This script is %1 bytes, and one property can hold at most %2, so visitors don't get it. "
+            note = QString("This script is %1 bytes, and one property can hold at most %2, so it can't be saved. "
                            "Host it as a file and give its address.")
                        .arg(english.toString(problem.bytes), english.toString(problem.limit));
         }
