@@ -14,8 +14,13 @@
 
 #include <mutex>
 
+#include <atomic>
+
+#include <QThreadPool>
+
 #include <AnimationCache.h>
 #include <AnimSkeleton.h>
+#include <shared/HifiTypes.h>
 #include <AvatarData.h>
 #include <ScriptEngine.h>
 #include <EntityItem.h>
@@ -234,6 +239,26 @@ public:
     Q_INVOKABLE virtual void setSkeletonModelURL(const QUrl& skeletonModelURL) override;
 
     /**jsdoc
+     * Sets one of the worn avatar's menu parameters (the .fst's <code>avatarMenu</code>), as a person's Avatar menu does
+     * with <code>MyAvatar.setAvatarParameter</code>: everyone sees the avatar with it. Only parameters the avatar shares
+     * (<code>"synced": true</code>) are kept; the value is cut to the parameter's type. A value set before the avatar's
+     * .fst has arrived is kept until it arrives; changing to another avatar clears them.
+     * @function Avatar.setAvatarParameter
+     * @param {string} name - The parameter's name, e.g. <code>"Hair"</code>.
+     * @param {number} value - The value.
+     * @returns {boolean} <code>false</code> if the worn avatar has no such shared parameter, <code>true</code> otherwise.
+     */
+    Q_INVOKABLE bool setAvatarParameter(const QString& name, float value);
+
+    /**jsdoc
+     * Gets one of the worn avatar's shared menu parameters.
+     * @function Avatar.getAvatarParameter
+     * @param {string} name - The parameter's name.
+     * @returns {number} Its value: the one set, else the avatar's default, else <code>0</code>.
+     */
+    Q_INVOKABLE float getAvatarParameter(const QString& name) const;
+
+    /**jsdoc
      * @comment Uses the base class's JSDoc.
      */
     int sendAvatarDataPacket(bool sendAll = false) override;
@@ -268,6 +293,9 @@ public:
      */
     Q_INVOKABLE void updateAvatarEntity(const QUuid& entityID, const QByteArray& entityData) override;
 
+    // An agent stopping waits here before it takes down what a skeleton read uses (the model readers, ResourceManager)
+    void waitForSkeletonLoads() { _skeletonPool.waitForDone(); }
+
 public slots:
     /**jsdoc
      * @function Avatar.update
@@ -286,8 +314,31 @@ private:
     AnimationPointer _animation;
     AnimationDetails _animationDetails;
     QStringList _maskedJoints;
-    AnimationPointer _bind; // a sleazy way to get the skeleton, given the various library/cmake dependencies
+    // The skeleton, read and baked as a person's client reads the avatar (ModelCache: the serializer and the baker both
+    // given the .fst's mapping), so the .fst's joint names, rotation offsets and "retarget = humanoid" apply to bodies
+    // too (2026-11-09: a Lightling body crumpled when only the bare model was read). The read runs on a worker thread
+    // and hands the baked model over through this shared slot, which update() takes on the avatar's thread.
+    struct SkeletonLoad {
+        std::atomic<bool> done { false };
+        hfm::Model::Pointer model;  // set before done; null when the read failed
+    };
+    std::shared_ptr<SkeletonLoad> _skeletonLoad;
+    QThreadPool _skeletonPool;  // its own, so a stopping agent can wait for a read still running (waitForSkeletonLoads)
     std::shared_ptr<AnimSkeleton> _animSkeleton;
+    QUrl _requestedModelURL;  // the skeleton URL without its query, as last set: a query-only change keeps the skeleton
+    void startSkeletonLoad(const QUrl& modelURL, const hifi::VariantMultiHash& mapping, const QUrl& mappingBase);
+    // The worn avatar's shared menu parameters (from its .fst's avatarMenu) and the values set for them, sent with the
+    // AvatarMenuParameters trait as a person's client sends them (MyAvatar::sendAvatarMenuParameters). Under
+    // _fstJointLock.
+    struct MenuParameter {
+        QString type;
+        float value { 0.0f };
+    };
+    QMap<QString, MenuParameter> _menuParameters;
+    QHash<QString, float> _menuValuesSet;  // what the script set, kept until the .fst says which parameters exist
+    bool _menuRead { false };              // the worn .fst has been read
+    void readAvatarMenu(const hifi::VariantMultiHash& mapping);
+    void publishAvatarParameters();       // under _fstJointLock
     // the joint names have their own lock, not _jointDataLock: AvatarData's by-name joint calls hold _jointDataLock
     // while they call getJointIndex, and taking it again there hung the script (a set by name). Taken after
     // _jointDataLock, never before it.

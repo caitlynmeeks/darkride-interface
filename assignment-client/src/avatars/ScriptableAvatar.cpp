@@ -18,7 +18,19 @@
 #include <mutex>
 #include <glm/gtx/transform.hpp>
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkReply>
+#include <QThreadPool>
+#include <cmath>
 #include <shared/QtHelpers.h>
+#include <FSTReader.h>
+#include <Gzip.h>
+#include <ResourceManager.h>
+#include <ResourceRequest.h>
+#include <model-baker/Baker.h>
+#include <model-networking/ModelLoader.h>
 #include <AnimUtil.h>
 #include <AnimClip.h>
 #include <ClientTraitsHandler.h>
@@ -28,6 +40,12 @@
 #include <AvatarLogging.h>
 #include <EntityItem.h>
 #include <EntityItemProperties.h>
+
+static QUrl withoutQuery(QUrl url) {
+    url.setQuery(QString());
+    url.setFragment(QString());
+    return url;
+}
 
 // The .fst to read the skeleton from: the avatar's own, or, for the bundled mannequin (a qrc: URL, and an assignment
 // client carries no qrc resources), the copy beside the assignment client (CMakeLists.txt). The default avatar, which
@@ -344,12 +362,100 @@ bool ScriptableAvatar::isJointDataValid(const QString& name) const {
 }
 
 void ScriptableAvatar::setSkeletonModelURL(const QUrl& skeletonModelURL) {
-    _bind.reset();
-    _animSkeleton.reset();
-    _retargeted.clear();
-
     AvatarData::setSkeletonModelURL(skeletonModelURL);
+    // The same model with only its query changed (a body re-sending its identity, "?r=N") keeps its skeleton, its
+    // retargeted clips and its menu values: only the URL others are sent changes. Another model starts over.
+    const QUrl model = withoutQuery(skeletonModelURL);
+    if (model == _requestedModelURL) {
+        return;
+    }
+    _requestedModelURL = model;
+    {
+        QWriteLocker writeLock(&_fstJointLock);
+        _menuParameters.clear();
+        _menuValuesSet.clear();
+        _menuRead = false;
+    }
+    setAvatarMenuParameters(QByteArray());
     updateJointMappings();
+}
+
+// The avatar's menu parameters: a person's client keeps them in its AvatarMenu (avatars-renderer, not linked here) and
+// sends every shared one with its value (MyAvatar::sendAvatarMenuParameters); a body does the same from its .fst.
+void ScriptableAvatar::readAvatarMenu(const hifi::VariantMultiHash& mapping) {
+    QMap<QString, MenuParameter> parameters;
+    const QByteArray menu = mapping.value("avatarMenu").toByteArray();
+    const QJsonArray list = menu.isEmpty() ? QJsonArray() : QJsonDocument::fromJson(menu).object().value("parameters").toArray();
+    for (const QJsonValue& item : list) {
+        const QJsonObject parameter = item.toObject();
+        const QString name = parameter.value("name").toString();
+        if (name.isEmpty() || !parameter.value("synced").toBool()) {
+            continue;  // only what the avatar shares reaches others
+        }
+        MenuParameter entry;
+        entry.type = parameter.value("type").toString();
+        entry.value = (float)parameter.value("default").toDouble();
+        parameters.insert(name, entry);
+    }
+    QWriteLocker writeLock(&_fstJointLock);
+    _menuParameters = parameters;
+    _menuRead = true;
+    publishAvatarParameters();
+}
+
+// AvatarMenu::assign's rule for an avatar's own parameters: a bool is 0 or 1, an int rounded into 0-255, else -1 to 1.
+static float menuValueForType(const QString& type, float value) {
+    if (!std::isfinite(value)) {
+        return 0.0f;
+    }
+    if (type == "bool") {
+        return value != 0.0f ? 1.0f : 0.0f;
+    }
+    if (type == "int") {
+        return glm::clamp(glm::round(value), 0.0f, 255.0f);
+    }
+    return glm::clamp(value, -1.0f, 1.0f);
+}
+
+void ScriptableAvatar::publishAvatarParameters() {
+    if (!_menuRead) {
+        return;
+    }
+    QJsonObject values;
+    for (auto it = _menuParameters.begin(); it != _menuParameters.end(); ++it) {
+        auto set = _menuValuesSet.find(it.key());
+        if (set != _menuValuesSet.end()) {
+            it.value().value = menuValueForType(it.value().type, set.value());
+        }
+        values.insert(it.key(), it.value().value);
+    }
+    _menuValuesSet.clear();
+    // as a person's client: nothing when the avatar shares no parameters
+    const QByteArray parameters = values.isEmpty() ? QByteArray() : QJsonDocument(values).toJson(QJsonDocument::Compact);
+    if (parameters != getAvatarMenuParameters()) {
+        qCInfo(avatars) << "Avatar menu parameters:" << (parameters.isEmpty() ? QByteArray("none") : parameters);
+    }
+    setAvatarMenuParameters(parameters);
+}
+
+bool ScriptableAvatar::setAvatarParameter(const QString& name, float value) {
+    QWriteLocker writeLock(&_fstJointLock);
+    if (_menuRead && !_menuParameters.contains(name)) {
+        return false;
+    }
+    _menuValuesSet.insert(name, value);
+    publishAvatarParameters();
+    return true;
+}
+
+float ScriptableAvatar::getAvatarParameter(const QString& name) const {
+    QReadLocker readLock(&_fstJointLock);
+    auto set = _menuValuesSet.find(name);
+    if (set != _menuValuesSet.end()) {
+        return set.value();  // set before the .fst arrived
+    }
+    auto found = _menuParameters.find(name);
+    return found != _menuParameters.end() ? found.value().value : 0.0f;
 }
 
 int ScriptableAvatar::sendAvatarDataPacket(bool sendAll) {
@@ -386,24 +492,23 @@ int ScriptableAvatar::sendAvatarDataPacket(bool sendAll) {
 }
 
 void ScriptableAvatar::update(float deltatime) {
-    // The .fst gives the skeleton's .fbx (setJointMappingsFromNetworkReply); load it once as the bind pose.
-    // This line was lost when the .fst reader moved here (eb097af796), so scripted avatars never animated.
-    if (_bind.isNull() && !_skeletonFBXURL.isEmpty()) {
-        // an update already queued can land here after an agent's stop has destroyed the cache
-        if (auto cache = DependencyManager::get<AnimationCache>()) {
-            _bind = cache->getAnimation(_skeletonFBXURL);
-        }
-    }
-
     const LookAt lookAt = advanceLookAt(deltatime);
     bool jointsWritten = false;
 
-    // Run animation: the frames retargeted onto this avatar's skeleton the way a client's AnimClip does it (2026-10-10:
-    // composing the raw frames with the model's pre/post rotations and a fixed 1/100 scale crumpled the avatar), with a
-    // crossfade between clips
-    if (!_bind.isNull() && _bind->isLoaded()) {
-        if (!_animSkeleton) {
-            _animSkeleton = std::make_shared<AnimSkeleton>(_bind->getHFMModel());
+    // The skeleton, once its read and bake are done (startSkeletonLoad)
+    if (!_animSkeleton && _skeletonLoad && _skeletonLoad->done) {
+        const hfm::Model::Pointer model = _skeletonLoad->model;
+        _skeletonLoad.reset();
+        if (model) {
+            _animSkeleton = std::make_shared<AnimSkeleton>(*model);
+            qCInfo(avatars) << "Avatar skeleton:" << _animSkeleton->getNumJoints() << "joints, Hips"
+                            << _animSkeleton->nameToJointIndex("Hips") << "Head" << _animSkeleton->nameToJointIndex("Head")
+                            << ", humanoid retargeting" << (_animSkeleton->getHumanoidRetarget() ? "on" : "off");
+            QStringList names;
+            for (int i = 0; i < _animSkeleton->getNumJoints(); i++) {
+                names.append(_animSkeleton->getJointName(i));
+            }
+            qCDebug(avatars) << "Avatar skeleton joints:" << names.join(",");
             _retargeted.clear();
             _lastPoses.clear();
             _headJoints.clear();
@@ -420,6 +525,12 @@ void ScriptableAvatar::update(float deltatime) {
                 _fstJointIndices.insert(_fstJointNames.last(), i + 1);
             }
         }
+    }
+
+    // Run animation: the frames retargeted onto this avatar's skeleton the way a client's AnimClip does it (2026-10-10:
+    // composing the raw frames with the model's pre/post rotations and a fixed 1/100 scale crumpled the avatar), with a
+    // crossfade between clips
+    if (_animSkeleton) {
         AnimPoseVec poses;
         bool ended = false;
         bool playing = samplePoses(_animation, _animationDetails, deltatime, poses, ended);
@@ -533,6 +644,9 @@ void ScriptableAvatar::updateJointMappings() {
         // On this object's thread, where its slot runs. A script's skeleton change arrives on the script's thread, and
         // a reply made there goes when that thread ends (an agent stopping) while the slot is still reading it.
         QMetaObject::invokeMethod(this, [this, fstURL] {
+            _skeletonLoad.reset();  // the old skeleton goes before the new one loads
+            _animSkeleton.reset();
+            _retargeted.clear();
             QNetworkAccessManager& networkAccessManager = NetworkAccessManager::getInstance();
             QNetworkRequest networkRequest = QNetworkRequest(fstURL);
             networkRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
@@ -544,55 +658,111 @@ void ScriptableAvatar::updateJointMappings() {
             ////
             connect(networkReply, &QNetworkReply::finished, this, &ScriptableAvatar::setJointMappingsFromNetworkReply);
         });
+    } else if (!fstURL.isEmpty()) {
+        // a model with no .fst: a person's client reads it with an empty mapping, and so does a body
+        QMetaObject::invokeMethod(this, [this, fstURL] {
+            _skeletonLoad.reset();
+            _animSkeleton.reset();
+            _retargeted.clear();
+            readAvatarMenu(hifi::VariantMultiHash());
+            startSkeletonLoad(fstURL, hifi::VariantMultiHash(), fstURL);
+        });
     }
 }
 
 void ScriptableAvatar::setJointMappingsFromNetworkReply() {
     QNetworkReply* networkReply = static_cast<QNetworkReply*>(sender());
-    // before we process this update, make sure that the skeleton model URL hasn't changed
-    // since we made the FST request
-    if (networkReply->url() != skeletonFSTURL(_skeletonModelURL)) {
+    networkReply->deleteLater();
+    // before we process this update, make sure that the skeleton model URL hasn't changed since we made the FST request
+    // (a query-only change is the same model)
+    const QUrl fstURL = skeletonFSTURL(_skeletonModelURL);
+    if (withoutQuery(networkReply->url()) != withoutQuery(fstURL)) {
         qCDebug(avatars) << "Refusing to set joint mappings for FST URL that does not match the current URL";
-        networkReply->deleteLater();
         return;
     }
-    {
-        QWriteLocker writeLock(&_fstJointLock);
-        QByteArray line;
-        while (!(line = networkReply->readLine()).isEmpty()) {
-            line = line.trimmed();
-            if (line.startsWith("filename")) {
-                int filenameIndex = line.indexOf('=') + 1;
-                if (filenameIndex > 0) {
-                    _skeletonFBXURL = networkReply->url().resolved(QString(line.mid(filenameIndex).trimmed()));
-                }
-            }
-            if (!line.startsWith("jointIndex")) {
-                continue;
-            }
-            int jointNameIndex = line.indexOf('=') + 1;
-            if (jointNameIndex == 0) {
-                continue;
-            }
-            int secondSeparatorIndex = line.indexOf('=', jointNameIndex);
-            if (secondSeparatorIndex == -1) {
-                continue;
-            }
-            QString jointName = line.mid(jointNameIndex, secondSeparatorIndex - jointNameIndex).trimmed();
-            bool ok;
-            int jointIndex = line.mid(secondSeparatorIndex + 1).trimmed().toInt(&ok);
-            if (ok) {
-                while (_fstJointNames.size() < jointIndex + 1) {
-                    _fstJointNames.append(QString());
-                }
-                _fstJointNames[jointIndex] = jointName;
-            }
-        }
-        for (int i = 0; i < _fstJointNames.size(); i++) {
-            _fstJointIndices.insert(_fstJointNames.at(i), i + 1);
-        }
+    if (networkReply->error() != QNetworkReply::NoError) {
+        qCWarning(avatars) << "Couldn't read the avatar's .fst" << fstURL << networkReply->errorString();
+        return;
     }
-    networkReply->deleteLater();
+    const QByteArray data = networkReply->readAll();
+
+    // the .fst as ModelResource::downloadFinished reads it: the model's address from "filename", against "baseURL"
+    const hifi::VariantMultiHash mapping = FSTReader::readMapping(data);
+    const QString filename = mapping.value("filename").toString();
+    const QUrl base = networkReply->url().resolved(mapping.value("baseURL").toString());
+    if (filename.isEmpty()) {
+        qCWarning(avatars) << "The avatar's .fst names no model:" << fstURL;
+        return;
+    }
+    _skeletonFBXURL = base.resolved(filename);
+    readAvatarMenu(mapping);
+    startSkeletonLoad(_skeletonFBXURL, mapping, base);
+}
+
+// The model read as a person's client reads it (ModelCache's ModelReader: the serializer gets the mapping too, then
+// the baker with the same arguments), so a new .fst key reaches bodies with no code here. Only the skeleton is kept:
+// a body draws nothing, so no materials or textures are made.
+void ScriptableAvatar::startSkeletonLoad(const QUrl& modelURL, const hifi::VariantMultiHash& mapping, const QUrl& mappingBase) {
+    auto load = std::make_shared<SkeletonLoad>();
+    _skeletonLoad = load;
+    auto resourceManager = DependencyManager::get<ResourceManager>();
+    ResourceRequest* request = resourceManager
+        ? resourceManager->createResourceRequest(this, modelURL, true, -1, "ScriptableAvatar::startSkeletonLoad") : nullptr;
+    if (!request) {
+        qCWarning(avatars) << "Couldn't request the avatar's model" << modelURL;
+        load->done = true;
+        return;
+    }
+    connect(request, &ResourceRequest::finished, this, [this, request, load, modelURL, mapping, mappingBase] {
+        request->deleteLater();
+        if (_skeletonLoad != load) {
+            return;  // another avatar since
+        }
+        if (request->getResult() != ResourceRequest::Success) {
+            qCWarning(avatars) << "Couldn't read the avatar's model" << modelURL << request->getResultString();
+            load->done = true;
+            return;
+        }
+        const QByteArray data = request->getData();
+        _skeletonPool.start([load, data, modelURL, mapping, mappingBase] {
+            hfm::Model::Pointer model;
+            try {
+                hifi::VariantMultiHash serializerMapping = mapping;
+                serializerMapping.replace("combineParts", true);  // ModelCache::getModelResource's default
+                serializerMapping.replace("deduplicateIndices", true);
+                ModelLoader loader;
+                if (modelURL.path().toLower().endsWith(".gz")) {
+                    QByteArray uncompressed;
+                    if (gunzip(data, uncompressed)) {
+                        QUrl stripped = modelURL;
+                        stripped.setPath(modelURL.path().left(modelURL.path().size() - 3));
+                        model = loader.load(uncompressed, serializerMapping, stripped, "");
+                    }
+                } else {
+                    model = loader.load(data, serializerMapping, modelURL, "");
+                }
+                if (model && !model->joints.empty()) {
+                    baker::Baker modelBaker(model, mapping, mappingBase);
+                    // a body draws nothing: its materials aren't read (the step asks a MaterialCache an agent lacks)
+                    if (auto materials = modelBaker.getConfiguration()->getJobConfig("ParseMaterialMapping")) {
+                        materials->setEnabled(false);
+                    }
+                    modelBaker.run();
+                    model = modelBaker.getHFMModel();
+                } else {
+                    model.reset();
+                }
+            } catch (...) {
+                model.reset();
+            }
+            if (!model) {
+                qCWarning(avatars) << "Couldn't read a skeleton from the avatar's model" << modelURL;
+            }
+            load->model = model;
+            load->done = true;
+        });
+    });
+    request->send();
 }
 
 AvatarEntityMap ScriptableAvatar::getAvatarEntityData() const {
