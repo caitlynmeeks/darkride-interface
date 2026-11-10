@@ -81,7 +81,8 @@ public:
 
     // An agent's own avatar (an AI resident's body, a bot), which isn't in the hash: the avatar mixer's echo of its
     // identity goes to it (AvatarData::processOwnIdentityEcho) instead of into an entry of its own. A person's app
-    // needs none: its MyAvatar is in the hash under the null id. Set and read on this object's thread.
+    // needs none: its MyAvatar is in the hash under the null id. Set on this object's thread; the echo is read here and
+    // taken on the avatar's own thread.
     void setOwnAvatar(AvatarData* ownAvatar) { _ownAvatar = ownAvatar; }
 
     // Currently, your own avatar will be included as the null avatar id.

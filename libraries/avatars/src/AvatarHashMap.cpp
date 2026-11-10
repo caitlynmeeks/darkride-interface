@@ -324,7 +324,21 @@ void AvatarHashMap::processAvatarIdentityPacket(QSharedPointer<ReceivedMessage> 
         // an agent's own identity, echoed by the mixer (no MyAvatar under the null id took it above): its own avatar
         // takes it, so its identity's sequence number keeps level with the mixer's copy, and no entry is made for it
         if (identityUUID != EMPTY && _ownAvatar && identityUUID == nodeList->getSessionUUID()) {
-            _ownAvatar->processOwnIdentityEcho(avatarIdentityStream);
+            // read here, taken on the avatar's own thread: an agent's avatar numbers and sends its identity there,
+            // not on this one (where the agent's script runs)
+            const QByteArray echo = AvatarData::readIdentityBytes(avatarIdentityStream, message->getMessage());
+            if (echo.isEmpty()) {
+                return;
+            }
+            const int version = avatarIdentityStream.version();
+            QPointer<AvatarData> ownAvatar = _ownAvatar;
+            QMetaObject::invokeMethod(ownAvatar.data(), [ownAvatar, echo, version] {
+                if (ownAvatar) {
+                    QDataStream echoStream(echo);
+                    echoStream.setVersion(version);
+                    ownAvatar->processOwnIdentityEcho(echoStream);
+                }
+            });
             continue;
         }
 
