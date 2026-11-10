@@ -28,6 +28,7 @@
 #include <QtCore/QUrlQuery>
 
 #include <EntityTree.h>
+#include <NetworkingConstants.h>
 #include <PhysicsLogging.h>
 #include <ResourceManager.h>
 #include <SharedUtil.h>
@@ -128,7 +129,14 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
     QUrlQuery query(fetchURL);
     query.addQueryItem("v", QString::number(version));
     fetchURL.setQuery(query);
-    ResourceRequest* request = DependencyManager::get<ResourceManager>()->createResourceRequest(this, fetchURL, true, -1, "ServerTerrainEntityItem::fetch");
+    // World content on a server comes from a web server or the world's own asset server: no other kind of address is
+    // asked for. (A web address is then held to the network rule set at the server's start, and its download to the
+    // size limit every web download has.)
+    const QString scheme = fetchURL.scheme().toLower();
+    const bool allowedScheme = scheme == HIFI_URL_SCHEME_HTTP || scheme == HIFI_URL_SCHEME_HTTPS || scheme == URL_SCHEME_ATP;
+    ResourceRequest* request = allowedScheme
+        ? DependencyManager::get<ResourceManager>()->createResourceRequest(this, fetchURL, true, -1, "ServerTerrainEntityItem::fetch")
+        : nullptr;
     const glm::ivec3 voxelCount = getVoxelCount();
     uint64_t serial = 0;
     withWriteLock([&] {
@@ -144,7 +152,8 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
         }
     });
     if (!request) {
-        qCWarning(physics) << "physics-server: terrain file" << url << "cannot be fetched: no request for that kind of URL";
+        qCWarning(physics) << "physics-server: terrain" << getName() << getID() << "has no ground here: its file's address is of a kind"
+            << "this server does not ask (" << scheme << "); a terrain file is fetched over http, https or atp";
         return;
     }
     request->setCacheEnabled(false);
@@ -175,7 +184,7 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
         });
         if (result != ResourceRequest::Success) {
             const quint64 RETRY_INTERVAL = 10 * USECS_PER_SECOND;
-            qCWarning(physics) << "physics-server: terrain file" << url << "could not be fetched:" << resultString
+            qCWarning(physics) << "physics-server: terrain" << getName() << getID() << "file" << url << "could not be fetched:" << resultString
                 << "(trying again in 10 s)";
             withWriteLock([&] {
                 _built = true;
