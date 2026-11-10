@@ -41,6 +41,13 @@
 #include <EntityItem.h>
 #include <EntityItemProperties.h>
 
+// The baker's steps a body skips (Baker.cpp's job names): normals, tangents, the GPU meshes and their LODs, Draco
+// and the collision shapes' vertices. BuildMeshTriangleListTask stays (BuildMeshes reads its output unchecked).
+static const char* const RENDER_ONLY_BAKE_STEPS[] = {
+    "CalculateMeshNormals", "CalculateMeshTangents", "CalculateBlendshapeNormals", "CalculateBlendshapeTangents",
+    "CollectShapeVertices", "BuildGraphicsMesh", "BuildMeshLods", "BuildDracoMesh",
+};
+
 static QUrl withoutQuery(QUrl url) {
     url.setQuery(QString());
     url.setFragment(QString());
@@ -767,6 +774,17 @@ void ScriptableAvatar::startSkeletonLoad(const QUrl& modelURL, const hifi::Varia
                     auto materials = modelBaker.getConfiguration()->getJobConfig("ParseMaterialMapping");
                     if (materials) {
                         materials->setEnabled(false);
+                        // and nothing a skeleton doesn't read (AnimSkeleton: joints, rotation offsets, humanoid,
+                        // offset, skin clusters): the render-only steps and the collision shapes' vertices
+                        // (performance, 11-10; their consumers read them through safeGet, and computeKdops skips
+                        // when there are none). The joints, the .fst's mapping and the extents run as a client's.
+                        for (const char* step : RENDER_ONLY_BAKE_STEPS) {
+                            if (auto config = modelBaker.getConfiguration()->getJobConfig(step)) {
+                                config->setEnabled(false);
+                            } else {
+                                qCWarning(avatars) << "The baker has no" << step << "step to turn off (renamed?)";
+                            }
+                        }
                         modelBaker.run();
                         model = modelBaker.getHFMModel();
                     } else {
