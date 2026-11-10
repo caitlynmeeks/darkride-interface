@@ -323,7 +323,8 @@ private:
         hfm::Model::Pointer model;  // set before done; null when the read failed
     };
     std::shared_ptr<SkeletonLoad> _skeletonLoad;
-    QThreadPool _skeletonPool;  // its own, so a stopping agent can wait for a read still running (waitForSkeletonLoads)
+    QThreadPool _skeletonPool;  // its own, one thread: a stopping agent can wait for a read still running
+                                // (waitForSkeletonLoads), and quick model changes queue instead of baking side by side
     std::shared_ptr<AnimSkeleton> _animSkeleton;
     QUrl _requestedModelURL;  // the skeleton URL without its query, as last set: a query-only change keeps the skeleton
     void startSkeletonLoad(const QUrl& modelURL, const hifi::VariantMultiHash& mapping, const QUrl& mappingBase);
@@ -338,7 +339,9 @@ private:
     QHash<QString, float> _menuValuesSet;  // what the script set, kept until the .fst says which parameters exist
     bool _menuRead { false };              // the worn .fst has been read
     void readAvatarMenu(const hifi::VariantMultiHash& mapping);
-    void publishAvatarParameters();       // under _fstJointLock
+    QByteArray takeAvatarParameters();                          // under _fstJointLock
+    void publishAvatarParameters(const QByteArray& parameters);  // outside it
+    QUrl _fstRequestURL;  // the latest .fst asked for; the avatar's thread only
     // the joint names have their own lock, not _jointDataLock: AvatarData's by-name joint calls hold _jointDataLock
     // while they call getJointIndex, and taking it again there hung the script (a set by name). Taken after
     // _jointDataLock, never before it.

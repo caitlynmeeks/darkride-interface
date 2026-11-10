@@ -69,6 +69,7 @@ static QUrl skeletonFSTURL(const QUrl& skeletonModelURL) {
 
 ScriptableAvatar::ScriptableAvatar() {
     _clientTraitsHandler.reset(new ClientTraitsHandler(this));
+    _skeletonPool.setMaxThreadCount(1);
 }
 
 QByteArray ScriptableAvatar::toByteArrayStateful(AvatarDataDetail dataDetail, bool dropFaceTracking) {
@@ -397,10 +398,14 @@ void ScriptableAvatar::readAvatarMenu(const hifi::VariantMultiHash& mapping) {
         entry.value = (float)parameter.value("default").toDouble();
         parameters.insert(name, entry);
     }
-    QWriteLocker writeLock(&_fstJointLock);
-    _menuParameters = parameters;
-    _menuRead = true;
-    publishAvatarParameters();
+    QByteArray values;
+    {
+        QWriteLocker writeLock(&_fstJointLock);
+        _menuParameters = parameters;
+        _menuRead = true;
+        values = takeAvatarParameters();
+    }
+    publishAvatarParameters(values);
 }
 
 // AvatarMenu::assign's rule for an avatar's own parameters: a bool is 0 or 1, an int rounded into 0-255, else -1 to 1.
@@ -417,9 +422,11 @@ static float menuValueForType(const QString& type, float value) {
     return glm::clamp(value, -1.0f, 1.0f);
 }
 
-void ScriptableAvatar::publishAvatarParameters() {
+// The shared parameters with the values set so far, as the trait carries them; under _fstJointLock. Before the .fst is
+// read there is nothing to send yet (a null array).
+QByteArray ScriptableAvatar::takeAvatarParameters() {
     if (!_menuRead) {
-        return;
+        return QByteArray();
     }
     QJsonObject values;
     for (auto it = _menuParameters.begin(); it != _menuParameters.end(); ++it) {
@@ -430,8 +437,15 @@ void ScriptableAvatar::publishAvatarParameters() {
         values.insert(it.key(), it.value().value);
     }
     _menuValuesSet.clear();
-    // as a person's client: nothing when the avatar shares no parameters
-    const QByteArray parameters = values.isEmpty() ? QByteArray() : QJsonDocument(values).toJson(QJsonDocument::Compact);
+    // as a person's client: nothing when the avatar shares no parameters (an empty, not null, array)
+    return values.isEmpty() ? QByteArray("") : QJsonDocument(values).toJson(QJsonDocument::Compact);
+}
+
+// Outside _fstJointLock: the trait's own locks are taken here, never inside the joint names' lock
+void ScriptableAvatar::publishAvatarParameters(const QByteArray& parameters) {
+    if (parameters.isNull()) {
+        return;  // the .fst isn't read yet
+    }
     if (parameters != getAvatarMenuParameters()) {
         qCInfo(avatars) << "Avatar menu parameters:" << (parameters.isEmpty() ? QByteArray("none") : parameters);
     }
@@ -439,12 +453,16 @@ void ScriptableAvatar::publishAvatarParameters() {
 }
 
 bool ScriptableAvatar::setAvatarParameter(const QString& name, float value) {
-    QWriteLocker writeLock(&_fstJointLock);
-    if (_menuRead && !_menuParameters.contains(name)) {
-        return false;
+    QByteArray values;
+    {
+        QWriteLocker writeLock(&_fstJointLock);
+        if (_menuRead && !_menuParameters.contains(name)) {
+            return false;
+        }
+        _menuValuesSet.insert(name, value);
+        values = takeAvatarParameters();
     }
-    _menuValuesSet.insert(name, value);
-    publishAvatarParameters();
+    publishAvatarParameters(values);
     return true;
 }
 
@@ -644,6 +662,8 @@ void ScriptableAvatar::updateJointMappings() {
         // On this object's thread, where its slot runs. A script's skeleton change arrives on the script's thread, and
         // a reply made there goes when that thread ends (an agent stopping) while the slot is still reading it.
         QMetaObject::invokeMethod(this, [this, fstURL] {
+            _fstRequestURL = fstURL;  // the reply is checked against this, on this thread (not _skeletonModelURL,
+                                      // which the script's thread writes)
             _skeletonLoad.reset();  // the old skeleton goes before the new one loads
             _animSkeleton.reset();
             _retargeted.clear();
@@ -673,9 +693,8 @@ void ScriptableAvatar::updateJointMappings() {
 void ScriptableAvatar::setJointMappingsFromNetworkReply() {
     QNetworkReply* networkReply = static_cast<QNetworkReply*>(sender());
     networkReply->deleteLater();
-    // before we process this update, make sure that the skeleton model URL hasn't changed since we made the FST request
-    // (a query-only change is the same model)
-    const QUrl fstURL = skeletonFSTURL(_skeletonModelURL);
+    // only the reply to the latest .fst request (a query-only change is the same model)
+    const QUrl fstURL = _fstRequestURL;
     if (withoutQuery(networkReply->url()) != withoutQuery(fstURL)) {
         qCDebug(avatars) << "Refusing to set joint mappings for FST URL that does not match the current URL";
         return;
@@ -743,12 +762,18 @@ void ScriptableAvatar::startSkeletonLoad(const QUrl& modelURL, const hifi::Varia
                 }
                 if (model && !model->joints.empty()) {
                     baker::Baker modelBaker(model, mapping, mappingBase);
-                    // a body draws nothing: its materials aren't read (the step asks a MaterialCache an agent lacks)
-                    if (auto materials = modelBaker.getConfiguration()->getJobConfig("ParseMaterialMapping")) {
+                    // a body draws nothing: its materials aren't read (the step asks a MaterialCache an agent lacks, a
+                    // crash); if the step can't be found (renamed), no bake at all, said in the log
+                    auto materials = modelBaker.getConfiguration()->getJobConfig("ParseMaterialMapping");
+                    if (materials) {
                         materials->setEnabled(false);
+                        modelBaker.run();
+                        model = modelBaker.getHFMModel();
+                    } else {
+                        qCWarning(avatars) << "The baker has no ParseMaterialMapping step to turn off; the avatar's skeleton"
+                                           << "isn't baked:" << modelURL;
+                        model.reset();
                     }
-                    modelBaker.run();
-                    model = modelBaker.getHFMModel();
                 } else {
                     model.reset();
                 }
