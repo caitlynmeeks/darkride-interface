@@ -62,9 +62,10 @@ PhysicsServer::PhysicsServer(ReceivedMessage& message) : ThreadedAssignment(mess
     DependencyManager::set<AssignmentDynamicFactory>();
     DependencyManager::registerInheritance<SpatialParentFinder, AssignmentParentFinder>();
     DependencyManager::set<EntityScriptingInterface>(false)->setPacketSender(&_entityEditSender);
-    // every web address this server asks is one a world named (a terrain's file): each is held to the network rule
-    // (judged, then asked at the judged address; every redirect judged again), set once here
-    DependencyManager::set<ResourceManager>()->ruleEveryWebRequest(QUrl("about:physics-server"));
+    // every address this server asks is one a world named (a terrain's file): the world-content rule, set once here,
+    // holds each web request to the network rule (judged, then asked at the judged address; every redirect judged
+    // again) and makes no request for any other kind of address
+    DependencyManager::set<ResourceManager>()->ruleWorldContent(QUrl("about:physics-server"));
 
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
     packetReceiver.registerListenerForTypes({ PacketType::OctreeStats, PacketType::EntityData, PacketType::EntityErase,
