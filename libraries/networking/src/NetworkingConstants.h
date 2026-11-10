@@ -28,6 +28,17 @@ namespace NetworkingConstants {
     const QUrl METAVERSE_SERVER_URL_STABLE { "https://vr.darkride.ai" };
     const QUrl METAVERSE_SERVER_URL_STAGING { "https://vr.darkride.ai" }; // staging not ready yet
     QUrl METAVERSE_SERVER_URL();
+
+    // Darkride's own content hosts. The files host is files.<metaverse host> (a private file's login goes there and
+    // nowhere else); the CDN is where the files host's public files are served from (it answers them with a redirect
+    // there) and where the app's own avatars live. Code that asks "is this one of our hosts" uses isOurContentHost,
+    // and a host is added here only.
+    QString METAVERSE_FILES_HOST();
+    const QString CDN_HOST { "cdn.darkride.ai" };
+    // the files host alone (the metaverse's scheme and port, no user name): the only host a private file's login goes to
+    bool isMetaverseFilesHost(const QUrl& url);
+    // the files host or the CDN (https, its default port, no user name)
+    bool isOurContentHost(const QUrl& url);
 }
 
 const QString HIFI_URL_SCHEME_ABOUT = "about";

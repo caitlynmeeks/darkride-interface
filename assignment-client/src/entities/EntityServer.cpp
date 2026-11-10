@@ -43,7 +43,9 @@ EntityServer::EntityServer(ReceivedMessage& message) :
     OctreeServer(message),
     _entitySimulation(nullptr)
 {
-    DependencyManager::set<ResourceManager>();
+    // a world names what this server fetches (a Zone's shape, a zone's edit filter): held to the network rule, and
+    // nothing of this computer's files
+    DependencyManager::set<ResourceManager>()->ruleWorldContent(QUrl("about:entity-server"));
     DependencyManager::set<ResourceCacheSharedItems>();
     DependencyManager::set<ScriptCache>();
     DependencyManager::set<PluginManager>()->instantiate();
@@ -412,6 +414,9 @@ void EntityServer::readAdditionalConfiguration(const QJsonObject& settingsSectio
         // connect the filterAdded signal, and block edits until you hear back
         connect(entityEditFilters.data(), &EntityEditFilters::filterAdded, this, &EntityServer::entityFilterAdded);
         
+        // the server's own filter, from its owner's settings: asked as it always was (a web address on this computer
+        // or its network included; EntityEditFilters refuses a file of its own accord)
+        DependencyManager::get<ResourceManager>()->allowOwnerAddress(QUrl(filterURL));
         entityEditFilters->addFilter(EntityItemID(), filterURL);
     }
 }

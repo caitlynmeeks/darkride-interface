@@ -15,6 +15,8 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <NetworkingConstants.h>
+
 namespace script_address {
 
 namespace {
@@ -26,7 +28,7 @@ const QRegularExpression INLINE_FUNCTION { R"(\(function\([a-z]?[\w,]*\){)" };
 const QRegularExpression PARENT_STEP { R"(/\.\.(/|\?|#|$))" };
 
 // Addresses the app answers from its own files (MyAvatar's built-in avatar).
-const QString BUILT_IN_AVATAR_HOST = "cdn.darkride.ai";
+const QString BUILT_IN_AVATAR_HOST = NetworkingConstants::CDN_HOST;
 const QString BUILT_IN_AVATAR_PATH = "/avatars/";
 
 // Well-known names that resolve to loopback addresses; others can't be told from here.

@@ -17,6 +17,7 @@
 #include <QNetworkDiskCache>
 #include <QObject>
 #include <QtCore/QMutex>
+#include <QtCore/QSet>
 #include <QThread>
 
 #include <DependencyManager.h>
@@ -57,6 +58,16 @@ public:
     /// requests are all its scripts' (the entity script server: its scripts, their includes, the sounds they load).
     /// Set once, at the process's start.
     void ruleEveryWebRequest(const QUrl& origin);
+    /// A server's world content (the entity server's Zone shapes, the physics server's Terrain files, and the like):
+    /// every web request held to the network rule as ruleEveryWebRequest does, and nothing but http, https, atp and qrc
+    /// made at all in this process: no file of this computer, no ftp, no other scheme. Once, at the server's start.
+    void ruleWorldContent(const QUrl& origin);
+    bool isWorldContentRuled();
+    /// An address the server's owner set in its own settings (the entity server's edit filter): asked as before this
+    /// rule, whatever its scheme or host, by its exact address only. Never an address a world names.
+    void allowOwnerAddress(const QUrl& url);
+    /// http, https, atp, qrc: the schemes a server's world content may name
+    static bool isWorldContentScheme(const QString& scheme);
 
     QNetworkDiskCache* networkDiskCache = new QNetworkDiskCache();
 
@@ -70,6 +81,8 @@ private:
     QMutex _prefixMapLock;
 
     QUrl _everyWebRequestRuleOrigin;   // ruleEveryWebRequest; empty: none
+    bool _worldContentOnly { false };  // ruleWorldContent
+    QSet<QUrl> _ownerAddresses;         // allowOwnerAddress, normalized
     QMutex _ruleLock;
 
 };

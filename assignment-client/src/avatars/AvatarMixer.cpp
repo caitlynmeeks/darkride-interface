@@ -68,7 +68,9 @@ AvatarMixer::AvatarMixer(ReceivedMessage& message) :
     DependencyManager::set<ModelFormatRegistry>();
     DependencyManager::set<ModelCache>();
     DependencyManager::set<ResourceCacheSharedItems>();
-    DependencyManager::set<ResourceManager>();
+    // nothing here fetches by an address a visitor or a world names today; if something does, it is held to the
+    // network rule and reads no file of this computer
+    DependencyManager::set<ResourceManager>()->ruleWorldContent(QUrl("about:avatar-mixer"));
     // make sure we hear about node kills so we can tell the other nodes
     connect(DependencyManager::get<NodeList>().data(), &NodeList::nodeKilled, this, &AvatarMixer::handleAvatarKilled);
 

@@ -21,4 +21,22 @@ namespace NetworkingConstants {
             : METAVERSE_SERVER_URL_STABLE;
         return serverURL;
     };
+
+    QString METAVERSE_FILES_HOST() {
+        return "files." + METAVERSE_SERVER_URL().host();
+    }
+
+    bool isMetaverseFilesHost(const QUrl& url) {
+        const QUrl metaverse = METAVERSE_SERVER_URL();
+        return url.isValid() && url.userInfo().isEmpty() && url.scheme() == metaverse.scheme() &&
+            url.port() == metaverse.port() && url.host().compare(METAVERSE_FILES_HOST(), Qt::CaseInsensitive) == 0;
+    }
+
+    bool isOurContentHost(const QUrl& url) {
+        if (isMetaverseFilesHost(url)) {
+            return true;
+        }
+        return url.isValid() && url.userInfo().isEmpty() && url.scheme().compare("https", Qt::CaseInsensitive) == 0 &&
+            (url.port() == -1 || url.port() == 443) && url.host().compare(CDN_HOST, Qt::CaseInsensitive) == 0;
+    }
 }
