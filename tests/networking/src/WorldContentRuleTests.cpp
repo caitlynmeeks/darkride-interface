@@ -92,22 +92,20 @@ void WorldContentRuleTests::worldContentSchemes() {
 }
 
 void WorldContentRuleTests::ownerAddressAskedAsBefore() {
-    // the entity server's own edit filter (its owner's setting): asked as it always was, by its exact address only
+    // the entity server's own edit filter (its owner's settings): that one request is made as it always was; a world
+    // naming the very same address is held to the rule as any other
     ResourceManager manager(false);
     manager.ruleWorldContent(QUrl("about:entity-server"));
-    const QUrl filter = QUrl::fromLocalFile(QDir::tempPath() + "/edit-filter.js");
+    const QUrl file = QUrl::fromLocalFile(QDir::tempPath() + "/edit-filter.js");
     const QUrl localWeb("http://192.168.1.20/edit-filter.js");
-    manager.allowOwnerAddress(filter);
-    manager.allowOwnerAddress(localWeb);
-    std::unique_ptr<ResourceRequest> file(manager.createResourceRequest(nullptr, filter, false));
-    QVERIFY(file != nullptr);
-    std::unique_ptr<ResourceRequest> web(manager.createResourceRequest(nullptr, localWeb, false));
-    QVERIFY(web && !web->isNetworkRuled());
-    // any other address, even beside it, is a world's
+    std::unique_ptr<ResourceRequest> ownerFile(manager.createOwnerResourceRequest(nullptr, file, false));
+    QVERIFY(ownerFile != nullptr);
+    std::unique_ptr<ResourceRequest> ownerWeb(manager.createOwnerResourceRequest(nullptr, localWeb, false));
+    QVERIFY(ownerWeb && !ownerWeb->isNetworkRuled());
     QTest::ignoreMessage(QtWarningMsg, QRegularExpression("^Refused a world's file: address on this server"));
-    QVERIFY(manager.createResourceRequest(nullptr, QUrl::fromLocalFile(QDir::tempPath() + "/other.js"), false) == nullptr);
-    std::unique_ptr<ResourceRequest> beside(manager.createResourceRequest(nullptr, QUrl("http://192.168.1.20/other.js"), false));
-    QVERIFY(beside && beside->isNetworkRuled());
+    QVERIFY(manager.createResourceRequest(nullptr, file, false) == nullptr);
+    std::unique_ptr<ResourceRequest> worldWeb(manager.createResourceRequest(nullptr, localWeb, false));
+    QVERIFY(worldWeb && worldWeb->isNetworkRuled());
 }
 
 void WorldContentRuleTests::ourHostsOnlyNeedsTheRule() {

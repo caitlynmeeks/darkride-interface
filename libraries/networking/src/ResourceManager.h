@@ -16,8 +16,9 @@
 
 #include <QNetworkDiskCache>
 #include <QObject>
+#include <atomic>
+
 #include <QtCore/QMutex>
-#include <QtCore/QSet>
 #include <QThread>
 
 #include <DependencyManager.h>
@@ -37,6 +38,15 @@ public:
     QUrl normalizeURL(const QUrl& url);
 
     ResourceRequest* createResourceRequest(
+        QObject* parent,
+        const QUrl& url,
+        const bool isObservable = true,
+        const qint64 callerId = -1,
+        const QString& extra = "");
+    /// A request the server's owner asked for in its own settings (the entity server's edit filter): made as before
+    /// ruleWorldContent, whatever its scheme or host. Only that one request; a world naming the same address is held
+    /// to the rule as any other.
+    ResourceRequest* createOwnerResourceRequest(
         QObject* parent,
         const QUrl& url,
         const bool isObservable = true,
@@ -63,15 +73,15 @@ public:
     /// made at all in this process: no file of this computer, no ftp, no other scheme. Once, at the server's start.
     void ruleWorldContent(const QUrl& origin);
     bool isWorldContentRuled();
-    /// An address the server's owner set in its own settings (the entity server's edit filter): asked as before this
-    /// rule, whatever its scheme or host, by its exact address only. Never an address a world names.
-    void allowOwnerAddress(const QUrl& url);
     /// http, https, atp, qrc: the schemes a server's world content may name
     static bool isWorldContentScheme(const QString& scheme);
 
     QNetworkDiskCache* networkDiskCache = new QNetworkDiskCache();
 
 private:
+    ResourceRequest* makeRequest(QObject* parent, const QUrl& url, bool isObservable, qint64 callerId,
+                                 const QString& extra, bool ownerRequest);
+
     QThread _thread;
 
     using PrefixMap = std::map<QString, QString>;
@@ -81,8 +91,7 @@ private:
     QMutex _prefixMapLock;
 
     QUrl _everyWebRequestRuleOrigin;   // ruleEveryWebRequest; empty: none
-    bool _worldContentOnly { false };  // ruleWorldContent
-    QSet<QUrl> _ownerAddresses;         // allowOwnerAddress, normalized
+    std::atomic<bool> _worldContentOnly { false };  // ruleWorldContent; read without the lock (the app never sets it)
     QMutex _ruleLock;
 
 };

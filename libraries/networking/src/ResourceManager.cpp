@@ -202,15 +202,9 @@ void ResourceManager::ruleWorldContent(const QUrl& origin) {
 }
 
 bool ResourceManager::isWorldContentRuled() {
-    QMutexLocker locker(&_ruleLock);
-    return _worldContentOnly;
+    return _worldContentOnly.load();
 }
 
-void ResourceManager::allowOwnerAddress(const QUrl& url) {
-    const QUrl normalized = normalizeURL(url);
-    QMutexLocker locker(&_ruleLock);
-    _ownerAddresses.insert(normalized);
-}
 
 // the schemes a server's world content may name (ruleWorldContent): the web, judged by the network rule; the world's
 // own asset server; the program's own files. Not file: a world's address would read this computer's files
@@ -226,17 +220,25 @@ ResourceRequest* ResourceManager::createResourceRequest(
     const qint64 callerId,
     const QString& extra
 ) {
+    return makeRequest(parent, url, isObservable, callerId, extra, false);
+}
+
+ResourceRequest* ResourceManager::createOwnerResourceRequest(
+    QObject* parent,
+    const QUrl& url,
+    const bool isObservable,
+    const qint64 callerId,
+    const QString& extra
+) {
+    return makeRequest(parent, url, isObservable, callerId, extra, true);
+}
+
+ResourceRequest* ResourceManager::makeRequest(QObject* parent, const QUrl& url, bool isObservable, qint64 callerId,
+                                              const QString& extra, bool ownerRequest) {
     auto normalizedURL = normalizeURL(url);
     auto scheme = normalizedURL.scheme();
 
-    bool ownerAddress = false;
-    bool worldContent = false;
-    {
-        QMutexLocker locker(&_ruleLock);
-        worldContent = _worldContentOnly;
-        ownerAddress = worldContent && _ownerAddresses.contains(normalizedURL);
-    }
-    if (worldContent && !ownerAddress && !isWorldContentScheme(scheme)) {
+    if (!ownerRequest && isWorldContentRuled() && !isWorldContentScheme(scheme)) {
         qCWarning(networking).noquote() << "Refused a world's" << (scheme.isEmpty() ? "address" : scheme + ":")
                                         << "address on this server:" << url.toDisplayString()
                                         << "(only web addresses and the world's own asset server)";
@@ -250,7 +252,7 @@ ResourceRequest* ResourceManager::createResourceRequest(
     } else if (scheme == HIFI_URL_SCHEME_HTTP || scheme == HIFI_URL_SCHEME_HTTPS || scheme == HIFI_URL_SCHEME_FTP) {
         request = new HTTPResourceRequest(normalizedURL, isObservable, callerId, extra);
         QMutexLocker locker(&_ruleLock);
-        if (!_everyWebRequestRuleOrigin.isEmpty() && !ownerAddress) {
+        if (!_everyWebRequestRuleOrigin.isEmpty() && !ownerRequest) {
             request->setNetworkRule(_everyWebRequestRuleOrigin, false);
         }
     } else if (scheme == URL_SCHEME_ATP) {
