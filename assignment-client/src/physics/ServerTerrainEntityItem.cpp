@@ -183,13 +183,18 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
             _builtVersion = version;
         });
         if (result != ResourceRequest::Success) {
+            // A refusal (the network rule's, or the file's server saying no) is not asked again until the terrain names
+            // another file or version: the answer would be the same. Any other failure is tried again, since the
+            // file's server may only be late.
             const quint64 RETRY_INTERVAL = 10 * USECS_PER_SECOND;
-            qCWarning(physics) << "physics-server: terrain" << getName() << getID() << "file" << url << "could not be fetched:" << resultString
-                << "(trying again in 10 s)";
+            const bool refused = result == ResourceRequest::AccessDenied;
+            qCWarning(physics) << "physics-server: terrain" << getName() << getID() << "file on" << QUrl(url).host()
+                << "could not be fetched:" << resultString
+                << (refused ? "(not asked again until the terrain's file changes)" : "(trying again in 10 s)");
             withWriteLock([&] {
                 _built = true;
                 _builtVoxelCount = expected;
-                _retryTime = usecTimestampNow() + RETRY_INTERVAL;
+                _retryTime = refused ? 0 : usecTimestampNow() + RETRY_INTERVAL;
             });
             done();
             return;
