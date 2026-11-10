@@ -39,6 +39,12 @@
 
 #include "../AssignmentDynamicFactory.h"
 #include "../entities/AssignmentParentFinder.h"
+#include <AssimpSerializer.h>
+#include <FBXSerializer.h>
+#include <OBJSerializer.h>
+#include <hfm/ModelFormatRegistry.h>
+
+#include "ServerModelEntityItem.h"
 #include "ServerTerrainEntityItem.h"
 #include "ServerTrackEntityItem.h"
 
@@ -100,6 +106,9 @@ void PhysicsServer::run() {
     // Its Track entities hold their guideway's (the beam and pylons) the same way.
     EntityTypes::registerEntityType(EntityTypes::Terrain, "Terrain", ServerTerrainEntityItem::factory);
     EntityTypes::registerEntityType(EntityTypes::Track, "Track", ServerTrackEntityItem::factory);
+    // Its Model entities build a static mesh from the model's file when that is their collision shape (a road or a
+    // wall made from a model), away from the step.
+    EntityTypes::registerEntityType(EntityTypes::Model, "Model", ServerModelEntityItem::factory);
 
     _entityViewer.init();
     EntityTreePointer tree = _entityViewer.getTree();
@@ -275,7 +284,8 @@ void PhysicsServer::publishTrainStates() {
 }
 
 // The Terrain entities fetch their files and build their meshes from here, once a second; the Track entities build
-// their guideways' the same way.
+// their guideways' the same way, and the Model entities start their collision meshes' fetch and read (which run away
+// from this thread).
 void PhysicsServer::updateTerrains() {
     EntityTreePointer tree = _entityViewer.getTree();
     if (!tree) {
@@ -286,7 +296,15 @@ void PhysicsServer::updateTerrains() {
     unsigned int searchFilter = PickFilter::getBitMask(PickFilter::FlagBit::DOMAIN_ENTITIES);
     std::vector<std::shared_ptr<ServerTerrainEntityItem>> terrains;
     std::vector<std::shared_ptr<ServerTrackEntityItem>> tracks;
+    QVector<QUuid> modelIDs;
+    std::vector<std::shared_ptr<ServerModelEntityItem>> models;
     tree->withReadLock([&] {
+        tree->evalEntitiesInSphereWithType(Vectors::ZERO, (float)TREE_SCALE, EntityTypes::Model, PickFilter(searchFilter), modelIDs);
+        for (const QUuid& id : modelIDs) {
+            if (auto model = std::dynamic_pointer_cast<ServerModelEntityItem>(tree->findEntityByID(id))) {
+                models.push_back(model);
+            }
+        }
         tree->evalEntitiesInSphereWithType(Vectors::ZERO, (float)TREE_SCALE, EntityTypes::Terrain, PickFilter(searchFilter), terrainIDs);
         for (const QUuid& id : terrainIDs) {
             if (auto terrain = std::dynamic_pointer_cast<ServerTerrainEntityItem>(tree->findEntityByID(id))) {
@@ -305,6 +323,9 @@ void PhysicsServer::updateTerrains() {
     }
     for (auto& track : tracks) {
         track->update();
+    }
+    for (auto& model : models) {
+        model->update();
     }
 }
 
@@ -516,6 +537,7 @@ void PhysicsServer::aboutToFinish() {
     DependencyManager::get<ResourceManager>()->cleanup();
     DependencyManager::destroy<EntityScriptingInterface>();
     DependencyManager::destroy<ResourceManager>();
+    DependencyManager::destroy<ModelFormatRegistry>();
     DependencyManager::destroy<AssignmentDynamicFactory>();
     DependencyManager::destroy<AssignmentParentFinder>();
     Physics::setServerAuthority(false);
