@@ -12,6 +12,7 @@
 #ifndef hifi_AvatarData_h
 #define hifi_AvatarData_h
 
+#include <atomic>
 #include <string>
 #include <memory>
 #include <queue>
@@ -640,9 +641,16 @@ public:
 
     virtual QByteArray toByteArrayStateful(AvatarDataDetail dataDetail, bool dropFaceTracking = false);
 
+    // includeAdditionalFlags: the additional flags go in whatever else changed (the sender's own avatar, while a change
+    // to them hasn't gone out yet)
     virtual QByteArray toByteArray(AvatarDataDetail dataDetail, quint64 lastSentTime, const QVector<JointData>& lastSentJointData,
         AvatarDataPacket::SendStatus& sendStatus, bool dropFaceTracking, bool distanceAdjust, glm::vec3 viewerPosition,
-        QVector<JointData>* sentJointDataOut, int maxDataSize = 0, AvatarDataRate* outboundDataRateOut = nullptr) const;
+        QVector<JointData>* sentJointDataOut, int maxDataSize = 0, AvatarDataRate* outboundDataRateOut = nullptr,
+        bool includeAdditionalFlags = false) const;
+
+    // The avatar data sendAvatarDataPacket sends to the avatar mixer: dataDetail, or less when that is over the packet
+    // size (no face data, then the minimum); empty if even the minimum is over it
+    QByteArray encodeAvatarDataPacket(AvatarDataDetail dataDetail);
 
     virtual void doneEncoding(bool cullSmallChanges);
 
@@ -1413,6 +1421,10 @@ public:
     }
     // In some cases, we want to assign the hasPRiority flag without reseting timestamp
     void setHasPriorityWithoutTimestampReset(bool hasPriority) { _hasPriority = hasPriority; }
+    // The additional flags (the face's and eyes' sources among them) go in this avatar's packets until one that goes
+    // out carries them, the minimum one too: for an avatar with many joints, the full packet that otherwise carried them
+    // is over the packet size. HeadData's flag setters call this on a change, from any thread.
+    void markAdditionalFlagsChanged() { _additionalFlagsVersion.fetch_add(1, std::memory_order_release); }
 
     const glm::vec3& getTargetVelocity() const { return _targetVelocity; }
 
@@ -1742,7 +1754,10 @@ public slots:
      * @function Avatar.resetLastSent
      * @deprecated This function is deprecated and will be removed.
      */
-    void resetLastSent() { _lastToByteArray = 0; }
+    void resetLastSent() {
+        _lastToByteArray = 0;
+        markAdditionalFlagsChanged();
+    }
 
     /**jsdoc
      * Magic function that works like Entities.editEntity.
@@ -1839,6 +1854,12 @@ protected:
     quint64 _parentChanged { 0 };
 
     quint64  _lastToByteArray { 0 }; // tracks the last time we did a toByteArray
+
+    // the additional flags' changes (markAdditionalFlagsChanged); the version the last packet built from them had, and
+    // the version the last packet sent with them had (the sending thread's own)
+    std::atomic<uint32_t> _additionalFlagsVersion { 1 };  // 1: a sender's first packet carries them
+    uint32_t _additionalFlagsVersionBuilt { 0 };
+    uint32_t _additionalFlagsVersionSent { 0 };
 
     // Some rate data for incoming data in bytes
     RateCounter<> _parseBufferRate;

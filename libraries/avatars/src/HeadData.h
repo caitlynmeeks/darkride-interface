@@ -133,6 +133,8 @@ private:
     HeadData& operator= (const HeadData&);
 
     void setHeadOrientation(const glm::quat& orientation);
+    // a face or eye flag that goes in the avatar packet's additional flags changed (AvatarData::markAdditionalFlagsChanged)
+    void flagsChanged();
 };
 
 #endif // hifi_HeadData_h

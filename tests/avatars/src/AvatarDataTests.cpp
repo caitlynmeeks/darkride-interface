@@ -83,3 +83,78 @@ void AvatarDataTests::moreFaceCoefficientsThanTheHeadHoldsTest() {
 void AvatarDataTests::noFaceCoefficientsTest() {
     verifyParsed(0);
 }
+
+static bool carriesAdditionalFlags(const QByteArray& bytes) {
+    AvatarDataPacket::HasFlags flags = 0;
+    memcpy(&flags, bytes.constData(), sizeof(flags));
+    return (flags & AvatarDataPacket::PACKET_HAS_ADDITIONAL_FLAGS) != 0;
+}
+
+// A changed face flag goes in the next packet sent, not only in a full one (avatars, 11-10): a full packet over the
+// packet size falls back to the minimum, so an avatar with many joints never sent a face switched on after it was
+// worn, and nobody else saw that face. encodeAvatarDataPacket is the packet sendAvatarDataPacket sends.
+void AvatarDataTests::changedFaceFlagGoesInTheNextPacketTest() {
+    AvatarData sender;
+    QVERIFY(carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));  // a first packet: they go
+    QVERIFY(!carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));  // nothing changed: no
+
+    sender.setHasScriptedBlendshapes(true);
+    const QByteArray switchedOn = sender.encodeAvatarDataPacket(AvatarData::CullSmallData);
+    QVERIFY(carriesAdditionalFlags(switchedOn));
+    AvatarData mixerCopy;  // the avatar mixer's copy of the sender
+    QVERIFY(mixerCopy.parseDataFromBuffer(switchedOn) > 0);
+    QVERIFY(mixerCopy.getHasScriptedBlendshapes());
+
+    QVERIFY(!carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));  // sent once, not again
+    sender.setHasScriptedBlendshapes(true);  // the same value again, as a script might every frame: nothing to send
+    QVERIFY(!carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));
+
+    // a procedural face flag, switched off (HeadData's setters, as the receiving side and MyHead use them)
+    sender.setHasAudioEnabledFaceMovement(!sender.getHasAudioEnabledFaceMovement());
+    const QByteArray switchedOff = sender.encodeAvatarDataPacket(AvatarData::CullSmallData);
+    QVERIFY(carriesAdditionalFlags(switchedOff));
+    QVERIFY(mixerCopy.parseDataFromBuffer(switchedOff) > 0);
+    QCOMPARE(mixerCopy.getHasAudioEnabledFaceMovement(), sender.getHasAudioEnabledFaceMovement());
+
+    // a packet built but not sent (a bigger one tried first) doesn't count: only the one that goes out
+    sender.setHasProceduralBlinkFaceMovement(!sender.getHasProceduralBlinkFaceMovement());
+    sender.toByteArrayStateful(AvatarData::CullSmallData);
+    QVERIFY(carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));
+}
+
+// The same for an avatar whose packets are over the packet size, as one from a Unity package with 200 joints and more
+// (avatars, 11-10): the smaller packet that goes in place of the first try carries the change, and a full packet that
+// doesn't fit still brings the flags again, as it does for a small avatar
+void AvatarDataTests::changedFaceFlagGoesInAnOverSizePacketTest() {
+    AvatarData sender;
+    const int MANY_JOINTS = 205;
+    for (int i = 0; i < MANY_JOINTS; i++) {
+        sender.setJointData(i, JOINT_ROTATION, glm::vec3(0.0f, 0.01f * (float)i, 0.0f));
+    }
+    const int maximumSize = NLPacket::maxPayloadSize(PacketType::AvatarData) - (int)sizeof(AvatarDataSequenceNumber);
+    // (no doneEncoding, so every try sends all the joints: every first try is over the size)
+    QVERIFY(sender.toByteArrayStateful(AvatarData::CullSmallData).size() > maximumSize);
+    QVERIFY(carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));  // a first packet
+    QVERIFY(!carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));
+
+    sender.setHasScriptedBlendshapes(true);
+    const QByteArray switchedOn = sender.encodeAvatarDataPacket(AvatarData::CullSmallData);
+    QVERIFY(!switchedOn.isEmpty() && switchedOn.size() <= maximumSize);  // the minimum went in its place
+    QVERIFY(carriesAdditionalFlags(switchedOn));
+    AvatarData mixerCopy;
+    QVERIFY(mixerCopy.parseDataFromBuffer(switchedOn) > 0);
+    QVERIFY(mixerCopy.getHasScriptedBlendshapes());
+    QVERIFY(!carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));  // sent once
+
+    sender.setHasAudioEnabledFaceMovement(!sender.getHasAudioEnabledFaceMovement());
+    const QByteArray switchedOff = sender.encodeAvatarDataPacket(AvatarData::SendAllData);  // a full one this time
+    QVERIFY(switchedOff.size() <= maximumSize);
+    QVERIFY(carriesAdditionalFlags(switchedOff));
+    QVERIFY(mixerCopy.parseDataFromBuffer(switchedOff) > 0);
+    QCOMPARE(mixerCopy.getHasAudioEnabledFaceMovement(), sender.getHasAudioEnabledFaceMovement());
+
+    // nothing changed: a full packet that doesn't fit still carries them (a lost packet's change comes back), an
+    // ordinary one doesn't
+    QVERIFY(carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::SendAllData)));
+    QVERIFY(!carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));
+}

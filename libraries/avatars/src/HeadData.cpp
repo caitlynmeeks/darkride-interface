@@ -207,7 +207,10 @@ bool HeadData::getProceduralAnimationFlag(ProceduralAnimationType type) const {
 }
 
 void HeadData::setProceduralAnimationFlag(ProceduralAnimationType type, bool value) {
-    _userProceduralAnimationFlags[(int)type] = value;
+    if (_userProceduralAnimationFlags[(int)type] != value) {
+        _userProceduralAnimationFlags[(int)type] = value;
+        flagsChanged();
+    }
 }
 
 bool HeadData::getSuppressProceduralAnimationFlag(ProceduralAnimationType type) const {
@@ -215,7 +218,10 @@ bool HeadData::getSuppressProceduralAnimationFlag(ProceduralAnimationType type) 
 }
 
 void HeadData::setSuppressProceduralAnimationFlag(ProceduralAnimationType type, bool value) {
-    _suppressProceduralAnimationFlags[(int)type] = value;
+    if (_suppressProceduralAnimationFlags[(int)type] != value) {
+        _suppressProceduralAnimationFlags[(int)type] = value;
+        flagsChanged();
+    }
 }
 
 bool HeadData::getHasScriptedBlendshapes() const {
@@ -223,7 +229,10 @@ bool HeadData::getHasScriptedBlendshapes() const {
 }
 
 void HeadData::setHasScriptedBlendshapes(bool value) {
-    _hasScriptedBlendshapes = value;
+    if (_hasScriptedBlendshapes != value) {
+        _hasScriptedBlendshapes = value;
+        flagsChanged();
+    }
 }
 
 bool HeadData::getHasInputDrivenBlendshapes() const {
@@ -231,5 +240,14 @@ bool HeadData::getHasInputDrivenBlendshapes() const {
 }
 
 void HeadData::setHasInputDrivenBlendshapes(bool value) {
-    _hasInputDrivenBlendshapes = value;
+    if (_hasInputDrivenBlendshapes != value) {
+        _hasInputDrivenBlendshapes = value;
+        flagsChanged();
+    }
+}
+
+void HeadData::flagsChanged() {
+    if (_owningAvatar) {
+        _owningAvatar->markAdditionalFlagsChanged();
+    }
 }
