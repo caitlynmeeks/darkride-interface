@@ -372,8 +372,12 @@ bool ScriptableAvatar::isJointDataValid(const QString& name) const {
 void ScriptableAvatar::setSkeletonModelURL(const QUrl& skeletonModelURL) {
     AvatarData::setSkeletonModelURL(skeletonModelURL);
     // The same model with only its query changed (a body re-sending its identity, "?r=N") keeps its skeleton, its
-    // retargeted clips and its menu values: only the URL others are sent changes. Another model starts over.
-    const QUrl model = withoutQuery(skeletonModelURL);
+    // retargeted clips and its menu values: only the URL others are sent changes. Another model starts over. So a
+    // script that changes only the query to pick up a changed file at the same address ("?v=2") keeps the old skeleton:
+    // a changed model needs a changed address. The address compared is the stored one, which AvatarData has expanded:
+    // a blank address is the default avatar, the same model as the default's own address (a fresh body's first set,
+    // Agent's QUrl(), would otherwise match the empty _requestedModelURL and load no skeleton; avatars' catch, 11-10).
+    const QUrl model = withoutQuery(getSkeletonModelURL());
     if (model == _requestedModelURL) {
         return;
     }
