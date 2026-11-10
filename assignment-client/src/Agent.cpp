@@ -605,6 +605,10 @@ void Agent::executeScript() {
         });
 
         auto avatarHashMap = DependencyManager::set<AvatarHashMap>();
+        // the mixer's echo of this agent's own identity goes to its avatar, as a person's app's goes to MyAvatar:
+        // without it the avatar's identity number falls one behind the mixer's copy whenever the mixer gives it a
+        // session display name, and its next identity change (a new avatar address, a new name) is dropped as old
+        avatarHashMap->setOwnAvatar(DependencyManager::get<ScriptableAvatar>().data());
         _scriptEngine->registerGlobalObject("AvatarList", avatarHashMap.data());
 
         // register ourselves to the script engine

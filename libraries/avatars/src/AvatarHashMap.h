@@ -14,6 +14,7 @@
 #define hifi_AvatarHashMap_h
 
 #include <QtCore/QHash>
+#include <QtCore/QPointer>
 #include <QtCore/QSharedPointer>
 #include <QtCore/QUuid>
 
@@ -77,6 +78,11 @@ public:
     AvatarHash getHashCopy() { QReadLocker lock(&_hashLock); return _avatarHash; }
     const AvatarHash getHashCopy() const { QReadLocker lock(&_hashLock); return _avatarHash; }
     int size() { QReadLocker lock(&_hashLock); return _avatarHash.size(); }
+
+    // An agent's own avatar (an AI resident's body, a bot), which isn't in the hash: the avatar mixer's echo of its
+    // identity goes to it (AvatarData::processOwnIdentityEcho) instead of into an entry of its own. A person's app
+    // needs none: its MyAvatar is in the hash under the null id. Set and read on this object's thread.
+    void setOwnAvatar(AvatarData* ownAvatar) { _ownAvatar = ownAvatar; }
 
     // Currently, your own avatar will be included as the null avatar id.
     
@@ -244,6 +250,7 @@ protected:
 
 private:
     QUuid _lastOwnerSessionUUID;
+    QPointer<AvatarData> _ownAvatar;
 };
 
 #endif // hifi_AvatarHashMap_h

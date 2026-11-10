@@ -2103,7 +2103,10 @@ void AvatarData::processAvatarIdentity(
         // Someone else's blank stands for the default avatar, which this client has too: a new avatar starts with no
         // address, so a blank compared as is would never load a body. The mixer sends our own identity back once
         // when we join, and that blank must not swap our local avatar for the default one.
-        const bool ownEcho = isMyAvatar() && identity.skeletonModelURL == getWireSafeSkeletonModelURL();
+        // An agent's own avatar worn from a file (its wire-safe address blank) keeps it the same way: the mixer's copy
+        // holds the default.
+        const bool ownEcho = (isMyAvatar() && identity.skeletonModelURL == getWireSafeSkeletonModelURL())
+            || (_takingOwnEcho && getWireSafeSkeletonModelURL().isEmpty());
         // Someone else's model address that names a file on this computer is taken as blank (the default avatar);
         // our own may be a file we chose to wear. A qrc: address is the app's own resource and passes.
         QUrl received = identity.skeletonModelURL;
@@ -2167,6 +2170,18 @@ void AvatarData::processAvatarIdentity(
             << "is >=" << (udt::SequenceNumber::Type) incomingSequenceNumber;
 #endif
     }
+}
+
+void AvatarData::processOwnIdentityEcho(QDataStream& packetStream) {
+    // this avatar numbers its own identities: the echo must not restart the count as a stranger's first packet
+    // would, and the sequence check in processAvatarIdentity drops an echo that isn't newer than what was sent
+    _hasProcessedFirstIdentity = true;
+    _takingOwnEcho = true;
+    bool identityChanged = false;
+    bool displayNameChanged = false;
+    bool skeletonModelURLChanged = false;
+    processAvatarIdentity(packetStream, identityChanged, displayNameChanged, skeletonModelURLChanged);
+    _takingOwnEcho = false;
 }
 
 QUrl AvatarData::getWireSafeSkeletonModelURL() const {

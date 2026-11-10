@@ -158,3 +158,78 @@ void AvatarDataTests::changedFaceFlagGoesInAnOverSizePacketTest() {
     QVERIFY(carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::SendAllData)));
     QVERIFY(!carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));
 }
+
+namespace {
+
+const QUrl FIRST_AVATAR("https://example.com/avatars/first.fst");
+const QUrl SECOND_AVATAR("https://example.com/avatars/second.fst");
+const QUrl THIRD_AVATAR("https://example.com/avatars/third.fst");
+
+// what the avatar mixer does with an identity it's sent (AvatarMixer::handleAvatarIdentityPacket)
+void mixerTakes(AvatarData& mixerCopy, const QByteArray& identity) {
+    QDataStream stream(identity);
+    bool identityChanged = false;
+    bool displayNameChanged = false;
+    bool skeletonModelURLChanged = false;
+    mixerCopy.processAvatarIdentity(stream, identityChanged, displayNameChanged, skeletonModelURLChanged);
+}
+
+// an agent's avatar sends its identity: the send numbers it (AvatarData::sendIdentityPacket)
+QByteArray sent(AvatarData& own, const QUrl& avatar) {
+    own.setSkeletonModelURL(avatar);
+    own.pushIdentitySequenceNumber();
+    return own.identityByteArray();
+}
+
+void ownEcho(AvatarData& own, const QByteArray& identity) {
+    QDataStream stream(identity);
+    own.processOwnIdentityEcho(stream);
+}
+
+}
+
+// The mixer moves the identity's number on when it gives the avatar a session display name, and echoes it
+// (AvatarMixer::manageIdentityData): the agent's avatar takes the echo, so its next change reaches the mixer's copy.
+void AvatarDataTests::ownIdentityEchoTest() {
+    AvatarData own;
+    AvatarData mixerCopy;
+    mixerTakes(mixerCopy, sent(own, FIRST_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), FIRST_AVATAR);
+
+    mixerCopy.pushIdentitySequenceNumber();
+    ownEcho(own, mixerCopy.identityByteArray());
+    QCOMPARE(own.getSkeletonModelURL(), FIRST_AVATAR);
+
+    mixerTakes(mixerCopy, sent(own, SECOND_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), SECOND_AVATAR);
+}
+
+// The fault the echo fixes: without it the avatar's next change goes out at the number the mixer already holds and
+// is dropped as old; the change after it gets through.
+void AvatarDataTests::withoutOwnIdentityEchoTest() {
+    AvatarData own;
+    AvatarData mixerCopy;
+    mixerTakes(mixerCopy, sent(own, FIRST_AVATAR));
+    mixerCopy.pushIdentitySequenceNumber();
+
+    mixerTakes(mixerCopy, sent(own, SECOND_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), FIRST_AVATAR);
+    mixerTakes(mixerCopy, sent(own, THIRD_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), THIRD_AVATAR);
+}
+
+// An echo that isn't newer than what the avatar has sent since (it was on its way) changes nothing: the first echo
+// doesn't restart the avatar's count, and the avatar's next change still reaches the mixer's copy.
+void AvatarDataTests::staleOwnIdentityEchoTest() {
+    AvatarData own;
+    AvatarData mixerCopy;
+    mixerTakes(mixerCopy, sent(own, FIRST_AVATAR));
+    const QByteArray oldEcho = mixerCopy.identityByteArray();
+    mixerTakes(mixerCopy, sent(own, SECOND_AVATAR));
+
+    ownEcho(own, oldEcho);
+    QCOMPARE(own.getSkeletonModelURL(), SECOND_AVATAR);
+
+    mixerTakes(mixerCopy, sent(own, THIRD_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), THIRD_AVATAR);
+}

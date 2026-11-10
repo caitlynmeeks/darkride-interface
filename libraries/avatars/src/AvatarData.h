@@ -1242,6 +1242,14 @@ public:
     // identityChanged returns true if identity has changed, false otherwise. Similarly for displayNameChanged and skeletonModelURLChange.
     void processAvatarIdentity(QDataStream& packetStream, bool& identityChanged, bool& displayNameChanged, bool& skeletonModelURLChanged);
 
+    // The avatar mixer's echo of the identity this avatar sends, for an avatar that isn't a person's MyAvatar (an
+    // agent's: an AI resident's body or a bot). The mixer moves the identity's sequence number on when it gives the
+    // avatar its session display name (on joining, after a name change) and echoes it; taking the echo keeps the
+    // sender level with the mixer's copy, so its next identity change isn't dropped as old. The sender's own count
+    // stays the real one: the first echo doesn't restart it, and an echo not newer than what was sent is read and
+    // dropped.
+    void processOwnIdentityEcho(QDataStream& packetStream);
+
     QByteArray packTrait(AvatarTraits::TraitType traitType) const;
     QByteArray packTraitInstance(AvatarTraits::TraitType traitType, AvatarTraits::TraitInstanceID instanceID);
 
@@ -1946,6 +1954,7 @@ protected:
     bool _identityDataChanged { false };
     udt::SequenceNumber _identitySequenceNumber { 0 };
     bool _hasProcessedFirstIdentity { false };
+    bool _takingOwnEcho { false };  // in processOwnIdentityEcho
     float _density;
     int _replicaIndex { 0 };
     bool _isNewAvatar { true };

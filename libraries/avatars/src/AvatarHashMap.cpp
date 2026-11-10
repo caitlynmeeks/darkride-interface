@@ -321,6 +321,13 @@ void AvatarHashMap::processAvatarIdentityPacket(QSharedPointer<ReceivedMessage> 
             }
         }
 
+        // an agent's own identity, echoed by the mixer (no MyAvatar under the null id took it above): its own avatar
+        // takes it, so its identity's sequence number keeps level with the mixer's copy, and no entry is made for it
+        if (identityUUID != EMPTY && _ownAvatar && identityUUID == nodeList->getSessionUUID()) {
+            _ownAvatar->processOwnIdentityEcho(avatarIdentityStream);
+            continue;
+        }
+
         if (!nodeList->isIgnoringNode(identityUUID) || nodeList->getRequestsDomainListData()) {
             // mesh URL for a UUID, find avatar in our list
             bool isNewAvatar;
