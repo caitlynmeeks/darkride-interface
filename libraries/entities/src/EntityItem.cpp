@@ -2961,10 +2961,18 @@ bool EntityItem::matchesJSONFilters(const QJsonObject& jsonFilters) const {
                 return true;
             }
         } else if (property == COLLIDABLE_PROPERTY && value == EntityQueryFilterSymbol::NonDefault) {
-            // anything a vehicle can hit without an asset to load: a collidable entity with a primitive shape
+            // anything a vehicle can hit: a collidable entity with a primitive shape, which needs no asset, and a
+            // collidable model with a static mesh shape (a road or a wall built from a model), whose mesh the physics
+            // server builds from the model's file. A dynamic model never reports a static mesh (ModelEntityItem turns
+            // it into a compound), so only models that stand still pass here.
             anyFilter = true;
             if (!getCollisionless()) {
                 switch (getShapeType()) {
+                    case SHAPE_TYPE_STATIC_MESH:
+                        if (getType() == EntityTypes::Model) {
+                            return true;
+                        }
+                        break;
                     case SHAPE_TYPE_BOX:
                     case SHAPE_TYPE_SPHERE:
                     case SHAPE_TYPE_ELLIPSOID:
