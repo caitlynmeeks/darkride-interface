@@ -71,6 +71,14 @@ private:
     quint64 _lastTerrainTime { 0 };
     bool _running { false };
 
+    // The start of the world: nothing is stepped until the first full scene has arrived and every ground mesh under
+    // way (terrains, models) is built or has failed, or a time limit passes; a vehicle parked on ground that loads a
+    // moment after it would fall through otherwise.
+    bool _holdingForGround { true };
+    bool _firstSceneIn { false };
+    quint64 _holdStart { 0 };
+    int _groundCleanPasses { 0 };
+
     // stats
     quint64 _stepsTaken { 0 };
     quint64 _statesPublished { 0 };

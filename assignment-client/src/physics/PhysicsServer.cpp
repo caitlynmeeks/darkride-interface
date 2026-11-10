@@ -171,7 +171,8 @@ void PhysicsServer::step() {
         _entityViewer.queryOctree();
         _lastQueryTime = now;
     }
-    if (now - _lastTerrainTime > TERRAIN_INTERVAL) {
+    // (ten times as often while the start of the world waits for its ground)
+    if (now - _lastTerrainTime > (_holdingForGround ? TERRAIN_INTERVAL / 10 : TERRAIN_INTERVAL)) {
         updateTerrains();
         _lastTerrainTime = now;
     }
@@ -192,9 +193,27 @@ void PhysicsServer::step() {
     // with no train, no vehicle and nothing awake, the step is skipped (round 9): a world of resting things costs nothing
     _physicsEngine->setIdleWhenStill(idleSkipAllowed() && _entitySimulation->getTrackSimulation()->getNumTrains() == 0
                                      && _entitySimulation->getVehicleSimulation()->getNumVehicles() == 0);
-    tree->withWriteLock([&] {
-        _physicsEngine->stepSimulation();
-    });
+    if (_holdingForGround) {
+        // The start of the world: three passes of the ground's update in a row with the first scene in, nothing
+        // fetching or reading and no mesh on a worker, and the hold ends; or the time limit does it.
+        const quint64 GROUND_HOLD_LIMIT = 30 * USECS_PER_SECOND;
+        const int GROUND_CLEAN_PASSES = 3;
+        if (_holdStart == 0) {
+            _holdStart = now;
+        }
+        const bool timedOut = now - _holdStart > GROUND_HOLD_LIMIT;
+        if (_groundCleanPasses >= GROUND_CLEAN_PASSES || timedOut) {
+            _holdingForGround = false;
+            qCInfo(physics) << "physics-server: the world's ground is" << (timedOut ? "NOT all in after the time limit; stepping anyway" : "in; stepping")
+                << "after" << (now - _holdStart) / 1000 << "ms (" << _physicsEngine->getNumCollisionObjects() << "bodies,"
+                << (_firstSceneIn ? "first scene in" : "no first scene yet") << ")";
+        }
+    }
+    if (!_holdingForGround) {
+        tree->withWriteLock([&] {
+            _physicsEngine->stepSimulation();
+        });
+    }
     if (_physicsEngine->hasOutgoingChanges()) {
         auto& collisionEvents = _physicsEngine->getCollisionEvents();
         tree->withWriteLock([&] {
@@ -326,6 +345,16 @@ void PhysicsServer::updateTerrains() {
     }
     for (auto& model : models) {
         model->update();
+    }
+    if (_holdingForGround) {
+        bool pending = !_firstSceneIn || _shapeManager.hasPendingMeshShapes();
+        for (auto& terrain : terrains) {
+            pending = pending || terrain->isShapePending();
+        }
+        for (auto& model : models) {
+            pending = pending || model->isShapePending();
+        }
+        _groundCleanPasses = pending ? 0 : _groundCleanPasses + 1;
     }
 }
 
@@ -469,6 +498,7 @@ void PhysicsServer::handleOctreePacket(QSharedPointer<ReceivedMessage> message, 
         _entityViewer.processEraseMessage(*message, senderNode);
     } else if (packetType == PacketType::EntityQueryInitialResultsComplete) {
         _entityViewer.handleInitialResultsComplete(message, senderNode);
+        _firstSceneIn = true;
     }
 }
 

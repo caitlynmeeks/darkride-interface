@@ -82,6 +82,13 @@ void ServerTerrainEntityItem::computeShapeInfo(ShapeInfo& info) {
     withReadLock([&] { info = _shapeInfo; });
 }
 
+bool ServerTerrainEntityItem::isShapePending() const {
+    if (getShapeType() == SHAPE_TYPE_NONE) {
+        return false;
+    }
+    return resultWithReadLock<bool>([&] { return !_built; });
+}
+
 void ServerTerrainEntityItem::update() {
     // The properties are read outside the lock (their getters take the entity's read lock); the fetch and build state
     // under it

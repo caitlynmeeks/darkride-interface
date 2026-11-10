@@ -39,6 +39,8 @@ public:
     void update();
 
     bool hasShape() const { return _shapeReady; }
+    // true while the ground's mesh is still on its way: not built yet, and not given up on
+    bool isShapePending() const;
     size_t getTriangleCount() const { return _triangles; }
 
 private:
