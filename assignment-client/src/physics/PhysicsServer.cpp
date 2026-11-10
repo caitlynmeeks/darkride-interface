@@ -44,6 +44,7 @@
 #include <OBJSerializer.h>
 #include <hfm/ModelFormatRegistry.h>
 
+#include "GroundProgress.h"
 #include "ServerModelEntityItem.h"
 #include "ServerTerrainEntityItem.h"
 #include "ServerTrackEntityItem.h"
@@ -374,8 +375,9 @@ void PhysicsServer::updateTerrains() {
         for (auto& model : models) {
             waiting += model->isShapePending() ? 1 : 0;
         }
-        const quint64 state = ((quint64)(terrains.size() + models.size() + tracks.size()) << 32) | ((quint64)waiting << 1)
-            | (_firstSceneIn ? 1 : 0);
+        // ... and how many bytes of their files have come in: a file still arriving is progress too
+        const quint64 state = (((quint64)(terrains.size() + models.size() + tracks.size()) << 32) | ((quint64)waiting << 1)
+            | (_firstSceneIn ? 1 : 0)) + (groundProgressCounter().load() << 40);
         if (state != _groundState) {
             _groundState = state;
             _groundProgressTime = usecTimestampNow();

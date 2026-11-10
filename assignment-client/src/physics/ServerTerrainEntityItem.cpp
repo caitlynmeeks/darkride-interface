@@ -19,6 +19,8 @@
 
 #include "ServerTerrainEntityItem.h"
 
+#include "GroundProgress.h"
+
 #include <atomic>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -164,6 +166,8 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
         return;
     }
     request->setCacheEnabled(false);
+    // bytes arriving are the ground still on its way: the start's wait for the ground goes on while they come
+    connect(request, &ResourceRequest::progress, this, [](qint64, qint64) { ++groundProgressCounter(); });
     // The handler owns the request from the moment it takes it below: it keeps the object alive until it returns, on
     // every way out, and lets it go only then. While the file is being read and built the entity counts as still
     // fetching (_building), so update() asks once per URL and version.

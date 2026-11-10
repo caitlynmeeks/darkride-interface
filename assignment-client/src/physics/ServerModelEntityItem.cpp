@@ -12,6 +12,8 @@
 
 #include "ServerModelEntityItem.h"
 
+#include "GroundProgress.h"
+
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
@@ -332,6 +334,7 @@ void ServerModelEntityItem::fetch(const QString& url, const QString& key, const 
         }
     };
     request->setCacheEnabled(true);
+    connect(request, &ResourceRequest::progress, this, [](qint64, qint64) { ++groundProgressCounter(); });
     // The handler owns the request from the moment it takes it below, on every way out (as the terrain's does).
     connect(request, &ResourceRequest::finished, this, [this, request, url, fetchURL, key, dimensions, registrationPoint, serial, donePending] {
         bool mine = false;
