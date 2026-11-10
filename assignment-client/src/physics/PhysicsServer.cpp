@@ -196,15 +196,26 @@ void PhysicsServer::step() {
     if (_holdingForGround) {
         // The start of the world: three passes of the ground's update in a row with the first scene in, nothing
         // fetching or reading and no mesh on a worker, and the hold ends; or the time limit does it.
-        const quint64 GROUND_HOLD_LIMIT = 30 * USECS_PER_SECOND;
+        // The limit is on standing still, not on the whole wait: while items keep arriving and finishing the hold
+        // goes on (a slow build is a slow start, never a fall); thirty seconds with nothing moving ends it, and so
+        // does a ceiling on the whole.
+        const quint64 GROUND_STALL_LIMIT = 30 * USECS_PER_SECOND;
+        const quint64 GROUND_HOLD_CEILING = 300 * USECS_PER_SECOND;
         const int GROUND_CLEAN_PASSES = 3;
         if (_holdStart == 0) {
             _holdStart = now;
+            _groundProgressTime = now;
         }
-        const bool timedOut = now - _holdStart > GROUND_HOLD_LIMIT;
+        // (the progress time is stamped inside this pass, after `now` was read: never subtract it from an earlier `now`)
+        const bool stalled = now > _groundProgressTime && now - _groundProgressTime > GROUND_STALL_LIMIT;
+        const bool timedOut = stalled || now - _holdStart > GROUND_HOLD_CEILING;
         if (_groundCleanPasses >= GROUND_CLEAN_PASSES || timedOut) {
             _holdingForGround = false;
-            qCInfo(physics) << "physics-server: the world's ground is" << (timedOut ? "NOT all in after the time limit; stepping anyway" : "in; stepping")
+            if (timedOut) {
+                qCWarning(physics) << "physics-server: THE WORLD'S GROUND IS NOT ALL IN (nothing moved for 30 s, or five minutes passed):"
+                    << "stepping anyway; a vehicle on ground still to come will fall";
+            }
+            qCInfo(physics) << "physics-server: the world's ground is" << (timedOut ? "not all in; stepping" : "in; stepping")
                 << "after" << (now - _holdStart) / 1000 << "ms (" << _physicsEngine->getNumCollisionObjects() << "bodies,"
                 << (_firstSceneIn ? "first scene in" : "no first scene yet") << ")";
         }
@@ -355,6 +366,20 @@ void PhysicsServer::updateTerrains() {
             pending = pending || model->isShapePending();
         }
         _groundCleanPasses = pending ? 0 : _groundCleanPasses + 1;
+        // the ground's state as one number: how many items there are and how many are still on their way
+        size_t waiting = 0;
+        for (auto& terrain : terrains) {
+            waiting += terrain->isShapePending() ? 1 : 0;
+        }
+        for (auto& model : models) {
+            waiting += model->isShapePending() ? 1 : 0;
+        }
+        const quint64 state = ((quint64)(terrains.size() + models.size() + tracks.size()) << 32) | ((quint64)waiting << 1)
+            | (_firstSceneIn ? 1 : 0);
+        if (state != _groundState) {
+            _groundState = state;
+            _groundProgressTime = usecTimestampNow();
+        }
     }
 }
 

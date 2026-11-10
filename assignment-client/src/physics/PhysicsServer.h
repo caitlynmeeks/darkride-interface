@@ -78,6 +78,8 @@ private:
     bool _firstSceneIn { false };
     quint64 _holdStart { 0 };
     int _groundCleanPasses { 0 };
+    quint64 _groundProgressTime { 0 };   // the last time the ground's state moved (an item arrived, finished or failed)
+    quint64 _groundState { 0 };
 
     // stats
     quint64 _stepsTaken { 0 };
