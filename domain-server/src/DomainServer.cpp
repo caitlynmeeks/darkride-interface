@@ -40,6 +40,7 @@
 #include <DependencyManager.h>
 #include <HifiConfigVariantMap.h>
 #include <HTTPConnection.h>
+#include <HTTPRequestGuard.h>
 #include <LogUtils.h>
 #include <NetworkingConstants.h>
 #include <udt/PacketHeaders.h>
@@ -170,7 +171,9 @@ bool DomainServer::forwardMetaverseAPIRequest(HTTPConnection* connection,
 DomainServer::DomainServer(int argc, char* argv[]) :
     QCoreApplication(argc, argv),
     _gatekeeper(this),
-    _httpManager(QHostAddress::AnyIPv4, DOMAIN_SERVER_HTTP_PORT, QString("%1/resources/web/").arg(QCoreApplication::applicationDirPath()), this)
+    // 127.0.0.1 until the settings are read: updateSettingsPageListenAddress() opens every address once the page is
+    // protected
+    _httpManager(QHostAddress::LocalHost, DOMAIN_SERVER_HTTP_PORT, QString("%1/resources/web/").arg(QCoreApplication::applicationDirPath()), this)
 {
     if (_parentPID != -1) {
         watchParentProcess(_parentPID);
@@ -238,6 +241,9 @@ DomainServer::DomainServer(int argc, char* argv[]) :
             this, &DomainServer::updateDownstreamNodes);
     connect(&_settingsManager, &DomainServerSettingsManager::settingsUpdated,
             this, &DomainServer::updateUpstreamNodes);
+    // queued: the save that set or removed the password has its answer out first
+    connect(&_settingsManager, &DomainServerSettingsManager::settingsUpdated,
+            this, &DomainServer::updateSettingsPageListenAddress, Qt::QueuedConnection);
 
     setupGroupCacheRefresh();
 
@@ -247,6 +253,8 @@ DomainServer::DomainServer(int argc, char* argv[]) :
         _oauthEnable = optionallyReadX509KeyAndCertificate();
     }
     _settingsManager.setOAuthInUse(_oauthEnable);
+
+    updateSettingsPageListenAddress();
 
     _settingsManager.apiRefreshGroupInformation();
 
@@ -1962,6 +1970,11 @@ bool DomainServer::handleHTTPRequest(HTTPConnection* connection, const QUrl& url
 
     const QString UUID_REGEX_STRING = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
+    // before anything else, the assignment script and ID lookups below included
+    if (!passesSettingsPageGuard(connection)) {
+        return true;
+    }
+
     QPointer<HTTPConnection> connectionPtr { connection };
 
     auto nodeList = DependencyManager::get<LimitedNodeList>();
@@ -2184,8 +2197,12 @@ bool DomainServer::handleHTTPRequest(HTTPConnection* connection, const QUrl& url
 
             return true;
         } else if (url.path() == URI_RESTART) {
-            connection->respond(HTTPConnection::StatusCode204);
-            restart();
+            // a restart changes something, so it takes a POST, which the Origin check covers: an image on another
+            // site sends a GET, with the browser's saved sign-in
+            Headers allowHeader;
+            allowHeader.insert("Allow", "POST");
+            connection->respond(HTTPConnection::StatusCode405, "Restart with a POST.", HTTPConnection::DefaultContentType,
+                                allowHeader);
             return true;
         } else if (url.path() == URI_API_METAVERSE_INFO) {
             QJsonObject rootJSON {
@@ -2238,7 +2255,13 @@ bool DomainServer::handleHTTPRequest(HTTPConnection* connection, const QUrl& url
             }
         }
     } else if (connection->requestOperation() == QNetworkAccessManager::PostOperation) {
-        if (url.path() == URI_ASSIGNMENT) {
+        if (url.path() == URI_RESTART) {
+            connection->respond(HTTPConnection::StatusCode204);
+            // a second for the answer to go out first, as after a settings save that restarts
+            const int DOMAIN_SERVER_RESTART_TIMER_MSECS = 1000;
+            QTimer::singleShot(DOMAIN_SERVER_RESTART_TIMER_MSECS, this, &DomainServer::restart);
+            return true;
+        } else if (url.path() == URI_ASSIGNMENT) {
             // this is a script upload - ask the HTTPConnection to parse the form data
             QList<FormData> formData = connection->parseFormData();
 
@@ -2772,8 +2795,8 @@ std::pair<bool, QString>  DomainServer::isAuthenticatedRequest(HTTPConnection* c
             // we don't know about this user yet, so they are not yet authenticated
             return { false, QString() };
         }
-    } else if (_settingsManager.valueForKeyPath(BASIC_AUTH_USERNAME_KEY_PATH).isValid()) {
-        // config file contains username and password combinations for basic auth
+    } else if (settingsPageIsProtected()) {
+        // a username with a non-empty stored password hash: Basic sign-in
         const QByteArray BASIC_AUTH_HEADER_KEY = "Authorization";
 
         // check if a username and password have been provided with the request
@@ -2795,10 +2818,9 @@ std::pair<bool, QString>  DomainServer::isAuthenticatedRequest(HTTPConnection* c
                     QVariant settingsPasswordVariant = _settingsManager.valueForKeyPath(BASIC_AUTH_PASSWORD_KEY_PATH);
 
                     QString settingsPassword = settingsPasswordVariant.isValid() ? settingsPasswordVariant.toString() : "";
-                    QString hexHeaderPassword = headerPassword.isEmpty() ? QString() :
-                        QString::fromLatin1(QCryptographicHash::hash(headerPassword.toUtf8(), QCryptographicHash::Sha256).toHex());
 
-                    if (settingsUsername == headerUsername && hexHeaderPassword == settingsPassword) {
+                    if (http_request_guard::basicCredentialsMatch(headerUsername, headerPassword,
+                                                                  settingsUsername, settingsPassword)) {
                         return { true, headerUsername };
                     }
                 }
@@ -2824,9 +2846,77 @@ std::pair<bool, QString>  DomainServer::isAuthenticatedRequest(HTTPConnection* c
         return { false, QString() };
 
     } else {
-        // we don't have an OAuth URL + admin roles/usernames, so all users are authenticated
+        // not protected: the guard has let in only this computer (passesSettingsPageGuard)
         return { true, QString() };
     }
+}
+
+bool DomainServer::settingsPageIsProtected() {
+    static const QString ADMIN_USERS_CONFIG_KEY = "oauth.admin-users";
+    static const QString ADMIN_ROLES_CONFIG_KEY = "oauth.admin-roles";
+    static const QString BASIC_AUTH_USERNAME_KEY_PATH = "security.http_username";
+    static const QString BASIC_AUTH_PASSWORD_KEY_PATH = "security.http_password";
+
+    const bool adminSignInWithAdminList = _oauthEnable &&
+        (!_settingsManager.valueForKeyPath(ADMIN_USERS_CONFIG_KEY).toStringList().isEmpty() ||
+         !_settingsManager.valueForKeyPath(ADMIN_ROLES_CONFIG_KEY).toStringList().isEmpty());
+
+    return http_request_guard::pageIsProtected(adminSignInWithAdminList,
+                                               _settingsManager.valueForKeyPath(BASIC_AUTH_USERNAME_KEY_PATH).toString(),
+                                               _settingsManager.valueForKeyPath(BASIC_AUTH_PASSWORD_KEY_PATH).toString());
+}
+
+void DomainServer::updateSettingsPageListenAddress() {
+    const bool isProtected = settingsPageIsProtected();
+    const QHostAddress address = http_request_guard::listenAddressFor(isProtected);
+    const bool isMove = address != _httpManager.listenAddress();
+
+    // also tries again when an earlier move couldn't listen
+    _httpManager.setListenAddress(address);
+
+    if (isMove || !_settingsPageListenLogged) {
+        _settingsPageListenLogged = true;
+        if (isProtected) {
+            qInfo() << "Settings page: on every address, behind its" << (_oauthEnable ? "admin sign-in" : "password");
+        } else {
+            qInfo().noquote() << QString("Settings page: on this computer only (http://localhost:%1) until a settings "
+                                         "password is set").arg(DOMAIN_SERVER_HTTP_PORT);
+        }
+    }
+}
+
+bool DomainServer::passesSettingsPageGuard(HTTPConnection* connection) {
+    http_request_guard::Request request;
+    request.peer = connection->peerAddress();
+    request.operation = connection->requestOperation();
+    request.host = connection->requestHeader("Host");
+    request.origin = connection->requestHeader("Origin");
+    request.referer = connection->requestHeader("Referer");
+    request.secFetchSite = connection->requestHeader("Sec-Fetch-Site");
+
+    switch (http_request_guard::check(request, settingsPageIsProtected())) {
+        case http_request_guard::Verdict::Allow:
+            return true;
+        case http_request_guard::Verdict::NotThisComputer:
+            qDebug() << "Settings page: refused a request from" << request.peer << "(this computer only until a settings "
+                        "password is set)";
+            connection->respond(HTTPConnection::StatusCode403,
+                                "Open this page on the server's own computer, or set a settings password first.");
+            return false;
+        case http_request_guard::Verdict::NotLocalHost:
+            qDebug() << "Settings page: refused a request for host" << request.host << "(this computer only until a "
+                        "settings password is set)";
+            connection->respond(HTTPConnection::StatusCode403,
+                                QString("Open this page at http://localhost:%1 on the server's own computer, or set a "
+                                        "settings password first.").arg(DOMAIN_SERVER_HTTP_PORT).toUtf8());
+            return false;
+        case http_request_guard::Verdict::CrossSite:
+            qDebug() << "Settings page: refused a change from another site, Origin" << request.origin << "Referer"
+                     << request.referer << "Sec-Fetch-Site" << request.secFetchSite;
+            connection->respond(HTTPConnection::StatusCode403, "This change didn't come from this world's settings page.");
+            return false;
+    }
+    return false;
 }
 
 const QString OAUTH_JSON_ACCESS_TOKEN_KEY = "access_token";

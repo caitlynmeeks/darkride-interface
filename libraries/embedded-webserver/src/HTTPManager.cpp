@@ -20,6 +20,7 @@
 #include <QtNetwork/QTcpSocket>
 
 #include "HTTPConnection.h"
+#include "HTTPRequestGuard.h"
 #include "EmbeddedWebserverLogging.h"
 
 const int SOCKET_ERROR_EXIT_CODE = 2;
@@ -211,11 +212,44 @@ bool HTTPManager::bindSocket() {
         qCDebug(embeddedwebserver) << "TCP socket is listening on" << serverAddress() << "and port" << serverPort();
         
         return true;
-    } else {
+    } else if (_quitIfListenFails) {
         QString errorMessage = "Failed to open HTTP server socket: " + errorString() + ", can't continue";
         QMetaObject::invokeMethod(this, "queuedExit", Qt::QueuedConnection, Q_ARG(QString, errorMessage));
         return false;
+    } else {
+        qCCritical(embeddedwebserver) << "Can't listen on" << _listenAddress << "port" << _port << ":" << errorString()
+            << "- nothing listens; trying again in" << SOCKET_CHECK_INTERVAL_IN_MS / 1000 << "s";
+        return false;
     }
+}
+
+bool HTTPManager::setListenAddress(const QHostAddress& listenAddress) {
+    if (listenAddress == _listenAddress && isListening()) {
+        return true;
+    }
+
+    // the old address stops first: if the new listen fails, nothing listens
+    close();
+    _listenAddress = listenAddress;
+    _quitIfListenFails = false;
+
+    if (listenAddress.isLoopback()) {
+        // a connection from another computer that hasn't had its answer goes now; one that has its answer and is
+        // only sending it out finishes
+        const auto connections = findChildren<HTTPConnection*>(QString(), Qt::FindDirectChildrenOnly);
+        for (HTTPConnection* connection : connections) {
+            QTcpSocket* socket = connection->socket();
+            if (!http_request_guard::isLoopbackPeer(connection->peerAddress()) &&
+                socket->state() == QAbstractSocket::ConnectedState) {
+                qCDebug(embeddedwebserver) << "Closing a connection from" << connection->peerAddress()
+                    << "on the move to" << listenAddress;
+                socket->abort();
+                connection->deleteLater();
+            }
+        }
+    }
+
+    return bindSocket();
 }
 
 void HTTPManager::queuedExit(QString errorMessage) {

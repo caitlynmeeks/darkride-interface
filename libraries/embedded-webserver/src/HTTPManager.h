@@ -37,6 +37,12 @@ public:
     
     bool handleHTTPRequest(HTTPConnection* connection, const QUrl& url, bool skipSubHandler = false) override;
 
+    /// Listens on another address, same port: closes the listening socket and listens again. Moving to a loopback
+    /// address also closes every connection from another computer that hasn't had its answer yet. If the new listen
+    /// fails, nothing listens (never the old address): a log line, and a try every 30 s, without quitting.
+    bool setListenAddress(const QHostAddress& listenAddress);
+    const QHostAddress& listenAddress() const { return _listenAddress; }
+
 private slots:
     void isTcpServerListening();
     void queuedExit(QString errorMessage);
@@ -54,6 +60,7 @@ protected:
     HTTPRequestHandler* _requestHandler;
     QTimer* _isListeningTimer;
     const quint16 _port;
+    bool _quitIfListenFails { true };  // at start, as before; not after setListenAddress()
 };
 
 #endif // hifi_HTTPManager_h
