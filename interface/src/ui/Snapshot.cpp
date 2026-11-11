@@ -632,7 +632,7 @@ void Snapshot::deleteFromUserFiles(const QString& url) {
     }
     auto accountManager = DependencyManager::get<AccountManager>();
     if (!accountManager->isLoggedIn()) {
-        emit snapshotDeleted(url, "you are not logged in");
+        emit snapshotDeleted(url, "you're signed out");
         return;
     }
     QNetworkRequest request = accountManager->createRequest(USER_FILES_API_PATH, AccountManagerAuth::Required);

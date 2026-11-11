@@ -318,7 +318,7 @@ void UserFiles::onListing(QNetworkReply* reply) {
     if (reply->error() != QNetworkReply::NoError) {
         QString why = errorText(reply);
         qCWarning(interfaceapp) << "My Files listing failed:" << why;
-        emit failed("Could not list your files: " + why);
+        emit failed("Couldn't list your files: " + why);
         emit listingFailed(why);
         return;
     }
@@ -415,7 +415,7 @@ void UserFiles::run(const QString& route, QNetworkAccessManager::Operation opera
                     const QList<QPair<QString, QString>>& query, const QString& what) {
     QNetworkReply* reply = send(route, operation, query);
     if (!reply) {
-        emit failed("Could not " + what + ": you're signed out");
+        emit failed("Couldn't " + what + ": you're signed out");
         return;
     }
     connect(reply, &QNetworkReply::finished, this, [this, reply, what] {
@@ -423,7 +423,7 @@ void UserFiles::run(const QString& route, QNetworkAccessManager::Operation opera
         if (reply->error() != QNetworkReply::NoError) {
             QString why = errorText(reply);
             qCWarning(interfaceapp) << "My Files:" << what << "failed:" << reply->url().toString() << why;
-            emit failed("Could not " + what + ": " + why);
+            emit failed("Couldn't " + what + ": " + why);
             refresh();   // the views go back to what the server has
             return;
         }

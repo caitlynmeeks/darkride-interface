@@ -450,7 +450,7 @@ TerrainLayersEditor::TerrainLayersEditor(const PropertySpec& spec, QWidget* pare
     };
     color(_tint, colorSpec("tint", "Tint"), "Layer Tint", [](terrain::Layer& layer, const QColor& value) { layer.tint = fromQColor(value); });
     _tint->setToolTip("Multiplies the texture; white leaves it as it is");
-    color(_color, colorSpec("color", "Colour"), "Layer Colour", [](terrain::Layer& layer, const QColor& value) { layer.color = fromQColor(value); });
+    color(_color, colorSpec("color", "Color"), "Layer Color", [](terrain::Layer& layer, const QColor& value) { layer.color = fromQColor(value); });
     _color->setToolTip("The plain colour: drawn without a texture, and until the texture is in");
 
     _visible = new QCheckBox(_fields);

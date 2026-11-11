@@ -517,12 +517,14 @@ Page {
             ListRow {
                 // noclip (Caity, 10-25: "should be" in Settings); also the Avatar panel's, and Navigate > Walk Through
                 // Walls with its key
-                label: "Collide with the world"
+                // named as Navigate's, so one setting has one name (mary 11-11); on = no collisions, shown inverted
+                // only: what is kept is still the avatar's own collisionsEnabled, so no one's choice flips
+                label: "Walk through walls"
                 // the menu's Ctrl is the Command key on a Mac
-                detail: "Off: walk through walls (noclip). Key: " + (Qt.platform.os === "osx" ? "⌘ Shift N" : "Ctrl+Shift+N")
+                detail: "Noclip. Key: " + (Qt.platform.os === "osx" ? "⌘ Shift N" : "Ctrl+Shift+N")
                 Toggle {
-                    checked: general.collisions
-                    onToggled: { MyAvatar.collisionsEnabled = checked; general.refresh(); }
+                    checked: !general.collisions
+                    onToggled: { MyAvatar.collisionsEnabled = !checked; general.refresh(); }
                 }
             }
         }
@@ -1210,10 +1212,10 @@ Page {
         Section {
             title: "Theme"
             footer: appearance.status !== "" ? appearance.status
-                : "A theme file holds colours only, so a theme from anyone is safe to load."
+                : "A theme file holds colors only, so a theme from anyone is safe to load."
 
             PickerRow {
-                label: "Colours"
+                label: "Colors"
                 current: PanelTheme.scheme
                 model: {
                     var choices = Theme.schemeOrder.map(function (key) {
