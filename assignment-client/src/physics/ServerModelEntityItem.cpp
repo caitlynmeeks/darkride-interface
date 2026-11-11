@@ -73,6 +73,16 @@ namespace {
         }
     }
 
+    // the one form an address has in the failure list, whoever wrote it and however (an upper-case host, a default
+    // port spelled out, a letter given as a percent code are the same address)
+    std::string addressKey(const QUrl& url) {
+        return url.adjusted(QUrl::NormalizePathSegments).toString(QUrl::FullyEncoded).toStdString();
+    }
+
+    // The two lists stay small: each address an editor tries adds an entry. Past the limit they start again (a
+    // refusal forgotten costs one more fetch and one more check, nothing else).
+    const size_t MAX_REMEMBERED = 4096;
+
     QString shapeKey(const QString& hash, const glm::vec3& dimensions) {
         return QString("collision/%1/%2,%3,%4").arg(hash)
             .arg((double)dimensions.x, 0, 'g', 9).arg((double)dimensions.y, 0, 'g', 9).arg((double)dimensions.z, 0, 'g', 9);
@@ -140,6 +150,7 @@ namespace {
     struct ReadOutcome {
         std::shared_ptr<const hfm::CollisionMesh> mesh;
         QString error;
+        bool isNamedContent { false };  // the bytes are the content the name gives (whether or not the reader took them)
     };
 
     // The check and the read, on a worker: nothing of the entity is touched here.
@@ -153,6 +164,7 @@ namespace {
             outcome.error = "its content is not the one its name gives";
             return outcome;
         }
+        outcome.isNamedContent = true;
         hfm::CollisionMesh mesh;
         const hfm::collisionfile::ReadResult result = hfm::collisionfile::read(data, mesh);
         if (result != hfm::collisionfile::ReadResult::Ok) {
@@ -405,7 +417,7 @@ void ServerModelEntityItem::update() {
             Shared& all = sharedFiles();
             std::lock_guard<std::mutex> guard(all.mutex);
             refused = all.refused.count(hash.toStdString()) > 0;
-            auto failure = all.failures.find(address.trimmed().toStdString());
+            auto failure = all.failures.find(addressKey(QUrl(address.trimmed())));
             if (failure != all.failures.end()) {
                 notBefore = failure->second.notBefore;
             }
@@ -474,8 +486,9 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
         if (result != ResourceRequest::Success) {
             // An address the rule refuses, or a file that is not there, is not asked for again until the model names
             // another. Anything else may be the file's server being late: asked again, each time after twice as long.
-            const bool isFinal = result == ResourceRequest::AccessDenied || result == ResourceRequest::NotFound
-                || result == ResourceRequest::InvalidURL;
+            // an address the rule refuses stays refused; a file that is not there may be on its way (an upload still
+            // finishing), so it is asked for again like any other failure, after longer each time
+            const bool isFinal = result == ResourceRequest::AccessDenied || result == ResourceRequest::InvalidURL;
             quint64 retryAfter = 0;
             int wait = 0;
             {
@@ -483,7 +496,10 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
                 const int LAST_RETRY_SECONDS = 600;
                 Shared& all = sharedFiles();
                 std::lock_guard<std::mutex> guard(all.mutex);
-                Shared::Failure& failure = all.failures[url.toString().toStdString()];
+                if (all.failures.size() >= MAX_REMEMBERED) {
+                    all.failures.clear();
+                }
+                Shared::Failure& failure = all.failures[addressKey(url)];
                 if (isFinal) {
                     failure.notBefore = NEVER;
                 } else {
@@ -494,7 +510,7 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
             }
             qCWarning(physics) << "physics-server: model" << getName() << getID() << "collision file" << file
                 << "could not be fetched:" << request->getResultString()
-                << (isFinal ? QString("(not asked again until the model names another)") : QString("(trying again in %1 s)").arg(wait));
+                << (isFinal ? QString("(not asked again)") : QString("(trying again in %1 s)").arg(wait));
             donePending(hash);
             withWriteLock([&] { _working = false; });
             fail(key, retryAfter);
@@ -508,7 +524,8 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
         QThreadPool::globalInstance()->start(QRunnable::create([weakThis, data, url, file, hash, key, dimensions, serial, name, id] {
             const quint64 began = usecTimestampNow();
             ReadOutcome outcome = readFile(data, url);
-            const bool readOk = (bool)outcome.mesh;     // the content itself: read, or refused whoever names it
+            const bool readOk = (bool)outcome.mesh;
+            const bool namedContent = outcome.isNamedContent;
             std::shared_ptr<const ShapeInfo> shape;
             if (outcome.mesh) {
                 shape = makeShape(*outcome.mesh, key, dimensions);
@@ -526,9 +543,21 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
             {
                 Shared& all = sharedFiles();
                 std::lock_guard<std::mutex> guard(all.mutex);
-                all.failures.erase(url.toString().toStdString());
-                if (!readOk) {
+                if (readOk) {
+                    all.failures.erase(addressKey(url));
+                } else if (namedContent) {
+                    // the content its name gives, and the reader refuses it: that content is refused wherever it is
+                    if (all.refused.size() >= MAX_REMEMBERED) {
+                        all.refused.clear();
+                    }
                     all.refused.insert(hash.toStdString());
+                } else {
+                    // some other content under that name (or too much of it): this address is not asked again; the
+                    // content the name stands for is judged only by bytes that are it
+                    if (all.failures.size() >= MAX_REMEMBERED) {
+                        all.failures.clear();
+                    }
+                    all.failures[addressKey(url)].notBefore = NEVER;
                 }
             }
             const quint64 took = (usecTimestampNow() - began) / 1000;
