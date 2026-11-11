@@ -238,6 +238,12 @@ public:
      */
     Q_INVOKABLE virtual void setSkeletonModelURL(const QUrl& skeletonModelURL) override;
 
+    // The name and the session name, like the avatar's address above, are set on this object's thread, as everything
+    // in its identity packet is; a caller on another thread waits. These are the properties' writers, not new script
+    // functions.
+    virtual void setDisplayName(const QString& displayName) override;
+    virtual void setSessionDisplayName(const QString& sessionDisplayName) override;
+
     /**jsdoc
      * Sets one of the worn avatar's menu parameters (the .fst's <code>avatarMenu</code>), as a person's Avatar menu does
      * with <code>MyAvatar.setAvatarParameter</code>: everyone sees the avatar with it. Only parameters the avatar shares

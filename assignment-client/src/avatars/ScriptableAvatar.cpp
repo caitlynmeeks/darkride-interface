@@ -369,7 +369,33 @@ bool ScriptableAvatar::isJointDataValid(const QString& name) const {
     return index != -1 && isJointDataValid(index);
 }
 
+void ScriptableAvatar::setDisplayName(const QString& displayName) {
+    // Set on this object's thread, as everything in its identity packet is; the caller waits.
+    if (QThread::currentThread() != thread()) {
+        hifi::qt::blockingInvoke(__FUNCTION__, this, [&] { setDisplayName(displayName); });
+        return;
+    }
+    AvatarData::setDisplayName(displayName);
+}
+
+void ScriptableAvatar::setSessionDisplayName(const QString& sessionDisplayName) {
+    // as setDisplayName
+    if (QThread::currentThread() != thread()) {
+        hifi::qt::blockingInvoke(__FUNCTION__, this, [&] { setSessionDisplayName(sessionDisplayName); });
+        return;
+    }
+    AvatarData::setSessionDisplayName(sessionDisplayName);
+}
+
 void ScriptableAvatar::setSkeletonModelURL(const QUrl& skeletonModelURL) {
+    // as setDisplayName. The main thread keeps handling events while it waits for an agent to stop
+    // (AssignmentClient::stopAssignmentClient), so a script waiting here can't hold up a stop. Never make the main
+    // thread wait on the Agent's thread (a blocking call into the Agent or its script engine): these three setters
+    // would then wait on each other forever.
+    if (QThread::currentThread() != thread()) {
+        hifi::qt::blockingInvoke(__FUNCTION__, this, [&] { setSkeletonModelURL(skeletonModelURL); });
+        return;
+    }
     AvatarData::setSkeletonModelURL(skeletonModelURL);
     // The same model with only its query changed (a body re-sending its identity, "?r=N") keeps its skeleton, its
     // retargeted clips and its menu values: only the URL others are sent changes. Another model starts over. So a
