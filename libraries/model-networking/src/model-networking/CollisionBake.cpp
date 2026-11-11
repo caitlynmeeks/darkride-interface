@@ -54,8 +54,10 @@ bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error) {
     const glm::vec3 maximum = glm::vec3(model.offset * glm::vec4(meshExtents.maximum, 1.0f));
     const glm::vec3 MIN_MESH_DIMENSIONS { 1.0e-6f };
     const glm::vec3 meshDimensions = glm::max(maximum - minimum, MIN_MESH_DIMENSIONS);
-    const AnimPose toUnitSpace(glm::scale(glm::mat4(1.0f), glm::vec3(1.0f) / meshDimensions) * glm::translate(glm::mat4(1.0f), -minimum));
-    const AnimPose geometryToUnitSpace = toUnitSpace * AnimPose(model.offset);
+    // The fit is applied to the finished points, as one matrix after the joints': it stretches each axis by its own
+    // amount, and a pose (one turn, one scale, one move) cannot carry such a stretch in front of a joint's turn.
+    const glm::mat4 toUnitSpace = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f) / meshDimensions) * glm::translate(glm::mat4(1.0f), -minimum);
+    const AnimPose geometryOffset(model.offset);
 
     // the joints at rest, from the file's own default poses: never a pose the model happens to be shown in
     std::vector<glm::mat4> jointTransforms;
@@ -69,7 +71,7 @@ bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error) {
             if (parentIndex >= 0 && parentIndex < i) {
                 absolutePoses[i] = absolutePoses[parentIndex] * skeleton.getRelativeDefaultPose(i);
             } else {
-                absolutePoses[i] = geometryToUnitSpace * skeleton.getRelativeDefaultPose(i);
+                absolutePoses[i] = geometryOffset * skeleton.getRelativeDefaultPose(i);
             }
             jointTransforms[i] = (glm::mat4)absolutePoses[i];
         }
@@ -77,7 +79,7 @@ bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error) {
 
     std::vector<glm::vec3> points;
     std::vector<int32_t> indices;
-    const hfm::StaticMeshPointsResult collected = hfm::collectStaticMeshPoints(model, jointTransforms, glm::mat4(1.0f), points, indices);
+    const hfm::StaticMeshPointsResult collected = hfm::collectStaticMeshPoints(model, jointTransforms, toUnitSpace, points, indices, true);
     if (collected == hfm::StaticMeshPointsResult::TooManyInstances) {
         error = "The model has too many separate meshes.";
         return false;

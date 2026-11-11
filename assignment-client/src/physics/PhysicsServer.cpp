@@ -345,6 +345,7 @@ void PhysicsServer::updateTerrains() {
             }
         }
     });
+    const quint64 updatesBegan = usecTimestampNow();
     for (auto& terrain : terrains) {
         terrain->update();
     }
@@ -353,6 +354,13 @@ void PhysicsServer::updateTerrains() {
     }
     for (auto& model : models) {
         model->update();
+    }
+    // this pass runs on the server's own thread, beside the step: a slow one is said
+    const quint64 updatesTook = usecTimestampNow() - updatesBegan;
+    const quint64 SLOW_UPDATES = 1000;  // microseconds
+    if (updatesTook > SLOW_UPDATES) {
+        qCInfo(physics) << "physics-server: the once-a-second look at" << terrains.size() << "terrains," << tracks.size()
+            << "tracks and" << models.size() << "models took" << updatesTook / 1000.0 << "ms";
     }
     if (_holdingForGround) {
         bool pending = !_firstSceneIn || _shapeManager.hasPendingMeshShapes();

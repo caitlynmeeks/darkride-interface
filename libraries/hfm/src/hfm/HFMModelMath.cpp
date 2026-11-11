@@ -362,7 +362,7 @@ MeshSanitizeResult sanitizeMesh(hfm::Mesh& mesh) {
 
 StaticMeshPointsResult collectStaticMeshPoints(const hfm::Model& model, const std::vector<glm::mat4>& jointTransforms,
                                                const glm::mat4& postTransform, std::vector<glm::vec3>& points,
-                                               std::vector<int32_t>& triangleIndices) {
+                                               std::vector<int32_t>& triangleIndices, bool turnMirroredTriangles) {
     const uint32_t TRIANGLE_STRIDE = 3;
     points.clear();
     triangleIndices.clear();
@@ -412,6 +412,7 @@ StaticMeshPointsResult collectStaticMeshPoints(const hfm::Model& model, const st
                 }
             }
             const uint32_t meshIndexOffset = (uint32_t)points.size();
+            const bool mirrored = turnMirroredTriangles && glm::determinant(glm::mat3(localTransform)) < 0.0f;
             for (const glm::vec3& vertex : vertices) {
                 points.push_back(glm::vec3(localTransform * glm::vec4(vertex, 1.0f)));
             }
@@ -422,8 +423,16 @@ StaticMeshPointsResult collectStaticMeshPoints(const hfm::Model& model, const st
                 }
                 size_t numIndices = std::min((size_t)part.y, indices.size() - (size_t)part.x);
                 numIndices -= numIndices % TRIANGLE_STRIDE;
+                const size_t firstNewIndex = triangleIndices.size();
                 for (size_t i = 0; i < numIndices; ++i) {
                     triangleIndices.push_back((int32_t)(indices[(size_t)part.x + i] + meshIndexOffset));
+                }
+                if (mirrored) {
+                    // under a transform that mirrors, a triangle's stored order faces the other way: two of its
+                    // points change places, so its front stays the side the model shows
+                    for (size_t i = firstNewIndex; i + 2 < triangleIndices.size(); i += TRIANGLE_STRIDE) {
+                        std::swap(triangleIndices[i + 1], triangleIndices[i + 2]);
+                    }
                 }
             }
         }

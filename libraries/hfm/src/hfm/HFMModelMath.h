@@ -46,6 +46,9 @@ const TriangleListMesh generateTriangleListMesh(const std::vector<glm::vec3>& sr
 // caller lays the model out in (the model's fit to the entity's dimensions included); a shape whose joint has no
 // matrix there is taken through postTransform alone. The meshes' triangle lists (triangleListMesh) must have been
 // built. The limits are the ones a model's collision shape has always had: past them the model collides as a box.
+// turnMirroredTriangles: a mesh under a transform that mirrors (a negative scale on one axis) has its triangles'
+// order turned, so each triangle's front is the side the model shows. A collision mesh is one-sided: a body falls
+// through a triangle from behind. The collision file's bake asks for it; the app's own static mesh does not.
 enum class StaticMeshPointsResult {
     Ok,
     TooManyInstances,   // more than MAX_STATIC_MESH_INSTANCES mesh instances
@@ -55,7 +58,7 @@ const uint32_t MAX_STATIC_MESH_INSTANCES = 1000;
 const size_t MAX_STATIC_MESH_VERTICES = 1000000;
 StaticMeshPointsResult collectStaticMeshPoints(const hfm::Model& model, const std::vector<glm::mat4>& jointTransforms,
                                                const glm::mat4& postTransform, std::vector<glm::vec3>& points,
-                                               std::vector<int32_t>& triangleIndices);
+                                               std::vector<int32_t>& triangleIndices, bool turnMirroredTriangles = false);
 
 struct MeshSanitizeResult {
     int facesRemoved { 0 };

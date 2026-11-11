@@ -18,10 +18,17 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QUrl>
 
+#include <AccountManager.h>
+#include <AddressManager.h>
 #include <AssimpSerializer.h>
 #include <DependencyManager.h>
 #include <FBXSerializer.h>
+#include <NodeList.h>
 #include <OBJSerializer.h>
+#include <ResourceCache.h>
+#include <ResourceManager.h>
+#include <ResourceRequestObserver.h>
+#include <StatTracker.h>
 #include <hfm/CollisionFile.h>
 #include <hfm/ModelFormatRegistry.h>
 #include <model-networking/CollisionBake.h>
@@ -31,6 +38,18 @@ using namespace hfm;
 
 namespace {
     void registerReaders() {
+        // as AssimpSkinTests does: the glTF reader asks the resource manager to normalize the model's address, and the
+        // resource manager needs a node list
+        if (!DependencyManager::isSet<ResourceManager>()) {
+            DependencyManager::registerInheritance<LimitedNodeList, NodeList>();
+            DependencyManager::set<AccountManager>();
+            DependencyManager::set<AddressManager>();
+            DependencyManager::set<NodeList>(NodeType::Agent);
+            DependencyManager::set<ResourceManager>();
+            DependencyManager::set<ResourceRequestObserver>();
+            DependencyManager::set<ResourceCacheSharedItems>();
+            DependencyManager::set<StatTracker>();
+        }
         if (!DependencyManager::isSet<ModelFormatRegistry>()) {
             auto registry = DependencyManager::set<ModelFormatRegistry>();
             registry->addFormat(FBXSerializer());

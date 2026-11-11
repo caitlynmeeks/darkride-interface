@@ -45,7 +45,8 @@ public:
     // true while this model's static mesh is still on its way (fetching, reading or waiting for the same file's build)
     bool isShapePending() const;
 
-    // the most triangles all the distinct collision files of a world may hold on this server
+    // the most triangles the collision meshes built on this server may hold: every distinct file at every distinct
+    // size counts, since each is a mesh of its own
     static const size_t MAX_TOTAL_TRIANGLES;
     // the most collision files fetched at once
     static const int MAX_FETCHES;
@@ -58,10 +59,18 @@ private:
     void takeShape(const QString& key, std::shared_ptr<const ShapeInfo> shape, std::shared_ptr<const hfm::CollisionMesh> mesh);
     void fail(const QString& key, quint64 retryAfter);
 
+    // What update() last looked at: while the address and the size are these, the hash and the key made from them
+    // stand, and nothing is parsed or formatted again.
+    bool _seen { false };
+    bool _seenWanted { false };
+    QString _seenAddress;
+    glm::vec3 _seenDimensions { 0.0f };
+    QString _seenHash;
+    QString _seenKey;
+
     QString _builtKey;      // the collision file and the size the current state was made for
     bool _built { false };  // that state is final (a shape, or none) until the entity changes or the retry time comes
     quint64 _retryTime { 0 };
-    int _retries { 0 };
     ResourceRequest* _request { nullptr };
     QString _requestKey;
     QString _requestHash;
