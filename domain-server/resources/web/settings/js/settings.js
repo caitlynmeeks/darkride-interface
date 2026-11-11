@@ -261,7 +261,7 @@ $(document).ready(function(){
     if (hasAccessToken) {
       el = "<div class='form-group'><label class='control-label'>Darkride world</label>";
       el += "<div class='dr-password-state'><span class='dr-state dr-state-on'><span class='dr-dot dr-dot-on'></span>"
-        + "Connected: your world can be listed in Places and visitors can find it</span>";
+        + "Connected: your world can be listed in Explore and visitors can find it</span>";
       el += "<button id='" + Settings.DISCONNECT_ACCOUNT_BTN_ID + "' class='btn btn-link'>Disconnect</button></div>";
       el += "</div>";
       el = $(el);
@@ -272,7 +272,7 @@ $(document).ready(function(){
         name: 'connected_account',
         label: 'Darkride world',
       }
-      buttonSetting.help = "Connect this server to a world on your Darkride account, so it can be listed in Places and "
+      buttonSetting.help = "Connect this server to a world on your Darkride account, so it can be listed in Explore and "
         + "visitors can find it. Pressing the button opens your Darkride worlds in a new tab: make a world there (or "
         + "pick one), copy its access token, then come back and paste it here.";
       buttonSetting.classes = "btn-primary dr-connect-button";
