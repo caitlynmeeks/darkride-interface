@@ -325,6 +325,8 @@ void PhysicsServer::updateTerrains() {
     std::vector<std::shared_ptr<ServerTrackEntityItem>> tracks;
     QVector<QUuid> modelIDs;
     std::vector<std::shared_ptr<ServerModelEntityItem>> models;
+    // timed from here: gathering the entities under the tree's read lock is part of the pass
+    const quint64 updatesBegan = usecTimestampNow();
     tree->withReadLock([&] {
         tree->evalEntitiesInSphereWithType(Vectors::ZERO, (float)TREE_SCALE, EntityTypes::Model, PickFilter(searchFilter), modelIDs);
         for (const QUuid& id : modelIDs) {
@@ -345,7 +347,6 @@ void PhysicsServer::updateTerrains() {
             }
         }
     });
-    const quint64 updatesBegan = usecTimestampNow();
     for (auto& terrain : terrains) {
         terrain->update();
     }
