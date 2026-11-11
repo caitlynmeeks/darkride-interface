@@ -433,6 +433,14 @@ ShapeRef ShapeFactory::createShapeFromInfo(const ShapeInfo& info) {
 }
 
 void ShapeFactory::Worker::run() {
+    const quint64 began = usecTimestampNow();
     shape = ShapeFactory::createShapeFromInfo(shapeInfo);
+    // a mesh's build time is its cost to a world's start: said when it is long enough to matter
+    const quint64 took = usecTimestampNow() - began;
+    const quint64 WORTH_SAYING = 1000;  // microseconds
+    if (took >= WORTH_SAYING) {
+        qCInfo(physics) << "mesh shape built on a worker:" << shapeInfo.getTriangleIndices().size() / 3 << "triangles,"
+            << shapeInfo.getPointCollection().size() << "point lists, in" << took / 1000.0 << "ms";
+    }
     emit submitWork(this);
 }
