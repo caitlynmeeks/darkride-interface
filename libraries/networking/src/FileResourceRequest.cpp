@@ -22,6 +22,7 @@
 
 #include "NetworkLogging.h"
 #include "ResourceManager.h"
+#include "ScriptNetworkPolicy.h"
 #include "NetworkingConstants.h"
 
 bool FileResourceRequest::isNetworkPath(const QUrl& url, const QString& filename) {
@@ -64,7 +65,14 @@ void FileResourceRequest::doSend() {
         filename = requestedFilename;
     }
 
-    if (_url.scheme() != URL_SCHEME_QRC && isNetworkPath(_url, filename)) {
+    // a script's own download held to the network rule (setNetworkRule) reads no file of this machine but the app's
+    // own scripts, however the address came to name one (a mapped prefix included)
+    const bool ruledAway = _ruled && ScriptNetworkPolicy::applies(_ruleOrigin, _ruleWorldIsLocal) &&
+                           !ScriptNetworkPolicy::isAppScript(_url);
+    if (ruledAway) {
+        qCWarning(networking).noquote() << ScriptNetworkPolicy::refusalLine(_ruleOrigin, _url, "not a web address (file)");
+        _result = ResourceRequest::AccessDenied;
+    } else if (_url.scheme() != URL_SCHEME_QRC && isNetworkPath(_url, filename)) {
         qCWarning(networking) << "Not opening a network path as a file:" << _url.toDisplayString();
         _result = ResourceRequest::AccessDenied;
     } else if (!_byteRange.isValid()) {
