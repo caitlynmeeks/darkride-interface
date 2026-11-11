@@ -56,7 +56,9 @@ Rectangle {
                 return;
             }
             if (composer.dock.notGotIt === true) {
-                if (input.text === "") {
+                // a later message (the chat worked this Connect) is still queued in Claude Code and may yet be picked
+                // up: not put back, or a second send would reach Claude twice (mary 11-11); a first one is put back
+                if (input.text === "" && composer.dock.notGotItLater !== true) {
                     input.text = composer.notYetTaken;   // not the keyboard: they may be walking by now
                     input.cursorPosition = input.length;
                 }

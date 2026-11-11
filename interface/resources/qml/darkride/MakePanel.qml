@@ -170,7 +170,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: root.refusedLine ? root.dock.reason
                         : root.notGotItLater
-                        ? "Claude hasn't taken up your message. Look in Terminal: Claude Code may be busy, waiting there, or out of usage."
+                        ? "Claude hasn't picked up your message yet. Check Terminal: Claude Code may still be working, waiting for your answer there, or at its usage limit."
                         : root.notGotIt
                         ? "Claude didn't get your message. Your Claude account may not allow chat here."
                         : root.plainClaude
