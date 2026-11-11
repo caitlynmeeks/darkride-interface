@@ -38,6 +38,13 @@ Item {
         if (checking) {
             return;
         }
+        // the start's own profile request already came back good: in at once, no wait (performance, 11-11). A sign-in
+        // refused later still ends (the account manager's refresh, then the form)
+        if (typeof loginDialog.savedSignInAccepted === "function" && loginDialog.savedSignInAccepted()) {
+            console.log("Continue: the saved sign-in was accepted at start; in");
+            enter();
+            return;
+        }
         checking = true;
         checkStarted = Date.now();
         checkTimeout.start();

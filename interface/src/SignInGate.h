@@ -63,6 +63,10 @@ public:
     /// AccountManager::signInEnded's: the form that comes back with the sign-out says why (no sign-out here: the
     /// account manager signs out right after)
     void noteSignInEnded(const QString& reason);
+    /// The saved sign-in's profile request came back good since this start (AccountManager::profileChanged); false
+    /// again at a sign-out. "Continue as" goes in at once when it is set, and asks the metaverse first when it isn't
+    void setSavedSignInAccepted(bool accepted) { _savedSignInAccepted = accepted; }
+    bool savedSignInAccepted() const { return _savedSignInAccepted; }
 
 public slots:
     void onDismissedLoginDialog();
@@ -94,6 +98,7 @@ private:
     bool _resumeWasPostponed{ false };   // the resume was asked before the pause had run
     bool _resumeSafeToRun{ false };      // the pause has run
     QList<QPointer<QWidget>> _hiddenDocks;   // the docks showing when the screen came up, shown again after it
+    bool _savedSignInAccepted { false };     // setSavedSignInAccepted
 };
 
 #endif // hifi_SignInGate_h
