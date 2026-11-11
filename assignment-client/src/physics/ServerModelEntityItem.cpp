@@ -14,157 +14,116 @@
 
 #include "GroundProgress.h"
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
-
-#include <glm/gtc/matrix_transform.hpp>
 
 #include <QtCore/QRunnable>
 #include <QtCore/QScopedPointer>
 #include <QtCore/QThreadPool>
 #include <QtCore/QUrl>
 
-#include <AnimPose.h>
-#include <AnimSkeleton.h>
 #include <EntityTree.h>
-#include <Extents.h>
+#include <NetworkingConstants.h>
 #include <PhysicsLogging.h>
 #include <ResourceManager.h>
 #include <ResourceRequest.h>
 #include <SharedUtil.h>
-#include <hfm/HFM.h>
-#include <hfm/HFMModelMath.h>
-#include <model-networking/ModelLoader.h>
+#include <hfm/CollisionFile.h>
 
 // Starting limits (vehicle master plan entry 35): measured numbers replace them.
-const qint64 ServerModelEntityItem::MAX_FILE_BYTES = 64 * 1024 * 1024;
-const size_t ServerModelEntityItem::MAX_TRIANGLES = 200000;
 const size_t ServerModelEntityItem::MAX_TOTAL_TRIANGLES = 2000000;
+const int ServerModelEntityItem::MAX_FETCHES = 4;
 
 namespace {
-    // Every model of the same file, size and registration point shares one built shape; the file is read once for
-    // them, and the triangles count once toward the server's total.
-    struct SharedShapes {
+    // A collision file is fetched and read once for every model that names it, and its triangles count once toward
+    // the server's total; every model of the same file and size shares one built shape.
+    struct Shared {
         std::mutex mutex;
-        std::unordered_map<std::string, std::weak_ptr<const ShapeInfo>> built;
-        std::unordered_map<std::string, int> pending;   // keys being fetched or read now
+        std::unordered_map<std::string, std::weak_ptr<const hfm::CollisionMesh>> meshes;   // by the file's hash
+        std::unordered_map<std::string, std::weak_ptr<const ShapeInfo>> shapes;            // by the shape's key
+        std::unordered_map<std::string, int> pending;   // hashes being fetched or read now
     };
-    SharedShapes& sharedShapes() {
-        static SharedShapes shapes;
-        return shapes;
+    Shared& sharedFiles() {
+        static Shared instance;
+        return instance;
     }
     std::atomic<size_t> totalTriangles { 0 };
+    std::atomic<int> activeFetches { 0 };
 
-    QString shapeKey(const QString& url, const glm::vec3& dimensions, const glm::vec3& registrationPoint) {
-        return QString("model/%1/%2,%3,%4/%5,%6,%7").arg(url)
-            .arg((double)dimensions.x, 0, 'g', 9).arg((double)dimensions.y, 0, 'g', 9).arg((double)dimensions.z, 0, 'g', 9)
-            .arg((double)registrationPoint.x, 0, 'g', 9).arg((double)registrationPoint.y, 0, 'g', 9)
-            .arg((double)registrationPoint.z, 0, 'g', 9);
+    void donePending(const QString& hash) {
+        Shared& all = sharedFiles();
+        std::lock_guard<std::mutex> guard(all.mutex);
+        auto itr = all.pending.find(hash.toStdString());
+        if (itr != all.pending.end() && --itr->second <= 0) {
+            all.pending.erase(itr);
+        }
     }
 
-    struct BuildResult {
-        std::shared_ptr<const ShapeInfo> shape;
-        QString error;
-        size_t triangles { 0 };
-        size_t points { 0 };
-    };
+    QString shapeKey(const QString& hash, const glm::vec3& dimensions) {
+        return QString("collision/%1/%2,%3,%4").arg(hash)
+            .arg((double)dimensions.x, 0, 'g', 9).arg((double)dimensions.y, 0, 'g', 9).arg((double)dimensions.z, 0, 'g', 9);
+    }
 
-    // The read and the points, on a worker: nothing of the entity is touched here. The model is laid out as the
-    // client lays it out: scaled so that its mesh extents fill the entity's dimensions, placed by the registration
-    // point, each mesh instance under its joint's default pose.
-    BuildResult buildShape(const QByteArray& data, const QUrl& url, const QString& key, const glm::vec3& dimensions,
-                           const glm::vec3& registrationPoint) {
-        BuildResult result;
-        hfm::Model::Pointer model = ModelLoader().load(data, hifi::VariantMultiHash(), url, std::string());
-        if (!model) {
-            result.error = "not a model file this server can read";
-            return result;
-        }
-        size_t sourceTriangles = 0;
-        std::vector<hfm::TriangleListMesh> triangleListMeshes;
-        triangleListMeshes.reserve(model->meshes.size());
-        for (auto& mesh : model->meshes) {
-            mesh.triangleListMesh = hfm::generateTriangleListMesh(std::vector<glm::vec3>(mesh.vertices.begin(), mesh.vertices.end()), mesh.parts);
-            triangleListMeshes.push_back(mesh.triangleListMesh);
-            sourceTriangles += mesh.triangleListMesh.indices.size() / 3;
-        }
-        for (auto& shape : model->shapes) {
-            if (!shape.transformedExtents.isValid()) {
-                hfm::calculateExtentsForShape(shape, triangleListMeshes, model->joints);
-            }
-        }
-        triangleListMeshes.clear();
-        triangleListMeshes.shrink_to_fit();
-        Extents meshExtents = model->meshExtents;
-        if (!meshExtents.isValid()) {
-            hfm::calculateExtentsForModel(meshExtents, model->shapes);
-        }
-        if (!meshExtents.isValid()) {
-            result.error = "no mesh in the file";
-            return result;
-        }
+    // what a log line says of an address: where it is and which content, never the address itself
+    QString describeFile(const QUrl& url, const QString& hash) {
+        return QString("%1 on %2").arg(hash.left(12), url.scheme() == URL_SCHEME_ATP ? QString("the world's asset server") : url.host());
+    }
 
-        const glm::vec3 minimum = glm::vec3(model->offset * glm::vec4(meshExtents.minimum, 1.0f));
-        const glm::vec3 maximum = glm::vec3(model->offset * glm::vec4(meshExtents.maximum, 1.0f));
-        const glm::vec3 MIN_MESH_DIMENSIONS { 1.0e-6f };
-        const glm::vec3 meshDimensions = glm::max(maximum - minimum, MIN_MESH_DIMENSIONS);
-        const glm::vec3 scale = dimensions / meshDimensions;
-        const glm::vec3 offset = -minimum - (maximum - minimum) * registrationPoint;
-        const AnimPose modelOffset(glm::scale(glm::mat4(1.0f), scale) * glm::translate(glm::mat4(1.0f), offset));
-        const AnimPose geometryToRig = modelOffset * AnimPose(model->offset);
-
-        std::vector<glm::mat4> jointTransforms;
-        {
-            AnimSkeleton skeleton(*model);
-            const int numJoints = skeleton.getNumJoints();
-            std::vector<AnimPose> absolutePoses((size_t)numJoints);
-            jointTransforms.resize((size_t)numJoints);
-            for (int i = 0; i < numJoints; ++i) {
-                const int parentIndex = skeleton.getParentIndex(i);
-                if (parentIndex >= 0 && parentIndex < i) {
-                    absolutePoses[i] = absolutePoses[parentIndex] * skeleton.getRelativeDefaultPose(i);
-                } else {
-                    absolutePoses[i] = geometryToRig * skeleton.getRelativeDefaultPose(i);
-                }
-                jointTransforms[i] = (glm::mat4)absolutePoses[i];
-            }
-        }
-        const glm::mat4 invRegistrationOffset = glm::translate(glm::mat4(1.0f), dimensions * (registrationPoint - ENTITY_ITEM_DEFAULT_REGISTRATION_POINT));
-
+    // The file's points are in the model's unit space; the entity's size is applied here. The registration point is
+    // applied by the entity (adjustShapeInfoByRegistration), as for every shape.
+    std::shared_ptr<const ShapeInfo> makeShape(const hfm::CollisionMesh& mesh, const QString& key, const glm::vec3& dimensions) {
         ShapeInfo::PointList points;
-        ShapeInfo::TriangleIndices indices;
-        const hfm::StaticMeshPointsResult collected = hfm::collectStaticMeshPoints(*model, jointTransforms, invRegistrationOffset, points, indices);
-        model.reset();   // the file's own data (textures inside an FBX among it) goes before the shape is kept
-        if (collected != hfm::StaticMeshPointsResult::Ok) {
-            result.error = collected == hfm::StaticMeshPointsResult::TooManyInstances ? "too many meshes in the file" : "too many vertices in the file";
-            return result;
+        points.reserve((int)mesh.points.size());
+        for (const glm::vec3& point : mesh.points) {
+            points.push_back(dimensions * (point - glm::vec3(0.5f)));
         }
-        result.triangles = indices.size() / 3;
-        result.points = points.size();
-        if (points.size() < 3 || result.triangles < 1) {
-            result.error = "no triangle in the file";
-            return result;
-        }
-        if (result.triangles > ServerModelEntityItem::MAX_TRIANGLES) {
-            result.error = QString("%1 triangles, over the limit of %2 for one model").arg(result.triangles).arg(ServerModelEntityItem::MAX_TRIANGLES);
-            return result;
-        }
-        if (totalTriangles.load() + result.triangles > ServerModelEntityItem::MAX_TOTAL_TRIANGLES) {
-            result.error = QString("%1 triangles would take this world's models past the server's limit of %2").arg(result.triangles).arg(ServerModelEntityItem::MAX_TOTAL_TRIANGLES);
-            return result;
-        }
-        const size_t triangles = result.triangles;
-        totalTriangles += triangles;
-        std::shared_ptr<ShapeInfo> info(new ShapeInfo(), [triangles](ShapeInfo* shape) {
-            totalTriangles -= triangles;
-            delete shape;
-        });
+        auto info = std::make_shared<ShapeInfo>();
         info->setParams(SHAPE_TYPE_STATIC_MESH, 0.5f * dimensions, key);
         info->setPointCollection({ points });
-        info->getTriangleIndices() = std::move(indices);
-        result.shape = info;
-        return result;
+        ShapeInfo::TriangleIndices& indices = info->getTriangleIndices();
+        indices.reserve((int)mesh.indices.size());
+        for (uint32_t index : mesh.indices) {
+            indices.push_back((int32_t)index);
+        }
+        return info;
+    }
+
+    struct ReadOutcome {
+        std::shared_ptr<const hfm::CollisionMesh> mesh;
+        QString error;
+    };
+
+    // The check and the read, on a worker: nothing of the entity is touched here.
+    ReadOutcome readFile(const QByteArray& data, const QUrl& url) {
+        ReadOutcome outcome;
+        if ((size_t)data.size() > hfm::collisionfile::MAX_BYTES) {
+            outcome.error = hfm::collisionfile::describe(hfm::collisionfile::ReadResult::TooLong);
+            return outcome;
+        }
+        if (!hfm::collisionfile::matchesName(data, url.path())) {
+            outcome.error = "its content is not the one its name gives";
+            return outcome;
+        }
+        hfm::CollisionMesh mesh;
+        const hfm::collisionfile::ReadResult result = hfm::collisionfile::read(data, mesh);
+        if (result != hfm::collisionfile::ReadResult::Ok) {
+            outcome.error = hfm::collisionfile::describe(result);
+            return outcome;
+        }
+        const size_t triangles = mesh.numTriangles();
+        if (totalTriangles.load() + triangles > ServerModelEntityItem::MAX_TOTAL_TRIANGLES) {
+            outcome.error = QString("its %1 triangles would take this world's collision files past the server's limit of %2")
+                .arg(triangles).arg(ServerModelEntityItem::MAX_TOTAL_TRIANGLES);
+            return outcome;
+        }
+        totalTriangles += triangles;
+        outcome.mesh = std::shared_ptr<const hfm::CollisionMesh>(new hfm::CollisionMesh(std::move(mesh)), [triangles](const hfm::CollisionMesh* kept) {
+            totalTriangles -= triangles;
+            delete kept;
+        });
+        return outcome;
     }
 }
 
@@ -185,8 +144,10 @@ ServerModelEntityItem::~ServerModelEntityItem() {
     dropRequest();
 }
 
-bool ServerModelEntityItem::wantsStaticMesh() const {
-    return !getCollisionless() && getShapeType() == SHAPE_TYPE_STATIC_MESH;
+// The address in compoundShapeURL is a collision file only on a model that stands still with a static mesh shape;
+// on any other model it is whatever it was before (a hull's model), and is left alone here.
+bool ServerModelEntityItem::wantsCollisionFile() const {
+    return !getCollisionless() && !getDynamic() && getShapeType() == SHAPE_TYPE_STATIC_MESH;
 }
 
 bool ServerModelEntityItem::shouldBePhysical() const {
@@ -219,7 +180,8 @@ void ServerModelEntityItem::computeShapeInfo(ShapeInfo& info) {
 }
 
 bool ServerModelEntityItem::isShapePending() const {
-    if (!wantsStaticMesh()) {
+    // a model with no collision file is not waited for: _built is set for it at the first update
+    if (!wantsCollisionFile()) {
         return false;
     }
     return resultWithReadLock<bool>([&] { return !_built; });
@@ -227,11 +189,15 @@ bool ServerModelEntityItem::isShapePending() const {
 
 void ServerModelEntityItem::update() {
     // The properties are read outside the lock (their getters take the entity's read lock)
-    const bool wanted = wantsStaticMesh();
-    const QString url = getModelURL().trimmed();
+    const QString address = getCompoundShapeURL().trimmed();
+    const QUrl url(address);
+    const QString scheme = url.scheme();
+    QString hash;
+    const bool named = wantsCollisionFile() && !address.isEmpty()
+        && (scheme == HIFI_URL_SCHEME_HTTP || scheme == HIFI_URL_SCHEME_HTTPS || scheme == URL_SCHEME_ATP)
+        && hfm::collisionfile::isFileName(url.path(), &hash);
     const glm::vec3 dimensions = getScaledDimensions();
-    const glm::vec3 registrationPoint = getRegistrationPoint();
-    const QString key = wanted && !url.isEmpty() ? shapeKey(url, dimensions, registrationPoint) : QString();
+    const QString key = named ? shapeKey(hash, dimensions) : QString();
     const quint64 now = usecTimestampNow();
 
     bool changed = false;
@@ -241,14 +207,18 @@ void ServerModelEntityItem::update() {
             if (_retryTime == 0 || now < _retryTime) {
                 return;
             }
-            _retryTime = 0;   // a failed fetch, tried again
+            _retryTime = 0;   // a fetch that did not get through, tried again
+        } else if (key != _builtKey) {
+            _retries = 0;
         }
         if (key.isEmpty()) {
-            // no static mesh wanted (any more): the body goes with the shape
+            // no collision file (any more): the body goes with the shape
             changed = (bool)_shape;
             _shape.reset();
+            _mesh.reset();
             _builtKey = key;
             _built = true;
+            _retryTime = 0;
             return;
         }
         if ((_request || _working) && key == _requestKey) {
@@ -267,76 +237,85 @@ void ServerModelEntityItem::update() {
     if (!start) {
         return;
     }
-    // A model being dragged or resized is rebuilt once, a second after the edits stop
+    // A model being resized is rebuilt once, a second after the edits stop
     const quint64 EDIT_SETTLE_TIME = USECS_PER_SECOND;
     if (now < getLastEdited() + EDIT_SETTLE_TIME && resultWithReadLock<bool>([&] { return (bool)_shape; })) {
         return;
     }
-    if (url.endsWith(".fst", Qt::CaseInsensitive)) {
-        qCWarning(physics) << "physics-server: model" << getName() << getID() << "is named by a mapping file (" << url
-            << "): no collision mesh for it on this server";
-        dropRequest();
-        fail(key, 0);
-        return;
-    }
-    // the same file at the same size, built already or being built for another model
-    std::shared_ptr<const ShapeInfo> shared;
+    // the same file read already for another model: its shape at this size is shared too, or made now. Or the file
+    // is on its way for another model.
+    std::shared_ptr<const ShapeInfo> shape;
+    std::shared_ptr<const hfm::CollisionMesh> mesh;
     bool pending = false;
     {
-        SharedShapes& shapes = sharedShapes();
-        std::lock_guard<std::mutex> guard(shapes.mutex);
-        auto itr = shapes.built.find(key.toStdString());
-        if (itr != shapes.built.end()) {
-            shared = itr->second.lock();
-            if (!shared) {
-                shapes.built.erase(itr);
+        Shared& all = sharedFiles();
+        std::lock_guard<std::mutex> guard(all.mutex);
+        auto meshItr = all.meshes.find(hash.toStdString());
+        if (meshItr != all.meshes.end()) {
+            mesh = meshItr->second.lock();
+            if (!mesh) {
+                all.meshes.erase(meshItr);
             }
         }
-        pending = !shared && shapes.pending.count(key.toStdString()) > 0;
+        if (mesh) {
+            auto shapeItr = all.shapes.find(key.toStdString());
+            if (shapeItr != all.shapes.end()) {
+                shape = shapeItr->second.lock();
+                if (!shape) {
+                    all.shapes.erase(shapeItr);
+                }
+            }
+        } else {
+            pending = all.pending.count(hash.toStdString()) > 0;
+        }
     }
-    if (shared) {
+    if (mesh) {
+        if (!shape) {
+            shape = makeShape(*mesh, key, dimensions);
+            Shared& all = sharedFiles();
+            std::lock_guard<std::mutex> guard(all.mutex);
+            all.shapes[key.toStdString()] = shape;
+        }
         dropRequest();
-        takeShape(key, shared);
+        takeShape(key, shape, mesh);
         return;
     }
-    if (pending) {
+    if (pending || activeFetches.load() >= MAX_FETCHES) {
         return;   // asked again at the next update
     }
-    fetch(url, key, dimensions, registrationPoint);
+    fetch(address, hash, key, dimensions);
 }
 
-void ServerModelEntityItem::fetch(const QString& url, const QString& key, const glm::vec3& dimensions, const glm::vec3& registrationPoint) {
+void ServerModelEntityItem::fetch(const QString& address, const QString& hash, const QString& key, const glm::vec3& dimensions) {
     dropRequest();
-    const QUrl fetchURL(url);
-    ResourceRequest* request = DependencyManager::get<ResourceManager>()->createResourceRequest(this, fetchURL, true, -1, "ServerModelEntityItem::fetch");
+    const QUrl url(address);
+    const QString file = describeFile(url, hash);
+    ResourceRequest* request = DependencyManager::get<ResourceManager>()->createResourceRequest(this, url, true, -1, "ServerModelEntityItem::fetch");
     if (!request) {
-        qCWarning(physics) << "physics-server: model file" << url << "cannot be fetched: no request for that kind of URL";
+        qCWarning(physics) << "physics-server: model" << getName() << getID() << "collision file" << file
+            << "is not asked for: this server makes no request for that address";
         fail(key, 0);
         return;
     }
+    // a collision file comes from Darkride's own content hosts or the world's own asset server, from nowhere else
+    request->setOurHostsOnly(true);
+    request->setCacheEnabled(true);
     uint64_t serial = 0;
     withWriteLock([&] {
         _requestKey = key;
+        _requestHash = hash;
         _request = request;
         serial = ++_fetchSerial;
     });
     {
-        SharedShapes& shapes = sharedShapes();
-        std::lock_guard<std::mutex> guard(shapes.mutex);
-        ++shapes.pending[key.toStdString()];
+        Shared& all = sharedFiles();
+        std::lock_guard<std::mutex> guard(all.mutex);
+        ++all.pending[hash.toStdString()];
     }
-    auto donePending = [key] {
-        SharedShapes& shapes = sharedShapes();
-        std::lock_guard<std::mutex> guard(shapes.mutex);
-        auto itr = shapes.pending.find(key.toStdString());
-        if (itr != shapes.pending.end() && --itr->second <= 0) {
-            shapes.pending.erase(itr);
-        }
-    };
-    request->setCacheEnabled(true);
+    ++activeFetches;
     connect(request, &ResourceRequest::progress, this, [](qint64, qint64) { ++groundProgressCounter(); });
     // The handler owns the request from the moment it takes it below, on every way out (as the terrain's does).
-    connect(request, &ResourceRequest::finished, this, [this, request, url, fetchURL, key, dimensions, registrationPoint, serial, donePending] {
+    connect(request, &ResourceRequest::finished, this, [this, request, url, file, hash, key, dimensions, serial] {
         bool mine = false;
         withWriteLock([&] {
             if (_request == request && _fetchSerial == serial) {
@@ -346,53 +325,66 @@ void ServerModelEntityItem::fetch(const QString& url, const QString& key, const 
             }
         });
         if (!mine) {
-            return;   // dropped meanwhile: dropRequest() let it go and settled the pending count
+            return;   // dropped meanwhile: dropRequest() let it go and settled the counts
         }
+        --activeFetches;
         QScopedPointer<ResourceRequest, QScopedPointerDeleteLater> holder(request);
         const ResourceRequest::Result result = request->getResult();
         if (result != ResourceRequest::Success) {
-            const quint64 RETRY_INTERVAL = 10 * USECS_PER_SECOND;
-            qCWarning(physics) << "physics-server: model file" << url << "could not be fetched:" << request->getResultString()
-                << "(trying again in 10 s)";
-            donePending();
+            // An address the rule refuses, or a file that is not there, is not asked for again until the model names
+            // another. Anything else may be the file's server being late: asked again, each time after twice as long.
+            const bool isFinal = result == ResourceRequest::AccessDenied || result == ResourceRequest::NotFound
+                || result == ResourceRequest::InvalidURL;
+            quint64 retryAfter = 0;
+            int wait = 0;
+            if (!isFinal) {
+                const int FIRST_RETRY_SECONDS = 10;
+                const int LAST_RETRY_SECONDS = 600;
+                int retries = 0;
+                withWriteLock([&] { retries = _retries++; });
+                wait = std::min(FIRST_RETRY_SECONDS << std::min(retries, 6), LAST_RETRY_SECONDS);
+                retryAfter = usecTimestampNow() + (quint64)wait * USECS_PER_SECOND;
+            }
+            qCWarning(physics) << "physics-server: model" << getName() << getID() << "collision file" << file
+                << "could not be fetched:" << request->getResultString()
+                << (isFinal ? QString("(not asked again until the model names another)") : QString("(trying again in %1 s)").arg(wait));
+            donePending(hash);
             withWriteLock([&] { _working = false; });
-            fail(key, usecTimestampNow() + RETRY_INTERVAL);
+            fail(key, retryAfter);
             return;
         }
         const QByteArray data = request->getData();
-        if (data.size() > MAX_FILE_BYTES) {
-            qCWarning(physics) << "physics-server: model" << getName() << getID() << "has no collision mesh here: its file"
-                << url << "is" << data.size() / (1024 * 1024) << "MB, over the limit of" << MAX_FILE_BYTES / (1024 * 1024)
-                << "MB (textures kept inside the file count)";
-            donePending();
-            withWriteLock([&] { _working = false; });
-            fail(key, 0);
-            return;
-        }
-        // the read and the points on a worker; the result comes back to this object's thread
+        // the check and the read on a worker; the result comes back to this object's thread
         std::weak_ptr<EntityItem> weakThis = getThisPointer();
         const QString name = getName();
         const QUuid id = getID();
-        QThreadPool::globalInstance()->start(QRunnable::create([weakThis, data, url, fetchURL, key, dimensions, registrationPoint, serial, donePending, name, id] {
+        QThreadPool::globalInstance()->start(QRunnable::create([weakThis, data, url, file, hash, key, dimensions, serial, name, id] {
             const quint64 began = usecTimestampNow();
-            BuildResult built = buildShape(data, fetchURL, key, dimensions, registrationPoint);
-            const quint64 took = (usecTimestampNow() - began) / 1000;
-            if (built.shape) {
-                SharedShapes& shapes = sharedShapes();
-                std::lock_guard<std::mutex> guard(shapes.mutex);
-                shapes.built[key.toStdString()] = built.shape;
-                qCInfo(physics) << "physics-server: model" << name << id << "collision mesh read:" << built.points << "points,"
-                    << built.triangles << "triangles from" << url << "(" << data.size() / 1024 << "KB," << took << "ms on a worker;"
-                    << totalTriangles.load() << "model triangles on this server )";
-            } else {
-                qCWarning(physics) << "physics-server: model" << name << id << "has no collision mesh here:" << url << ":" << built.error;
+            ReadOutcome outcome = readFile(data, url);
+            std::shared_ptr<const ShapeInfo> shape;
+            if (outcome.mesh) {
+                shape = makeShape(*outcome.mesh, key, dimensions);
+                Shared& all = sharedFiles();
+                std::lock_guard<std::mutex> guard(all.mutex);
+                all.meshes[hash.toStdString()] = outcome.mesh;
+                all.shapes[key.toStdString()] = shape;
             }
-            donePending();
+            const quint64 took = (usecTimestampNow() - began) / 1000;
+            if (outcome.mesh) {
+                qCInfo(physics) << "physics-server: model" << name << id << "collision file read:" << outcome.mesh->points.size()
+                    << "points," << outcome.mesh->numTriangles() << "triangles from" << file << "(" << data.size() / 1024 << "KB,"
+                    << took << "ms on a worker;" << totalTriangles.load() << "collision triangles on this server )";
+            } else {
+                qCWarning(physics) << "physics-server: model" << name << id << "collision file" << file << "is refused:"
+                    << outcome.error << "(not asked again until the model names another)";
+            }
+            donePending(hash);
             EntityItemPointer strongThis = weakThis.lock();
             if (!strongThis) {
                 return;
             }
-            QMetaObject::invokeMethod(strongThis.get(), [weakThis, key, serial, built] {
+            const std::shared_ptr<const hfm::CollisionMesh> mesh = outcome.mesh;
+            QMetaObject::invokeMethod(strongThis.get(), [weakThis, key, serial, shape, mesh] {
                 auto entity = std::dynamic_pointer_cast<ServerModelEntityItem>(weakThis.lock());
                 if (!entity) {
                     return;
@@ -407,8 +399,8 @@ void ServerModelEntityItem::fetch(const QString& url, const QString& key, const 
                 if (!mine) {
                     return;   // the entity has moved on to another file or size
                 }
-                if (built.shape) {
-                    entity->takeShape(key, built.shape);
+                if (shape) {
+                    entity->takeShape(key, shape, mesh);
                 } else {
                     entity->fail(key, 0);
                 }
@@ -420,10 +412,10 @@ void ServerModelEntityItem::fetch(const QString& url, const QString& key, const 
 
 void ServerModelEntityItem::dropRequest() {
     ResourceRequest* request = nullptr;
-    QString key;
+    QString hash;
     withWriteLock([&] {
         request = _request;
-        key = _requestKey;
+        hash = _requestHash;
         _request = nullptr;
         if (_working) {
             // a worker is reading for an earlier state: its result is no longer this entity's
@@ -434,21 +426,19 @@ void ServerModelEntityItem::dropRequest() {
     if (request) {
         request->disconnect(this);
         request->deleteLater();
-        SharedShapes& shapes = sharedShapes();
-        std::lock_guard<std::mutex> guard(shapes.mutex);
-        auto itr = shapes.pending.find(key.toStdString());
-        if (itr != shapes.pending.end() && --itr->second <= 0) {
-            shapes.pending.erase(itr);
-        }
+        --activeFetches;
+        donePending(hash);
     }
 }
 
-void ServerModelEntityItem::takeShape(const QString& key, std::shared_ptr<const ShapeInfo> shape) {
+void ServerModelEntityItem::takeShape(const QString& key, std::shared_ptr<const ShapeInfo> shape, std::shared_ptr<const hfm::CollisionMesh> mesh) {
     withWriteLock([&] {
         _shape = shape;
+        _mesh = mesh;
         _builtKey = key;
         _built = true;
         _retryTime = 0;
+        _retries = 0;
         _flags |= Simulation::DIRTY_SHAPE | Simulation::DIRTY_MASS;
     });
     if (auto tree = getTree()) {
@@ -461,6 +451,7 @@ void ServerModelEntityItem::fail(const QString& key, quint64 retryAfter) {
     withWriteLock([&] {
         changed = (bool)_shape;
         _shape.reset();
+        _mesh.reset();
         _builtKey = key;
         _built = true;
         _retryTime = retryAfter;

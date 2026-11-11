@@ -1,0 +1,38 @@
+//
+//  CollisionBake.h
+//  libraries/model-networking/src/model-networking
+//
+//  Makes a model's collision mesh (hfm/CollisionFile.h): the triangles of the model at rest, each mesh under its
+//  joint's default pose, in the model's unit space. They are the triangles an avatar collides with in the app
+//  (RenderableModelEntityItem's static mesh), before the entity's size and registration point are applied.
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#ifndef hifi_CollisionBake_h
+#define hifi_CollisionBake_h
+
+#include <QtCore/QString>
+
+#include <hfm/CollisionFile.h>
+#include <hfm/HFM.h>
+
+namespace collisionbake {
+
+// Counts the function below: a change to what it gives for the same model raises it.
+const uint32_t BAKE_VERSION = 1;
+
+// A model read straight from its file (ModelLoader::load), made ready for bake(): its meshes' triangle lists and its
+// extents, the two things of the model baker's pass the bake reads. A model the app has loaded has them already.
+void prepare(hfm::Model& model);
+
+// The model's collision mesh, welded and fit to write. False with the reason in error (plain words, for the builder)
+// when the model gives none. The model is only read; hold its shared pointer while this runs.
+bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error);
+
+}
+
+#endif // hifi_CollisionBake_h

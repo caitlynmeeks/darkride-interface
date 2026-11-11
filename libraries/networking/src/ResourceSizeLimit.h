@@ -25,6 +25,7 @@ static const int MODEL = 128 * MIB;     // fbx, glb, gltf, obj
 static const int TEXTURE = 64 * MIB;    // png, jpg, ktx, webp, hdr and the like
 static const int SOUND = 96 * MIB;      // wav, mp3, ogg, flac: a few minutes of uncompressed music
 static const int SCRIPT = 16 * MIB;     // js
+static const int COLLISION = 8 * MIB;   // a model's collision file (hfm/CollisionFile.h: the same number as its MAX_BYTES)
 static const int OTHER = 128 * MIB;     // world files, JSON, and anything whose ending names no kind
 
 // path: the address's path, without its query; its ending (case ignored) decides
@@ -50,6 +51,9 @@ inline int forPath(const QString& path) {
     }
     if (scripts.contains(ending)) {
         return SCRIPT;
+    }
+    if (ending == "collision") {
+        return COLLISION;
     }
     return OTHER;
 }

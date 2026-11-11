@@ -3,9 +3,10 @@
 //  assignment-client/src/physics
 //
 //  A Model entity on the physics server. A collidable model whose collision shape is a static mesh (a road, a wall or
-//  a building made from a model) gets that mesh as its body here, built from the model's file, so a vehicle the
-//  server moves meets it where the clients see it. The file is fetched, read and turned into points away from the
-//  server's step; the step only takes the finished shape. Any other model is as the plain ModelEntityItem.
+//  a building made from a model) gets its body here from the model's collision file (hfm/CollisionFile.h), which the
+//  builder's app made and the entity names in compoundShapeURL. The server never opens the model itself. The file is
+//  fetched, checked and read away from the server's step; the step only takes the finished shape. A model with no
+//  collision file has no body here, and any other model is as the plain ModelEntityItem.
 //
 //  Copyright 2026 Darkride.
 //
@@ -23,6 +24,9 @@
 #include <ModelEntityItem.h>
 
 class ResourceRequest;
+namespace hfm {
+    struct CollisionMesh;
+}
 
 class ServerModelEntityItem : public ModelEntityItem {
 public:
@@ -41,28 +45,33 @@ public:
     // true while this model's static mesh is still on its way (fetching, reading or waiting for the same file's build)
     bool isShapePending() const;
 
-    // the limits a model must keep to get a body here; past them it has none, and the log names it
-    static const qint64 MAX_FILE_BYTES;
-    static const size_t MAX_TRIANGLES;
+    // the most triangles all the distinct collision files of a world may hold on this server
     static const size_t MAX_TOTAL_TRIANGLES;
+    // the most collision files fetched at once
+    static const int MAX_FETCHES;
     static size_t getTotalTriangles();
 
 private:
-    bool wantsStaticMesh() const;
-    void fetch(const QString& url, const QString& key, const glm::vec3& dimensions, const glm::vec3& registrationPoint);
+    bool wantsCollisionFile() const;
+    void fetch(const QString& url, const QString& hash, const QString& key, const glm::vec3& dimensions);
     void dropRequest();
-    void takeShape(const QString& key, std::shared_ptr<const ShapeInfo> shape);
+    void takeShape(const QString& key, std::shared_ptr<const ShapeInfo> shape, std::shared_ptr<const hfm::CollisionMesh> mesh);
     void fail(const QString& key, quint64 retryAfter);
 
-    QString _builtKey;      // the file, the size and the registration point the current state was made for
+    QString _builtKey;      // the collision file and the size the current state was made for
     bool _built { false };  // that state is final (a shape, or none) until the entity changes or the retry time comes
     quint64 _retryTime { 0 };
+    int _retries { 0 };
     ResourceRequest* _request { nullptr };
     QString _requestKey;
-    bool _working { false };    // the fetched file is being read on a worker
+    QString _requestHash;
+    bool _working { false };    // the fetched file is being checked and read on a worker
     uint64_t _fetchSerial { 0 };
 
-    std::shared_ptr<const ShapeInfo> _shape;    // shared by every model of the same file, size and registration point
+    std::shared_ptr<const ShapeInfo> _shape;    // shared by every model of the same collision file and size
+    // the file as read, kept while this model uses it: every model naming the same file shares it, so the file is
+    // fetched and read once and its triangles count once
+    std::shared_ptr<const hfm::CollisionMesh> _mesh;
 };
 
 #endif // hifi_ServerModelEntityItem_h

@@ -39,10 +39,6 @@
 
 #include "../AssignmentDynamicFactory.h"
 #include "../entities/AssignmentParentFinder.h"
-#include <AssimpSerializer.h>
-#include <FBXSerializer.h>
-#include <OBJSerializer.h>
-#include <hfm/ModelFormatRegistry.h>
 
 #include "GroundProgress.h"
 #include "ServerModelEntityItem.h"
@@ -594,7 +590,6 @@ void PhysicsServer::aboutToFinish() {
     DependencyManager::get<ResourceManager>()->cleanup();
     DependencyManager::destroy<EntityScriptingInterface>();
     DependencyManager::destroy<ResourceManager>();
-    DependencyManager::destroy<ModelFormatRegistry>();
     DependencyManager::destroy<AssignmentDynamicFactory>();
     DependencyManager::destroy<AssignmentParentFinder>();
     Physics::setServerAuthority(false);
