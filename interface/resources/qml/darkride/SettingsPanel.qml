@@ -520,8 +520,9 @@ Page {
                 // named as Navigate's, so one setting has one name (mary 11-11); on = no collisions, shown inverted
                 // only: what is kept is still the avatar's own collisionsEnabled, so no one's choice flips
                 label: "Walk through walls"
-                // the menu's Ctrl is the Command key on a Mac
-                detail: "Noclip. Key: " + (Qt.platform.os === "osx" ? "⌘ Shift N" : "Ctrl+Shift+N")
+                // the menu's Ctrl is the Command key on a Mac; written as the menus show it (Apple's order: Shift, then
+                // Command)
+                detail: "Shortcut: " + (Qt.platform.os === "osx" ? "⇧⌘N" : "Ctrl+Shift+N")
                 Toggle {
                     checked: !general.collisions
                     onToggled: { MyAvatar.collisionsEnabled = !checked; general.refresh(); }
