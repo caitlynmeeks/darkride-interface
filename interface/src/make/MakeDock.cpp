@@ -100,6 +100,9 @@ namespace {
     // turns chat on for its own run only (Test.makeDockConnect("chat"))
     const bool CHAT_OFFERED = true;
     const int NOT_GOT_IT_MS = 30000;   // the first message of a Connect not taken up by Claude this long: not got
+    // a later message, once Claude has taken one up this Connect: longer, as a long step (a script written in one tool
+    // call) can keep Claude from taking it up for a while
+    const int NOT_GOT_IT_LATER_MS = 60000;
     const QString SENT_TO_CLAUDE = QStringLiteral("sent to Claude");   // MakeLink's activity when an event goes out
     Setting::Handle<QString> oldRouteSetting { QStringList { "Make", "route" }, QString() };
     Setting::Handle<QString> oldAllowedSetupSetting { QStringList { "Make", "allowedSetup" }, QString() };
@@ -318,8 +321,10 @@ MakeDock::MakeDock() {
         if (line == SENT_TO_CLAUDE) {
             _sentWaiting = true;
             _sentRequest = request;
-            if (!_channelProven && !_notGotItTimer.isActive()) {
-                _notGotItTimer.start();
+            // every message is watched, not only a Connect's first (a Claude Code that stopped taking messages later,
+            // out of usage or waiting in Terminal, showed nothing); from the oldest still waiting
+            if (!_notGotItTimer.isActive()) {
+                _notGotItTimer.start(_channelProven ? NOT_GOT_IT_LATER_MS : NOT_GOT_IT_MS);
             }
             emit channelChanged();
         } else {
@@ -459,10 +464,10 @@ MakeDock::MakeDock() {
     _notGotItTimer.setSingleShot(true);
     _notGotItTimer.setInterval(NOT_GOT_IT_MS);
     QObject::connect(&_notGotItTimer, &QTimer::timeout, this, [this] {
-        if (_sentWaiting && !_channelProven) {
+        if (_sentWaiting) {
             _notGotIt = true;
-            qCWarning(interfaceapp) << "Make: Claude didn't take up the first message in" << NOT_GOT_IT_MS / 1000 << "s"
-                                    << "(channel" << channelFlag() << ")";
+            qCWarning(interfaceapp) << "Make: Claude didn't take up" << (_channelProven ? "a later message" : "the first message")
+                                    << "in" << _notGotItTimer.interval() / 1000 << "s" << "(channel" << channelFlag() << ")";
             emit channelChanged();
         }
     });

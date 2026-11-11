@@ -43,10 +43,12 @@ Rectangle {
     readonly property bool showConnect: linkState === "off" || linkState === "failed"
     readonly property bool terminalRoute: dock ? dock.route === "terminal" : false
     // the Claude-plan route's chat (MAKE-CHANNEL-PLAN.md): a Claude Code started with another line was refused (C9);
-    // the first message not taken up in 30 s; a Claude Code started without the chat line; an old Claude Code
+    // the first message not taken up in 30 s (or a later one in 60 s, once a message got through: notGotItLater); a
+    // Claude Code started without the chat line; an old Claude Code
     readonly property bool refusedLine: linkState === "listening" && !!dock && !!dock.reason
     readonly property bool chatting: terminalRoute && !!dock && dock.chat === true
     readonly property bool notGotIt: chatting && linkState === "connected" && dock.notGotIt === true
+    readonly property bool notGotItLater: notGotIt && dock.notGotItLater === true
     readonly property bool plainClaude: chatting && linkState === "connected" && dock.channelFlag === "off"
     readonly property bool oldClaude: linkState === "connected" && !!dock && olderThan(dock.claudeVersion || "", "2.1.319")
 
@@ -167,6 +169,8 @@ Rectangle {
                 Text {
                     Layout.fillWidth: true
                     text: root.refusedLine ? root.dock.reason
+                        : root.notGotItLater
+                        ? "Claude hasn't taken up your message. Look in Terminal: Claude Code may be busy, waiting there, or out of usage."
                         : root.notGotIt
                         ? "Claude didn't get your message. Your Claude account may not allow chat here."
                         : root.plainClaude
@@ -180,7 +184,7 @@ Rectangle {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: !root.refusedLine && (root.notGotIt || root.plainClaude)
+                    visible: !root.refusedLine && ((root.notGotIt && !root.notGotItLater) || root.plainClaude)
                     spacing: 6
                     Item { Layout.fillWidth: true }
                     MakeButton {
