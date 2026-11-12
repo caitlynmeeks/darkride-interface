@@ -51,7 +51,8 @@ void BaseAssetScriptingInterface::stopPastSizeLimit(AssetRequest* request, const
             return;
         }
         qCWarning(asset_client) << "Stopped a script's download over the size limit for its kind from the asset server:"
-                                << request->getHash() << qMax(received, total) << "bytes, limit" << maxSize;
+                                << request->getHash() << qMax(received, total) << "bytes, limit" << maxSize
+                                << "(received" << received << "of an announced" << total << ")";
         // every listener on the request is cut (this one and the caller's finished handler): the asker is answered
         // once, below
         request->disconnect();
