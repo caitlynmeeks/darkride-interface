@@ -499,7 +499,9 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
             // another. Anything else may be the file's server being late: asked again, each time after twice as long.
             // an address the rule refuses stays refused; a file that is not there may be on its way (an upload still
             // finishing), so it is asked for again like any other failure, after longer each time
-            const bool isFinal = result == ResourceRequest::AccessDenied || result == ResourceRequest::InvalidURL;
+            // (a file larger than a collision file may be is final too: the same address gives the same file)
+            const bool isFinal = result == ResourceRequest::AccessDenied || result == ResourceRequest::InvalidURL
+                || request->stoppedForSize();
             // the server did not answer in time or was not there yet: the one kind of failure a start waits out
             const bool serverLate = result == ResourceRequest::ServerUnavailable || result == ResourceRequest::Timeout;
             quint64 retryAfter = 0;

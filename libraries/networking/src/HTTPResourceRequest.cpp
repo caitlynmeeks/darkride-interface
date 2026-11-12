@@ -267,6 +267,7 @@ void HTTPResourceRequest::onRequestFinished() {
                 qWarning(networking) << "Refused a download over the size limit for its kind:" << _url.toString()
                                      << _reply->bytesAvailable() << "bytes";
                 _result = Error;
+                _stoppedForSize = true;
                 break;
             }
             _data = _reply->readAll();
@@ -447,6 +448,7 @@ void HTTPResourceRequest::onDownloadProgress(qint64 bytesReceived, qint64 bytesT
         cleanupTimer();
 
         _result = Error;
+        _stoppedForSize = true;
         _state = Finished;
         emit finished();
 

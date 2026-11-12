@@ -11,6 +11,8 @@
 
 #include "AssetResourceRequest.h"
 
+#include "ResourceSizeLimit.h"
+
 #include <QtCore/QLoggingCategory>
 
 #include <Trace.h>
@@ -202,6 +204,15 @@ void AssetResourceRequest::requestHash(const AssetUtils::AssetHash& hash) {
 
         switch (req->getError()) {
             case AssetRequest::Error::NoError:
+                if (req->getData().size() > ResourceSizeLimit::forPath(_url.path())) {
+                    // a file past the limit for its kind that the progress check did not see (one from the cache,
+                    // or one that came in a single piece) is not kept
+                    qCWarning(networking) << "Refused a file over the size limit for its kind from the asset server:"
+                                          << _url.toString() << req->getData().size() << "bytes";
+                    _result = Error;
+                    _stoppedForSize = true;
+                    break;
+                }
                 _data = req->getData();
                 _result = Success;
                 recordBytesDownloadedInStats(STAT_ATP_RESOURCE_TOTAL_BYTES, _data.size());
@@ -247,7 +258,29 @@ void AssetResourceRequest::requestHash(const AssetUtils::AssetHash& hash) {
 }
 
 void AssetResourceRequest::onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal) {
-    Q_ASSERT(_state == InProgress);
+    if (_state != InProgress) {
+        return;   // a report still on its way when the request ended (given up below, or finished)
+    }
+
+    // The same limit by kind as a download from a web server (ResourceSizeLimit): past it, or announced past it, the
+    // transfer is given up here and the request fails; nothing more of it is kept. A total that is not known (zero)
+    // is not taken for a fit: the bytes received go on being counted.
+    const qint64 maxSize = ResourceSizeLimit::forPath(_url.path());
+    if (bytesReceived > maxSize || bytesTotal > maxSize) {
+        qCWarning(networking) << "Stopped a download over the size limit for its kind from the asset server:"
+                              << _url.toString() << qMax(bytesReceived, bytesTotal) << "bytes, limit" << maxSize;
+        if (_assetRequest) {
+            _assetRequest->disconnect(this);
+            _assetRequest->deleteLater();   // gives the transfer up at the asset client
+            _assetRequest = nullptr;
+        }
+        _result = Error;
+        _stoppedForSize = true;
+        _state = Finished;
+        emit finished();
+        DependencyManager::get<StatTracker>()->incrementStat(STAT_ATP_REQUEST_FAILED);
+        return;
+    }
 
     emit progress(bytesReceived, bytesTotal);
 

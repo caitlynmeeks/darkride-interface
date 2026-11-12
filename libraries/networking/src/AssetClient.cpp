@@ -676,6 +676,17 @@ void AssetClient::handleAssetGetReply(QSharedPointer<ReceivedMessage> message, S
         handleCompleteCallback(weakNode, messageID, length);
     });
 
+    if (!message->isComplete()) {
+        // the length the server announced is known from the first packet: the asker hears it now, before the body
+        // comes, so one that will not take a file of that size can give the transfer up at once
+        handleProgressCallback(weakNode, messageID, message->getSize(), length);
+        // (the asker may have given the request up in that call: look it up again below)
+        messageMapIt = _pendingRequests.find(senderNode);
+        if (messageMapIt == _pendingRequests.end() || messageMapIt->second.find(messageID) == messageMapIt->second.end()) {
+            return;
+        }
+    }
+
     if (message->isComplete()) {
         disconnect(message.data(), nullptr, this, nullptr);
 
@@ -941,6 +952,8 @@ bool AssetClient::cancelGetAssetRequest(MessageID id) {
             if (message) {
                 // disconnect from all signals emitting from the pending message
                 disconnect(message.data(), nullptr, this, nullptr);
+                // and keep no more of it: the rest of a transfer nobody waits for is dropped as it arrives
+                message->discardFurtherData();
             }
 
             messageCallbackMap.erase(requestIt);

@@ -95,6 +95,9 @@ public:
     QUrl getUrl() const { return _url; }
     QUrl getRelativePathUrl() const { return _relativePathURL; }
     bool loadedFromCache() const { return _loadedFromCache; }
+    // true when the request failed because the file is larger than its kind may be (ResourceSizeLimit): the answer
+    // would be the same next time, so the asker need not ask that address again
+    bool stoppedForSize() const { return _stoppedForSize; }
     bool getRangeRequestSuccessful() const { return _rangeRequestSuccessful; }
     bool getTotalSizeOfResource() const { return _totalSizeOfResource; }
     QString getWebMediaType() const { return _webMediaType; }
@@ -136,6 +139,7 @@ protected:
     bool _ruleWorldIsLocal { false };
     bool _ourHostsOnly { false };
     bool _loadedFromCache { false };
+    bool _stoppedForSize { false };
     ByteRange _byteRange;
     bool _rangeRequestSuccessful { false };
     uint64_t _totalSizeOfResource { 0 };
