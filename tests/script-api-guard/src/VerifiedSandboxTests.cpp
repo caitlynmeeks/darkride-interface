@@ -989,8 +989,9 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
         QVERIFY2(!ScriptApiPolicy::deliversBare(location, member), member);
         QVERIFY2(!ScriptApiPolicy::holdsBackDelivery(location, member, carried), member);
     }
-    // a signal that carries entity ids is never bare
-    QVERIFY(!ScriptApiPolicy::deliversBare(&EntityScriptingInterface::staticMetaObject, "mousePressOnEntity"));
+    // a signal that carries an entity's id is never bare
+    QVERIFY(ScriptApiPolicy::checksDelivery(&ScriptEngine::staticMetaObject, "entityScriptPreloadFinished"));
+    QVERIFY(!ScriptApiPolicy::deliversBare(&ScriptEngine::staticMetaObject, "entityScriptPreloadFinished"));
     // a class a world doesn't get: none of its signals
     QVERIFY(ScriptApiPolicy::deniesSignal(&QObject::staticMetaObject, "destroyed"));
 }
