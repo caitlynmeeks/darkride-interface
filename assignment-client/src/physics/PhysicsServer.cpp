@@ -21,6 +21,8 @@
 
 #include "PhysicsServer.h"
 
+#include <chrono>
+
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 
@@ -163,6 +165,8 @@ void PhysicsServer::step() {
         return;
     }
 
+    // the step's own time, for the ten-second line (entry 36, A: read only, nothing acts on it)
+    const auto stepBegan = std::chrono::steady_clock::now();
     quint64 now = usecTimestampNow();
     if (now - _lastQueryTime > QUERY_INTERVAL) {
         _entityViewer.queryOctree();
@@ -238,6 +242,17 @@ void PhysicsServer::step() {
 
     publishTrainStates();
 
+    // everything above is the step's work; the log line and the edit sender's release below are not counted
+    const quint64 stepTook = (quint64)std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - stepBegan).count();
+    if (stepTook > _stepWorstUsec) {
+        _stepWorstUsec = stepTook;
+    }
+    const quint64 LONG_STEP = 1000;  // microseconds
+    if (stepTook > LONG_STEP) {
+        ++_stepsOverMsec;
+    }
+
     // a line in the log every ten seconds: the loop's rate, what it holds, what it has sent
     const quint64 LOG_INTERVAL = 10 * USECS_PER_SECOND;
     if (now - _lastLogTime > LOG_INTERVAL) {
@@ -261,9 +276,12 @@ void PhysicsServer::step() {
             << "ms per packet;" << describeEntityServerConnection() << ");" << _physicsEngine->getNumIdleSteps() << "idle substeps skipped ("
             << _physicsEngine->describeActiveBodies(3) << "),"
             << _entitySimulation->getVehicleSimulation()->getStats().streamStatesSent << "states streamed to"
-            << _entitySimulation->getVehicleSimulation()->getStats().streamSubscribers << "subscribers";
+            << _entitySimulation->getVehicleSimulation()->getStats().streamSubscribers << "subscribers;"
+            << "worst step" << _stepWorstUsec / 1000.0f << "ms," << _stepsOverMsec << "steps over 1 ms";
         _lastLogTime = now;
         _stepsAtLastLog = _stepsTaken;
+        _stepWorstUsec = 0;
+        _stepsOverMsec = 0;
         _streamPackets = 0;
         _streamFlightMax = 0;
         _streamQueuedMax = 0;
