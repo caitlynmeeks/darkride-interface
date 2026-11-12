@@ -13,6 +13,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonValue>
+#include <QtCore/QThread>
 #include <QtQml/QJSValue>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
@@ -78,6 +79,16 @@ void MetaverseRequests::send(const QString& method, const QString& path, const Q
     reply->setParent(this);   // a surface that closes takes its panels' unanswered requests with it
     connect(reply, &QNetworkReply::finished, this, [reply, answer]() mutable {
         int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // a 401 to the token this request carried: the account manager's one refresh decides whether the sign-in has
+        // ended (revoked elsewhere), as for its own requests and chat's (servers, 11-12). Before the body is read: the
+        // judge peeks at it, and an "Unverified" answer (a valid token) must still be readable as such. On the account
+        // manager's thread only; it ignores an older sign-in's token, another host, a 5xx or no answer
+        if (status == 401) {
+            auto accountManager = DependencyManager::get<AccountManager>();
+            if (accountManager && QThread::currentThread() == accountManager->thread()) {
+                accountManager->reportRefusedAccessToken(reply, "panel");
+            }
+        }
         const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
         const QJsonValue data = document.isArray() ? QJsonValue(document.array())
             : document.isObject() ? QJsonValue(document.object()) : QJsonValue();   // null when it isn't JSON
