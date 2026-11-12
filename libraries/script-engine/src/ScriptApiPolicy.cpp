@@ -156,7 +156,8 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_METHODS {
     // Assets: a world's script reads and writes its world's asset server (mappings, get, put, the data helpers); the
     // app's own cache on the visitor's disk, its folder, what it holds and what is saved into it, is the visitor's own
     { "AssetScriptingInterface", {
-        "getCacheStatus", "queryCacheMeta", "loadFromCache", "saveToCache", "initializeCache", "canWriteCacheValue" } }
+        "getCacheStatus", "queryCacheMeta", "loadFromCache", "saveToCache", "initializeCache", "canWriteCacheValue",
+        "sendFakedHandshake" } }    // a test build's own helper
 };
 
 // What the scripts of the avatar the visitor wears may still do of DENIED_METHODS (their engine is

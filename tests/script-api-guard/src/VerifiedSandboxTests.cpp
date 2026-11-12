@@ -1128,7 +1128,7 @@ void VerifiedSandboxTests::testReadsNotForWorlds() {
     const QMetaObject* assets = &AssetScriptingInterface::staticMetaObject;
     QVERIFY(ScriptApiPolicy::allowsClass(assets));
     for (const char* member : { "getCacheStatus", "queryCacheMeta", "loadFromCache", "saveToCache", "initializeCache",
-                                "canWriteCacheValue" }) {
+                                "canWriteCacheValue", "sendFakedHandshake" }) {
         bool declared = false;
         for (int i = assets->methodOffset(); i < assets->methodCount(); i++) {
             declared = declared || assets->method(i).name() == member;
