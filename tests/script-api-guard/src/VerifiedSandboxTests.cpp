@@ -1040,6 +1040,18 @@ void VerifiedSandboxTests::testAvatarMenuParametersAreNotAWorlds() {
     QVERIFY(!ScriptApiPolicy::allowsForWornAvatarScripts(&ConsoleScriptingInterface::staticMetaObject, "clear"));
 }
 
+void VerifiedSandboxTests::testReadsNotForWorlds() {
+    // the app's statistics: a world's script reads the numbers, not the list of what the app is downloading
+    QVERIFY(ScriptApiPolicy::allowsClass(&Stats::staticMetaObject));
+    QVERIFY(Stats::staticMetaObject.indexOfProperty("downloadUrls") >= 0);
+    QVERIFY(ScriptApiPolicy::deniesPropertyRead(&Stats::staticMetaObject, "downloadUrls"));
+    QVERIFY(!ScriptApiPolicy::deniesPropertyRead(&Stats::staticMetaObject, "downloads"));
+    // the visitor's buttons on the tablet
+    QVERIFY(ScriptApiPolicy::deniesPropertyRead(&TabletProxy::staticMetaObject, "buttons"));
+    // a class a world doesn't get: none of its properties
+    QVERIFY(ScriptApiPolicy::deniesPropertyRead(&QObject::staticMetaObject, "objectName"));
+}
+
 void VerifiedSandboxTests::testWorldScriptStartsNoScript() {
     // Script.load starts another script; Script.include and the rest of Script stay (an imported avatar's gesture
     // script uses resolvePath and scriptEnding). The policy is asked with the engine's own class, WasmScriptEngine

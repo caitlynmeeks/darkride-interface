@@ -203,7 +203,8 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_READS {
     // speaks), and whether a recording the visitor plays on their own avatar is sending, as their signals
     // (DENIED_SIGNALS)
     { "scripting::Audio", { "devices", "inputVolume", "inputLevel", "clipping", "noiseGateOpen", "playingRecording" } },
-    { "TabletProxy", { "buttons" } }          // the visitor's buttons
+    { "TabletProxy", { "buttons" } },         // the visitor's buttons
+    { "Stats", { "downloadUrls" } }           // what the app is downloading now: the visitor's own, not a world's
 };
 
 // Signals of allowed classes a world's script may not hear: they carry the visitor's own data.

@@ -31,6 +31,17 @@ class TabletProxy : public QObject {
     Q_OBJECT
 };
 
+// the app's statistics object, by name (the test does not link the app): the one property a world may not read, and
+// one it may
+class Stats : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QStringList downloadUrls READ downloadUrls CONSTANT)
+    Q_PROPERTY(int downloads READ downloads CONSTANT)
+public:
+    QStringList downloadUrls() const { return {}; }
+    int downloads() const { return 0; }
+};
+
 class SelectionScriptingInterface : public QObject {
     Q_OBJECT
 };
@@ -67,6 +78,7 @@ private slots:
     void testSelectionChangesOnlyForTheirWorld();
     void testAnimationOverridesAreNotedWithTheirWorld();
     void testAvatarMenuParametersAreNotAWorlds();
+    void testReadsNotForWorlds();
     void testWorldScriptStartsNoScript();
     void testWorldScriptKeepsTheScriptLog();
     void testServerEnginesAreRuled();
