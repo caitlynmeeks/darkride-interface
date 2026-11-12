@@ -233,7 +233,11 @@ bool ServerModelEntityItem::isShapePending() const {
     if (!wantsCollisionFile()) {
         return false;
     }
-    return resultWithReadLock<bool>([&] { return !_built; });
+    // A fetch that failed and will be tried again is still on its way: at a world's start the asset server can come
+    // up after this server, the first ask is answered "unavailable", and the file arrives at the next try. The
+    // start's wait goes on for it (its own limits end it: thirty seconds with nothing moving, or five minutes).
+    // The try itself counts too: from the moment it is asked again until it is read or fails for good.
+    return resultWithReadLock<bool>([&] { return !_built || _retryTime != 0 || _request || _working; });
 }
 
 void ServerModelEntityItem::update() {
