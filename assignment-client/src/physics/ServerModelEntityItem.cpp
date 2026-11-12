@@ -53,6 +53,7 @@ namespace {
         struct Failure {
             quint64 notBefore { 0 };
             int retries { 0 };
+            int lateTries { 0 };   // how often the server did not answer: the first few are asked again soon
             bool serverLate { false };   // the server did not answer (as opposed to answering that the file is not there)
         };
         std::unordered_map<std::string, Failure> failures;
@@ -504,6 +505,11 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
             {
                 const int FIRST_RETRY_SECONDS = 10;
                 const int LAST_RETRY_SECONDS = 600;
+                // A server that did not answer is most often one still coming up at a world's start, and the start
+                // waits for it only while something moves within thirty seconds: so it is asked again every few
+                // seconds for about that long, and after that like any other failure.
+                const int LATE_RETRY_SECONDS = 3;
+                const int LATE_RETRIES = 10;
                 Shared& all = sharedFiles();
                 std::lock_guard<std::mutex> guard(all.mutex);
                 if (all.failures.size() >= MAX_REMEMBERED) {
@@ -513,7 +519,12 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
                 if (isFinal) {
                     failure.notBefore = NEVER;
                 } else {
-                    wait = std::min(FIRST_RETRY_SECONDS << std::min(failure.retries++, 6), LAST_RETRY_SECONDS);
+                    if (serverLate && failure.lateTries < LATE_RETRIES) {
+                        ++failure.lateTries;
+                        wait = LATE_RETRY_SECONDS;
+                    } else {
+                        wait = std::min(FIRST_RETRY_SECONDS << std::min(failure.retries++, 6), LAST_RETRY_SECONDS);
+                    }
                     retryAfter = usecTimestampNow() + (quint64)wait * USECS_PER_SECOND;
                     failure.notBefore = retryAfter;
                 }
