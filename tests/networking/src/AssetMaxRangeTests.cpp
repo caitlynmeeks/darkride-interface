@@ -126,3 +126,19 @@ void AssetMaxRangeTests::wholeFileAsBeforeWithoutALimit() {
     // the plain range [0, limit + 1) that is NOT used: every asset server refuses it for a smaller file
     QVERIFY(serverReply(ByteRange { 0, 17 }, 10).invalid);
 }
+
+void AssetMaxRangeTests::anOverFileIsAnnouncedPastTheLimit() {
+    // The early stop stays the second line (AssetResourceRequest::onDownloadProgress, and the script paths' own):
+    // it gives a transfer up at the first progress report when the announced total is past the limit, so nothing of
+    // an over-limit file is held while the rest of it arrives. With the range, an over-limit file is announced as
+    // limit + 1 bytes, which that check must keep refusing (a check that trusted "total <= limit + 1" would buffer
+    // the whole limit first). The check, as those callers make it:
+    const auto stoppedAtFirstReport = [](int64_t announced, int64_t maxSize) { return announced > maxSize; };
+    for (int64_t maxSize : { int64_t(ResourceSizeLimit::SCRIPT), int64_t(ResourceSizeLimit::SOUND), int64_t(ResourceSizeLimit::OTHER) }) {
+        const Reply over = serverReply(ByteRange::upTo(maxSize), 2 * maxSize);
+        QCOMPARE(over.length, maxSize + 1);
+        QVERIFY(stoppedAtFirstReport(over.length, maxSize));
+        const Reply fits = serverReply(ByteRange::upTo(maxSize), maxSize);
+        QVERIFY(!stoppedAtFirstReport(fits.length, maxSize));
+    }
+}

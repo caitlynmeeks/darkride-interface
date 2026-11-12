@@ -24,6 +24,7 @@ private slots:
     void realLimitsAndLargeFiles_data();
     void realLimitsAndLargeFiles();
     void wholeFileAsBeforeWithoutALimit();
+    void anOverFileIsAnnouncedPastTheLimit();
 };
 
 #endif // hifi_AssetMaxRangeTests_h
