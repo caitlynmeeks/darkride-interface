@@ -25,28 +25,13 @@
 
 #include "DomainServer.h"
 #include "DomainServerNodeData.h"
+#include <VisitorKeyCache.h>
 #include <shared/WireStream.h>
 
 using SharedAssignmentPointer = QSharedPointer<Assignment>;
 
-// What the door does with the metaverse's answers about a visitor's public key (api/v1/users/<name>/public_key):
-// a key counts this long after the metaverse last answered with it; no answer since (an outage) doesn't renew it
-static const quint64 PUBLIC_KEY_LIFETIME_USECS = 24ULL * 60 * 60 * USECS_PER_SECOND;
-// after the metaverse says "no", that name's signatures are refused (LoginError) this long, then held as before
-static const quint64 REFUSED_PUBLIC_KEY_USECS = 2ULL * 60 * USECS_PER_SECOND;
-static const int MAX_REFUSED_PUBLIC_KEYS = 4096;
-// a signed-in visitor already in is asked about again this long after their own last answer, so a "no" (a ban, a
-// deleted account) reaches people inside too, not only the next arrival; the recheck looks once a minute
-static const quint64 PRESENT_PUBLIC_KEY_RECHECK_USECS = 10ULL * 60 * USECS_PER_SECOND;
+// the door's recheck of visitors already inside (VisitorKeyCache::recheck) looks once a minute
 static const int PUBLIC_KEY_RECHECK_TICK_MSECS = 60 * MSECS_PER_SECOND;
-static const int MAX_PUBLIC_KEY_RECHECKS_PER_TICK = 20;
-// someone already in is put out only on a second "no" at least this long after the first, so a real ban lands within
-// about two minutes and one stray answer puts nobody out of a world mid-ride
-static const quint64 PUT_OUT_CONFIRM_USECS = 60ULL * USECS_PER_SECOND;
-// time since a stamp, zero if the clock has gone back past it (a key then counts as fresh, never as run out)
-static quint64 usecsSince(quint64 now, quint64 then) {
-    return now > then ? now - then : 0;
-}
 
 DomainGatekeeper::DomainGatekeeper(DomainServer* server) :
     _server(server)
@@ -592,15 +577,13 @@ bool DomainGatekeeper::verifyUserSignature(const QString& username,
     // it's possible this user can be allowed to connect, but we need to check their username signature
     auto lowerUsername = username.toLower();
     const quint64 now = usecTimestampNow();
-    UserPublicKey publicKey = _userPublicKeys.value(lowerUsername);
-    if (!publicKey.key.isEmpty() && usecsSince(now, publicKey.lastGoodAnswerUsecs) > PUBLIC_KEY_LIFETIME_USECS) {
+    bool isOptimisticKey = false;
+    bool pastLifetime = false;
+    QByteArray publicKeyArray = _visitorKeys.keyFor(lowerUsername, now, &isOptimisticKey, &pastLifetime);
+    if (pastLifetime) {
         // the metaverse hasn't vouched for this key for too long (no answer since): it isn't used until it does again
         qDebug() << "The key of" << lowerUsername << "is past its time since the metaverse's last answer - not used.";
-        publicKey = UserPublicKey();
     }
-
-    QByteArray publicKeyArray = publicKey.key;
-    bool isOptimisticKey = publicKey.isOptimistic;
 
     const QUuid connectionToken = liveConnectionToken(lowerUsername);
 
@@ -660,9 +643,7 @@ bool DomainGatekeeper::verifyUserSignature(const QString& username,
             }
         }
     } else if (!senderSockAddr.isNull()) {
-        auto refused = _refusedPublicKeys.constFind(lowerUsername);
-        if (publicKeyArray.isEmpty() && refused != _refusedPublicKeys.constEnd() &&
-            usecsSince(now, refused.value()) < REFUSED_PUBLIC_KEY_USECS) {
+        if (publicKeyArray.isEmpty() && _visitorKeys.isRefused(lowerUsername, now)) {
             // the metaverse said "no" to this name's key: a refusal, not a silent wait, so the visitor's app makes a new
             // key pair and uploads it after a few (DomainHandler); the fetch below then brings the new key
             qDebug() << "The metaverse refused the key of" << lowerUsername << "- denying connection.";
@@ -769,12 +750,7 @@ void DomainGatekeeper::publicKeyJSONCallback(QNetworkReply* requestReply) {
 
     qDebug().nospace() << "Extracted " << (isOptimisticKey ? "optimistic " : " ") << "public key for " << username;
 
-    UserPublicKey& publicKey = _userPublicKeys[username];
-    publicKey.key = key;
-    publicKey.isOptimistic = isOptimisticKey;
-    publicKey.lastGoodAnswerUsecs = usecTimestampNow();
-    _refusedPublicKeys.remove(username);
-    if (_pendingPutOuts.remove(username) > 0) {
+    if (_visitorKeys.keyAnswered(username, key, isOptimisticKey, usecTimestampNow())) {
         qWarning() << "The metaverse gave the key of" << username << "again after a \"no\": nobody is put out.";
     }
 }
@@ -799,115 +775,58 @@ void DomainGatekeeper::publicKeyJSONErrorCallback(QNetworkReply* requestReply) {
 }
 
 void DomainGatekeeper::refusePublicKey(const QString& lowerUsername, int httpStatus) {
-    const quint64 now = usecTimestampNow();
-    const bool hadKey = !_userPublicKeys.value(lowerUsername).key.isEmpty();
-    _userPublicKeys.remove(lowerUsername);
-
-    // a bounded table: written only from the metaverse's answers, and each entry lives a short while
-    if (_refusedPublicKeys.size() >= MAX_REFUSED_PUBLIC_KEYS && !_refusedPublicKeys.contains(lowerUsername)) {
-        for (auto it = _refusedPublicKeys.begin(); it != _refusedPublicKeys.end();) {
-            it = (usecsSince(now, it.value()) >= REFUSED_PUBLIC_KEY_USECS) ? _refusedPublicKeys.erase(it) : std::next(it);
-        }
-    }
-    const bool remembered = _refusedPublicKeys.size() < MAX_REFUSED_PUBLIC_KEYS || _refusedPublicKeys.contains(lowerUsername);
-    if (remembered) {
-        _refusedPublicKeys[lowerUsername] = now;
-    }
-
     // anyone in under that name (put out outside eachNode: putting a node out takes the node list's lock)
-    QList<SharedNodePointer> present;
-    DependencyManager::get<LimitedNodeList>()->eachNode([&lowerUsername, &present](const SharedNodePointer& node) {
+    QList<SharedNodePointer> inside;
+    DependencyManager::get<LimitedNodeList>()->eachNode([&lowerUsername, &inside](const SharedNodePointer& node) {
         if (!node->getPermissions().isAssignment &&
             node->getPermissions().getVerifiedUserName().compare(lowerUsername, Qt::CaseInsensitive) == 0) {
-            present << node;
+            inside << node;
         }
     });
 
-    if (present.isEmpty()) {
-        _pendingPutOuts.remove(lowerUsername);
-        if (hadKey) {
-            qWarning() << "The metaverse refused the key of" << lowerUsername << "( HTTP" << httpStatus << "): key forgotten,"
-                       << (remembered ? "signatures refused for a while." : "refusal table full, not remembered.");
-        } else {
-            // any made-up name in a connect request gets here: not at warning level, so nobody outside fills the log
-            qDebug() << "The metaverse refused the key of" << lowerUsername << "( HTTP" << httpStatus << "): no key on record,"
-                     << "nobody in under it.";
-        }
-        return;
-    }
-
-    // someone already in is put out only when a second "no" confirms the first at least PUT_OUT_CONFIRM_USECS later
-    auto pending = _pendingPutOuts.constFind(lowerUsername);
-    if (pending == _pendingPutOuts.constEnd()) {
-        _pendingPutOuts[lowerUsername] = now;
-        qWarning() << "The metaverse refused the key of" << lowerUsername << "( HTTP" << httpStatus << ") with"
-                   << present.size() << "in under it: key forgotten; they are put out if it says no again a minute from now.";
-        return;
-    }
-    if (usecsSince(now, pending.value()) < PUT_OUT_CONFIRM_USECS) {
-        qDebug() << "The metaverse refused the key of" << lowerUsername << "again within a minute of the first:"
-                 << "the confirming answer comes from the next recheck.";
-        return;
-    }
-    _pendingPutOuts.remove(lowerUsername);
-    qWarning() << "The metaverse refused the key of" << lowerUsername << "again ( HTTP" << httpStatus << "):"
-               << present.size() << "in under it put out.";
-    foreach (auto node, present) {
-        emit killNode(node);
+    const auto result = _visitorKeys.refused(lowerUsername, !inside.isEmpty(), usecTimestampNow());
+    switch (result.what) {
+        case VisitorKeyCache::Refusal::NobodyInside:
+            if (result.hadKey) {
+                qWarning() << "The metaverse refused the key of" << lowerUsername << "( HTTP" << httpStatus << "): key forgotten,"
+                           << (result.remembered ? "signatures refused for a while." : "refusal table full, not remembered.");
+            } else {
+                // any made-up name in a connect request gets here: not at warning level, so nobody outside fills the log
+                qDebug() << "The metaverse refused the key of" << lowerUsername << "( HTTP" << httpStatus << "): no key on record,"
+                         << "nobody in under it.";
+            }
+            break;
+        case VisitorKeyCache::Refusal::FirstNo:
+            qWarning() << "The metaverse refused the key of" << lowerUsername << "( HTTP" << httpStatus << ") with"
+                       << inside.size() << "in under it: key forgotten; they are put out if it says no again a minute from now.";
+            break;
+        case VisitorKeyCache::Refusal::WaitingToConfirm:
+            qDebug() << "The metaverse refused the key of" << lowerUsername << "again within a minute of the first:"
+                     << "the confirming answer comes from the next recheck.";
+            break;
+        case VisitorKeyCache::Refusal::PutOut:
+            qWarning() << "The metaverse refused the key of" << lowerUsername << "again ( HTTP" << httpStatus << "):"
+                       << inside.size() << "in under it put out.";
+            foreach (auto node, inside) {
+                emit killNode(node);
+            }
+            break;
     }
 }
 
 void DomainGatekeeper::recheckPresentPublicKeys() {
-    const quint64 now = usecTimestampNow();
-
-    // signed-in visitors already in whose turn has come: PRESENT_PUBLIC_KEY_RECHECK_USECS after their own last answer
-    // (or last ask), so they are asked about one by one rather than all at once; a crowd that came in together is
-    // asked about at most MAX_PUBLIC_KEY_RECHECKS_PER_TICK a tick, the longest waiting first; a first "no" waiting for
-    // its confirmation goes ahead of everyone, once a minute has passed since the "no" and since the last ask
-    QSet<QString> present;
-    QVector<QPair<quint64, QString>> due;  // (last answer or ask, name): 0 for a confirmation
-    DependencyManager::get<LimitedNodeList>()->eachNode([this, now, &present, &due](const SharedNodePointer& node) {
-        if (node->getPermissions().isAssignment) {
-            return;
-        }
-        const QString lowerUsername = node->getPermissions().getVerifiedUserName().toLower();
-        if (lowerUsername.isEmpty() || present.contains(lowerUsername)) {
-            return;
-        }
-        present.insert(lowerUsername);
-        auto it = _userPublicKeys.constFind(lowerUsername);
-        auto pending = _pendingPutOuts.constFind(lowerUsername);
-        if (pending != _pendingPutOuts.constEnd()) {
-            const quint64 lastAsked = it != _userPublicKeys.constEnd() ? it->lastAskedUsecs : 0;
-            if (usecsSince(now, pending.value()) >= PUT_OUT_CONFIRM_USECS &&
-                usecsSince(now, lastAsked) >= PUT_OUT_CONFIRM_USECS) {
-                due.append({ 0, lowerUsername });
+    // the signed-in visitors inside; VisitorKeyCache::recheck says whose turn it is (one by one, at most 20 a tick)
+    QSet<QString> inside;
+    DependencyManager::get<LimitedNodeList>()->eachNode([&inside](const SharedNodePointer& node) {
+        if (!node->getPermissions().isAssignment) {
+            const QString lowerUsername = node->getPermissions().getVerifiedUserName().toLower();
+            if (!lowerUsername.isEmpty()) {
+                inside.insert(lowerUsername);
             }
-            return;
-        }
-        const quint64 last = it != _userPublicKeys.constEnd() ? qMax(it->lastGoodAnswerUsecs, it->lastAskedUsecs) : 0;
-        if (usecsSince(now, last) >= PRESENT_PUBLIC_KEY_RECHECK_USECS) {
-            due.append({ last, lowerUsername });
         }
     });
-    std::sort(due.begin(), due.end());
-    for (int i = 0; i < due.size() && i < MAX_PUBLIC_KEY_RECHECKS_PER_TICK; ++i) {
-        // stamped even with no key on record (an entry with no key is used as none), so the ask isn't repeated each tick
-        _userPublicKeys[due[i].second].lastAskedUsecs = now;
-        requestUserPublicKey(due[i].second);
-    }
-
-    // forget what has run out: refusals after their while, confirmations for people who have gone, and the keys of
-    // people not here that the metaverse hasn't vouched for in PUBLIC_KEY_LIFETIME_USECS
-    for (auto it = _refusedPublicKeys.begin(); it != _refusedPublicKeys.end();) {
-        it = (usecsSince(now, it.value()) >= REFUSED_PUBLIC_KEY_USECS) ? _refusedPublicKeys.erase(it) : std::next(it);
-    }
-    for (auto it = _pendingPutOuts.begin(); it != _pendingPutOuts.end();) {
-        it = !present.contains(it.key()) ? _pendingPutOuts.erase(it) : std::next(it);
-    }
-    for (auto it = _userPublicKeys.begin(); it != _userPublicKeys.end();) {
-        const bool stale = !present.contains(it.key()) && usecsSince(now, it->lastGoodAnswerUsecs) > PUBLIC_KEY_LIFETIME_USECS;
-        it = stale ? _userPublicKeys.erase(it) : std::next(it);
+    for (const auto& lowerUsername : _visitorKeys.recheck(inside, usecTimestampNow())) {
+        requestUserPublicKey(lowerUsername);
     }
 }
 

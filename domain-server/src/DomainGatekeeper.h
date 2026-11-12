@@ -27,6 +27,8 @@
 #include <Node.h>
 #include <UUIDHasher.h>
 
+#include <VisitorKeyCache.h>
+
 #include "NodeConnectionData.h"
 #include "PendingAssignedNodeData.h"
 
@@ -120,29 +122,15 @@ private:
     // we don't send back user signature decryption errors for those keys so that there isn't a thrasing of key re-generation
     // and connection refusal
 
-    // A visitor's public key as the metaverse last gave it, by lower-case username. It is used only while the metaverse's
-    // last answer with it is recent (PUBLIC_KEY_LIFETIME_USECS), and forgotten at once when the metaverse says "no".
-    struct UserPublicKey {
-        QByteArray key;
-        bool isOptimistic { false };
-        quint64 lastGoodAnswerUsecs { 0 };  // when the metaverse last answered with this key
-        quint64 lastAskedUsecs { 0 };       // when it was last asked again for someone already in (the recheck)
-    };
-
-    QHash<QString, UserPublicKey> _userPublicKeys;
+    // Visitors' public keys as the metaverse last gave them, by lower-case username, and the door's rules for its
+    // answers (VisitorKeyCache: a key's lifetime, a "no" forgets it and refuses that name a while, someone inside is put
+    // out on a confirmed "no", the recheck's turns).
+    VisitorKeyCache _visitorKeys;
     QHash<QString, bool> _inFlightPublicKeyRequests; // keep track of keys we've asked for (and if it was optimistic)
-
-    // Lower-case names the metaverse said "no" to, and when. Written only from the metaverse's own answer, never from
-    // what a visitor sends. For a short while (REFUSED_PUBLIC_KEY_USECS) a signature from that name is refused with
-    // LoginError rather than held without an answer, so the visitor's app makes a new key pair and uploads it.
-    QHash<QString, quint64> _refusedPublicKeys;
-    // Names with someone already in that the metaverse said "no" to once, and when: they are put out only when a second
-    // "no" at least PUT_OUT_CONFIRM_USECS later confirms it (asked at the next recheck), never on one stray answer
-    QHash<QString, quint64> _pendingPutOuts;
     void refusePublicKey(const QString& lowerUsername, int httpStatus);
 
     // Asks the metaverse again about the key of each signed-in visitor already in, each in turn
-    // (PRESENT_PUBLIC_KEY_RECHECK_USECS after their own last answer), and forgets what has run out.
+    // (VisitorKeyCache::recheck), once a minute.
     QTimer _publicKeyRecheckTimer;
     void recheckPresentPublicKeys();
     QSet<QString> _domainOwnerFriends; // keep track of friends of the domain owner
