@@ -39,8 +39,12 @@
 #include <DependencyManager.h>
 #include <NodeList.h>
 #include <PathUtils.h>
+#include <ResourceCache.h>
 #include <ResourceManager.h>
 #include <RecordingScriptingInterface.h>
+#include <AnimationCacheScriptingInterface.h>
+#include <SoundCacheScriptingInterface.h>
+#include <model-networking/ModelCacheScriptingInterface.h>
 #include <ResourceScriptingInterface.h>
 #include <platform/Platform.h>
 
@@ -1088,6 +1092,19 @@ void VerifiedSandboxTests::testReadsNotForWorlds() {
     QVERIFY(!ScriptApiPolicy::deniesPropertyRead(&Stats::staticMetaObject, "downloads"));
     // the visitor's buttons on the tablet
     QVERIFY(ScriptApiPolicy::deniesPropertyRead(&TabletProxy::staticMetaObject, "buttons"));
+    // the caches: a world's script prefetches and reads the counts and sizes, not the list of what a cache holds
+    for (const QMetaObject* cache : { &ScriptableResourceCache::staticMetaObject, &ModelCacheScriptingInterface::staticMetaObject,
+                                      &AnimationCacheScriptingInterface::staticMetaObject,
+                                      &SoundCacheScriptingInterface::staticMetaObject }) {
+        QVERIFY2(ScriptApiPolicy::allowsClass(cache), cache->className());
+        QVERIFY2(cache->indexOfMethod("getResourceList()") >= 0, cache->className());
+        QVERIFY2(ScriptApiPolicy::deniesMethod(cache, "getResourceList"), cache->className());
+        QVERIFY2(ScriptApiPolicy::deniesMethod(cache, "updateTotalSize"), cache->className());
+        QVERIFY2(!ScriptApiPolicy::deniesMethod(cache, "prefetch"), cache->className());
+        for (const char* number : { "numTotal", "numCached", "sizeTotal", "sizeCached" }) {
+            QVERIFY2(!ScriptApiPolicy::deniesPropertyRead(cache, number), number);
+        }
+    }
     // a class a world doesn't get: none of its properties
     QVERIFY(ScriptApiPolicy::deniesPropertyRead(&QObject::staticMetaObject, "objectName"));
 }

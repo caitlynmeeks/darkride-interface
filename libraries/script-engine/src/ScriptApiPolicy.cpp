@@ -148,7 +148,11 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_METHODS {
     { "ScriptEngine", { "load", "clearDebugLogWindow" } },
     // console: a world's script prints, times and groups its lines as any script does; console.clear empties the
     // visitor's Script Log, which only the visitor's own scripts may
-    { "ConsoleScriptingInterface", { "clear" } }
+    { "ConsoleScriptingInterface", { "clear" } },
+    // the caches (ModelCache, TextureCache, AnimationCache, SoundCache, MaterialCache): a world's script prefetches
+    // what it will show and reads the caches' counts and sizes; the list of every address a cache holds is the
+    // visitor's own, and so is the cache's size bookkeeping
+    { "ScriptableResourceCache", { "getResourceList", "updateTotalSize" } }
 };
 
 // What the scripts of the avatar the visitor wears may still do of DENIED_METHODS (their engine is
