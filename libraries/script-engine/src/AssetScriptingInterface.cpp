@@ -341,8 +341,14 @@ QVariant AssetScriptingInterface::downloadData(const QString& urlString, const S
         // the callback gets (data, { errorMessage })
         callback.post({ errorOrNull(result.value("data").toString()), QVariantMap { { "errorMessage", error } } });
     });
-    connect(assetRequest, &AssetRequest::finished, assetRequest, [deferred](AssetRequest* request) {
-        if (request->getError() == AssetRequest::Error::NoError) {
+    // asked for by its hash alone: the limit a script has
+    const qint64 maxSize = sizeLimitFor();
+    stopPastSizeLimit(assetRequest, maxSize, [deferred, maxSize] { deferred->reject(sizeLimitError(maxSize)); });
+    connect(assetRequest, &AssetRequest::finished, assetRequest, [deferred, maxSize](AssetRequest* request) {
+        if (request->getError() == AssetRequest::Error::NoError && request->getData().size() > maxSize) {
+            // a copy from the cache, or a file that came in one piece
+            deferred->reject(sizeLimitError(maxSize));
+        } else if (request->getError() == AssetRequest::Error::NoError) {
             deferred->resolve({ { "data", QString::fromUtf8(request->getData()) } });
         } else {
             qCDebug(scriptengine) << "AssetScriptingInterface::downloadData ERROR: " << request->getErrorString();
@@ -405,7 +411,9 @@ QVariant AssetScriptingInterface::getAsset(const QVariant& options, const Script
         if (!AssetUtils::isValidHash(hash)) {
             fetched->reject("internal hash error: " + hash, result);
         } else {
-            Promise promise = loadAsset(hash, decompress, responseType);
+            // a path the script named decides the kind; a hash alone names none
+            const qint64 maxSize = AssetUtils::isValidHash(asset) ? sizeLimitFor() : sizeLimitFor(asset);
+            Promise promise = loadAsset(hash, decompress, responseType, maxSize);
             promise->mixin(result);
             promise->ready([=](QString error, QVariantMap loadResult) {
                 loadResult["url"] = mappedUrl;  // the mapped .url
