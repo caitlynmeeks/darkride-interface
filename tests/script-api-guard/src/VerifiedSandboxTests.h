@@ -42,6 +42,14 @@ public:
     int downloads() const { return 0; }
 };
 
+// the app's chat object, by name (the test does not link the app): the signal a world's script hears public lines on
+class ChatScriptingInterface : public QObject {
+    Q_OBJECT
+signals:
+    void messageReceived(QVariantMap data, QUuid senderID);
+    void messageSent(QString message);
+};
+
 class SelectionScriptingInterface : public QObject {
     Q_OBJECT
 };

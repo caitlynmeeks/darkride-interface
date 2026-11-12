@@ -254,6 +254,7 @@ struct DeliveryRule {
     bool never { false };      // the script may connect, and no delivery arrives
     bool bare { false };       // every delivery arrives, without its arguments
     bool ownAddressOnly { false };  // arrives until the world's address is fixed (fixWorldAddresses), then never
+    bool publicLinesOnly { false }; // a chat line everyone in the world sees arrives; one shown to the visitor alone never
     // the argument naming the world the signal is for: only that world's scripts hear it. KEPT LAST and set by name
     // (forWorldArgument), never by position: the rules above it are written as lists of true and false, and a true
     // landing on a number here would read as argument 1
@@ -298,6 +299,10 @@ const QHash<QByteArray, QHash<QByteArray, DeliveryRule>> CHECKED_DELIVERIES {
         { "locationChangeRequired", { {}, false, false, false, true } } } },
     // the app connected to a world: that it did, without the world's address (as hostChanged)
     { "WindowScriptingInterface", { { "domainChanged", { {}, false, false, true } } } },
+    // the world's chat: a world's script hears the lines everyone in the world sees. A line shown to the visitor
+    // alone (the app's answers to what the visitor typed, a line one of the visitor's own scripts shows) is the
+    // visitor's own
+    { "ChatScriptingInterface", { { "messageReceived", { {}, false, false, false, false, true } } } },
     // a selection list changed: a world's script hears only its own lists (Selection is the app's own class, listed
     // by name)
     { "SelectionScriptingInterface", { { "selectedItemsListChanged", forWorldArgument(1) } } }
@@ -516,6 +521,12 @@ bool ScriptApiPolicy::holdsBackDelivery(const QMetaObject* meta, const QByteArra
     if (rule && rule->ownAddressOnly) {
         ScriptCaller::WorldScope world(true);
         return ScriptCaller::isRetired() || worldAddressIsFixed(ScriptCaller::world());
+    }
+    if (rule && rule->publicLinesOnly) {
+        // the line's own mark (ChatScriptingInterface sets "local" on a line for the visitor alone and takes it off
+        // every line that came through the world); a line that is not a map carries nothing to hear
+        const QVariant line = arguments.value(0);
+        return line.userType() != QMetaType::QVariantMap || line.toMap().value("local").toBool();
     }
     if (rule && rule->worldArgument >= 0) {
         // for one world: asked as the world's script the delivery is for, on its thread

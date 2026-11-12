@@ -987,6 +987,24 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
     QVERIFY(ScriptApiPolicy::checksDelivery(&WindowScriptingInterface::staticMetaObject, "domainChanged"));
     QVERIFY(ScriptApiPolicy::deliversBare(&WindowScriptingInterface::staticMetaObject, "domainChanged"));
     QVERIFY(!ScriptApiPolicy::holdsBackDelivery(&WindowScriptingInterface::staticMetaObject, "domainChanged", carried));
+    // the world's chat: a line everyone in the world sees arrives, with what it says; a line shown to the visitor
+    // alone never does
+    const QMetaObject* chat = &ChatScriptingInterface::staticMetaObject;
+    QVERIFY(ScriptApiPolicy::allowsClass(chat));
+    QVERIFY(!ScriptApiPolicy::deniesSignal(chat, "messageReceived"));
+    QVERIFY(ScriptApiPolicy::checksDelivery(chat, "messageReceived"));
+    QVERIFY(!ScriptApiPolicy::deliversBare(chat, "messageReceived"));
+    const QVariant sender = QUuid::createUuid();
+    QVERIFY(!ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived", { QVariantMap { { "message", "hello" } }, sender }));
+    QVERIFY(!ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived",
+                                                { QVariantMap { { "message", "is thinking" }, { "me", true } }, sender }));
+    QVERIFY(ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived",
+                                               { QVariantMap { { "message", "for the visitor" }, { "local", true } }, sender }));
+    QVERIFY(ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived", { QVariant(), sender }));
+    QVERIFY(ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived", {}));
+    // what the visitor sent to the world's chat: as before
+    QVERIFY(!ScriptApiPolicy::deniesSignal(chat, "messageSent"));
+    QVERIFY(!ScriptApiPolicy::checksDelivery(chat, "messageSent"));
     // a path or a position: checked, never bare, and here (no world whose address is fixed) it arrives
     for (const char* member : { "pathChangeRequired", "locationChangeRequired" }) {
         QVERIFY2(!ScriptApiPolicy::deniesSignal(location, member), member);
