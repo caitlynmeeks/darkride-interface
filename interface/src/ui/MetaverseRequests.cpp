@@ -95,6 +95,11 @@ void MetaverseRequests::send(const QString& method, const QString& path, const Q
             auto accountManager = DependencyManager::get<AccountManager>();
             if (accountManager && QThread::currentThread() == accountManager->thread()) {
                 accountManager->reportRefusedAccessToken(reply, "panel");
+            } else {
+                // every panel's engine runs on the account manager's (main) thread today; a move would quietly stop
+                // panels from ending a revoked sign-in, so it says so (the route and status only)
+                qCWarning(interfaceapp) << "A panel's metaverse request was refused off the account manager's thread;"
+                    << "not reported:" << reply->url().path() << status;
             }
         }
         const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
