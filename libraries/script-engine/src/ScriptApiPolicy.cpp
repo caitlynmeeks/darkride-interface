@@ -288,6 +288,8 @@ const QHash<QByteArray, QHash<QByteArray, DeliveryRule>> CHECKED_DELIVERIES {
         { "possibleDomainChangeRequiredViaICEForID", { {}, false, true } },
         { "pathChangeRequired", { {}, false, false, false, true } },
         { "locationChangeRequired", { {}, false, false, false, true } } } },
+    // the app connected to a world: that it did, without the world's address (as hostChanged)
+    { "WindowScriptingInterface", { { "domainChanged", { {}, false, false, true } } } },
     // a selection list changed: a world's script hears only its own lists (Selection is the app's own class, listed
     // by name)
     { "SelectionScriptingInterface", { { "selectedItemsListChanged", forWorldArgument(1) } } }
@@ -388,7 +390,8 @@ void ScriptApiPolicy::fixWorldAddresses() {
     if (!addressManager) {
         return;
     }
-    // waits for the reads under way (none of them waits for this thread), so none straddles the change
+    // waits for the reads under way (none of them waits for this thread, which is the main thread or the thread of
+    // the script whose own call changes the address and so holds no read), so none straddles the change
     QWriteLocker locker(&worldAddressLock);
     std::shared_ptr<FixedAddress> copy;
     for (auto world = worldAddresses.begin(); world != worldAddresses.end();) {

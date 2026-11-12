@@ -30,6 +30,9 @@
 #include <QtCore/QMetaMethod>
 #include <QtCore/QProcess>
 
+#include <atomic>
+#include <thread>
+
 #include <AccountManager.h>
 #include <AddressManager.h>
 #include <AudioScriptingInterface.h>
@@ -974,6 +977,11 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
         QVERIFY2(!ScriptApiPolicy::deliversBare(location, member), member);
         QVERIFY2(!ScriptApiPolicy::holdsBackDelivery(location, member, carried), member);
     }
+    // the app connected to a world: a world's script hears that it did, without the address
+    QVERIFY(!ScriptApiPolicy::deniesSignal(&WindowScriptingInterface::staticMetaObject, "domainChanged"));
+    QVERIFY(ScriptApiPolicy::checksDelivery(&WindowScriptingInterface::staticMetaObject, "domainChanged"));
+    QVERIFY(ScriptApiPolicy::deliversBare(&WindowScriptingInterface::staticMetaObject, "domainChanged"));
+    QVERIFY(!ScriptApiPolicy::holdsBackDelivery(&WindowScriptingInterface::staticMetaObject, "domainChanged", carried));
     // a path or a position: checked, never bare, and here (no world whose address is fixed) it arrives
     for (const char* member : { "pathChangeRequired", "locationChangeRequired" }) {
         QVERIFY2(!ScriptApiPolicy::deniesSignal(location, member), member);
@@ -1142,6 +1150,25 @@ void VerifiedSandboxTests::testWorldReadsItsOwnAddress() {
     QCOMPARE(read(next, "hostname").toString(), QString("127.0.0.2"));
     QCOMPARE(read(next, "href").toUrl().port(), 40222);
     QCOMPARE(read(traveller, "hostname").toString(), QString("127.0.0.3"));
+    // the address may change on another thread (a script's own go-to call runs on the script's thread): fixing on
+    // one thread while another reads
+    const int busy = ScriptCaller::newWorld();
+    ScriptApiPolicy::noteEntitiesWorld(busy);
+    std::atomic<bool> stop { false };
+    std::thread fixer([&stop] {
+        while (!stop.load()) {
+            ScriptApiPolicy::fixWorldAddresses();
+        }
+    });
+    bool same = true;
+    for (int i = 0; i < 2000; i++) {
+        same = same && read(busy, "hostname").toString() == "127.0.0.3" && read(busy, "href").toUrl().port() == 40333;
+    }
+    stop.store(true);
+    fixer.join();
+    QVERIFY(same);
+    ScriptApiPolicy::fixWorldAddresses();
+    QVERIFY(ScriptApiPolicy::worldAddressIsFixed(busy));
     // not an address read, or not the location object: read as usual
     QVariant value;
     QVERIFY(!ScriptApiPolicy::readsWorldAddress(addressManager.data(), location, "pathname", value));

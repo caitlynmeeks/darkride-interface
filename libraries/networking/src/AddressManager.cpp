@@ -15,6 +15,7 @@
 #include <QClipboard>
 #include <QDebug>
 #include <QJsonDocument>
+#include <QMutex>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QThread>
@@ -41,17 +42,23 @@ const QString SETTINGS_CURRENT_ADDRESS_KEY = "address";
 Setting::Handle<QUrl> currentAddressHandle(QStringList() << ADDRESS_MANAGER_SETTINGS_GROUP << "address", DEFAULT_HIFI_ADDRESS);
 
 namespace {
+QMutex beforeAddressChangeLock;     // the callback is set from one thread and run from another
 std::function<void()> beforeAddressChangeCallback;
 }
 
 void AddressManager::setBeforeAddressChange(std::function<void()> callback) {
+    QMutexLocker locker(&beforeAddressChangeLock);
     beforeAddressChangeCallback = std::move(callback);
 }
 
 void AddressManager::beforeAddressChange() {
-    Q_ASSERT(QThread::currentThread() == thread());
-    if (beforeAddressChangeCallback) {
-        beforeAddressChangeCallback();
+    std::function<void()> callback;
+    {
+        QMutexLocker locker(&beforeAddressChangeLock);
+        callback = beforeAddressChangeCallback;
+    }
+    if (callback) {
+        callback();
     }
 }
 

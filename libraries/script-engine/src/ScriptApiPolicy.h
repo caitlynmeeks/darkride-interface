@@ -81,8 +81,9 @@ namespace ScriptApiPolicy {
     /// `world` is an entities engine's world (not an avatar's scripts' or Make's, which travel with the visitor and
     /// read the live address): listed, so that fixWorldAddresses reaches it. From the engine's start.
     void noteEntitiesWorld(int world);
-    /// The address is about to change (AddressManager::setBeforeAddressChange, the main thread): every listed
-    /// world that has no copy yet gets one of the address as it is now. A world's first copy stays.
+    /// The address is about to change (AddressManager::setBeforeAddressChange; on the thread that changes it, the
+    /// main thread or a script's own): every listed world that has no copy yet gets one of the address as it is
+    /// now. A world's first copy stays.
     void fixWorldAddresses();
     /// A property of the location object that is read from the world's copy once it is fixed.
     bool fixesAddressRead(const QByteArray& name);

@@ -280,10 +280,11 @@ public:
 
     QUrl getDomainURL() { return _domainURL; }
 
-    /// A callback run on the address manager's thread (the main thread) just before the current address changes:
-    /// the host, the place, or the world's name, author and description. It may run more than once for one move,
-    /// each time before another part changes, and also for a lookup that ends where the visitor already is. The
-    /// callback may read the address and must not change it. A plain function, not a signal: no script reaches it.
+    /// A callback run just before the current address changes (the host, the place, or the world's name, author
+    /// and description), on the thread that changes it: usually the main thread; a script's own location call runs
+    /// on the script's thread. So the callback must be thread-safe. It may run more than once for one move, each
+    /// time before another part changes, and also for a lookup that ends where the visitor already is. It may read
+    /// the address and must not change it. A plain function, not a signal: no script reaches it.
     static void setBeforeAddressChange(std::function<void()> callback);
     
     QString getDomainLabel() { return _domainLabel; }
