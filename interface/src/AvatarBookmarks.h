@@ -157,6 +157,13 @@ protected slots:
     void deleteBookmark() override;
 
 private:
+    // The favourites' links to the signed-in user's own files by path (<files host>/<user>/<path>) become those files' id
+    // links (<files host>/f/<id>/<name>), by the editor's Use Stable Links rule (UserFiles::withStableLinks): the id link
+    // is the one other people are served for a private file, and it survives a move. Once per signed-in user, and only
+    // when a favourite has such a link (one My Files listing then).
+    void useStableLinks();
+    QString _stableLinksDoneFor;   // the username it ran for
+
     const QString AVATARBOOKMARKS_FILENAME = "avatarbookmarks.json";
     const QString ENTRY_AVATAR_URL = "avatarUrl";
     const QString ENTRY_AVATAR_ATTACHMENTS = "attachments";

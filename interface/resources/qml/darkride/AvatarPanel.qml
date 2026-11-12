@@ -367,7 +367,9 @@ Page {
         property bool busy: false
         property bool choosing: false   // the file dialog is ours (Window answers every browseAsync)
         property string status: ""
-        readonly property var place: AccountServices.loggedIn ? AvatarThumbnails.myFilesPlace(avatar.url) : ({})
+        // the worn avatar's path in My Files: an id link names none, so its row gives it
+        readonly property string wornPath: list.worn && list.worn.inMyFiles ? list.worn.filesPath || "" : ""
+        readonly property var place: AccountServices.loggedIn ? AvatarThumbnails.myFilesPlace(avatar.url, wornPath) : ({})
         readonly property bool possible: place.folder !== undefined
 
         function take() {
@@ -407,8 +409,8 @@ Page {
             busy = true;
             status = "Saving the picture…";
             var wantPrivate = !!(list.worn && list.worn.isPrivate);
-            var key = AvatarThumbnails.pictureKey(avatar.url);
-            AvatarThumbnails.upload(pending, avatar.url, function (error, url) {
+            var key = AvatarThumbnails.pictureKey(avatar.url, wornPath);
+            AvatarThumbnails.upload(pending, avatar.url, wornPath, function (error, url) {
                 if (error) {
                     busy = false;
                     status = "Couldn't save the picture: " + error + ".";

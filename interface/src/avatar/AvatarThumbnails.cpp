@@ -287,23 +287,34 @@ void AvatarThumbnails::fromFile(const QString& path, QJSValue callback) {
     answer(callback, problem, kept.isEmpty() ? QString() : QUrl::fromLocalFile(kept).toString());
 }
 
-QVariantMap AvatarThumbnails::myFilesPlace(const QString& fstUrl) const {
+QVariantMap AvatarThumbnails::myFilesPlace(const QString& fstUrl, const QString& myFilesKey) const {
     auto accountManager = DependencyManager::get<AccountManager>();
     const QString me = accountManager->getAccountInfo().getUsername().toLower();
     if (me.isEmpty() || !accountManager->isLoggedIn()) {
         return QVariantMap();
     }
-    // tea://<user>/<path>, or the files host's https://files.<metaverse host>/<user>/<path>
+    // tea://<user>/<path>, the files host's https://files.<metaverse host>/<user>/<path>, or its id link
+    // https://files.<metaverse host>/f/<id>/<name>, whose path only the My Files listing knows (myFilesKey)
     const QUrl url(fstUrl);
+    const QString filesHost = "files." + NetworkingConstants::METAVERSE_SERVER_URL().host();
+    const bool onFilesHost = (url.scheme() == "https" || url.scheme() == "http") &&
+                             url.host().toLower() == filesHost.toLower();
     QString path;
     if (url.scheme() == "tea") {
         if (url.host().toLower() != me) {
             return QVariantMap();
         }
         path = url.path();
-    } else if (url.scheme() == "https" || url.scheme() == "http") {
-        const QString filesHost = "files." + NetworkingConstants::METAVERSE_SERVER_URL().host();
-        if (url.host().toLower() != filesHost.toLower() || url.path().section('/', 1, 1).toLower() != me) {
+    } else if (onFilesHost && url.path().section('/', 1, 1) == "f" && !myFilesKey.isEmpty()) {
+        // the id link: the listing's key gives the path; its name must be the link's, so a key can't place another file
+        const QString linkName = url.path(QUrl::FullyDecoded).section('/', 3);
+        if (!myFilesKey.startsWith('/') || myFilesKey.contains("..") ||
+            myFilesKey.section('/', -1).compare(linkName, Qt::CaseInsensitive) != 0) {
+            return QVariantMap();
+        }
+        path = myFilesKey;
+    } else if (onFilesHost) {
+        if (url.path().section('/', 1, 1).toLower() != me) {
             return QVariantMap();
         }
         path = "/" + url.path().section('/', 2);
@@ -319,13 +330,14 @@ QVariantMap AvatarThumbnails::myFilesPlace(const QString& fstUrl) const {
     return place;
 }
 
-QString AvatarThumbnails::pictureKey(const QString& fstUrl) const {
-    const QVariantMap place = myFilesPlace(fstUrl);
+QString AvatarThumbnails::pictureKey(const QString& fstUrl, const QString& myFilesKey) const {
+    const QVariantMap place = myFilesPlace(fstUrl, myFilesKey);
     return place.isEmpty() ? QString() : place["folder"].toString() + "/" + pictureName(place["name"].toString());
 }
 
-void AvatarThumbnails::upload(const QString& pictureUrl, const QString& fstUrl, QJSValue callback) {
-    const QVariantMap place = myFilesPlace(fstUrl);
+void AvatarThumbnails::upload(const QString& pictureUrl, const QString& fstUrl, const QString& myFilesKey,
+                              QJSValue callback) {
+    const QVariantMap place = myFilesPlace(fstUrl, myFilesKey);
     if (place.isEmpty()) {
         answer(callback, "this avatar isn't in your My Files", QString());
         return;

@@ -17,7 +17,14 @@
 #include <QStandardPaths>
 #include <QQmlContext>
 #include <QList>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QThread>
+#include <QtCore/QTimer>
+
+#include <functional>
+
+#include <AccountManager.h>
+#include <NetworkingConstants.h>
 
 #include <shared/QtHelpers.h>
 #include <Application.h>
@@ -33,6 +40,7 @@
 
 #include "MainWindow.h"
 #include "InterfaceLogging.h"
+#include "editor/ui/UserFiles.h"
 
 #include "QVariantGLM.h"
 
@@ -114,6 +122,13 @@ AvatarBookmarks::AvatarBookmarks() {
         }
     }
     readFromFile();
+
+    // the username is known once the profile is in (at start for a saved sign-in, or at sign-in)
+    if (auto accountManager = DependencyManager::get<AccountManager>()) {
+        connect(accountManager.data(), &AccountManager::usernameChanged, this, [this] { useStableLinks(); });
+        connect(accountManager.data(), &AccountManager::logoutComplete, this, [this] { _stableLinksDoneFor.clear(); });
+    }
+    QTimer::singleShot(0, this, [this] { useStableLinks(); });
 }
 
 void AvatarBookmarks::addBookmark(const QString& bookmarkName) {
@@ -270,6 +285,107 @@ void AvatarBookmarks::loadBookmark(const QString& bookmarkName) {
             myAvatar->useFullAvatarURL(avatarUrl);
         }
     }
+}
+
+void AvatarBookmarks::useStableLinks() {
+    auto accountManager = DependencyManager::get<AccountManager>();
+    if (!accountManager || !accountManager->isLoggedIn()) {
+        return;
+    }
+    const QString me = accountManager->getAccountInfo().getUsername().toLower();
+    if (me.isEmpty() || _stableLinksDoneFor == me) {
+        return;
+    }
+    _stableLinksDoneFor = me;
+    // a favourite with a link into the user's own files by path: only then is the listing fetched. The files host
+    // with any port (a local metaverse's files host has one), as withStableLinks compares hosts without ports
+    const QRegularExpression ownPathLink(
+        "https?://" + QRegularExpression::escape("files." + NetworkingConstants::METAVERSE_SERVER_URL().host()) +
+            "(:\\d+)?/" + QRegularExpression::escape(me) + "/",
+        QRegularExpression::CaseInsensitiveOption);
+    bool any = false;
+    std::function<void(const QVariant&)> look = [&](const QVariant& value) {
+        if (any) {
+            return;
+        }
+        if (value.userType() == QMetaType::QVariantMap) {
+            for (const QVariant& inner : value.toMap()) {
+                look(inner);
+            }
+        } else if (value.userType() == QMetaType::QVariantList) {
+            for (const QVariant& inner : value.toList()) {
+                look(inner);
+            }
+        } else if (value.userType() == QMetaType::QString) {
+            any = value.toString().contains(ownPathLink);
+        }
+    };
+    for (const QVariant& bookmark : _bookmarks) {
+        look(bookmark);
+    }
+    if (!any) {
+        return;
+    }
+
+    auto files = new UserFiles(this);
+    connect(files, &UserFiles::listingFailed, this, [this, files](const QString&) {
+        files->deleteLater();
+        _stableLinksDoneFor.clear();   // tried again at the next sign-in or start
+    });
+    connect(files, &UserFiles::listed, this, [this, files, me] {
+        files->deleteLater();
+        if (!files->hasListing()) {
+            return;
+        }
+        // the account changed while the listing was on its way: that listing is another user's files
+        auto accountManager = DependencyManager::get<AccountManager>();
+        if (!accountManager || !accountManager->isLoggedIn() ||
+            accountManager->getAccountInfo().getUsername().toLower() != me) {
+            if (_stableLinksDoneFor == me) {
+                _stableLinksDoneFor.clear();
+            }
+            return;
+        }
+        int rewritten = 0;
+        // every text in a favourite (the avatar's link, its wearables' models and textures), other types kept as they are
+        std::function<QVariant(const QVariant&)> stable = [&](const QVariant& value) -> QVariant {
+            if (value.userType() == QMetaType::QVariantMap) {
+                QVariantMap map = value.toMap();
+                for (auto it = map.begin(); it != map.end(); ++it) {
+                    it.value() = stable(it.value());
+                }
+                return map;
+            }
+            if (value.userType() == QMetaType::QVariantList) {
+                QVariantList list = value.toList();
+                for (QVariant& inner : list) {
+                    inner = stable(inner);
+                }
+                return list;
+            }
+            if (value.userType() == QMetaType::QString) {
+                int found = 0;
+                QStringList missing;   // a link to a file no longer in My Files stays as it is
+                const QString text = files->withStableLinks(value.toString(), found, missing);
+                if (found > 0) {
+                    rewritten += found;
+                    return text;
+                }
+            }
+            return value;
+        };
+        for (const QString& name : _bookmarks.keys()) {
+            const int before = rewritten;
+            const QVariant updated = stable(_bookmarks.value(name));
+            if (rewritten > before) {
+                insert(name, updated);   // saved to the favourites' file
+            }
+        }
+        if (rewritten > 0) {
+            qCDebug(interfaceapp) << "Favorites:" << rewritten << "links to your own files now use their stable (id) links";
+        }
+    });
+    files->refresh();
 }
 
 void AvatarBookmarks::readFromFile() {
