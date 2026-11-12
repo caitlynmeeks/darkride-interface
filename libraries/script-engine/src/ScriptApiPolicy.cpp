@@ -236,8 +236,17 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_SIGNALS {
 struct DeliveryRule {
     QVector<int> ids;          // the arguments that are entity ids
     bool worldsOwnOnly { false };  // only from an entity the world may change, not one it only reads
-    int worldArgument { -1 };  // the argument naming the world the signal is for: only that world's scripts hear it
+    bool never { false };      // the script may connect, and no delivery arrives
+    // the argument naming the world the signal is for: only that world's scripts hear it. KEPT LAST and set by name
+    // (forWorldArgument), never by position: the rules above it are written as lists of true and false, and a true
+    // landing on a number here would read as argument 1
+    int worldArgument { -1 };
 };
+DeliveryRule forWorldArgument(int argument) {
+    DeliveryRule rule;
+    rule.worldArgument = argument;
+    return rule;
+}
 const QHash<QByteArray, QHash<QByteArray, DeliveryRule>> CHECKED_DELIVERIES {
     { "EntityScriptingInterface", {
         { "mousePressOnEntity", { { 0 } } }, { "mouseDoublePressOnEntity", { { 0 } } },
@@ -258,13 +267,20 @@ const QHash<QByteArray, QHash<QByteArray, DeliveryRule>> CHECKED_DELIVERIES {
     { "MyAvatar", { { "disableHandTouchForIDChanged", { { 0 } } } } },
     // an entity script finished loading in this engine: the visitor's own entities' scripts share the world's engine
     { "ScriptEngine", { { "entityScriptPreloadFinished", { { 0 } } } } },
+    // where the visitor goes is the visitor's: a world's script may connect to the location object's signals about a
+    // move (content written for them keeps loading) and none arrives. A world's script starts after the arrival in
+    // its world, so it loses nothing about its own; the avatar's position, which it reads anyway, shows a move inside
+    // it. That a lookup finished (lookupResultsFinished) still arrives
+    { "AddressManager", {
+        { "hostChanged", { {}, false, true } }, { "possibleDomainChangeRequired", { {}, false, true } },
+        { "possibleDomainChangeRequiredViaICEForID", { {}, false, true } },
+        { "pathChangeRequired", { {}, false, true } }, { "locationChangeRequired", { {}, false, true } } } },
     // a selection list changed: a world's script hears only its own lists (Selection is the app's own class, listed
     // by name)
-    { "SelectionScriptingInterface", { { "selectedItemsListChanged", { {}, false, 1 } } } }
+    { "SelectionScriptingInterface", { { "selectedItemsListChanged", forWorldArgument(1) } } }
 };
-// Checked and left as they are: the domain's id (AddressManager.possibleDomainChangeRequired*), the sender's session
-// id (Chat.messageReceived, Messages.messageReceived/dataReceived), the visitor's worn entities (addingWearable,
-// deletingWearable: avatar entities, which a world reads anyway).
+// Checked and left as they are: the sender's session id (Chat.messageReceived, Messages.messageReceived/dataReceived),
+// the visitor's worn entities (addingWearable, deletingWearable: avatar entities, which a world reads anyway).
 
 const DeliveryRule* deliveryRuleFor(const QMetaObject* meta, const QByteArray& name) {
     for (const QMetaObject* cls = meta; cls; cls = cls->superClass()) {
@@ -366,6 +382,9 @@ bool ScriptApiPolicy::checksDelivery(const QMetaObject* meta, const QByteArray& 
 
 bool ScriptApiPolicy::holdsBackDelivery(const QMetaObject* meta, const QByteArray& name, const QVariantList& arguments) {
     const DeliveryRule* rule = deliveryRuleFor(meta, name);
+    if (rule && rule->never) {
+        return true;
+    }
     if (rule && rule->worldArgument >= 0) {
         // for one world: asked as the world's script the delivery is for, on its thread
         ScriptCaller::WorldScope world(true);

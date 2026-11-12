@@ -952,6 +952,26 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
     for (const char* member : { "lookupResultsFinished", "hostChanged", "pathChangeRequired", "goBackPossible" }) {
         QVERIFY2(!ScriptApiPolicy::deniesSignal(location, member), member);
     }
+    // where the visitor goes: a world's script may connect to these (real signals of the class), and no delivery
+    // arrives, whatever it carries; that a lookup finished, and the history's two, still arrive
+    for (const char* member : { "hostChanged", "possibleDomainChangeRequired",
+                                "possibleDomainChangeRequiredViaICEForID", "pathChangeRequired",
+                                "locationChangeRequired" }) {
+        bool found = false;
+        for (int i = 0; i < location->methodCount() && !found; i++) {
+            found = location->method(i).methodType() == QMetaMethod::Signal && location->method(i).name() == member;
+        }
+        QVERIFY2(found, member);
+        QVERIFY2(!ScriptApiPolicy::deniesSignal(location, member), member);
+        QVERIFY2(ScriptApiPolicy::checksDelivery(location, member), member);
+        QVERIFY2(ScriptApiPolicy::holdsBackDelivery(location, member, {}), member);
+        const QVariantList carried { QVariant("elsewhere.example"), QVariant(QUuid::createUuid()) };
+        QVERIFY2(ScriptApiPolicy::holdsBackDelivery(location, member, carried), member);
+    }
+    for (const char* member : { "lookupResultsFinished", "goBackPossible", "goForwardPossible" }) {
+        QVERIFY2(!ScriptApiPolicy::checksDelivery(location, member), member);
+        QVERIFY2(!ScriptApiPolicy::holdsBackDelivery(location, member, { QVariant(true) }), member);
+    }
     // a class a world doesn't get: none of its signals
     QVERIFY(ScriptApiPolicy::deniesSignal(&QObject::staticMetaObject, "destroyed"));
 }
