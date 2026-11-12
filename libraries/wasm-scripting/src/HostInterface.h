@@ -136,6 +136,8 @@ public:
         // unset: every delivery of an allowed signal
         std::function<bool(const QMetaObject*, const QByteArray&)> checksDelivery;
         std::function<bool(const QMetaObject*, const QByteArray&, const QVariantList&)> holdsBackDelivery;
+        // a checked signal that arrives without its arguments (the script hears that it happened, not what it carried)
+        std::function<bool(const QMetaObject*, const QByteArray&)> deliversBare;
         std::function<QString(const QString&, const QString&)> refusalLine;
         // what a script of a world that was left (ScriptCaller::isRetired) may still use; unset: nothing
         std::function<bool(const QMetaObject*, const QByteArray&)> allowsAfterWorldLeft;

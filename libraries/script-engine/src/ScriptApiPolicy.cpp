@@ -237,6 +237,7 @@ struct DeliveryRule {
     QVector<int> ids;          // the arguments that are entity ids
     bool worldsOwnOnly { false };  // only from an entity the world may change, not one it only reads
     bool never { false };      // the script may connect, and no delivery arrives
+    bool bare { false };       // every delivery arrives, without its arguments
     // the argument naming the world the signal is for: only that world's scripts hear it. KEPT LAST and set by name
     // (forWorldArgument), never by position: the rules above it are written as lists of true and false, and a true
     // landing on a number here would read as argument 1
@@ -267,14 +268,14 @@ const QHash<QByteArray, QHash<QByteArray, DeliveryRule>> CHECKED_DELIVERIES {
     { "MyAvatar", { { "disableHandTouchForIDChanged", { { 0 } } } } },
     // an entity script finished loading in this engine: the visitor's own entities' scripts share the world's engine
     { "ScriptEngine", { { "entityScriptPreloadFinished", { { 0 } } } } },
-    // where the visitor goes is the visitor's: a world's script may connect to the location object's signals about a
-    // move (content written for them keeps loading) and none arrives. A world's script starts after the arrival in
-    // its world, so it loses nothing about its own; the avatar's position, which it reads anyway, shows a move inside
-    // it. That a lookup finished (lookupResultsFinished) still arrives
+    // where the visitor goes next is the visitor's: a world's script hears that the visitor is leaving
+    // (hostChanged, without the address: content that tidies up on it keeps working) and may connect to the two
+    // signals that only carry the address, of which none arrives. A path or a position inside the world
+    // (pathChangeRequired, locationChangeRequired) and that a lookup finished still arrive as they are
     { "AddressManager", {
-        { "hostChanged", { {}, false, true } }, { "possibleDomainChangeRequired", { {}, false, true } },
-        { "possibleDomainChangeRequiredViaICEForID", { {}, false, true } },
-        { "pathChangeRequired", { {}, false, true } }, { "locationChangeRequired", { {}, false, true } } } },
+        { "hostChanged", { {}, false, false, true } },
+        { "possibleDomainChangeRequired", { {}, false, true } },
+        { "possibleDomainChangeRequiredViaICEForID", { {}, false, true } } } },
     // a selection list changed: a world's script hears only its own lists (Selection is the app's own class, listed
     // by name)
     { "SelectionScriptingInterface", { { "selectedItemsListChanged", forWorldArgument(1) } } }
@@ -378,6 +379,11 @@ bool ScriptApiPolicy::deniesSignal(const QMetaObject* meta, const QByteArray& na
 
 bool ScriptApiPolicy::checksDelivery(const QMetaObject* meta, const QByteArray& name) {
     return deliveryRuleFor(meta, name) != nullptr;
+}
+
+bool ScriptApiPolicy::deliversBare(const QMetaObject* meta, const QByteArray& name) {
+    const DeliveryRule* rule = deliveryRuleFor(meta, name);
+    return rule && rule->bare;
 }
 
 bool ScriptApiPolicy::holdsBackDelivery(const QMetaObject* meta, const QByteArray& name, const QVariantList& arguments) {

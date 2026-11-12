@@ -72,6 +72,8 @@ namespace ScriptApiPolicy {
     /// event from an entity that isn't the world's own. The arguments as the signal carries them (an id as an
     /// EntityItemID, a QUuid or its text). Runs on the world's script's thread when the delivery arrives.
     bool holdsBackDelivery(const QMetaObject* meta, const QByteArray& name, const QVariantList& arguments);
+    /// A checked signal a world's script hears without its arguments: that it happened, not what it carried.
+    bool deliversBare(const QMetaObject* meta, const QByteArray& name);
 
     // The line logged on a refusal.
     QString refusalLine(const QString& object, const QString& member);

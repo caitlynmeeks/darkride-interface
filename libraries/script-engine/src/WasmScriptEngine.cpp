@@ -616,6 +616,7 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
         gate.deniesSignal = &ScriptApiPolicy::deniesSignal;
         gate.checksDelivery = &ScriptApiPolicy::checksDelivery;
         gate.holdsBackDelivery = &ScriptApiPolicy::holdsBackDelivery;
+        gate.deliversBare = &ScriptApiPolicy::deliversBare;
         gate.refusalLine = &ScriptApiPolicy::refusalLine;
         gate.allowsAfterWorldLeft = &ScriptApiPolicy::allowsAfterWorldLeft;
         gate.keepsDeliveryAfterWorldLeft = &ScriptApiPolicy::keepsDeliveryAfterWorldLeft;
