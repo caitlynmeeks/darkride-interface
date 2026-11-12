@@ -44,7 +44,7 @@ void BaseAssetScriptingInterface::stopPastSizeLimit(AssetRequest* request, const
         if (received <= maxSize && total <= maxSize) {
             return;
         }
-        qCWarning(asset_client) << "Stopped a script's download over the size limit for its kind from the asset server:"
+        qCWarning(asset_client) << "Stopped a script's download over the size limit from the asset server:"
                                 << request->getHash() << qMax(received, total) << "bytes, limit" << maxSize
                                 << "(received" << received << "of an announced" << total << ")";
         // every listener on the request is cut (this one and the caller's finished handler): the asker is answered
@@ -284,7 +284,7 @@ Promise BaseAssetScriptingInterface::downloadBytes(QString hash, ResourceSizeLim
         QVariantMap result;
         if (request->getError() == AssetRequest::Error::NoError && request->getData().size() > limit.limit) {
             // a copy from the cache, or a file that came in one piece: no progress was reported before it was whole
-            qCWarning(asset_client) << "Refused a script's download over the size limit for its kind from the asset server:"
+            qCWarning(asset_client) << "Refused a script's download over the size limit from the asset server:"
                                     << request->getHash() << request->getData().size() << "bytes, limit" << limit.limit;
             error = sizeLimitError(limit);
             result = { { "error", AssetRequest::Error::UnknownError } };
