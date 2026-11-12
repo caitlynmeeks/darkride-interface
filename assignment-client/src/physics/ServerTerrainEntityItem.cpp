@@ -88,7 +88,7 @@ bool ServerTerrainEntityItem::isShapePending() const {
     if (getShapeType() == SHAPE_TYPE_NONE) {
         return false;
     }
-    return resultWithReadLock<bool>([&] { return !_built; });
+    return resultWithReadLock<bool>([&] { return !_built || _serverLate; });
 }
 
 void ServerTerrainEntityItem::update() {
@@ -105,6 +105,8 @@ void ServerTerrainEntityItem::update() {
                 return;
             }
             _retryTime = 0;   // a failed fetch, tried again
+        } else {
+            _serverLate = false;   // another file, version or size: the last ask's outcome no longer stands
         }
         if ((_request || _building) && url == _requestURL && version == _requestVersion) {
             return;   // on its way, or being built
@@ -206,6 +208,8 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
                 _built = true;
                 _builtVoxelCount = expected;
                 _retryTime = refused ? 0 : usecTimestampNow() + RETRY_INTERVAL;
+                // only a server that did not answer keeps the start waiting; one that answered settles it
+                _serverLate = result == ResourceRequest::ServerUnavailable || result == ResourceRequest::Timeout;
             });
             done();
             return;
@@ -217,6 +221,7 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
             qCWarning(physics) << "physics-server: terrain file" << url << "is not usable:" << QString::fromStdString(error);
             withWriteLock([&] {
                 _built = true;
+                _serverLate = false;
                 _builtVoxelCount = expected;
             });
             done();
@@ -227,6 +232,7 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
                 << "x" << grid.getVoxelCount().z << "voxels but the entity's dimensions hold" << expected.x << "x" << expected.y << "x" << expected.z;
             withWriteLock([&] {
                 _built = true;
+                _serverLate = false;
                 _builtVoxelCount = expected;
             });
             done();
@@ -307,6 +313,7 @@ void ServerTerrainEntityItem::build(const terrain::VoxelGrid& grid) {
         _shapeInfo = info;
         _shapeReady = true;
         _built = true;
+        _serverLate = false;
         _builtVoxelCount = voxelCount;
         if (!_collisionless) {
             _flags |= Simulation::DIRTY_SHAPE | Simulation::DIRTY_MASS;
