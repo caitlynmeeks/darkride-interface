@@ -603,6 +603,7 @@ void HostInterfaceTests::testCheckedDeliveries() {
     f.probe.setCount(13);
     QCOMPARE(f.i32("events"), 4);
     // a read the gate answers itself, and one it leaves to the object
+    gate.deniesPropertyRead = [](const QMetaObject*, const QByteArray&) { return false; };
     gate.readsInstead = [](QObject*, const QMetaObject*, const QByteArray& name, QVariant& value) {
         value = 99;
         return name == "count";
