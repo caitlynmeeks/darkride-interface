@@ -57,7 +57,7 @@ private:
     void fetch(const QString& url, const QString& hash, const QString& key, const glm::vec3& dimensions);
     void dropRequest();
     void takeShape(const QString& key, std::shared_ptr<const ShapeInfo> shape, std::shared_ptr<const hfm::CollisionMesh> mesh);
-    void fail(const QString& key, quint64 retryAfter);
+    void fail(const QString& key, quint64 retryAfter, bool serverLate = false);
 
     // What update() last looked at: while the address and the size are these, the hash and the key made from them
     // stand, and nothing is parsed or formatted again.
@@ -71,6 +71,7 @@ private:
     QString _builtKey;      // the collision file and the size the current state was made for
     bool _built { false };  // that state is final (a shape, or none) until the entity changes or the retry time comes
     quint64 _retryTime { 0 };
+    bool _serverLate { false };   // the file's server did not answer the last ask: the start's wait goes on for the next
     ResourceRequest* _request { nullptr };
     QString _requestKey;
     QString _requestHash;

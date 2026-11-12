@@ -53,6 +53,7 @@ namespace {
         struct Failure {
             quint64 notBefore { 0 };
             int retries { 0 };
+            bool serverLate { false };   // the server did not answer (as opposed to answering that the file is not there)
         };
         std::unordered_map<std::string, Failure> failures;
     };
@@ -233,11 +234,11 @@ bool ServerModelEntityItem::isShapePending() const {
     if (!wantsCollisionFile()) {
         return false;
     }
-    // A fetch that failed and will be tried again is still on its way: at a world's start the asset server can come
-    // up after this server, the first ask is answered "unavailable", and the file arrives at the next try. The
-    // start's wait goes on for it (its own limits end it: thirty seconds with nothing moving, or five minutes).
-    // The try itself counts too: from the moment it is asked again until it is read or fails for good.
-    return resultWithReadLock<bool>([&] { return !_built || _retryTime != 0 || _request || _working; });
+    // A model whose file's server did not answer is still on its way: at a world's start the asset server can come
+    // up after this server, the first ask is answered "unavailable", and the file arrives at the next try, so the
+    // start's wait goes on for it (the wait's own limits end it). A server that answered that the file is not there,
+    // or refused it, has settled the matter for the start: such a model is tried again later without holding anyone.
+    return resultWithReadLock<bool>([&] { return !_built || _serverLate; });
 }
 
 void ServerModelEntityItem::update() {
@@ -303,6 +304,7 @@ void ServerModelEntityItem::update() {
             _builtKey = key;
             _built = true;
             _retryTime = 0;
+            _serverLate = false;
             return;
         }
         if ((_request || _working) && key == _requestKey) {
@@ -416,6 +418,7 @@ void ServerModelEntityItem::update() {
     {
         // refused or failed already for another model, or for this one at another size: not fetched again
         bool refused = false;
+        bool serverLate = false;
         quint64 notBefore = 0;
         {
             Shared& all = sharedFiles();
@@ -424,6 +427,7 @@ void ServerModelEntityItem::update() {
             auto failure = all.failures.find(addressKey(QUrl(address.trimmed())));
             if (failure != all.failures.end()) {
                 notBefore = failure->second.notBefore;
+                serverLate = failure->second.serverLate;
             }
         }
         if (refused || notBefore == NEVER) {
@@ -433,7 +437,7 @@ void ServerModelEntityItem::update() {
         }
         if (now < notBefore) {
             dropRequest();
-            fail(key, notBefore);
+            fail(key, notBefore, serverLate);
             return;
         }
     }
@@ -493,6 +497,8 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
             // an address the rule refuses stays refused; a file that is not there may be on its way (an upload still
             // finishing), so it is asked for again like any other failure, after longer each time
             const bool isFinal = result == ResourceRequest::AccessDenied || result == ResourceRequest::InvalidURL;
+            // the server did not answer in time or was not there yet: the one kind of failure a start waits out
+            const bool serverLate = result == ResourceRequest::ServerUnavailable || result == ResourceRequest::Timeout;
             quint64 retryAfter = 0;
             int wait = 0;
             {
@@ -511,13 +517,14 @@ void ServerModelEntityItem::fetch(const QString& address, const QString& hash, c
                     retryAfter = usecTimestampNow() + (quint64)wait * USECS_PER_SECOND;
                     failure.notBefore = retryAfter;
                 }
+                failure.serverLate = serverLate && !isFinal;
             }
             qCWarning(physics) << "physics-server: model" << getName() << getID() << "collision file" << file
                 << "could not be fetched:" << request->getResultString()
                 << (isFinal ? QString("(not asked again)") : QString("(trying again in %1 s)").arg(wait));
             donePending(hash);
             withWriteLock([&] { _working = false; });
-            fail(key, retryAfter);
+            fail(key, retryAfter, serverLate && !isFinal);
             return;
         }
         const QByteArray data = request->getData();
@@ -633,6 +640,7 @@ void ServerModelEntityItem::takeShape(const QString& key, std::shared_ptr<const 
         _builtKey = key;
         _built = true;
         _retryTime = 0;
+        _serverLate = false;
         _flags |= Simulation::DIRTY_SHAPE | Simulation::DIRTY_MASS;
     });
     if (auto tree = getTree()) {
@@ -640,7 +648,7 @@ void ServerModelEntityItem::takeShape(const QString& key, std::shared_ptr<const 
     }
 }
 
-void ServerModelEntityItem::fail(const QString& key, quint64 retryAfter) {
+void ServerModelEntityItem::fail(const QString& key, quint64 retryAfter, bool serverLate) {
     bool changed = false;
     withWriteLock([&] {
         changed = (bool)_shape;
@@ -649,6 +657,7 @@ void ServerModelEntityItem::fail(const QString& key, quint64 retryAfter) {
         _builtKey = key;
         _built = true;
         _retryTime = retryAfter;
+        _serverLate = serverLate;
         if (changed) {
             _flags |= Simulation::DIRTY_SHAPE | Simulation::DIRTY_MASS;
         }
