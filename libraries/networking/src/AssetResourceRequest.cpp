@@ -195,6 +195,8 @@ void AssetResourceRequest::requestHash(const AssetUtils::AssetHash& hash) {
     // Make request to atp
     auto assetClient = DependencyManager::get<AssetClient>();
     _assetRequest = assetClient->createRequest(hash, _byteRange);
+    // the asset server is asked for no more than the limit for the file's kind (and one byte), not the whole file
+    _assetRequest->setMaxSize(ResourceSizeLimit::forPath(_url.path()));
 
     connect(_assetRequest, &AssetRequest::progress, this, &AssetResourceRequest::onDownloadProgress);
     connect(_assetRequest, &AssetRequest::finished, this, [this](AssetRequest* req) {
@@ -225,6 +227,13 @@ void AssetResourceRequest::requestHash(const AssetUtils::AssetHash& hash) {
                 break;
             case AssetRequest::Error::NetworkError:
                 _result = ServerUnavailable;
+                break;
+            case AssetRequest::Error::TooLarge:
+                // over the limit for its kind, found from at most the limit and one byte (or from the cache)
+                qCWarning(networking) << "Refused a file over the size limit for its kind from the asset server:"
+                                      << _url.toString() << "limit" << ResourceSizeLimit::forPath(_url.path()) << "bytes";
+                _result = Error;
+                _stoppedForSize = true;
                 break;
             default:
                 _result = Error;

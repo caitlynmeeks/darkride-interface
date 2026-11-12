@@ -62,6 +62,15 @@ void AssetRequest::start() {
     
     // Try to load from cache
     _data = AssetUtils::loadFromCache(getUrl());
+    if (!_data.isNull() && _maxSize > 0 && _data.size() > _maxSize) {
+        qCWarning(asset_client) << "Refused a cached file over its size limit:" << _hash << _data.size() << "bytes, limit"
+                                << _maxSize;
+        _data = QByteArray();
+        _error = TooLarge;
+        _state = Finished;
+        emit finished(this);
+        return;
+    }
     if (!_data.isNull()) {
         _error = NoError;
 
@@ -79,7 +88,10 @@ void AssetRequest::start() {
     auto that = QPointer<AssetRequest>(this); // Used to track the request's lifetime
     auto hash = _hash;
 
-    _assetRequestID = assetClient->getAsset(_hash, _byteRange.fromInclusive, _byteRange.toExclusive,
+    // with a size limit, a request for the whole file asks for at most one byte more than the limit (ByteRange::upTo)
+    const ByteRange asked = (_maxSize > 0 && !_byteRange.isSet()) ? ByteRange::upTo(_maxSize) : _byteRange;
+
+    _assetRequestID = assetClient->getAsset(_hash, asked.fromInclusive, asked.toExclusive,
         [this, that, hash](bool responseReceived, AssetUtils::AssetServerError serverError, const QByteArray& data) {
 
         if (!that) {
@@ -103,6 +115,10 @@ void AssetRequest::start() {
                     _error = UnknownError;
                     break;
             }
+        } else if (_maxSize > 0 && data.size() > _maxSize) {
+            // more than the limit came back (the last maxSize + 1 bytes of a larger file): the file is over it, and
+            // the warning below says so
+            _error = TooLarge;
         } else {
             if (!_byteRange.isSet() && AssetUtils::hashData(data).toHex() != _hash) {
                 // the hash of the received data does not match what we expect, so we return an error
