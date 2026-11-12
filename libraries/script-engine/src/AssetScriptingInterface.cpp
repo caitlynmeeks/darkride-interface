@@ -342,12 +342,12 @@ QVariant AssetScriptingInterface::downloadData(const QString& urlString, const S
         callback.post({ errorOrNull(result.value("data").toString()), QVariantMap { { "errorMessage", error } } });
     });
     // asked for by its hash alone: the limit a script has
-    const qint64 maxSize = sizeLimitFor();
-    stopPastSizeLimit(assetRequest, maxSize, [deferred, maxSize] { deferred->reject(sizeLimitError(maxSize)); });
-    connect(assetRequest, &AssetRequest::finished, assetRequest, [deferred, maxSize](AssetRequest* request) {
-        if (request->getError() == AssetRequest::Error::NoError && request->getData().size() > maxSize) {
+    const ResourceSizeLimit::Kind limit = sizeLimitFor();
+    stopPastSizeLimit(assetRequest, limit, [deferred, limit] { deferred->reject(sizeLimitError(limit)); });
+    connect(assetRequest, &AssetRequest::finished, assetRequest, [deferred, limit](AssetRequest* request) {
+        if (request->getError() == AssetRequest::Error::NoError && request->getData().size() > limit.limit) {
             // a copy from the cache, or a file that came in one piece
-            deferred->reject(sizeLimitError(maxSize));
+            deferred->reject(sizeLimitError(limit));
         } else if (request->getError() == AssetRequest::Error::NoError) {
             deferred->resolve({ { "data", QString::fromUtf8(request->getData()) } });
         } else {
@@ -412,8 +412,7 @@ QVariant AssetScriptingInterface::getAsset(const QVariant& options, const Script
             fetched->reject("internal hash error: " + hash, result);
         } else {
             // a path the script named decides the kind; a hash alone names none
-            const qint64 maxSize = AssetUtils::isValidHash(asset) ? sizeLimitFor() : sizeLimitFor(asset);
-            Promise promise = loadAsset(hash, decompress, responseType, maxSize);
+            Promise promise = loadAsset(hash, decompress, responseType, sizeLimitFor(asset));
             promise->mixin(result);
             promise->ready([=](QString error, QVariantMap loadResult) {
                 loadResult["url"] = mappedUrl;  // the mapped .url

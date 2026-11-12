@@ -17,6 +17,7 @@
 #include <QtCore/QObject>
 #include <QtCore/QThread>
 #include "AssetClient.h"
+#include "ResourceSizeLimit.h"
 #include <shared/MiniPromises.h>
 #include "NetworkAccessManager.h"
 #include <QtNetwork/QNetworkDiskCache>
@@ -117,23 +118,26 @@ protected:
     Promise saveToCache(const QUrl& url, const QByteArray& data, const QVariantMap& metadata = QVariantMap());
 
     // What a script asks for from a world's asset server is held to the limit by kind every other download has
-    // (ResourceSizeLimit): maxSize is the most the file, and what it unpacks to, may be. A script that named a path
-    // gets the limit of the path's ending (sizeLimitFor); one that named only a hash, or hands over data of its own
-    // to unpack, gets the limit a script has: what arrives is copied into the script's memory.
-    static qint64 sizeLimitFor(const QString& path = QString());
-    static QString sizeLimitError(qint64 maxSize);
-    // Gives the request up, and calls stopped (once, on the request's thread), when more than maxSize has arrived
-    // or is announced; nothing of the request's is heard after that. The caller still checks the size of what a
-    // finished request holds: a copy from the cache, or a file that came in one piece, reports no progress first.
-    static void stopPastSizeLimit(AssetRequest* request, qint64 maxSize, std::function<void()> stopped);
+    // (ResourceSizeLimit): the most the file, and what it unpacks to, may be. A script that named a path gets the
+    // limit of the path's ending; one that named only a hash, or hands over data of its own to unpack, gets the
+    // limit a script has: what arrives is copied into the script's memory. asset: a path ("/folder/file.ext"), or
+    // a hash, or nothing.
+    static ResourceSizeLimit::Kind sizeLimitFor(const QString& asset = QString());
+    static QString sizeLimitError(const ResourceSizeLimit::Kind& limit);
+    // Gives the request up, and calls stopped (once, on the request's thread), when more than the limit has arrived
+    // or is announced; nothing of the request's is heard after that (every listener on the request is cut: today
+    // those are this one and the caller's finished handler; one added later, a progress report to the script say,
+    // is cut with them). The caller still checks the size of what a finished request holds: a copy from the cache,
+    // or a file that came in one piece, reports no progress first.
+    static void stopPastSizeLimit(AssetRequest* request, const ResourceSizeLimit::Kind& limit, std::function<void()> stopped);
 
-    Promise loadAsset(QString asset, bool decompress, QString responseType, qint64 maxSize = sizeLimitFor());
+    Promise loadAsset(QString asset, bool decompress, QString responseType, ResourceSizeLimit::Kind limit = sizeLimitFor());
     Promise getAssetInfo(QString asset);
-    Promise downloadBytes(QString hash, qint64 maxSize = sizeLimitFor());
+    Promise downloadBytes(QString hash, ResourceSizeLimit::Kind limit = sizeLimitFor());
     Promise uploadBytes(const QByteArray& bytes);
     Promise compressBytes(const QByteArray& bytes, int level = -1);
     Promise convertBytes(const QByteArray& dataByteArray, const QString& responseType);
-    Promise decompressBytes(const QByteArray& bytes, qint64 maxSize = sizeLimitFor());
+    Promise decompressBytes(const QByteArray& bytes, ResourceSizeLimit::Kind limit = sizeLimitFor());
     Promise symlinkAsset(QString hash, QString path);
 };
 #endif // hifi_BaseAssetScriptingInterface_h

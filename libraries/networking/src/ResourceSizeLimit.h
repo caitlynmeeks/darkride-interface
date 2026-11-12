@@ -29,12 +29,18 @@ static const int COLLISION = 8 * MIB;   // a model's collision file (hfm/Collisi
 static const int TERRAIN = 32 * MIB;   // drkt: a terrain's voxel file, which a physics server holds whole (the largest real one is ~10 MB)
 static const int OTHER = 128 * MIB;     // world files, JSON, and anything whose ending names no kind
 
+// A kind of file: the most one may be, and its name for a message ("over the 16 MB limit for scripts")
+struct Kind {
+    int limit;
+    const char* name;
+};
+
 // path: the address's path, without its query; its ending (case ignored) decides
-inline int forPath(const QString& path) {
+inline Kind kindForPath(const QString& path) {
     const int slash = path.lastIndexOf('/');
     const int dot = path.lastIndexOf('.');
     if (dot < 0 || dot < slash) {
-        return OTHER;
+        return { OTHER, "other files" };
     }
     const QString ending = path.mid(dot + 1).toLower();
     static const QStringList models { "fbx", "glb", "gltf", "obj" };
@@ -42,26 +48,29 @@ inline int forPath(const QString& path) {
     static const QStringList sounds { "wav", "mp3", "ogg", "flac", "raw", "opus" };
     static const QStringList scripts { "js", "mjs" };
     if (models.contains(ending)) {
-        return MODEL;
+        return { MODEL, "models" };
     }
     if (textures.contains(ending)) {
-        return TEXTURE;
+        return { TEXTURE, "textures" };
     }
     if (sounds.contains(ending)) {
-        return SOUND;
+        return { SOUND, "sounds" };
     }
     if (scripts.contains(ending)) {
-        return SCRIPT;
+        return { SCRIPT, "scripts" };
     }
     if (ending == "collision") {
-        return COLLISION;
+        return { COLLISION, "collision files" };
     }
     if (ending == "drkt") {
-        return TERRAIN;
+        return { TERRAIN, "terrain files" };
     }
-    return OTHER;
+    return { OTHER, "other files" };
 }
 
+inline int forPath(const QString& path) {
+    return kindForPath(path).limit;
+}
 }
 
 #endif // hifi_ResourceSizeLimit_h
