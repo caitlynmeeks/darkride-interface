@@ -13,6 +13,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonValue>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QThread>
 #include <QtQml/QJSValue>
 #include <QtNetwork/QNetworkReply>
@@ -77,11 +78,13 @@ void MetaverseRequests::send(const QString& method, const QString& path, const Q
         : method == "DELETE" ? networkAccessManager.deleteResource(request)
         : networkAccessManager.get(request);
     reply->setParent(this);   // a surface that closes takes its panels' unanswered requests with it
-    // the directory's lists check a sign-in only if one comes (an optional check): a 401 there is the metaverse's own
-    // trouble checking a token, not a refused token, so it is never reported (servers, 11-12); everything else needs
-    // the sign-in
-    const QString listPath = url.path();
-    const bool optionalSignIn = method == "GET" && (listPath == "/api/worlds" || listPath == "/api/domains");
+    // the metaverse's optional sign-in routes check a sign-in only if one comes: a 401 there is its own trouble
+    // checking a token, not a refused token, so it is never reported (servers, 11-12: the six GET routes behind its
+    // optional guard: the world and domain lists and pages, a domain's instances, a person's location); everything
+    // else needs the sign-in, the instance start (POST /api/worlds/<id>/instances) among them
+    static const QRegularExpression OPTIONAL_SIGN_IN(QStringLiteral(
+        "^/api/(worlds(/[^/]+)?|domains|domain/[^/]+|instances/by-domain/[^/]+|v1/users/[^/]+/location)$"));
+    const bool optionalSignIn = method == "GET" && OPTIONAL_SIGN_IN.match(url.path()).hasMatch();
     connect(reply, &QNetworkReply::finished, this, [reply, answer, optionalSignIn]() mutable {
         int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         // a 401 to the token this request carried: the account manager's one refresh decides whether the sign-in has
