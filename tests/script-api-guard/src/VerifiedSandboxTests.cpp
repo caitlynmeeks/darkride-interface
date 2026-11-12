@@ -35,6 +35,7 @@
 
 #include <AccountManager.h>
 #include <AddressManager.h>
+#include <AssetScriptingInterface.h>
 #include <AudioScriptingInterface.h>
 #include <DependencyManager.h>
 #include <NodeList.h>
@@ -1104,6 +1105,22 @@ void VerifiedSandboxTests::testReadsNotForWorlds() {
         for (const char* number : { "numTotal", "numCached", "sizeTotal", "sizeCached" }) {
             QVERIFY2(!ScriptApiPolicy::deniesPropertyRead(cache, number), number);
         }
+    }
+    // Assets: the world's asset server, not the app's own cache on the visitor's disk
+    const QMetaObject* assets = &AssetScriptingInterface::staticMetaObject;
+    QVERIFY(ScriptApiPolicy::allowsClass(assets));
+    for (const char* member : { "getCacheStatus", "queryCacheMeta", "loadFromCache", "saveToCache", "initializeCache",
+                                "canWriteCacheValue" }) {
+        bool declared = false;
+        for (int i = assets->methodOffset(); i < assets->methodCount(); i++) {
+            declared = declared || assets->method(i).name() == member;
+        }
+        QVERIFY2(declared, member);
+        QVERIFY2(ScriptApiPolicy::deniesMethod(assets, member), member);
+    }
+    for (const char* member : { "getAsset", "putAsset", "getMapping", "setMapping", "downloadData", "uploadData",
+                                "resolveAsset", "compressData", "decompressData" }) {
+        QVERIFY2(!ScriptApiPolicy::deniesMethod(assets, member), member);
     }
     // a class a world doesn't get: none of its properties
     QVERIFY(ScriptApiPolicy::deniesPropertyRead(&QObject::staticMetaObject, "objectName"));

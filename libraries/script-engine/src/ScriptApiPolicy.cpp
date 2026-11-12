@@ -152,7 +152,11 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_METHODS {
     // the caches (ModelCache, TextureCache, AnimationCache, SoundCache, MaterialCache): a world's script prefetches
     // what it will show and reads the caches' counts and sizes; the list of every address a cache holds is the
     // visitor's own, and so is the cache's size bookkeeping
-    { "ScriptableResourceCache", { "getResourceList", "updateTotalSize" } }
+    { "ScriptableResourceCache", { "getResourceList", "updateTotalSize" } },
+    // Assets: a world's script reads and writes its world's asset server (mappings, get, put, the data helpers); the
+    // app's own cache on the visitor's disk, its folder, what it holds and what is saved into it, is the visitor's own
+    { "AssetScriptingInterface", {
+        "getCacheStatus", "queryCacheMeta", "loadFromCache", "saveToCache", "initializeCache", "canWriteCacheValue" } }
 };
 
 // What the scripts of the avatar the visitor wears may still do of DENIED_METHODS (their engine is
