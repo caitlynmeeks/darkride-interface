@@ -724,6 +724,8 @@ bool ValueCodec::encodeDirectly(const QVariant& value, QByteArray& out) const {
         // delivery allocated
         case QMetaType::QByteArray: {
             const QByteArray bytes = value.toByteArray();
+            // exactly the room needed: appending to a growing array rounds its size up, to twice a large file's
+            out.reserve(out.size() + bytes.size() + 9);
             appendHead(out, 2, quint64(bytes.size()));
             out.append(bytes);
             return true;
