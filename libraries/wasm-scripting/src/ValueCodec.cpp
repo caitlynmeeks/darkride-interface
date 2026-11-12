@@ -719,6 +719,15 @@ bool ValueCodec::encodeDirectly(const QVariant& value, QByteArray& out) const {
         case QMetaType::QString:
             appendText(out, value.toString());
             return true;
+        // a byte array straight into the output: through the tree it was copied three times (into a QCborValue,
+        // into that value's own bytes, then here), which for a large file a script asked for was most of what the
+        // delivery allocated
+        case QMetaType::QByteArray: {
+            const QByteArray bytes = value.toByteArray();
+            appendHead(out, 2, quint64(bytes.size()));
+            out.append(bytes);
+            return true;
+        }
         case QMetaType::QUuid: {
             QUuid uuid = value.toUuid();
             if (uuid.isNull()) {

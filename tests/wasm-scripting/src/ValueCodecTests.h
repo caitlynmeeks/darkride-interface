@@ -38,6 +38,8 @@ private slots:
     void testDirectEncodingMatchesTheTree();
     void benchmarkLargeMap();
     void benchmarkLargeMapThroughTheTree();
+    void benchmarkLargeByteArray();
+    void benchmarkLargeByteArrayThroughTheTree();
     void testGenericTypes();
 };
 
