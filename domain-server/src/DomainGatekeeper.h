@@ -136,6 +136,9 @@ private:
     // what a visitor sends. For a short while (REFUSED_PUBLIC_KEY_USECS) a signature from that name is refused with
     // LoginError rather than held without an answer, so the visitor's app makes a new key pair and uploads it.
     QHash<QString, quint64> _refusedPublicKeys;
+    // Names with someone already in that the metaverse said "no" to once, and when: they are put out only when a second
+    // "no" at least PUT_OUT_CONFIRM_USECS later confirms it (asked at the next recheck), never on one stray answer
+    QHash<QString, quint64> _pendingPutOuts;
     void refusePublicKey(const QString& lowerUsername, int httpStatus);
 
     // Asks the metaverse again about the key of each signed-in visitor already in, each in turn
