@@ -9,11 +9,18 @@
 
 #include "ScriptApiPolicy.h"
 
+#include <memory>
+#include <mutex>
+
+#include <QtCore/QReadWriteLock>
+#include <QtCore/QUrl>
 #include <QtCore/QUuid>
 #include <QtCore/QVariant>
 #include <QtCore/QVector>
 
+#include <AddressManager.h>
 #include <DependencyManager.h>
+#include <NetworkingConstants.h>
 #include <EntityItemID.h>
 #include <EntityScriptingInterface.h>
 #include <ScriptCaller.h>
@@ -108,7 +115,7 @@ const QHash<QByteArray, QSet<QByteArray>> ALLOWED_METHODS {
         "getPushingToTalkOutputGainDesktop", "getRecording", "getPTT", "getPushingToTalk", "loudnessToLevel" } },
     { "AddressManager", {
         // a world may send you to another world (portals); not your clipboard or history
-        "handleLookupString", "goToUser", "goToEntry", "goToViewpointForPath", "isConnected", "getHost" } },
+        "handleLookupString", "goToUser", "goToEntry", "goToViewpointForPath", "isConnected" } },
     { "ChatScriptingInterface", { "showMessage" } }
 };
 
@@ -238,6 +245,7 @@ struct DeliveryRule {
     bool worldsOwnOnly { false };  // only from an entity the world may change, not one it only reads
     bool never { false };      // the script may connect, and no delivery arrives
     bool bare { false };       // every delivery arrives, without its arguments
+    bool ownAddressOnly { false };  // arrives until the world's address is fixed (fixWorldAddresses), then never
     // the argument naming the world the signal is for: only that world's scripts hear it. KEPT LAST and set by name
     // (forWorldArgument), never by position: the rules above it are written as lists of true and false, and a true
     // landing on a number here would read as argument 1
@@ -271,11 +279,15 @@ const QHash<QByteArray, QHash<QByteArray, DeliveryRule>> CHECKED_DELIVERIES {
     // where the visitor goes next is the visitor's: a world's script hears that the visitor is leaving
     // (hostChanged, without the address: content that tidies up on it keeps working) and may connect to the two
     // signals that only carry the address, of which none arrives. A path or a position inside the world
-    // (pathChangeRequired, locationChangeRequired) and that a lookup finished still arrive as they are
+    // (pathChangeRequired, locationChangeRequired) arrives until the visitor looks another address up (from then on
+    // it may be a path in another world; the script still reads the avatar's position). That a lookup finished
+    // still arrives
     { "AddressManager", {
         { "hostChanged", { {}, false, false, true } },
         { "possibleDomainChangeRequired", { {}, false, true } },
-        { "possibleDomainChangeRequiredViaICEForID", { {}, false, true } } } },
+        { "possibleDomainChangeRequiredViaICEForID", { {}, false, true } },
+        { "pathChangeRequired", { {}, false, false, false, true } },
+        { "locationChangeRequired", { {}, false, false, false, true } } } },
     // a selection list changed: a world's script hears only its own lists (Selection is the app's own class, listed
     // by name)
     { "SelectionScriptingInterface", { { "selectedItemsListChanged", forWorldArgument(1) } } }
@@ -330,7 +342,106 @@ bool listed(const Table& table, const QMetaObject* meta, const QByteArray& name)
     return false;
 }
 
+// The address a world's entity scripts read from the location object (location, Window.location, AddressManager):
+// live while the visitor is in the world, and the world's own, fixed, from the moment the address is about to
+// change (AddressManager::setBeforeAddressChange), so that a script still running when the visitor moves on reads
+// where it is, never where the visitor goes. The first copy stays: a lookup that ends in the same world, or a move
+// that fails, leaves a script reading what was true, and nothing is undone. Only the worlds of entities engines
+// are listed (noteEntitiesWorld): an avatar's scripts and Make's travel with the visitor and read the live address.
+// What a world's script reads live even then: whether the app is connected, and the path (the avatar's position
+// and facing, which it reads from MyAvatar anyway).
+const QVector<QByteArray> FIXED_ADDRESS_READS { "hostname", "protocol", "placename", "domainID", "worldName",
+                                                "worldAuthor", "worldDescription" };
+const QByteArray ADDRESS_HREF = "href";
+struct FixedAddress {
+    QHash<QByteArray, QVariant> reads;   // FIXED_ADDRESS_READS
+    QUrl world;                           // href without its path
+};
+QReadWriteLock worldAddressLock;    // read: a script's read of the address, start to end; write: fixing, listing
+QHash<int, std::shared_ptr<const FixedAddress>> worldAddresses;    // an entities engine's world; null: still live
+
+bool isLocationObject(const QMetaObject* meta) {
+    for (const QMetaObject* cls = meta; cls; cls = cls->superClass()) {
+        if (QByteArray(cls->className()) == "AddressManager") {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
+
+void ScriptApiPolicy::noteEntitiesWorld(int world) {
+    if (world <= 0) {
+        return;
+    }
+    static std::once_flag hooked;
+    std::call_once(hooked, [] { AddressManager::setBeforeAddressChange(&ScriptApiPolicy::fixWorldAddresses); });
+    QWriteLocker locker(&worldAddressLock);
+    if (!worldAddresses.contains(world)) {
+        worldAddresses.insert(world, nullptr);
+    }
+}
+
+void ScriptApiPolicy::fixWorldAddresses() {
+    auto addressManager = DependencyManager::get<AddressManager>();
+    if (!addressManager) {
+        return;
+    }
+    // waits for the reads under way (none of them waits for this thread), so none straddles the change
+    QWriteLocker locker(&worldAddressLock);
+    std::shared_ptr<FixedAddress> copy;
+    for (auto world = worldAddresses.begin(); world != worldAddresses.end();) {
+        if (ScriptCaller::isRetired(world.key())) {
+            world = worldAddresses.erase(world);
+            continue;
+        }
+        if (!world.value()) {
+            if (!copy) {
+                copy = std::make_shared<FixedAddress>();
+                for (const QByteArray& name : FIXED_ADDRESS_READS) {
+                    copy->reads.insert(name, addressManager->property(name.constData()));
+                }
+                copy->world = addressManager->currentShareableAddress(true);
+            }
+            world.value() = copy;
+        }
+        ++world;
+    }
+}
+
+bool ScriptApiPolicy::fixesAddressRead(const QByteArray& name) {
+    return name == ADDRESS_HREF || FIXED_ADDRESS_READS.contains(name);
+}
+
+bool ScriptApiPolicy::worldAddressIsFixed(int world) {
+    QReadLocker locker(&worldAddressLock);
+    return worldAddresses.value(world) != nullptr;
+}
+
+bool ScriptApiPolicy::readsWorldAddress(QObject* object, const QMetaObject* meta, const QByteArray& name, QVariant& value) {
+    if (!object || !fixesAddressRead(name) || !isLocationObject(meta)) {
+        return false;
+    }
+    // the lock is held over the live read too: the address changes only after fixWorldAddresses had the lock
+    QReadLocker locker(&worldAddressLock);
+    const std::shared_ptr<const FixedAddress> fixed = worldAddresses.value(ScriptCaller::world());
+    if (!fixed) {
+        value = object->property(name.constData());
+        return true;
+    }
+    if (name == ADDRESS_HREF) {
+        QUrl url = fixed->world;
+        auto addressManager = qobject_cast<AddressManager*>(object);
+        if (addressManager && url.scheme() == URL_SCHEME_HIFI) {
+            url.setPath(addressManager->currentPath());
+        }
+        value = url;
+    } else {
+        value = fixed->reads.value(name);
+    }
+    return true;
+}
 
 bool ScriptApiPolicy::allowsGlobal(const QString& name) {
     return ALLOWED_GLOBALS.contains(name);
@@ -390,6 +501,10 @@ bool ScriptApiPolicy::holdsBackDelivery(const QMetaObject* meta, const QByteArra
     const DeliveryRule* rule = deliveryRuleFor(meta, name);
     if (rule && rule->never) {
         return true;
+    }
+    if (rule && rule->ownAddressOnly) {
+        ScriptCaller::WorldScope world(true);
+        return ScriptCaller::isRetired() || worldAddressIsFixed(ScriptCaller::world());
     }
     if (rule && rule->worldArgument >= 0) {
         // for one world: asked as the world's script the delivery is for, on its thread

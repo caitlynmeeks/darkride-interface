@@ -79,6 +79,7 @@ private slots:
     void testAnimationOverridesAreNotedWithTheirWorld();
     void testAvatarMenuParametersAreNotAWorlds();
     void testReadsNotForWorlds();
+    void testWorldReadsItsOwnAddress();
     void testWorldScriptStartsNoScript();
     void testWorldScriptKeepsTheScriptLog();
     void testServerEnginesAreRuled();

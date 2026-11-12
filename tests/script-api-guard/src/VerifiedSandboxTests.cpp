@@ -969,9 +969,15 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
         QCOMPARE(ScriptApiPolicy::holdsBackDelivery(location, member, {}), !leaving);
         QCOMPARE(ScriptApiPolicy::holdsBackDelivery(location, member, carried), !leaving);
     }
-    for (const char* member : { "pathChangeRequired", "locationChangeRequired", "lookupResultsFinished", "goBackPossible",
-                                "goForwardPossible" }) {
+    for (const char* member : { "lookupResultsFinished", "goBackPossible", "goForwardPossible" }) {
         QVERIFY2(!ScriptApiPolicy::checksDelivery(location, member), member);
+        QVERIFY2(!ScriptApiPolicy::deliversBare(location, member), member);
+        QVERIFY2(!ScriptApiPolicy::holdsBackDelivery(location, member, carried), member);
+    }
+    // a path or a position: checked, never bare, and here (no world whose address is fixed) it arrives
+    for (const char* member : { "pathChangeRequired", "locationChangeRequired" }) {
+        QVERIFY2(!ScriptApiPolicy::deniesSignal(location, member), member);
+        QVERIFY2(ScriptApiPolicy::checksDelivery(location, member), member);
         QVERIFY2(!ScriptApiPolicy::deliversBare(location, member), member);
         QVERIFY2(!ScriptApiPolicy::holdsBackDelivery(location, member, carried), member);
     }
@@ -1075,6 +1081,77 @@ void VerifiedSandboxTests::testReadsNotForWorlds() {
     QVERIFY(ScriptApiPolicy::deniesPropertyRead(&TabletProxy::staticMetaObject, "buttons"));
     // a class a world doesn't get: none of its properties
     QVERIFY(ScriptApiPolicy::deniesPropertyRead(&QObject::staticMetaObject, "objectName"));
+}
+
+void VerifiedSandboxTests::testWorldReadsItsOwnAddress() {
+    auto addressManager = DependencyManager::get<AddressManager>();
+    const QMetaObject* location = &AddressManager::staticMetaObject;
+    // every property of the location object is read from the world's copy, or is named here as read live: one
+    // added later fails here until it is judged
+    for (int i = location->propertyOffset(); i < location->propertyCount(); i++) {
+        const QByteArray name = location->property(i).name();
+        QVERIFY2(ScriptApiPolicy::fixesAddressRead(name) || name == "isConnected" || name == "pathname", name.constData());
+    }
+    // a world's script may not call for the host either (were getHost made callable, it would read the live one)
+    QVERIFY(ScriptApiPolicy::deniesMethod(location, "getHost"));
+
+    auto read = [&](int world, const char* name) {
+        ScriptCaller::WorldScope scope(world);
+        QVariant value;
+        return ScriptApiPolicy::readsWorldAddress(addressManager.data(), location, name, value) ? value : QVariant("not answered");
+    };
+    auto pathHeld = [&](int world) {
+        ScriptCaller::WorldScope scope(world);
+        return ScriptApiPolicy::holdsBackDelivery(location, "pathChangeRequired", { QVariant("/somewhere") })
+            && ScriptApiPolicy::holdsBackDelivery(location, "locationChangeRequired", {});
+    };
+    // the visitor is in a world; its entities engine starts; a script of another kind (an avatar's) runs beside it
+    QVERIFY(addressManager->handleLookupString("hifi://127.0.0.1:40111"));
+    const int world = ScriptCaller::newWorld();
+    const int traveller = ScriptCaller::newWorld();
+    ScriptApiPolicy::noteEntitiesWorld(world);
+    QVERIFY(!ScriptApiPolicy::worldAddressIsFixed(world));
+    QCOMPARE(read(world, "hostname").toString(), QString("127.0.0.1"));
+    QCOMPARE(read(world, "href").toUrl().port(), 40111);
+    QVERIFY(!pathHeld(world));
+    // the visitor moves on: the world's script reads its own world's address, the same as before
+    const QVariant protocolBefore = read(world, "protocol");
+    const QVariant placeBefore = read(world, "placename");
+    const QVariant idBefore = read(world, "domainID");
+    QVERIFY(addressManager->handleLookupString("hifi://127.0.0.2:40222"));
+    QCOMPARE(addressManager->getHost(), QString("127.0.0.2"));
+    QVERIFY(ScriptApiPolicy::worldAddressIsFixed(world));
+    QCOMPARE(read(world, "hostname").toString(), QString("127.0.0.1"));
+    QCOMPARE(read(world, "href").toUrl().host(), QString("127.0.0.1"));
+    QCOMPARE(read(world, "href").toUrl().port(), 40111);
+    QCOMPARE(read(world, "protocol"), protocolBefore);
+    QCOMPARE(read(world, "placename"), placeBefore);
+    QCOMPARE(read(world, "domainID"), idBefore);
+    QVERIFY(pathHeld(world));
+    // the next world's entities engine, and a script that travels with the visitor, read the live address
+    const int next = ScriptCaller::newWorld();
+    ScriptApiPolicy::noteEntitiesWorld(next);
+    QCOMPARE(read(next, "hostname").toString(), QString("127.0.0.2"));
+    QCOMPARE(read(traveller, "hostname").toString(), QString("127.0.0.2"));
+    QVERIFY(!pathHeld(next));
+    QVERIFY(!pathHeld(traveller));
+    // a world's first copy stays, whatever follows: another move, and the same address looked up again
+    QVERIFY(addressManager->handleLookupString("hifi://127.0.0.3:40333"));
+    addressManager->handleLookupString("hifi://127.0.0.3:40333");
+    QCOMPARE(read(world, "hostname").toString(), QString("127.0.0.1"));
+    QCOMPARE(read(next, "hostname").toString(), QString("127.0.0.2"));
+    QCOMPARE(read(next, "href").toUrl().port(), 40222);
+    QCOMPARE(read(traveller, "hostname").toString(), QString("127.0.0.3"));
+    // not an address read, or not the location object: read as usual
+    QVariant value;
+    QVERIFY(!ScriptApiPolicy::readsWorldAddress(addressManager.data(), location, "pathname", value));
+    QVERIFY(!ScriptApiPolicy::readsWorldAddress(addressManager.data(), location, "isConnected", value));
+    QVERIFY(!ScriptApiPolicy::readsWorldAddress(this, metaObject(), "hostname", value));
+    // a world that was left is dropped from the list at the next change
+    ScriptCaller::retireWorld(world);
+    QVERIFY(addressManager->handleLookupString("hifi://127.0.0.4:40444"));
+    QVERIFY(!ScriptApiPolicy::worldAddressIsFixed(world));
+    setWorld(PUBLIC_WORLD);
 }
 
 void VerifiedSandboxTests::testWorldScriptStartsNoScript() {

@@ -12,6 +12,8 @@
 #ifndef hifi_AddressManager_h
 #define hifi_AddressManager_h
 
+#include <functional>
+
 #include <QtCore/QObject>
 #include <QtCore/QStack>
 
@@ -277,6 +279,12 @@ public:
     const QStack<QUrl>& getForwardStack() const { return _forwardStack; }
 
     QUrl getDomainURL() { return _domainURL; }
+
+    /// A callback run on the address manager's thread (the main thread) just before the current address changes:
+    /// the host, the place, or the world's name, author and description. It may run more than once for one move,
+    /// each time before another part changes, and also for a lookup that ends where the visitor already is. The
+    /// callback may read the address and must not change it. A plain function, not a signal: no script reaches it.
+    static void setBeforeAddressChange(std::function<void()> callback);
     
     QString getDomainLabel() { return _domainLabel; }
     QString getDomainAuthor() { return _domainAuthor; }
@@ -599,6 +607,8 @@ private:
     void attemptDomainIDLookup(const QString& lookupString, const QString& overridePath, LookupTrigger trigger);
 
     void addCurrentAddressToHistory(LookupTrigger trigger);
+
+    void beforeAddressChange();     // runs the callback of setBeforeAddressChange
 
     QUrl _domainURL;
     QUrl _lastVisitedURL;

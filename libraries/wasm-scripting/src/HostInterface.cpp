@@ -1050,6 +1050,12 @@ QVariant HostInterface::getByName(ObjectTable::Handle handle, const QByteArray& 
     if (refusedAfterWorldLeft(meta, propertyName)) {
         return QVariant();
     }
+    if (gated(meta) && _gate.readsInstead) {
+        QVariant value;
+        if (_gate.readsInstead(object, meta, propertyName, value)) {
+            return value;
+        }
+    }
     return property.read(object);
 }
 

@@ -602,6 +602,14 @@ void HostInterfaceTests::testCheckedDeliveries() {
     QCOMPARE(f.lastArguments().toList(), QVariantList {});
     f.probe.setCount(13);
     QCOMPARE(f.i32("events"), 4);
+    // a read the gate answers itself, and one it leaves to the object
+    gate.readsInstead = [](QObject*, const QMetaObject*, const QByteArray& name, QVariant& value) {
+        value = 99;
+        return name == "count";
+    };
+    f.host->setMemberGate(gate);
+    QCOMPARE(f.get(probe, "count"), QVariant(99));
+    QCOMPARE(f.get(probe, "label"), QVariant(f.probe.label()));
 }
 
 void HostInterfaceTests::testCallNote() {

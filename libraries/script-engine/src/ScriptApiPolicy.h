@@ -34,6 +34,7 @@
 #include <QtCore/QString>
 #include <QtCore/QVariantList>
 
+class QObject;
 struct QMetaObject;
 
 namespace ScriptApiPolicy {
@@ -74,6 +75,21 @@ namespace ScriptApiPolicy {
     bool holdsBackDelivery(const QMetaObject* meta, const QByteArray& name, const QVariantList& arguments);
     /// A checked signal a world's script hears without its arguments: that it happened, not what it carried.
     bool deliversBare(const QMetaObject* meta, const QByteArray& name);
+
+    /// The address a world's entity scripts read from the location object is the world's own: live while the
+    /// visitor is there, and fixed from the moment the visitor's address is about to change.
+    /// `world` is an entities engine's world (not an avatar's scripts' or Make's, which travel with the visitor and
+    /// read the live address): listed, so that fixWorldAddresses reaches it. From the engine's start.
+    void noteEntitiesWorld(int world);
+    /// The address is about to change (AddressManager::setBeforeAddressChange, the main thread): every listed
+    /// world that has no copy yet gets one of the address as it is now. A world's first copy stays.
+    void fixWorldAddresses();
+    /// A property of the location object that is read from the world's copy once it is fixed.
+    bool fixesAddressRead(const QByteArray& name);
+    bool worldAddressIsFixed(int world);
+    /// Reads such a property for the calling world's script (ScriptCaller::world) into `value`: its world's fixed
+    /// copy, or the live value while there is none. False: not one of them, read it as usual.
+    bool readsWorldAddress(QObject* object, const QMetaObject* meta, const QByteArray& name, QVariant& value);
 
     // The line logged on a refusal.
     QString refusalLine(const QString& object, const QString& member);
