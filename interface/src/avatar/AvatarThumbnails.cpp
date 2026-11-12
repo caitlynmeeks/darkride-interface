@@ -306,6 +306,7 @@ QVariantMap AvatarThumbnails::myFilesPlace(const QString& fstUrl, const QString&
         }
         path = url.path();
     } else if (onFilesHost && url.path().section('/', 1, 1) == "f" && !myFilesKey.isEmpty()) {
+        // (an id link only: "f" is never a username, which is 4 to 16 characters, and the files host reads /f/ as one)
         // the id link: the listing's key gives the path; its name must be the link's, so a key can't place another file
         const QString linkName = url.path(QUrl::FullyDecoded).section('/', 3);
         if (!myFilesKey.startsWith('/') || myFilesKey.contains("..") ||

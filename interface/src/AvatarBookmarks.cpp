@@ -17,7 +17,13 @@
 #include <QStandardPaths>
 #include <QQmlContext>
 #include <QList>
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QSet>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 
@@ -27,6 +33,7 @@
 #include <NetworkingConstants.h>
 
 #include <shared/QtHelpers.h>
+#include <SettingHandle.h>
 #include <Application.h>
 #include <OffscreenUi.h>
 #include <avatar/AvatarManager.h>
@@ -287,6 +294,24 @@ void AvatarBookmarks::loadBookmark(const QString& bookmarkName) {
     }
 }
 
+namespace {
+// Path links into the user's own files that a listing had no file for (a favourite of a file deleted or moved away
+// since), per account: a start or sign-in with only those left asks for no listing. Looked for again after a week.
+const qint64 NOT_FOUND_KEPT_MSECS = 7 * 24 * 60 * 60 * 1000LL;
+QStringList notFoundSettingPath(const QString& me) {
+    return { "private", "avatarBookmarks", "stableLinksNotFound",
+             QString(QCryptographicHash::hash(me.toUtf8(), QCryptographicHash::Md5).toHex()) };
+}
+// a path link as UserFiles::withStableLinks records one it has no file for: without punctuation that ends a sentence
+QString withoutTrailingPunctuation(QString link) {
+    static const QString TRAILING = QStringLiteral(".,;:!?)]}");
+    while (!link.isEmpty() && TRAILING.contains(link.back())) {
+        link.chop(1);
+    }
+    return link;
+}
+}
+
 void AvatarBookmarks::useStableLinks() {
     auto accountManager = DependencyManager::get<AccountManager>();
     if (!accountManager || !accountManager->isLoggedIn()) {
@@ -301,8 +326,20 @@ void AvatarBookmarks::useStableLinks() {
     // with any port (a local metaverse's files host has one), as withStableLinks compares hosts without ports
     const QRegularExpression ownPathLink(
         "https?://" + QRegularExpression::escape("files." + NetworkingConstants::METAVERSE_SERVER_URL().host()) +
-            "(:\\d+)?/" + QRegularExpression::escape(me) + "/",
+            "(:\\d+)?/" + QRegularExpression::escape(me) + "/[^\\s\"'<>\\\\]*",
         QRegularExpression::CaseInsensitiveOption);
+    QSet<QString> notFound;
+    {
+        Setting::Handle<QString> notFoundSetting(notFoundSettingPath(me), QString());
+        const QJsonObject kept = QJsonDocument::fromJson(notFoundSetting.get().toUtf8()).object();
+        const qint64 at = (qint64)kept.value("at").toDouble();
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (at > 0 && at <= now && now - at < NOT_FOUND_KEPT_MSECS) {
+            for (const QJsonValue& link : kept.value("links").toArray()) {
+                notFound.insert(link.toString());
+            }
+        }
+    }
     bool any = false;
     std::function<void(const QVariant&)> look = [&](const QVariant& value) {
         if (any) {
@@ -317,7 +354,10 @@ void AvatarBookmarks::useStableLinks() {
                 look(inner);
             }
         } else if (value.userType() == QMetaType::QString) {
-            any = value.toString().contains(ownPathLink);
+            auto links = ownPathLink.globalMatch(value.toString());
+            while (links.hasNext() && !any) {
+                any = !notFound.contains(withoutTrailingPunctuation(links.next().captured(0)));
+            }
         }
     };
     for (const QVariant& bookmark : _bookmarks) {
@@ -347,6 +387,7 @@ void AvatarBookmarks::useStableLinks() {
             return;
         }
         int rewritten = 0;
+        QStringList missing;   // a link to a file no longer in My Files stays as it is
         // every text in a favourite (the avatar's link, its wearables' models and textures), other types kept as they are
         std::function<QVariant(const QVariant&)> stable = [&](const QVariant& value) -> QVariant {
             if (value.userType() == QMetaType::QVariantMap) {
@@ -365,7 +406,6 @@ void AvatarBookmarks::useStableLinks() {
             }
             if (value.userType() == QMetaType::QString) {
                 int found = 0;
-                QStringList missing;   // a link to a file no longer in My Files stays as it is
                 const QString text = files->withStableLinks(value.toString(), found, missing);
                 if (found > 0) {
                     rewritten += found;
@@ -383,6 +423,15 @@ void AvatarBookmarks::useStableLinks() {
         }
         if (rewritten > 0) {
             qCDebug(interfaceapp) << "Favorites:" << rewritten << "links to your own files now use their stable (id) links";
+        }
+        Setting::Handle<QString> notFoundSetting(notFoundSettingPath(me), QString());
+        if (missing.isEmpty()) {
+            notFoundSetting.remove();
+        } else {
+            QJsonObject kept;
+            kept["links"] = QJsonArray::fromStringList(missing);
+            kept["at"] = (double)QDateTime::currentMSecsSinceEpoch();
+            notFoundSetting.set(QString::fromUtf8(QJsonDocument(kept).toJson(QJsonDocument::Compact)));
         }
     });
     files->refresh();
