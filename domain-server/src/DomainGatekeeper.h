@@ -18,6 +18,7 @@
 #include <unordered_set>
 
 #include <QtCore/QObject>
+#include <QtCore/QJsonObject>
 #include <QtCore/QTimer>
 #include <QtNetwork/QNetworkReply>
 
@@ -53,11 +54,13 @@ public slots:
     void processICEPingReplyPacket(QSharedPointer<ReceivedMessage> message);
     void processICEPeerInformationPacket(QSharedPointer<ReceivedMessage> message);
 
-    void publicKeyJSONCallback(QNetworkReply* requestReply);
-    void publicKeyJSONErrorCallback(QNetworkReply* requestReply);
+    // each answer is filed under the name its request carried (account_name::requestData), never one read back
+    // from an address
+    void publicKeyJSONCallback(QNetworkReply* requestReply, const QJsonObject& callbackData);
+    void publicKeyJSONErrorCallback(QNetworkReply* requestReply, const QJsonObject& callbackData);
 
-    void getIsGroupMemberJSONCallback(QNetworkReply* requestReply);
-    void getIsGroupMemberErrorCallback(QNetworkReply* requestReply);
+    void getIsGroupMemberJSONCallback(QNetworkReply* requestReply, const QJsonObject& callbackData);
+    void getIsGroupMemberErrorCallback(QNetworkReply* requestReply, const QJsonObject& callbackData);
 
     void getDomainOwnerFriendsListJSONCallback(QNetworkReply* requestReply);
     void getDomainOwnerFriendsListErrorCallback(QNetworkReply* requestReply);
@@ -76,6 +79,7 @@ private slots:
 private:
     SharedNodePointer processAssignmentConnectRequest(const NodeConnectionData& nodeConnection,
                                                       const PendingAssignedNodeData& pendingAssignment);
+    // username: the connect request's name once checked (an account's name, lower-cased), or empty for none
     SharedNodePointer processAgentConnectRequest(const NodeConnectionData& nodeConnection,
                                                  const QString& username,
                                                  const QByteArray& usernameSignature);
@@ -135,6 +139,10 @@ private:
     void recheckPresentPublicKeys();
     QSet<QString> _domainOwnerFriends; // keep track of friends of the domain owner
     QSet<QString> _inFlightGroupMembershipsRequests; // keep track of which we've already asked for
+
+    // connect requests dropped for a name that can't be an account's, logged at most once every 10 s
+    quint64 _badNameLastLoggedUsecs { 0 };
+    int _badNamesSinceLogged { 0 };
 
     NodePermissions setPermissionsForUser(bool isLocalUser, QString verifiedUsername, const QHostAddress& senderAddress, 
                                           const QString& hardwareAddress, const QUuid& machineFingerprint);
