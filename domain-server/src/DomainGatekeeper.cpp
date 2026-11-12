@@ -38,6 +38,7 @@ static const int MAX_REFUSED_PUBLIC_KEYS = 4096;
 // deleted account) reaches people inside too, not only the next arrival; the recheck looks once a minute
 static const quint64 PRESENT_PUBLIC_KEY_RECHECK_USECS = 10ULL * 60 * USECS_PER_SECOND;
 static const int PUBLIC_KEY_RECHECK_TICK_MSECS = 60 * MSECS_PER_SECOND;
+static const int MAX_PUBLIC_KEY_RECHECKS_PER_TICK = 20;
 // time since a stamp, zero if the clock has gone back past it (a key then counts as fresh, never as run out)
 static quint64 usecsSince(quint64 now, quint64 then) {
     return now > then ? now - then : 0;
@@ -826,10 +827,11 @@ void DomainGatekeeper::recheckPresentPublicKeys() {
     const quint64 now = usecTimestampNow();
 
     // signed-in visitors already in whose turn has come: PRESENT_PUBLIC_KEY_RECHECK_USECS after their own last answer
-    // (or last ask), so they are asked about one by one rather than all at once
+    // (or last ask), so they are asked about one by one rather than all at once; a crowd that came in together is
+    // asked about at most MAX_PUBLIC_KEY_RECHECKS_PER_TICK a tick, the rest at the next ticks
     QSet<QString> present;
-    QStringList toAsk;
-    DependencyManager::get<LimitedNodeList>()->eachNode([this, now, &present, &toAsk](const SharedNodePointer& node) {
+    QStringList due;
+    DependencyManager::get<LimitedNodeList>()->eachNode([this, now, &present, &due](const SharedNodePointer& node) {
         if (node->getPermissions().isAssignment) {
             return;
         }
@@ -838,17 +840,16 @@ void DomainGatekeeper::recheckPresentPublicKeys() {
             return;
         }
         present.insert(lowerUsername);
-        auto it = _userPublicKeys.find(lowerUsername);
-        const quint64 last = it != _userPublicKeys.end() ? qMax(it->lastGoodAnswerUsecs, it->lastAskedUsecs) : 0;
+        auto it = _userPublicKeys.constFind(lowerUsername);
+        const quint64 last = it != _userPublicKeys.constEnd() ? qMax(it->lastGoodAnswerUsecs, it->lastAskedUsecs) : 0;
         if (usecsSince(now, last) >= PRESENT_PUBLIC_KEY_RECHECK_USECS) {
-            if (it != _userPublicKeys.end()) {
-                it->lastAskedUsecs = now;
-            }
-            toAsk << lowerUsername;
+            due << lowerUsername;
         }
     });
-    for (const auto& lowerUsername : toAsk) {
-        requestUserPublicKey(lowerUsername);
+    for (int i = 0; i < due.size() && i < MAX_PUBLIC_KEY_RECHECKS_PER_TICK; ++i) {
+        // stamped even with no key on record (an entry with no key is used as none), so the ask isn't repeated each tick
+        _userPublicKeys[due[i]].lastAskedUsecs = now;
+        requestUserPublicKey(due[i]);
     }
 
     // forget what has run out: refusals after their while, and the keys of people not here that the metaverse
