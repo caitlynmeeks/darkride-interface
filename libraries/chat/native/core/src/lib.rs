@@ -25,14 +25,23 @@
 //!                                source as a timeline item's media has it ({"url": mxc} or {"file": {...}}), or an
 //!                                avatar's mxc address as {"url": ...}; width and height ask the server for a
 //!                                thumbnail (crop: cut to fill it, for avatars), else the whole file
+//!   ignore {user}                Block for someone on another Matrix server: onto the account's
+//!                                Matrix ignore list (m.ignored_user_list), so the homeserver withholds their messages
+//!                                and invites; refused for an account on this server (a Darkride account is blocked in
+//!                                the app, by the metaverse); an ignored event follows at once, then done
+//!   unignore {user}              off the ignore list again (the same rule)
 //!   logout
 //! Events: {"event": ...}
 //!   state {state: signed_out|starting|ready, user?, reason?}
 //!   sync {state: running|offline|error|idle|terminated, message?}   offline: waiting for the server, by itself
-//!   rooms {rooms: [{id, name, dm, dm_user?, encrypted, invited, unread, notifications, members, avatar?, space?}],
-//!          spaces: [{id, name, avatar?}]}
+//!   rooms {rooms: [{id, name, dm, dm_user?, encrypted, invited, inviter?, inviter_name?, creator?, unread,
+//!          notifications, members, avatar?, space?}], spaces: [{id, name, avatar?}]}
 //!                                space: the joined space that lists the room among its children; a DM is named
-//!                                after the other person, dm_user; avatar: an mxc address
+//!                                after the other person, dm_user; avatar: an mxc address; inviter (an invite): who
+//!                                sent it (the sender of your own invite), inviter_name their name as the invite
+//!                                carries it; creator: who made the room (its m.room.create event's sender), since a
+//!                                room's name is its maker's choice
+//!   ignored {users}              the ignore list (user ids), once at the start and again whenever it changes
 //!   profile {name?, avatar?}     who you are, once signed in
 //!   timeline {room, items: [{id, sender, name, avatar?, body, kind, ts, own, encrypted, state, media?, change?,
 //!          user?, user_name?, reactions, edited, editable}]}
@@ -46,8 +55,9 @@
 //!                                audio): {source, thumbnail_source?, mimetype?, width?, height?, size?}; member:
 //!                                change (joined, left, invited, kicked, banned, ...) of user, named user_name
 //!   media {key, path?, error?}   a media command finished: the file, or why not
-//!   done {op, room?, start?}     a command finished (open, back, create_dm, join, leave); start: the room's
-//!                                first message is in, there's nothing older
+//!   done {op, room?, start?, user?}
+//!                                a command finished (open, back, create_dm, join, leave, ignore, unignore); start:
+//!                                the room's first message is in, there's nothing older
 //!   error {op, message}          op join_general: joining General or the space at the start didn't work
 
 // the SDK's futures are deep; matrix-rust-sdk's own crates raise this too
@@ -73,13 +83,14 @@ use matrix_sdk::{
     room::edit::EditedContent,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     ruma::{
-        EventId, OwnedRoomId, RoomAliasId, RoomId, RoomOrAliasId, TransactionId, UInt, UserId,
+        EventId, OwnedRoomId, RoomAliasId, RoomId, RoomOrAliasId, ServerName, TransactionId, UInt, UserId,
         api::client::{
             media::get_content_thumbnail::v3::Method, membership::joined_rooms, receipt::create_receipt::v3::ReceiptType,
             room::create_room,
         },
         events::{
-            InitialStateEvent,
+            GlobalAccountDataEventType, InitialStateEvent,
+            ignored_user_list::{IgnoredUser, IgnoredUserListEventContent},
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
@@ -198,6 +209,8 @@ struct State {
     // the room list, the sync's state and the session's, while signed in
     tasks: Mutex<Vec<JoinHandle<()>>>,
     open: Mutex<HashMap<OwnedRoomId, OpenRoom>>,
+    // ignore and unignore, one at a time (see "ignore" in handle)
+    ignoring: tokio::sync::Mutex<()>,
 }
 
 /// An open room: its timeline, the task sending its events, and how many of its newest items they carry
@@ -229,6 +242,7 @@ async fn run(config: Config, events: EventSink, mut queue: mpsc::UnboundedReceiv
         sync: Mutex::new(None),
         tasks: Mutex::new(Vec::new()),
         open: Mutex::new(HashMap::new()),
+        ignoring: tokio::sync::Mutex::new(()),
     });
 
     // a session kept from before starts by itself
@@ -439,6 +453,22 @@ async fn handle(state: &Arc<State>, op: &str, command: &Value) -> Result<()> {
             let name = arg(command, "name")?;
             client.account().set_display_name(Some(name)).await?;
             state.emit(json!({ "event": "done", "op": "set_display_name", "name": name }));
+            Ok(())
+        }
+        // Block and Unblock for someone on another Matrix server: the Matrix ignore list. Never for an
+        // account on this server: Darkride accounts are blocked in the app (the metaverse's Block), and this path
+        // stays for people elsewhere only
+        "ignore" | "unignore" => {
+            let client = state.client()?;
+            let user = <&UserId>::try_from(arg(command, "user")?)?;
+            let own = client.user_id().ok_or_else(|| anyhow!("not signed in"))?.to_owned();
+            outside_only(user, &own)?;
+            // one at a time, each from the list as the server has it (see change_ignored)
+            let _turn = state.ignoring.lock().await;
+            let users = change_ignored(&client, user, op == "ignore").await?;
+            // the window follows at once; the sync's own copy comes later (the list task sends it again then)
+            state.emit(json!({ "event": "ignored", "users": users }));
+            state.emit(json!({ "event": "done", "op": op, "user": user }));
             Ok(())
         }
         "logout" => {
@@ -675,6 +705,17 @@ async fn started(state: &Arc<State>, client: Client) -> Result<()> {
             rooms_state.emit(json!({ "event": "rooms", "rooms": out, "spaces": spaces }));
         }
     }));
+    // the ignore list (Block for people on other servers): as this device has it now, then each change the sync brings,
+    // from this app or another (subscribed first, so a change while the store is read isn't missed)
+    let ignored_state = state.clone();
+    let ignored_client = client.clone();
+    tasks.push(tokio::spawn(async move {
+        let mut changes = ignored_client.subscribe_to_ignore_user_list_changes();
+        ignored_state.emit(json!({ "event": "ignored", "users": ignored_users(&ignored_client).await }));
+        while let Some(users) = changes.next().await {
+            ignored_state.emit(json!({ "event": "ignored", "users": users }));
+        }
+    }));
     // General and the space: the server's own auto-join skips sign-ins with a chat token, so a new account would
     // otherwise start with no rooms at all
     let join_state = state.clone();
@@ -742,6 +783,16 @@ async fn room_json(room: &Room, space: Option<&OwnedRoomId>) -> Value {
             }
         }
     }
+    // an invite: who sent it (the sender of your own invite membership, as the web chat reads it), so someone on
+    // another server is marked by their server whatever the room or they call themselves
+    let invited = room.state() == RoomState::Invited;
+    let (inviter, inviter_name) = match invited {
+        true => match room.invite_details().await {
+            Ok(invite) => (Some(invite.inviter_id), invite.inviter.map(|member| member.name().to_owned())),
+            Err(_) => (None, None),
+        },
+        false => (None, None),
+    };
     json!({
         "id": room.room_id(),
         "name": name,
@@ -753,10 +804,62 @@ async fn room_json(room: &Room, space: Option<&OwnedRoomId>) -> Value {
         "encrypted": room.encryption_state().is_encrypted(),
         // a channel only those asked in may see (Darkride's Staff or Moderators ones): its box doesn't say "everyone"
         "invite_only": matches!(room.join_rule(), Some(JoinRule::Invite)),
-        "invited": room.state() == RoomState::Invited,
+        "invited": invited,
+        "inviter": inviter,
+        "inviter_name": inviter_name,
+        // who made it: its name is the maker's choice ("Darkride Support"), so one made on another server is marked
+        "creator": room.creators().and_then(|creators| creators.into_iter().next()),
         "unread": room.num_unread_messages(),
         "notifications": room.unread_notification_counts().notification_count,
     })
+}
+
+/// The ignore list as this device's store has it (the sync keeps it): user ids
+async fn ignored_users(client: &Client) -> Vec<String> {
+    match client.account().account_data::<IgnoredUserListEventContent>().await {
+        Ok(Some(raw)) => match raw.deserialize() {
+            Ok(content) => content.ignored_users.keys().map(|id| id.to_string()).collect(),
+            Err(_) => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// Puts someone on the ignore list or takes them off, and gives the list as it now is. The same two steps as the SDK's
+/// Account::ignore_user and unignore_user (read the list, write it back changed), except that the list is read from the
+/// server, not from this device's store: the store has a change only once the sync brings it back, which on the dev
+/// homeserver took more than 5 s at times, and a second Block sent before that wrote over the first (seen in the dev
+/// test, two blocks in a row). The caller holds State::ignoring, so this device's changes never cross.
+async fn change_ignored(client: &Client, user: &UserId, ignore: bool) -> Result<Vec<String>> {
+    let account = client.account();
+    let mut content = match account.fetch_account_data(GlobalAccountDataEventType::IgnoredUserList).await? {
+        Some(raw) => raw.deserialize_as_unchecked::<IgnoredUserListEventContent>()?,
+        None => IgnoredUserListEventContent::default(),
+    };
+    let changed = if ignore {
+        content.ignored_users.insert(user.to_owned(), IgnoredUser::new()).is_none()
+    } else {
+        content.ignored_users.remove(user).is_some()
+    };
+    if changed {
+        account.set_account_data(content.clone()).await?;
+    }
+    Ok(content.ignored_users.keys().map(|id| id.to_string()).collect())
+}
+
+/// The server of someone on another Matrix server than ours, or None for someone on ours. Server
+/// names are compared as Matrix compares them, exactly: one written differently is another server's.
+fn server_elsewhere<'a>(user: &'a UserId, own: &UserId) -> Option<&'a ServerName> {
+    (user.server_name() != own.server_name()).then(|| user.server_name())
+}
+
+/// ignore and unignore are for people on other servers only: an account on ours (a Darkride account, or you) is
+/// refused here, before anything is sent
+fn outside_only(user: &UserId, own: &UserId) -> Result<()> {
+    match server_elsewhere(user, own) {
+        Some(_) => Ok(()),
+        None => Err(anyhow!("{user} is on this server: a Darkride account is blocked in the app, not here")),
+    }
 }
 
 /// joins General (#general, else #lobby on older servers) and Darkride's space (#darkride) when the server says you
@@ -1202,5 +1305,86 @@ mod tests {
         // what goes to the homeserver: never m.read, which a room's members would see as a "seen"
         assert_eq!(read_receipt_type(), ReceiptType::ReadPrivate);
         assert_eq!(read_receipt_type().as_str(), "m.read.private");
+    }
+
+    fn id(text: &str) -> &UserId {
+        <&UserId>::try_from(text).unwrap()
+    }
+
+    fn elsewhere<'a>(user: &'a str, own: &str) -> Option<&'a str> {
+        server_elsewhere(id(user), id(own)).map(|server| server.as_str())
+    }
+
+    #[test]
+    fn people_on_our_server_carry_no_server() {
+        assert_eq!(elsewhere("@leo:darkride.localhost", "@me:darkride.localhost"), None);
+        assert_eq!(elsewhere("@me:darkride.localhost", "@me:darkride.localhost"), None);
+    }
+
+    #[test]
+    fn people_on_another_server_carry_theirs() {
+        let me = "@me:darkride.localhost";
+        assert_eq!(elsewhere("@guest:elsewhere.localhost:8449", me), Some("elsewhere.localhost:8449"));
+        // the same host on another port, or written differently, is another Matrix server (the safe side: marked)
+        assert_eq!(elsewhere("@x:darkride.localhost:8448", me), Some("darkride.localhost:8448"));
+        assert_eq!(elsewhere("@x:Darkride.localhost", me), Some("Darkride.localhost"));
+        // the server is what follows the first colon: a localpart that looks like ours changes nothing
+        assert_eq!(elsewhere("@darkride.localhost:elsewhere.example", me), Some("elsewhere.example"));
+    }
+
+    #[test]
+    fn ignoring_is_only_for_people_on_other_servers() {
+        let me = id("@me:darkride.localhost");
+        assert!(outside_only(id("@leo:darkride.localhost"), me).is_err());
+        assert!(outside_only(me, me).is_err());
+        assert!(outside_only(id("@guest:elsewhere.localhost:8449"), me).is_ok());
+    }
+
+    /// The commands refuse an account on our server before anything is sent: the client here is signed in to a
+    /// homeserver that isn't there (nothing listens on port 9, and requests aren't retried), so a refusal that came
+    /// from a request would read differently, as the control (someone elsewhere) shows
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ignore_commands_refuse_our_server_before_sending() {
+        let client = Client::builder()
+            .homeserver_url("http://127.0.0.1:9")
+            .request_config(matrix_sdk::config::RequestConfig::new().disable_retry().timeout(Duration::from_secs(5)))
+            .build()
+            .await
+            .unwrap();
+        let session: MatrixSession = serde_json::from_value(json!({
+            "user_id": "@me:darkride.localhost", "device_id": "TESTDEVICE", "access_token": "not-a-real-token",
+        }))
+        .unwrap();
+        client.restore_session(session).await.unwrap();
+        let emitted = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = emitted.clone();
+        let state = Arc::new(State {
+            config: Config {
+                homeserver: "http://127.0.0.1:9".into(),
+                data_dir: std::env::temp_dir().join("darkride-chat-core-test"),
+                device_name: default_device_name(),
+            },
+            events: Arc::new(move |event| sink.lock().unwrap().push(event)),
+            client: Mutex::new(Some(client)),
+            sync: Mutex::new(None),
+            tasks: Mutex::new(Vec::new()),
+            open: Mutex::new(HashMap::new()),
+            ignoring: tokio::sync::Mutex::new(()),
+        });
+        let refusal = "is on this server";
+        for op in ["ignore", "unignore"] {
+            for user in ["@leo:darkride.localhost", "@me:darkride.localhost"] {
+                let e = handle(&state, op, &json!({ "op": op, "user": user })).await.unwrap_err();
+                assert!(format!("{e:#}").contains(refusal), "{op} {user}: {e:#}");
+            }
+        }
+        // a user id that isn't one is refused too
+        assert!(handle(&state, "ignore", &json!({ "op": "ignore", "user": "leo" })).await.is_err());
+        // control: someone on another server passes the rule and gets as far as the (missing) homeserver
+        let e = handle(&state, "ignore", &json!({ "op": "ignore", "user": "@guest:elsewhere.localhost:8449" }))
+            .await
+            .unwrap_err();
+        assert!(!format!("{e:#}").contains(refusal), "{e:#}");
+        assert!(emitted.lock().unwrap().is_empty(), "{:?}", emitted.lock().unwrap());
     }
 }

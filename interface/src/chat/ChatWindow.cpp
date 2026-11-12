@@ -31,6 +31,7 @@
 #include <QtGui/QResizeEvent>
 #include <QtGui/QScreen>
 #include <QtGui/QClipboard>
+#include <QtGui/QCursor>
 #include <QtGui/QTextCursor>
 #include <QtGui/QTextFrame>
 #include <QtWidgets/QAbstractButton>
@@ -149,6 +150,8 @@ enum RoomRole {
     RoomNotificationsRole,
     RoomAvatarRole,     // a dm's or group's picture
     RoomSubtitleRole,   // "Invited", "3 Members"
+    RoomServerRole,     // another Matrix server, marked as the second line in place of the subtitle:
+                        // the DM's other person's, the invite's sender's, or the group's maker's
 };
 
 static QColor colourFor(const QString& seed) {
@@ -395,6 +398,90 @@ static QString richBody(const QString& body) {
     return html;
 }
 
+// --- people on other Matrix servers ----------------------------------------------------------------------------------
+// Anyone on Matrix can message a Darkride account from their own server under any name they choose. Wherever one
+// appears, their server shows beside the name as the web chat draws it (style.css .server-tag): an amber box with a
+// globe. It is always drawn (a picture in the conversation, painted in the room list, a picture in a label), never
+// text in the name's run, so no display name can make one. In plain text (a menu, a tooltip) they read
+// "Name · their.server". ChatService::serverElsewhere says who is elsewhere.
+
+static const QColor COLOUR_ELSEWHERE("#f0b232");
+static const int SERVER_MARK_PADDING = 5;
+static const int SERVER_MARK_GAP = 3;
+
+// a long server name keeps its end, the part that says whose it is, as the web chat's does
+static QString shownServer(const QString& server) {
+    return server.size() > 32 ? QString::fromUtf8("\u2026") + server.right(31) : server;
+}
+
+static QFont serverMarkFont(int pixelSize) {
+    QFont font = QApplication::font();
+    font.setPixelSize(pixelSize);
+    font.setWeight(QFont::DemiBold);
+    font.setCapitalization(QFont::MixedCase);
+    return font;
+}
+
+static QSizeF serverMarkSize(const QString& text, int pixelSize) {
+    qreal width = 2 * SERVER_MARK_PADDING + pixelSize + SERVER_MARK_GAP +
+                  QFontMetricsF(serverMarkFont(pixelSize)).horizontalAdvance(text);
+    return QSizeF(std::ceil(width), pixelSize + 7);
+}
+
+// the mark with its top left at a point; at most maxWidth wide when one is given (the server's start elided, so its
+// end stays)
+static void paintServerMark(QPainter* painter, const QPointF& topLeft, const QString& server, int pixelSize,
+                            qreal maxWidth = 0) {
+    QString text = shownServer(server);
+    QFont font = serverMarkFont(pixelSize);
+    QSizeF size = serverMarkSize(text, pixelSize);
+    if (maxWidth > 0 && size.width() > maxWidth) {
+        qreal room = maxWidth - (size.width() - QFontMetricsF(font).horizontalAdvance(text));
+        text = QFontMetricsF(font).elidedText(text, Qt::ElideLeft, std::max<qreal>(room, 0));
+        size = serverMarkSize(text, pixelSize);
+    }
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    QRectF box(topLeft, size);
+    painter->setPen(QPen(QColor(240, 178, 50, 153), 1));
+    painter->setBrush(QColor(240, 178, 50, 20));
+    painter->drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
+    // a globe: a circle, its meridian and its equator, as Local Chat's picture
+    qreal globeSize = pixelSize - 1;
+    QRectF globe(box.left() + SERVER_MARK_PADDING, box.center().y() - globeSize / 2, globeSize, globeSize);
+    painter->setPen(QPen(COLOUR_ELSEWHERE, 1));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawEllipse(globe);
+    painter->drawEllipse(globe.adjusted(globeSize * 0.28, 0, -globeSize * 0.28, 0));
+    painter->drawLine(QPointF(globe.left(), globe.center().y()), QPointF(globe.right(), globe.center().y()));
+    painter->setFont(font);
+    painter->drawText(QRectF(globe.right() + SERVER_MARK_GAP + 1, box.top(), box.right() - globe.right(), box.height()),
+                      Qt::AlignLeft | Qt::AlignVCenter, text);
+    painter->restore();
+}
+
+// the mark as a picture, for the conversation's document and for labels
+static QImage serverMarkImage(const QString& server, int pixelSize, qreal pixelRatio) {
+    QSize size = serverMarkSize(shownServer(server), pixelSize).toSize();
+    QImage image(size * pixelRatio, QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(pixelRatio);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    paintServerMark(&painter, QPointF(0, 0), server, pixelSize);
+    return image;
+}
+
+// a tooltip that always shows as the words given: Qt takes a tooltip that looks like markup for rich text, so a name
+// from the network goes in escaped, inside markup of ours
+static QString plainToolTip(const QString& text) {
+    return "<p>" + text.toHtmlEscaped() + "</p>";
+}
+
+// a menu item's words as given: "&" would mark a keyboard shortcut
+static QString menuText(QString text) {
+    return text.replace('&', "&&");
+}
+
 // --- the room list: section headings, channels with "#", direct messages with the person's picture ----------------
 
 class RoomDelegate : public QStyledItemDelegate {
@@ -495,7 +582,14 @@ public:
         painter->setPen(bright ? COLOUR_TEXT : COLOUR_MUTED);
         QRect textRect(x, row.top(), right - x, row.height());
         QString subtitle = index.data(RoomSubtitleRole).toString();
-        if (!subtitle.isEmpty()) {
+        QString server = index.data(RoomServerRole).toString();
+        if (!server.isEmpty()) {
+            // someone on another server: their server is the second line, whole or cut at its start, so a long name
+            // can't push it out of sight
+            painter->drawText(textRect.adjusted(0, 0, 0, -14), Qt::AlignLeft | Qt::AlignVCenter,
+                              QFontMetrics(font).elidedText(name, Qt::ElideRight, textRect.width()));
+            paintServerMark(painter, QPointF(textRect.left(), row.top() + 20), server, 11, textRect.width());
+        } else if (!subtitle.isEmpty()) {
             QFontMetrics metrics(font);
             painter->drawText(textRect.adjusted(0, 0, 0, -14), Qt::AlignLeft | Qt::AlignVCenter,
                               metrics.elidedText(name, Qt::ElideRight, textRect.width()));
@@ -791,11 +885,31 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
     _roomTitle->setObjectName("ChatRoomTitle");
     _roomTitle->setTextFormat(Qt::PlainText);
     _roomTitle->installEventFilter(this);   // a direct message's title shows the person's card
+    // a long name gives way (cut off) before the server's mark beside it does
+    _roomTitle->setMinimumWidth(1);
     roomHeadLayout->addWidget(_roomTitle);
+    // someone on another Matrix server (a direct message's other person, or a group's maker): their server, as a mark
+    _roomServer = new QLabel(roomHead);
+    _roomServer->hide();
+    roomHeadLayout->addWidget(_roomServer);
     _roomTopic = new QLabel(roomHead);
     _roomTopic->setObjectName("ChatRoomTopic");
     _roomTopic->setTextFormat(Qt::PlainText);
     roomHeadLayout->addWidget(_roomTopic, 1);
+    // Block or Unblock for a direct message's other person on another server (the Matrix ignore list)
+    _roomBlock = new QPushButton(roomHead);
+    _roomBlock->setObjectName("ChatRowButton");
+    _roomBlock->setCursor(Qt::PointingHandCursor);
+    _roomBlock->hide();
+    roomHeadLayout->addWidget(_roomBlock);
+    roomHeadLayout->addSpacing(12);
+    connect(_roomBlock, &QPushButton::clicked, this, [this] {
+        QJsonObject room = roomById(_room);
+        QString other = room.value("dm").toBool() ? room.value("dm_user").toString() : QString();
+        if (!other.isEmpty()) {
+            blockElsewhere(other, room.value("name").toString());
+        }
+    });
     mainLayout->addWidget(roomHead);
     connect(_roomsButton, &QToolButton::clicked, this, [this] { showRooms(true); });
     _pages = new QStackedWidget(main);
@@ -822,7 +936,8 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
         }
     });
 
-    // page 1: an invitation, with Join and Decline
+    // page 1: an invitation, with Join and Decline (and Block, from someone on another Matrix server: then the sentence
+    // ends "from", their server's mark follows on its own line, and "another Matrix server, not Darkride." after it)
     auto invitePage = new QWidget(_pages);
     auto inviteLayout = new QVBoxLayout(invitePage);
     inviteLayout->addStretch(1);
@@ -832,13 +947,27 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
     _inviteText->setAlignment(Qt::AlignCenter);
     _inviteText->setWordWrap(true);
     inviteLayout->addWidget(_inviteText);
+    _inviteServer = new QLabel(invitePage);
+    _inviteServer->setAlignment(Qt::AlignCenter);
+    _inviteServer->hide();
+    inviteLayout->addWidget(_inviteServer);
+    _inviteNote = new QLabel("another Matrix server, not Darkride.", invitePage);
+    _inviteNote->setTextFormat(Qt::PlainText);
+    _inviteNote->setObjectName("ChatState");
+    _inviteNote->setAlignment(Qt::AlignCenter);
+    _inviteNote->hide();
+    inviteLayout->addWidget(_inviteNote);
     auto inviteButtons = new QHBoxLayout();
     inviteButtons->addStretch(1);
     auto join = new QPushButton("Join", invitePage);
     auto decline = new QPushButton("Decline", invitePage);
     decline->setObjectName("ChatDecline");
+    _inviteBlock = new QPushButton("Block", invitePage);
+    _inviteBlock->setObjectName("ChatDecline");
+    _inviteBlock->hide();
     inviteButtons->addWidget(join);
     inviteButtons->addWidget(decline);
+    inviteButtons->addWidget(_inviteBlock);
     inviteButtons->addStretch(1);
     inviteLayout->addLayout(inviteButtons);
     inviteLayout->addStretch(1);
@@ -851,6 +980,14 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
     connect(decline, &QPushButton::clicked, this, [this] {
         if (auto service = DependencyManager::get<ChatService>()) {
             service->leave(_room);
+        }
+    });
+    // blocking them declines the invite too
+    connect(_inviteBlock, &QPushButton::clicked, this, [this] {
+        QJsonObject room = roomById(_room);
+        QString inviter = room.value("inviter").toString();
+        if (room.value("invited").toBool() && !inviter.isEmpty()) {
+            blockElsewhere(inviter, inviterName(room), _room);
         }
     });
 
@@ -891,8 +1028,9 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
     auto tabs = new QHBoxLayout();
     tabs->setContentsMargins(16, 0, 16, 0);
     tabs->setSpacing(8);
+    // Blocked: people on other Matrix servers you blocked, shown while there are any
     static const QList<QPair<QString, QString>> TABS { { "online", "Online" }, { "all", "All" }, { "pending", "Pending" },
-                                                       { "add", "Add Friend" } };
+                                                       { "blocked", "Blocked" }, { "add", "Add Friend" } };
     for (const auto& tab : TABS) {
         auto button = new QPushButton(tab.second, friendsPage);
         button->setObjectName(tab.first == "add" ? "ChatAddTab" : "ChatTab");
@@ -971,6 +1109,13 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
             QDesktopServices::openUrl(url);
         } else if (url.scheme() == "chatprofile") {
             showProfile(url.path());
+        } else if (url.scheme() == "chatperson") {
+            // someone on another Matrix server: no Darkride profile to show, their menu instead (Block, their id)
+            int index = url.path().toInt();
+            if (index >= 0 && index < _personLinks.size()) {
+                showPersonMenu(_personLinks[index].value("user").toString(), _personLinks[index].value("name").toString(),
+                               QCursor::pos());
+            }
         } else if (url.scheme() == URL_SCHEME_HIFI) {
             // a place: gone to as one typed in Explore's address bar
             DependencyManager::get<AddressManager>()->handleLookupString(url.toString());
@@ -1021,6 +1166,20 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
             showRooms(false);
         }
     });
+    // right-click on an invite or a direct message from someone on another Matrix server: their menu (Block; from an
+    // invite, Block declines it too)
+    _roomList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(_roomList, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QListWidgetItem* item = _roomList->itemAt(pos);
+        QString kind = item ? item->data(RoomKindRole).toString() : QString();
+        if (item && (kind == "invite" || kind == "dm") && !item->data(RoomServerRole).toString().isEmpty()) {
+            QJsonObject room = roomById(item->data(RoomIdRole).toString());
+            bool invite = kind == "invite";
+            showPersonMenu(room.value(invite ? "inviter" : "dm_user").toString(),
+                           invite ? inviterName(room) : room.value("name").toString(),
+                           _roomList->viewport()->mapToGlobal(pos), invite ? room.value("id").toString() : QString());
+        }
+    });
 
     // the menu's shortcut hides it again from here too (on Windows the menu's shortcuts work only in the main window)
     auto hideShortcut = new QShortcut(shortcut(), this);
@@ -1039,10 +1198,13 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
         connect(service.data(), &ChatService::syncStateChanged, this, &ChatWindow::updateSync);
         connect(service.data(), &ChatService::profileChanged, this, &ChatWindow::updateState);
         connect(service.data(), &ChatService::mediaReady, this, &ChatWindow::mediaReady);
+        connect(service.data(), &ChatService::ignoredChanged, this, &ChatWindow::updateBlocked);
         connect(service.data(), &ChatService::commandFailed, this, [this](const QString& op, const QString& message) {
             if (op == "send" || op == "join" || op == "leave" || op == "open" || op == "edit" || op == "delete" ||
                 op == "react") {
                 _composerNote->setText("Couldn't " + op + ": " + message);
+            } else if (op == "ignore" || op == "unignore") {
+                _composerNote->setText(QString(op == "ignore" ? "Couldn't block: " : "Couldn't unblock: ") + message);
             } else if (op == "create_dm" && !_dmWanted.isEmpty()) {
                 // most often someone who has never used chat, so has no chat account to invite yet
                 qCDebug(interfaceapp) << "chat: no direct message with" << _dmWanted << ":" << message;
@@ -1151,6 +1313,8 @@ void ChatWindow::updateState() {
         _roomList->clear();
         _roomTitle->clear();
         _roomTopic->clear();
+        _roomServer->hide();
+        _roomBlock->hide();
         // the media folder goes with a sign-out (the library's forget), so nothing fetched before is known any more:
         // after signing in again, pictures and files are asked for again, and the last account's pictures are gone
         _mediaFiles.clear();
@@ -1210,6 +1374,10 @@ void ChatWindow::updateRooms(const QJsonArray& rooms) {
     for (const QJsonValue& value : rooms) {
         QJsonObject room = value.toObject();
         if (room.value("invited").toBool()) {
+            // an invite from someone blocked stays out of sight (the homeserver withholds new ones too)
+            if (service && service->isIgnored(room.value("inviter").toString())) {
+                continue;
+            }
             invites << room;
         } else if (!room.value("dm").toBool() && !room.value("space").toString().isEmpty()) {
             channels << room;
@@ -1247,6 +1415,16 @@ void ChatWindow::updateRooms(const QJsonArray& rooms) {
     auto addRoom = [&](const QJsonObject& room, const QString& kind) {
         QString id = room.value("id").toString();
         QString name = room.value("name").toString();
+        // someone on another Matrix server (the invite's sender, the DM's other person, the group's maker): their
+        // server is the row's second line; an invite from there is named after its sender, whatever the room is called
+        QString elsewhere = kind == "invite" ? room.value("inviter").toString()
+                            : kind == "dm"   ? room.value("dm_user").toString()
+                            : kind == "group" ? room.value("creator").toString()
+                                              : QString();
+        QString server = service ? service->serverElsewhere(elsewhere) : QString();
+        if (kind == "invite" && !server.isEmpty()) {
+            name = inviterName(room);
+        }
         auto item = new QListWidgetItem(name, _roomList);
         item->setData(RoomIdRole, id);
         item->setData(RoomKindRole, kind);
@@ -1259,6 +1437,16 @@ void ChatWindow::updateRooms(const QJsonArray& rooms) {
             item->setData(RoomSubtitleRole, "Invited");
         } else if (kind == "group") {
             item->setData(RoomSubtitleRole, QString("%1 Members").arg(room.value("members").toInt()));
+        }
+        if (!server.isEmpty()) {
+            item->setData(RoomServerRole, server);
+            // the whole sentence where there's room for it: the tooltip (and the invite's own page)
+            QString words = kind == "invite" ? QString(room.value("dm").toBool() ? " wants to message you from "
+                                                                                 : " invited you from ")
+                            : kind == "dm"   ? QString(" is on ")
+                                             : QString(" was made on ");
+            item->setToolTip(plainToolTip((kind == "group" ? name : name + " (" + elsewhere + ")") + words + server +
+                                          ", another Matrix server, not Darkride"));
         }
         if (id == _room) {
             current = item;
@@ -1380,20 +1568,59 @@ void ChatWindow::selectRoom(const QString& room) {
 void ChatWindow::showRoomPage() {
     QJsonObject room = roomById(_room);
     bool dm = room.value("dm").toBool();
+    bool invited = room.value("invited").toBool();
     QString name = room.value("name").toString();
     QString mark = dm ? "@" : room.value("space").toString().isEmpty() ? "" : "#";
-    // a direct message's person by their username too, when their display name isn't it (names needn't be unique)
-    QString username = dm ? localpartOf(room.value("dm_user").toString()) : QString();
+    QString dmUser = dm ? room.value("dm_user").toString() : QString();
+    // marked by another Matrix server's mark: an invite by its sender's, a direct message by the other
+    // person's, a group or channel by its maker's (its name is the maker's choice)
+    QString marked = invited ? room.value("inviter").toString() : dm ? dmUser : room.value("creator").toString();
+    QString server = serverElsewhere(marked);
+    if (invited && dm && !server.isEmpty()) {
+        name = inviterName(room);
+    }
+    // a direct message's person by their username too, when their display name isn't it (names needn't be unique); a
+    // person elsewhere has no Darkride username, only their mark
+    QString username = dm && server.isEmpty() ? localpartOf(dmUser) : QString();
     QString title = dm && !username.isEmpty() && name.compare(username, Qt::CaseInsensitive) != 0
         ? name + " · " + username
         : name;
     _roomTitle->setText(mark.isEmpty() ? title : mark + " " + title);
     updateRoomTopic();
-    // a direct message's title is the person: a click shows their card
+    _roomServer->setVisible(!server.isEmpty());
+    if (!server.isEmpty()) {
+        _roomServer->setPixmap(QPixmap::fromImage(serverMarkImage(server, 12, devicePixelRatioF())));
+        _roomServer->setToolTip(plainToolTip((dm || invited ? "On " : "Made on ") + server +
+                                             ", another Matrix server, not Darkride"));
+    }
+    // Block or Unblock beside a direct message's person elsewhere
+    auto service = DependencyManager::get<ChatService>();
+    bool blockable = dm && !invited && !server.isEmpty() && !dmUser.isEmpty();
+    _roomBlock->setVisible(blockable);
+    if (blockable) {
+        _roomBlock->setText(service && service->isIgnored(dmUser) ? "Unblock" : "Block");
+    }
+    // a direct message's title is the person: a click shows their card (elsewhere: their menu, Block among it)
     _roomTitle->setCursor(dm ? Qt::PointingHandCursor : Qt::ArrowCursor);
-    _roomTitle->setToolTip(dm ? "Show " + name + "'s profile" : QString());
-    if (room.value("invited").toBool()) {
-        _inviteText->setText(dm ? name + " wants to talk with you." : "You're invited to " + name + ".");
+    _roomTitle->setToolTip(!dm                ? QString()
+                           : !server.isEmpty() ? plainToolTip(name + " (" + (dmUser.isEmpty() ? marked : dmUser) + ") is on " +
+                                                              server + ", another Matrix server, not Darkride")
+                                               : plainToolTip("Show " + name + "'s profile"));
+    if (invited) {
+        // from someone elsewhere: "<name> wants to message you from", their server's mark on its own line, then
+        // "another Matrix server, not Darkride.", and Block beside Join and Decline
+        bool outside = !server.isEmpty();
+        if (outside) {
+            _inviteText->setText(dm ? name + " wants to message you from"
+                                    : inviterName(room) + " invited you to " + name + " from");
+            _inviteServer->setPixmap(QPixmap::fromImage(serverMarkImage(server, 13, devicePixelRatioF())));
+            _inviteServer->setToolTip(plainToolTip(marked));
+        } else {
+            _inviteText->setText(dm ? name + " wants to talk with you." : "You're invited to " + name + ".");
+        }
+        _inviteServer->setVisible(outside);
+        _inviteNote->setVisible(outside);
+        _inviteBlock->setVisible(outside);
         _pages->setCurrentIndex(1);
         return;
     }
@@ -1748,7 +1975,9 @@ void ChatWindow::renderTimeline() {
     _pictureUses.clear();
     _links.clear();
     _reactionLinks.clear();
+    _personLinks.clear();
     _tableItems.clear();
+    auto service = DependencyManager::get<ChatService>();
     // the names the conversation knows, for who reacted
     QHash<QString, QString> names;
     for (const QJsonValue& value : _items) {
@@ -1769,9 +1998,11 @@ void ChatWindow::renderTimeline() {
                         "each world starts empty. Press Enter in the world to talk, / for a command.</p>")
                     .arg(muted);
     } else if (_roomStart) {
-        // the room's first message is here: a welcome, as Discord starts a channel
+        // the room's first message is here: a welcome, as Discord starts a channel (a person elsewhere: their mark)
+        QString welcomeMark = dm ? serverMarkHtml(serverElsewhere(room.value("dm_user").toString()), 13) : QString();
         html += QString("<p style=\"margin:32px 16px 4px 16px; font-size:28px; font-weight:bold;\">%1</p>")
-                    .arg(dm ? name.toHtmlEscaped() : "Welcome to #" + name.toHtmlEscaped());
+                    .arg(dm ? name.toHtmlEscaped() + (welcomeMark.isEmpty() ? QString() : "&nbsp;" + welcomeMark)
+                            : "Welcome to #" + name.toHtmlEscaped());
         html += QString("<p style=\"color:%1; margin:0 16px 8px 16px;\">%2</p>")
                     .arg(muted, dm ? "This is the beginning of your direct messages with " + name.toHtmlEscaped() + "."
                                    : "This is the start of the #" + name.toHtmlEscaped() + " channel.");
@@ -1786,6 +2017,10 @@ void ChatWindow::renderTimeline() {
         QJsonObject item = _items[index].toObject();
         qint64 ts = (qint64)item.value("ts").toDouble();
         QString sender = item.value("sender").toString();
+        // what someone blocked sent before the block stays out of sight too (the homeserver withholds what's new)
+        if (!world && service && service->isIgnored(sender)) {
+            continue;
+        }
         QString senderName = item.value("name").toString();
         if (senderName.isEmpty()) {
             senderName = localpartOf(sender);
@@ -1825,6 +2060,15 @@ void ChatWindow::renderTimeline() {
             QString form = lines.value(change, "%1 changed.");
             QString userHtml = "<span style=\"color:" + COLOUR_TEXT.name() + ";\">" + user + "</span>";
             QString byHtml = "<span style=\"color:" + COLOUR_TEXT.name() + ";\">" + by + "</span>";
+            // someone elsewhere: their mark after their name
+            QString userMark = serverMarkHtml(serverElsewhere(item.value("user").toString()));
+            QString byMark = serverMarkHtml(serverElsewhere(sender));
+            if (!userMark.isEmpty()) {
+                userHtml += "&nbsp;" + userMark;
+            }
+            if (!byMark.isEmpty()) {
+                byHtml += "&nbsp;" + byMark;
+            }
             QString line = form.contains("%2") ? form.arg(userHtml, byHtml) : form.arg(userHtml);
             bool away = change == "left" || change == "kicked" || change == "banned";
             _tableItems.append(-1);
@@ -1879,11 +2123,20 @@ void ChatWindow::renderTimeline() {
             QString username = localpartOf(sender);
             QString nameHtml = QString("<span style=\"color:%1; font-weight:500;\">%2</span>")
                                    .arg(COLOUR_CYAN.name(), senderName.toHtmlEscaped());
-            if (!username.isEmpty()) {
+            QString senderServer = world ? QString() : serverElsewhere(sender);
+            if (!senderServer.isEmpty()) {
+                // someone on another Matrix server: their server's mark after the name, and no Darkride username or
+                // card (a Darkride account with the same name isn't them); the name opens their menu (Block)
+                int link = _personLinks.size();
+                _personLinks.append(QJsonObject { { "user", sender }, { "name", senderName } });
+                nameHtml = "<a href=\"chatperson:" + QString::number(link) + "\" title=\"" +
+                           (senderName + " (" + sender + ")").toHtmlEscaped() + "\">" + nameHtml + "</a>&nbsp;" +
+                           serverMarkHtml(senderServer);
+            } else if (!username.isEmpty()) {
                 nameHtml = QString("<a href=\"chatprofile:%1\" title=\"Show profile\">%2</a>")
                                .arg(username.toHtmlEscaped(), nameHtml);
             }
-            if (!username.isEmpty() && senderName.compare(username, Qt::CaseInsensitive) != 0) {
+            if (senderServer.isEmpty() && !username.isEmpty() && senderName.compare(username, Qt::CaseInsensitive) != 0) {
                 nameHtml += QString("&nbsp;<span style=\"color:%1; font-size:12px;\">%2</span>")
                                 .arg(muted, username.toHtmlEscaped());
             }
@@ -1981,16 +2234,18 @@ QString ChatWindow::reactionsHtml(const QJsonObject& item, const QHash<QString, 
         QJsonObject reaction = value.toObject();
         QStringList who;
         for (const QJsonValue& sender : reaction.value("senders").toArray()) {
-            who.append(names.value(sender.toString(), localpartOf(sender.toString())));
+            QString server = serverElsewhere(sender.toString());
+            who.append(names.value(sender.toString(), localpartOf(sender.toString())) +
+                       (server.isEmpty() ? QString() : " · " + server));
         }
         bool mine = reaction.value("mine").toBool();
         _reactionLinks.append(QJsonObject { { "id", item.value("id") }, { "key", reaction.value("key") } });
         html += QString("<a href=\"chatreact:%1\" title=\"%2\"><span style=\"background-color:%3; color:%4;\">"
                         "&nbsp;%5&nbsp;%6&nbsp;</span></a>&nbsp; ")
-                    .arg(_reactionLinks.size() - 1)
-                    .arg(who.join(", ").toHtmlEscaped(), (mine ? COLOUR_CHIP_MINE : COLOUR_CHIP).name(),
-                         (mine ? COLOUR_CYAN : COLOUR_TEXT).name(), reaction.value("key").toString().toHtmlEscaped())
-                    .arg(reaction.value("count").toInt());
+                    .arg(QString::number(_reactionLinks.size() - 1), who.join(", ").toHtmlEscaped(),
+                         (mine ? COLOUR_CHIP_MINE : COLOUR_CHIP).name(), (mine ? COLOUR_CYAN : COLOUR_TEXT).name(),
+                         reaction.value("key").toString().toHtmlEscaped(),
+                         QString::number(reaction.value("count").toInt()));
     }
     return html + "</div>";
 }
@@ -2059,6 +2314,15 @@ void ChatWindow::showMessageMenu(const QPoint& pos) {
             QAction* remove = new QAction("Delete Message", menu);
             connect(remove, &QAction::triggered, this, [this, item] { deleteMessage(item); });
             menu->insertAction(first, remove);
+        }
+        // its sender on another Matrix server: Block (or Unblock) them, the Matrix ignore list
+        QString sender = item.value("sender").toString();
+        if (!serverElsewhere(sender).isEmpty()) {
+            QString senderName = item.value("name").toString().isEmpty() ? localpartOf(sender)
+                                                                           : item.value("name").toString();
+            QAction* block = new QAction(service->isIgnored(sender) ? "Unblock Sender" : "Block Sender", menu);
+            connect(block, &QAction::triggered, this, [this, sender, senderName] { blockElsewhere(sender, senderName); });
+            menu->insertAction(first, block);
         }
         if (first) {
             menu->insertSeparator(first);
@@ -2136,6 +2400,12 @@ bool ChatWindow::eventFilter(QObject* watched, QEvent* event) {
         if (watched == _roomTitle && !_friendsShown) {
             QJsonObject room = roomById(_room);
             QString userId = room.value("dm").toBool() ? room.value("dm_user").toString() : QString();
+            // someone on another server: their menu, never the card of a Darkride account with the same name
+            if (!serverElsewhere(userId).isEmpty()) {
+                showPersonMenu(userId, room.value("name").toString(),
+                               _roomTitle->mapToGlobal(QPoint(16, _roomTitle->height())));
+                return true;
+            }
             username = userId.mid(1, userId.indexOf(':') - 1);
         }
         if (!username.isEmpty()) {
@@ -2240,6 +2510,94 @@ void ChatWindow::askFriends(bool now) {
     }
 }
 
+QString ChatWindow::serverElsewhere(const QString& userId) const {
+    // (Local Chat's senders, "@username:", name no server: never marked)
+    auto service = DependencyManager::get<ChatService>();
+    return service ? service->serverElsewhere(userId) : QString();
+}
+
+QString ChatWindow::serverMarkHtml(const QString& server, int pixelSize) {
+    if (server.isEmpty()) {
+        return QString();
+    }
+    // named by the server itself (its bytes in hex, so the name reads back the same), never two servers to one picture
+    QUrl source("servermark:" + QString::number(pixelSize) + "-" + QString::fromLatin1(server.toUtf8().toHex()));
+    if (!_resources.contains(source)) {
+        _timeline->document()->addResource(QTextDocument::ImageResource, source,
+                                           serverMarkImage(server, pixelSize, devicePixelRatioF()));
+        _resources.insert(source);
+    }
+    QSize size = serverMarkSize(shownServer(server), pixelSize).toSize();
+    return "<img src=\"" + source.toString().toHtmlEscaped() + "\" width=\"" + QString::number(size.width()) +
+           "\" height=\"" + QString::number(size.height()) + "\" align=\"middle\" title=\"" +
+           ("On " + server + ", another Matrix server, not Darkride").toHtmlEscaped() + "\">";
+}
+
+QString ChatWindow::inviterName(const QJsonObject& room) const {
+    QString name = room.value("inviter_name").toString();
+    QString inviter = room.value("inviter").toString();
+    return !name.isEmpty() ? name : !inviter.isEmpty() ? localpartOf(inviter) : room.value("name").toString();
+}
+
+void ChatWindow::showPersonMenu(const QString& userId, const QString& name, const QPoint& where, const QString& invite) {
+    auto service = DependencyManager::get<ChatService>();
+    QString server = serverElsewhere(userId);
+    if (!service || server.isEmpty()) {
+        return;
+    }
+    QMenu* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    // who they are, in words no name can change: their whole id, and that it isn't a Darkride account
+    QString shortName = name.size() > 40 ? name.left(40) + QString::fromUtf8("\u2026") : name;
+    menu->addAction(menuText(shortName + " · " + server))->setEnabled(false);
+    menu->addAction("Another Matrix server, not a Darkride account")->setEnabled(false);
+    menu->addSeparator();
+    connect(menu->addAction(service->isIgnored(userId) ? "Unblock" : "Block"), &QAction::triggered, this,
+            [this, userId, name, invite] { blockElsewhere(userId, name, invite); });
+    connect(menu->addAction("Copy User ID"), &QAction::triggered, this, [userId] {
+        QApplication::clipboard()->setText(userId);
+    });
+    menu->popup(where);
+}
+
+void ChatWindow::blockElsewhere(const QString& userId, const QString& name, const QString& invite) {
+    auto service = DependencyManager::get<ChatService>();
+    QString server = serverElsewhere(userId);
+    if (!service || server.isEmpty()) {
+        return;
+    }
+    if (service->isIgnored(userId)) {
+        service->unignoreUser(userId);
+        return;
+    }
+    // Darkride's alert (ui/Popup.h, plain text): Cancel on the left, Block red on the right
+    popup::Alert question(popup::appIcon(), "Block " + name + " · " + server + "?",
+                          "You won't see their messages or invites anymore.", QString(),
+                          { { "Cancel", popup::Role::Cancel }, { "Block", popup::Role::Destructive } }, this);
+    question.exec();
+    if (question.answer() != 1) {
+        return;
+    }
+    // an invite from them is declined too
+    if (!invite.isEmpty()) {
+        service->leave(invite);
+    }
+    service->ignoreUser(userId);
+}
+
+void ChatWindow::updateBlocked() {
+    // their invites leave the list, their messages the conversation; Block becomes Unblock, and the Friends page's
+    // Blocked tab follows
+    if (!_rooms.isEmpty()) {
+        updateRooms(_rooms);
+    }
+    if (!_friendsShown && !_room.isEmpty()) {
+        showRoomPage();
+        renderTimeline();
+    }
+    updateFriends();
+}
+
 QString ChatWindow::userIdFor(const QString& username) const {
     auto service = DependencyManager::get<ChatService>();
     QString me = service ? service->userId() : QString();
@@ -2257,6 +2615,8 @@ void ChatWindow::showFriendsPage() {
     }
     _roomTitle->setText("Friends");
     _roomTopic->clear();
+    _roomServer->hide();
+    _roomBlock->hide();
     _roomTitle->setCursor(Qt::ArrowCursor);
     _roomTitle->setToolTip(QString());
     _pages->setCurrentIndex(3);
@@ -2287,6 +2647,16 @@ void ChatWindow::updateFriends() {
         }
     }
     _friendsTabs.value("pending")->setText(incoming.isEmpty() ? QString("Pending") : QString("Pending (%1)").arg(incoming.size()));
+    // people on other Matrix servers you blocked (Darkride accounts are blocked in the app, not listed here)
+    QStringList blocked;
+    if (auto service = DependencyManager::get<ChatService>()) {
+        for (const QString& userId : service->ignored()) {
+            if (!service->serverElsewhere(userId).isEmpty()) {
+                blocked.append(userId);
+            }
+        }
+    }
+    _friendsTabs.value("blocked")->setVisible(!blocked.isEmpty() || _friendsTab == "blocked");
     if (!_friendsShown || !friends) {
         return;
     }
@@ -2372,6 +2742,16 @@ void ChatWindow::updateFriends() {
             empty = _friendsTab == "online" && !friends->friends().isEmpty()
                         ? "None of your friends are online right now."
                         : "No friends here yet. Add some with their Darkride username.";
+        }
+    } else if (_friendsTab == "blocked") {
+        if (!blocked.isEmpty()) {
+            heading(QString("BLOCKED ON OTHER SERVERS — %1").arg(blocked.size()));
+        }
+        for (const QString& userId : blocked) {
+            addBlockedRow(userId);
+        }
+        if (blocked.isEmpty()) {
+            empty = "No one on another Matrix server is blocked. Darkride accounts are blocked in the app.";
         }
     } else {
         QJsonArray outgoing = friends->outgoing();
@@ -2459,6 +2839,44 @@ void ChatWindow::addFriendRow(const QString& username, const QString& status, co
     auto item = new QListWidgetItem(_friendsList);
     item->setFlags(Qt::ItemIsEnabled);
     item->setSizeHint(QSize(0, 52));
+    _friendsList->setItemWidget(item, row);
+}
+
+void ChatWindow::addBlockedRow(const QString& userId) {
+    // their whole Matrix id (they have no Darkride username), their server's mark under it, and Unblock
+    auto row = new QWidget();
+    auto layout = new QHBoxLayout(row);
+    layout->setContentsMargins(16, 6, 16, 6);
+    layout->setSpacing(10);
+    auto picture = new QLabel(row);
+    picture->setFixedSize(32, 32);
+    picture->setPixmap(QPixmap::fromImage(roundAvatar(userId, localpartOf(userId), QString(), 32)));
+    layout->addWidget(picture);
+    auto text = new QVBoxLayout();
+    text->setSpacing(2);
+    auto name = new QLabel(userId, row);
+    name->setObjectName("ChatFriendName");
+    name->setTextFormat(Qt::PlainText);
+    auto mark = new QLabel(row);
+    QString server = userId.mid(userId.indexOf(':') + 1);
+    mark->setPixmap(QPixmap::fromImage(serverMarkImage(server, 11, devicePixelRatioF())));
+    mark->setToolTip(plainToolTip("On " + server + ", another Matrix server, not Darkride"));
+    text->addWidget(name);
+    text->addWidget(mark);
+    layout->addLayout(text, 1);
+    auto unblock = new QPushButton("Unblock", row);
+    unblock->setObjectName("ChatRowButton");
+    unblock->setCursor(Qt::PointingHandCursor);
+    connect(unblock, &QPushButton::clicked, this, [userId, unblock] {
+        unblock->setEnabled(false);
+        if (auto service = DependencyManager::get<ChatService>()) {
+            service->unignoreUser(userId);
+        }
+    });
+    layout->addWidget(unblock);
+    auto item = new QListWidgetItem(_friendsList);
+    item->setFlags(Qt::ItemIsEnabled);
+    item->setSizeHint(QSize(0, 56));
     _friendsList->setItemWidget(item, row);
 }
 
