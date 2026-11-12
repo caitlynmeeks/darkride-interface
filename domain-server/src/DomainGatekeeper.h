@@ -18,6 +18,7 @@
 #include <unordered_set>
 
 #include <QtCore/QObject>
+#include <QtCore/QTimer>
 #include <QtNetwork/QNetworkReply>
 
 #include <DomainHandler.h>
@@ -119,10 +120,28 @@ private:
     // we don't send back user signature decryption errors for those keys so that there isn't a thrasing of key re-generation
     // and connection refusal
 
-    using KeyFlagPair = QPair<QByteArray, bool>;
+    // A visitor's public key as the metaverse last gave it, by lower-case username. It is used only while the metaverse's
+    // last answer with it is recent (PUBLIC_KEY_LIFETIME_USECS), and forgotten at once when the metaverse says "no".
+    struct UserPublicKey {
+        QByteArray key;
+        bool isOptimistic { false };
+        quint64 lastGoodAnswerUsecs { 0 };  // when the metaverse last answered with this key
+        quint64 lastAskedUsecs { 0 };       // when it was last asked again for someone already in (the recheck)
+    };
 
-    QHash<QString, KeyFlagPair> _userPublicKeys; // keep track of keys and flag them as optimistic or not
+    QHash<QString, UserPublicKey> _userPublicKeys;
     QHash<QString, bool> _inFlightPublicKeyRequests; // keep track of keys we've asked for (and if it was optimistic)
+
+    // Lower-case names the metaverse said "no" to, and when. Written only from the metaverse's own answer, never from
+    // what a visitor sends. For a short while (REFUSED_PUBLIC_KEY_USECS) a signature from that name is refused with
+    // LoginError rather than held without an answer, so the visitor's app makes a new key pair and uploads it.
+    QHash<QString, quint64> _refusedPublicKeys;
+    void refusePublicKey(const QString& lowerUsername, int httpStatus);
+
+    // Asks the metaverse again about the key of each signed-in visitor already in, each in turn
+    // (PRESENT_PUBLIC_KEY_RECHECK_USECS after their own last answer), and forgets what has run out.
+    QTimer _publicKeyRecheckTimer;
+    void recheckPresentPublicKeys();
     QSet<QString> _domainOwnerFriends; // keep track of friends of the domain owner
     QSet<QString> _inFlightGroupMembershipsRequests; // keep track of which we've already asked for
 
