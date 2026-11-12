@@ -524,6 +524,10 @@ bool ScriptApiPolicy::holdsBackDelivery(const QMetaObject* meta, const QByteArra
         return ScriptCaller::isRetired() || worldAddressIsFixed(ScriptCaller::world());
     }
     if (rule && rule->publicLinesOnly) {
+        ScriptCaller::WorldScope world(true);
+        if (ScriptCaller::isRetired()) {
+            return true;    // a world that was left hears nothing of the chat of the world the visitor is in now
+        }
         // the line's own mark (ChatScriptingInterface sets "local" on a line for the visitor alone and takes it off
         // every line that came through the world); a line that is not a map carries nothing to hear
         const QVariant line = arguments.value(0);

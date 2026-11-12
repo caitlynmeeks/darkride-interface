@@ -1227,8 +1227,18 @@ void VerifiedSandboxTests::testWorldReadsItsOwnAddress() {
     QVERIFY(!ScriptApiPolicy::readsWorldAddress(addressManager.data(), location, "pathname", value));
     QVERIFY(!ScriptApiPolicy::readsWorldAddress(addressManager.data(), location, "isConnected", value));
     QVERIFY(!ScriptApiPolicy::readsWorldAddress(this, metaObject(), "hostname", value));
-    // a world that was left is dropped from the list at the next change
+    // a world that was left is dropped from the list at the next change; its script, while it still runs, hears
+    // nothing of the chat of the world the visitor is in now, and the world the visitor is in hears its own
+    const QMetaObject* chat = &ChatScriptingInterface::staticMetaObject;
+    const QVariantList publicLine { QVariantMap { { "message", "hello" } }, QVariant(QUuid::createUuid()) };
+    auto chatHeld = [&](int asWorld) {
+        ScriptCaller::WorldScope scope(asWorld);
+        return ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived", publicLine);
+    };
+    QVERIFY(!chatHeld(world));
     ScriptCaller::retireWorld(world);
+    QVERIFY(chatHeld(world));
+    QVERIFY(!chatHeld(busy));
     QVERIFY(addressManager->handleLookupString("hifi://127.0.0.4:40444"));
     QVERIFY(!ScriptApiPolicy::worldAddressIsFixed(world));
     setWorld(PUBLIC_WORLD);
