@@ -341,7 +341,6 @@ QVariant AssetScriptingInterface::downloadData(const QString& urlString, const S
         // the callback gets (data, { errorMessage })
         callback.post({ errorOrNull(result.value("data").toString()), QVariantMap { { "errorMessage", error } } });
     });
-    // asked for by its hash alone: the limit a script has
     const ResourceSizeLimit::Kind limit = sizeLimitFor();
     stopPastSizeLimit(assetRequest, limit, [deferred, limit] { deferred->reject(sizeLimitError(limit)); });
     connect(assetRequest, &AssetRequest::finished, assetRequest, [deferred, limit](AssetRequest* request) {
@@ -351,7 +350,9 @@ QVariant AssetScriptingInterface::downloadData(const QString& urlString, const S
         } else if (request->getError() == AssetRequest::Error::NoError) {
             deferred->resolve({ { "data", QString::fromUtf8(request->getData()) } });
         } else {
+            // the script hears why, as it does for a file over the limit (it heard nothing before)
             qCDebug(scriptengine) << "AssetScriptingInterface::downloadData ERROR: " << request->getErrorString();
+            deferred->reject(request->getErrorString());
         }
         request->deleteLater();
     });
@@ -411,8 +412,7 @@ QVariant AssetScriptingInterface::getAsset(const QVariant& options, const Script
         if (!AssetUtils::isValidHash(hash)) {
             fetched->reject("internal hash error: " + hash, result);
         } else {
-            // a path the script named decides the kind; a hash alone names none
-            Promise promise = loadAsset(hash, decompress, responseType, sizeLimitFor(asset));
+            Promise promise = loadAsset(hash, decompress, responseType);
             promise->mixin(result);
             promise->ready([=](QString error, QVariantMap loadResult) {
                 loadResult["url"] = mappedUrl;  // the mapped .url

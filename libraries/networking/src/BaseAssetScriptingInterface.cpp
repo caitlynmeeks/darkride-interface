@@ -27,14 +27,8 @@
 
 using Promise = MiniPromise::Promise;
 
-ResourceSizeLimit::Kind BaseAssetScriptingInterface::sizeLimitFor(const QString& asset) {
-    if (asset.isEmpty()) {
-        return { ResourceSizeLimit::SCRIPT, "a file named by its hash, or data a script unpacks" };
-    }
-    if (AssetUtils::isValidHash(asset)) {
-        return { ResourceSizeLimit::SCRIPT, "a file named by its hash" };
-    }
-    return ResourceSizeLimit::kindForPath(asset);
+ResourceSizeLimit::Kind BaseAssetScriptingInterface::sizeLimitFor() {
+    return { ResourceSizeLimit::SCRIPT_DOWNLOAD, "what a script downloads" };
 }
 
 QString BaseAssetScriptingInterface::sizeLimitError(const ResourceSizeLimit::Kind& limit) {
@@ -130,7 +124,7 @@ Promise BaseAssetScriptingInterface::loadFromCache(const QUrl& url, bool decompr
     if (decompress) {
         downloaded->then([=](QVariantMap result) {
             fetched->mixin(result);
-            Promise decompressed = decompressBytes(result.value("data").toByteArray(), sizeLimitFor(url.path()));  // a hash or a path
+            Promise decompressed = decompressBytes(result.value("data").toByteArray());
             decompressed->mixin(result);
             decompressed->ready(fetched);
         });

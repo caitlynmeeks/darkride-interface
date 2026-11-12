@@ -117,12 +117,11 @@ protected:
     Promise loadFromCache(const QUrl& url, bool decompress = false, const QString& responseType = "arraybuffer");
     Promise saveToCache(const QUrl& url, const QByteArray& data, const QVariantMap& metadata = QVariantMap());
 
-    // What a script asks for from a world's asset server is held to the limit by kind every other download has
-    // (ResourceSizeLimit): the most the file, and what it unpacks to, may be. A script that named a path gets the
-    // limit of the path's ending; one that named only a hash, or hands over data of its own to unpack, gets the
-    // limit a script has: what arrives is copied into the script's memory. asset: a path ("/folder/file.ext"), or
-    // a hash, or nothing.
-    static ResourceSizeLimit::Kind sizeLimitFor(const QString& asset = QString());
+    // What a script asks for from a world's asset server is held to one limit, whatever the file's ending and whether
+    // the script named a path or a hash (ResourceSizeLimit::SCRIPT_DOWNLOAD): the most the file, and what it unpacks
+    // to, may be. What arrives is copied into the script's memory; a model, a texture or a sound a world needs goes
+    // through the engine's own loaders, which keep the limits by kind.
+    static ResourceSizeLimit::Kind sizeLimitFor();
     static QString sizeLimitError(const ResourceSizeLimit::Kind& limit);
     // Gives the request up, and calls stopped (once, on the request's thread), when more than the limit has arrived
     // or is announced; nothing of the request's is heard after that (every listener on the request is cut: today

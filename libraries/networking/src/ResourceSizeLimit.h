@@ -28,6 +28,10 @@ static const int SCRIPT = 16 * MIB;     // js
 static const int COLLISION = 8 * MIB;   // a model's collision file (hfm/CollisionFile.h: the same number as its MAX_BYTES)
 static const int TERRAIN = 32 * MIB;   // drkt: a terrain's voxel file, which a physics server holds whole (the largest real one is ~10 MB)
 static const int OTHER = 128 * MIB;     // world files, JSON, and anything whose ending names no kind
+// What a script downloads itself (Assets.getAsset, Assets.downloadData), whatever its ending, and what it unpacks: the
+// file is copied into the script's memory, where it costs several times its size (measured 2026-11-12: a 16 MB file
+// about 140 MB; a 100 MB one could not be handed over at all)
+static const int SCRIPT_DOWNLOAD = 16 * MIB;
 
 // A kind of file: the most one may be, and its name for a message ("over the 16 MB limit for scripts")
 struct Kind {
