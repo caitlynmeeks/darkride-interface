@@ -268,7 +268,8 @@ void AssetResourceRequest::onDownloadProgress(qint64 bytesReceived, qint64 bytes
     const qint64 maxSize = ResourceSizeLimit::forPath(_url.path());
     if (bytesReceived > maxSize || bytesTotal > maxSize) {
         qCWarning(networking) << "Stopped a download over the size limit for its kind from the asset server:"
-                              << _url.toString() << qMax(bytesReceived, bytesTotal) << "bytes, limit" << maxSize;
+                              << _url.toString() << qMax(bytesReceived, bytesTotal) << "bytes, limit" << maxSize
+                              << "(received" << bytesReceived << "of an announced" << bytesTotal << ")";
         if (_assetRequest) {
             _assetRequest->disconnect(this);
             _assetRequest->deleteLater();   // gives the transfer up at the asset client
