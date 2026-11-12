@@ -680,24 +680,32 @@ void AssetClient::handleAssetGetReply(QSharedPointer<ReceivedMessage> message, S
         // the length the server announced is known from the first packet: the asker hears it now, before the body
         // comes, so one that will not take a file of that size can give the transfer up at once
         handleProgressCallback(weakNode, messageID, message->getSize(), length);
-        // (the asker may have given the request up in that call: look it up again below)
-        messageMapIt = _pendingRequests.find(senderNode);
-        if (messageMapIt == _pendingRequests.end() || messageMapIt->second.find(messageID) == messageMapIt->second.end()) {
-            return;
-        }
     }
 
     if (message->isComplete()) {
-        disconnect(message.data(), nullptr, this, nullptr);
-
-        if (length != message->getBytesLeftToRead()) {
-            callbacks.completeCallback(false, error, QByteArray());
-        } else {
-            callbacks.completeCallback(true, error, message->readAll());
+        // the call above may have given the request up, or added others: the request is looked up afresh here,
+        // nothing found before that call is used after it
+        auto completeMapIt = _pendingRequests.find(senderNode);
+        if (completeMapIt == _pendingRequests.end()) {
+            return;
+        }
+        auto& completeCallbackMap = completeMapIt->second;
+        auto completeIt = completeCallbackMap.find(messageID);
+        if (completeIt == completeCallbackMap.end()) {
+            return;
         }
 
+        disconnect(message.data(), nullptr, this, nullptr);
 
-        messageCallbackMap.erase(requestIt);
+        // (the entry leaves the map before its callback runs, so the callback may ask for more)
+        auto completeCallback = completeIt->second.completeCallback;
+        completeCallbackMap.erase(completeIt);
+
+        if (length != message->getBytesLeftToRead()) {
+            completeCallback(false, error, QByteArray());
+        } else {
+            completeCallback(true, error, message->readAll());
+        }
     }
 }
 
