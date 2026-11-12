@@ -295,7 +295,9 @@ void ServerModelEntityItem::update() {
             if (_retryTime == 0 || now < _retryTime) {
                 return;
             }
-            _retryTime = 0;   // a fetch that did not get through, tried again
+            // A fetch that did not get through is tried again from here. The time stays as it is until that try
+            // ends (a shape taken, or a failure with its own next time): a try put off below, by the limit on
+            // fetches at once or a file on its way for another model, is then made at the next update, not dropped.
         }
         if (key.isEmpty()) {
             // no collision file (any more): the body goes with the shape
