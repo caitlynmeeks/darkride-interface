@@ -916,7 +916,14 @@ const AnimPoseVec& AnimInverseKinematics::evaluate(const AnimVariantMap& animVar
 }
 
 //virtual
-const AnimPoseVec& AnimInverseKinematics::overlay(const AnimVariantMap& animVars, const AnimContext& context, float dt, AnimVariantMap& triggersOut, const AnimPoseVec& underPoses) {
+const AnimPoseVec& AnimInverseKinematics::overlay(const AnimVariantMap& animVars, const AnimContext& context, float dt, AnimVariantMap& triggersOut, const AnimPoseVec& animatedPoses) {
+    // face tracking's chest turn goes into the poses under the IK first, so everything below solves from it
+    static const QString chestTurnVar(CHEST_TURN_VAR);
+    const float MIN_CHEST_TURN = 1.0e-6f;  // 1 - |w|: about 0.16 degrees
+    const glm::quat chestTurn = animVars.lookupRaw(chestTurnVar, Quaternions::IDENTITY);
+    const AnimPoseVec& underPoses = (_chestTurnShares.empty() || 1.0f - fabsf(chestTurn.w) < MIN_CHEST_TURN) ?
+        animatedPoses : turnChest(context, chestTurn, animatedPoses);
+
     // allows solutionSource to be overridden by an animVar
     auto solutionSource = animVars.lookup(_solutionSourceVar, (int)_solutionSource);
 
@@ -1499,6 +1506,29 @@ void AnimInverseKinematics::setSkeletonInternal(AnimSkeleton::ConstPointer skele
 
         _leftHandIndex = _skeleton->nameToJointIndex("LeftHand");
         _rightHandIndex = _skeleton->nameToJointIndex("RightHand");
+
+        // the chest turn: up the spine to the whole turn (a bend, not a kink at one joint), then down the neck and the
+        // head to the whole turn back; parents first, as each joint turns about itself as its parent left it
+        _chestTurnShares.clear();
+        auto addShares = [&](std::initializer_list<std::pair<const char*, float>> joints, float whole) {
+            std::vector<TurnShare> found;
+            float sum = 0.0f;
+            for (const auto& joint : joints) {
+                int index = _skeleton->nameToJointIndex(joint.first);
+                if (index >= 0) {
+                    found.push_back({ index, joint.second });
+                    sum += joint.second;
+                }
+            }
+            for (auto& joint : found) {
+                joint.share *= whole / sum;
+                _chestTurnShares.push_back(joint);
+            }
+        };
+        addShares({ { "Spine", 0.3f }, { "Spine1", 0.3f }, { "Spine2", 0.4f } }, 1.0f);
+        if (!_chestTurnShares.empty()) {
+            addShares({ { "Neck", 0.5f }, { "Head", 0.5f } }, -1.0f);
+        }
     } else {
         clearConstraints();
         _headIndex = -1;
@@ -1506,7 +1536,38 @@ void AnimInverseKinematics::setSkeletonInternal(AnimSkeleton::ConstPointer skele
         _hipsParentIndex = -1;
         _leftHandIndex = -1;
         _rightHandIndex = -1;
+        _chestTurnShares.clear();
     }
+}
+
+// Face tracking's chest turn (CHEST_TURN_VAR), put into the animation's poses before the IK solves, so the arms reach
+// their targets (webcam hands) from the turned chest and the hands stay where the camera saw them. Each joint turns by
+// its share about itself, in the rig's frame, local = parent⁻¹ · share · parent · local, with the parent as already
+// turned: the spine bends by the whole turn and the neck and the head turn back by it, so the head keeps the
+// animation's direction and the face's head turn on top (Rig::applyHeadTurn) stays the real head's direction. The
+// animation's own motion (walking, sitting, riding) is kept under it.
+const AnimPoseVec& AnimInverseKinematics::turnChest(const AnimContext& context, const glm::quat& turn,
+                                                    const AnimPoseVec& underPoses) {
+    _turnedUnderPoses = underPoses;  // the same size every frame: no allocation after the first
+    const glm::quat shortest = turn.w < 0.0f ? -turn : turn;
+    const float angle = glm::angle(shortest);
+    const glm::vec3 axis = glm::axis(shortest);
+    const glm::quat geometryToRig = AnimPose(context.getGeometryToRigMatrix()).rot();
+    const int numPoses = (int)_turnedUnderPoses.size();
+    for (const auto& joint : _chestTurnShares) {
+        if (joint.index >= numPoses) {
+            continue;
+        }
+        glm::quat parent;
+        for (int i = _skeleton->getParentIndex(joint.index); i >= 0 && i < numPoses; i = _skeleton->getParentIndex(i)) {
+            parent = _turnedUnderPoses[i].rot() * parent;
+        }
+        parent = geometryToRig * parent;
+        const glm::quat share = glm::angleAxis(joint.share * angle, axis);
+        glm::quat& local = _turnedUnderPoses[joint.index].rot();
+        local = glm::normalize(glm::inverse(parent) * share * parent * local);
+    }
+    return _turnedUnderPoses;
 }
 
 static glm::vec3 sphericalToCartesian(float phi, float theta) {

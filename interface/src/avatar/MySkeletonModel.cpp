@@ -157,6 +157,11 @@ void MySkeletonModel::updateRig(float deltaTime, glm::mat4 parentTransform) {
         if (headTurn.isValid()) {
             params.headTurn = avatarToRigPose.rot() * headTurn.getRotation() * glm::inverse(avatarToRigPose.rot());
         }
+        // and the chest, inside the animation under the arms' IK
+        auto chestTurn = DependencyManager::get<UserInputMapper>()->getPoseState(controller::Action::CHEST_TURN);
+        if (chestTurn.isValid()) {
+            params.chestTurn = avatarToRigPose.rot() * chestTurn.getRotation() * glm::inverse(avatarToRigPose.rot());
+        }
     }
 
     //

@@ -231,6 +231,10 @@ static const QString MAIN_STATE_MACHINE_RIGHT_HAND_POSITION("mainStateMachineRig
  *       in rig coordinates.</td></tr>
  *     <tr><td><code>spine2Rotation</code></td><td>{@link Quat}</td><td>The desired orientation of the <code>Spine2</code> 
  *       joint in rig coordinates.</td></tr>
+ *     <tr><td><code>chestTurn</code></td><td>{@link Quat}</td><td>A turn of the chest in rig coordinates, from face
+ *       tracking's body in desktop mode: the IK spreads it over <code>Spine</code>, <code>Spine1</code> and
+ *       <code>Spine2</code> on top of the animation before it solves, and turns <code>Neck</code> and <code>Head</code>
+ *       back so the head keeps its direction. <code>Quat.IDENTITY</code> when there is none.</td></tr>
  *
  *     <tr><td><code>leftFootIKAlpha</code></td><td>number</td><td>Blends between full IK for the leg and the underlying
  *       animation.</td></tr>
@@ -2352,6 +2356,8 @@ void Rig::updateFromControllerParameters(const ControllerParameters& params, flo
 
     _headEnabled = params.primaryControllerFlags[PrimaryControllerType_Head] & (uint8_t)ControllerFlags::Enabled;
     _headTurn = _headEnabled ? glm::quat() : params.headTurn;
+    // face tracking's chest turn goes into the animation inside the IK node, under the arms' targets
+    _animVars.set(AnimInverseKinematics::CHEST_TURN_VAR, _headEnabled ? glm::quat() : params.chestTurn);
     bool leftHandEnabled = params.primaryControllerFlags[PrimaryControllerType_LeftHand] & (uint8_t)ControllerFlags::Enabled;
     bool rightHandEnabled = params.primaryControllerFlags[PrimaryControllerType_RightHand] & (uint8_t)ControllerFlags::Enabled;
     bool hipsEnabled = params.primaryControllerFlags[PrimaryControllerType_Hips] & (uint8_t)ControllerFlags::Enabled;

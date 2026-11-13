@@ -251,6 +251,9 @@ enum class Action {
     // how far the head is turned from straight ahead (a rotation in the avatar's frame, no position), from face
     // tracking: desktop mode turns the head joint by it, on top of the animation
     HEAD_TURN,
+    // how far the chest is turned from the person's resting posture (a rotation in the avatar's frame, no position),
+    // from face tracking's body: desktop mode turns the spine by it under the arms' IK, on top of the animation
+    CHEST_TURN,
 
     NUM_ACTIONS
 };

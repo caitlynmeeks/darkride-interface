@@ -101,6 +101,9 @@ public:
         // face tracking's head turn (controller::Action::HEAD_TURN) in rig space, put on top of the animation while
         // the head has no IK target (desktop mode); none is the identity
         glm::quat headTurn;
+        // face tracking's chest turn (controller::Action::CHEST_TURN) in rig space, put into the animation under the
+        // IK while the head has no IK target (desktop mode); none is the identity
+        glm::quat chestTurn;
     };
 
     struct EyeParameters {
