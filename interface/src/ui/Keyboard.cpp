@@ -306,6 +306,10 @@ void Keyboard::setRaised(bool raised) {
     bool isRaised;
     withReadLock([&] { isRaised = _raised; });
     if (isRaised != raised) {
+        if (raised) {
+            // the size the avatar last reported, before anything shows
+            applyWantedScale();
+        }
         raiseKeyboardAnchor(raised);
         raiseKeyboard(raised);
         raised ? enableStylus() : disableStylus();
@@ -370,6 +374,22 @@ void Keyboard::raiseKeyboardAnchor(bool raise) const {
 }
 
 void Keyboard::scaleKeyboard(float sensorToWorldScale) {
+    // The avatar reports its scale on every client, desktop too, and it can report it every frame. Resizing the
+    // keyboard is one edit for each of its entities (a hundred keys), so it's only remembered here while the keyboard
+    // is down: setRaised applies it when the keyboard comes up.
+    _wantedScale = sensorToWorldScale;
+    if (isRaised()) {
+        applyWantedScale();
+    }
+}
+
+void Keyboard::applyWantedScale() {
+    const float sensorToWorldScale = _wantedScale;
+    if (sensorToWorldScale == _appliedScale) {
+        return;
+    }
+    _appliedScale = sensorToWorldScale;
+
     auto entityScriptingInterface = DependencyManager::get<EntityScriptingInterface>();
 
     {
@@ -911,6 +931,8 @@ void Keyboard::loadKeyboardFile(const QString& keyboardFile) {
         _layerIndex = 0;
         addIncludeItemsToMallets();
 
+        // the new entities are at their file sizes: nothing applied yet
+        _appliedScale = 0.0f;
         auto myAvatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
         scaleKeyboard(myAvatar->getSensorToWorldScale());
     });

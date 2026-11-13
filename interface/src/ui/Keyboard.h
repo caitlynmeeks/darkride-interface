@@ -12,6 +12,7 @@
 #ifndef hifi_Keyboard_h
 #define hifi_Keyboard_h
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <vector>
@@ -145,6 +146,7 @@ private:
 
     void raiseKeyboard(bool raise) const;
     void raiseKeyboardAnchor(bool raise) const;
+    void applyWantedScale();
     void enableStylus();
     void disableStylus();
     void enableSelectionLists();
@@ -163,6 +165,10 @@ private:
     bool isLayerSwitchTimerFinished() const;
 
     bool _raised { false };
+    // the avatar's sensor-to-world scale as last reported, and the one the keyboard's entities were last resized to
+    // (0: not yet); they differ while the keyboard is down
+    std::atomic<float> _wantedScale { 1.0f };
+    std::atomic<float> _appliedScale { 0.0f };
     bool _resetKeyboardPositionOnRaise { true };
     bool _password { false };
     bool _capsEnabled { false };
