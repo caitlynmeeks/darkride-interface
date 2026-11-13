@@ -23,6 +23,7 @@
 
 class QLabel;
 class QPushButton;
+class QTimer;
 
 class DriveableEditor : public PropertyEditor {
     Q_OBJECT
@@ -46,6 +47,7 @@ private:
 
     QLabel* _line { nullptr };
     QPushButton* _button { nullptr };
+    QTimer* _lookTimer { nullptr };   // while shown: the file's header and the model may arrive later
     QVariant _value;
     bool _mixed { false };
     QList<QUuid> _ids;

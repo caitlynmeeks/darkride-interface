@@ -25,12 +25,15 @@
 
 #include <QtCore/QByteArray>
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QHash>
+#include <QtCore/QSet>
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QUuid>
 
 #include <DependencyManager.h>
 #include <EntityItem.h>
+#include <hfm/CollisionFile.h>
 
 class CollisionBaker : public QObject, public Dependency {
     Q_OBJECT
@@ -43,10 +46,18 @@ public:
     enum class State {
         NotApplicable,  // not a Model, or its shape is not the static mesh, or it is dynamic: no line
         Driveable,      // its collision file is recorded
+        Changed,        // recorded, but made from another model than the one shown, or by an earlier bake
         NotYet,         // none recorded
         Working         // being made, or waiting its turn
     };
     State state(const QUuid& entityID) const;
+    // Reads what state() and simplifiedWithin() go by for the entity: asks for its recorded file's header once (its
+    // first 72 bytes; a file's name is its content, so a header is kept for good) and compares it with the model
+    // shown once that has loaded. Cheap to call again; changed() says when there is news.
+    void look(const QUuid& entityID);
+    // how far a simplified shape may lie from the model's own at the entity's size, in metres; 0 when the file is the
+    // model's own triangles or its header isn't known
+    float simplifiedWithin(const QUuid& entityID) const;
     // why the entity can't be baked now, in plain words for the builder; empty when it can
     QString refusal(const QUuid& entityID) const;
 
@@ -86,9 +97,21 @@ private:
     void record(const QString& url);
     void finish(bool ok, const QString& words);
     bool isQueued(const QUuid& entityID) const;
+    void askHeader(const QString& url);
 
     std::unique_ptr<Job> _job;
     std::vector<QUuid> _pending;
+
+    // what a recorded file was made from, by its address
+    QHash<QString, hfm::collisionfile::Header> _headers;
+    QSet<QString> _headersAsked;
+    // an entity's file against the model shown: compared once for each pair of addresses
+    struct Compared {
+        QString fileURL;
+        QString modelURL;
+        bool changed { false };
+    };
+    QHash<QUuid, Compared> _compared;
 };
 
 #endif // hifi_CollisionBaker_h

@@ -10,6 +10,7 @@
 
 #include "DriveableEditor.h"
 
+#include <QtCore/QTimer>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QPushButton>
@@ -32,7 +33,7 @@ DriveableEditor::DriveableEditor(const PropertySpec& spec, QWidget* parent) : Pr
 
     auto baker = DependencyManager::get<CollisionBaker>();
     connect(baker.data(), &CollisionBaker::changed, this, [this](const QUuid& id) {
-        if (_ids.contains(id)) {
+        if (id.isNull() || _ids.contains(id)) {
             refresh();
         }
     });
@@ -44,6 +45,18 @@ DriveableEditor::DriveableEditor(const PropertySpec& spec, QWidget* parent) : Pr
         }
         if (_ids.contains(id)) {
             refresh();
+        }
+    });
+    _lookTimer = new QTimer(this);
+    _lookTimer->setInterval(1000);
+    connect(_lookTimer, &QTimer::timeout, this, [this] {
+        if (!isVisible()) {
+            _lookTimer->stop();
+            return;
+        }
+        auto baker = DependencyManager::get<CollisionBaker>();
+        for (const QUuid& id : _ids) {
+            baker->look(id);
         }
     });
     refresh();
@@ -73,10 +86,11 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
     }
     if (ids.size() > 1) {
         // several: how many can be driven on, and one button for those that can't yet
-        int driveable = 0, working = 0, canBake = 0;
+        int driveable = 0, working = 0, canBake = 0, changed = 0;
         for (const QUuid& id : ids) {
             switch (baker->state(id)) {
                 case CollisionBaker::State::Driveable: driveable++; break;
+                case CollisionBaker::State::Changed: driveable++; changed++; break;
                 case CollisionBaker::State::Working: working++; break;
                 case CollisionBaker::State::NotYet: canBake += baker->refusal(id).isEmpty() ? 1 : 0; break;
                 default: break;
@@ -84,13 +98,26 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
         }
         line = working > 0 ? QString("Making driveable… %1 to go").arg(working)
             : QString("Vehicles can drive on %1 of these %2").arg(driveable).arg(ids.size());
-        button = working == 0 && canBake > 0 ? QString("Make Driveable") : QString();
+        if (working == 0 && changed > 0) {
+            line += QString("; %1 changed since").arg(changed);
+        }
+        button = working > 0 ? QString() : canBake > 0 ? QString("Make Driveable") : changed > 0 ? QString("Update") : QString();
         return;
     }
     const QUuid id = ids.first();
     switch (baker->state(id)) {
-        case CollisionBaker::State::Driveable:
+        case CollisionBaker::State::Driveable: {
             line = "Vehicles can drive on this";
+            // a shape simplified from a model too detailed: how closely it follows the model, at the entity's size
+            const float within = baker->simplifiedWithin(id);
+            if (within > 0.0f) {
+                line += QString(" (simplified, within %1 mm at this size)").arg(qMax(1, qRound(within * 1000.0f)));
+            }
+            break;
+        }
+        case CollisionBaker::State::Changed:
+            line = "The model changed: vehicles still drive on the old shape";
+            button = "Update";
             break;
         case CollisionBaker::State::Working:
             if (baker->working() != id) {
@@ -121,6 +148,13 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
 }
 
 void DriveableEditor::refresh() {
+    auto baker = DependencyManager::get<CollisionBaker>();
+    for (const QUuid& id : _ids) {
+        baker->look(id);
+    }
+    if (!_ids.isEmpty() && isVisible() && !_lookTimer->isActive()) {
+        _lookTimer->start();
+    }
     QString line, button;
     words(_ids, _ids.size() == 1 ? _problems.value(_ids.first()) : QString(), line, button);
     _line->setText(line);
@@ -132,7 +166,8 @@ void DriveableEditor::press() {
     // the builder's own action: the one place this editor starts a bake
     auto baker = DependencyManager::get<CollisionBaker>();
     for (const QUuid& id : _ids) {
-        if (baker->state(id) == CollisionBaker::State::NotYet && baker->refusal(id).isEmpty()) {
+        const CollisionBaker::State state = baker->state(id);
+        if ((state == CollisionBaker::State::NotYet || state == CollisionBaker::State::Changed) && baker->refusal(id).isEmpty()) {
             _problems.remove(id);
             baker->bake(id);
         }

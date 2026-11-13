@@ -16,12 +16,15 @@
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
 
 #include <EntityItemProperties.h>
 #include <EntityScriptingInterface.h>
 #include <EntityTree.h>
 #include <EntityTreeRenderer.h>
 #include <ModelEntityItem.h>
+#include <NetworkAccessManager.h>
 #include <RenderableModelEntityItem.h>
 #include <ShapeInfo.h>
 #include <hfm/CollisionFile.h>
@@ -40,6 +43,9 @@ namespace {
     const int MAX_LOAD_WAITS = 120;    // so many times (a minute), then says so
     // a model too detailed is simplified to within this far of its own surface at the entity's size, in metres
     const float SIMPLIFY_WITHIN_METRES = 0.02f;
+    // a file's source extents against the shown model's, in the model's own units: the same model gives them bit for
+    // bit, so this much allows only for a model exported again with rounding
+    const float SAME_EXTENTS_WITHIN = 0.001f;
 
     EntityItemPointer findEntity(const QUuid& entityID) {
         auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
@@ -85,7 +91,91 @@ CollisionBaker::State CollisionBaker::state(const QUuid& entityID) const {
     if ((_job && _job->id == entityID) || isQueued(entityID)) {
         return State::Working;
     }
-    return hfm::collisionfile::isFileName(QUrl(model->getCompoundShapeURL()).path()) ? State::Driveable : State::NotYet;
+    const QString fileURL = model->getCompoundShapeURL();
+    if (!hfm::collisionfile::isFileName(QUrl(fileURL).path())) {
+        return State::NotYet;
+    }
+    auto compared = _compared.constFind(entityID);
+    if (compared != _compared.constEnd() && compared->fileURL == fileURL && compared->modelURL == model->getModelURL()
+            && compared->changed) {
+        return State::Changed;
+    }
+    return State::Driveable;
+}
+
+float CollisionBaker::simplifiedWithin(const QUuid& entityID) const {
+    auto model = meshModel(findEntity(entityID));
+    auto header = model ? _headers.constFind(model->getCompoundShapeURL()) : _headers.constEnd();
+    if (header == _headers.constEnd() || header->simplifyError <= 0.0f) {
+        return 0.0f;
+    }
+    const glm::vec3 size = model->getScaledDimensions();
+    return header->simplifyError * glm::max(size.x, glm::max(size.y, size.z));
+}
+
+void CollisionBaker::look(const QUuid& entityID) {
+    auto model = meshModel(findEntity(entityID));
+    const QString fileURL = model ? model->getCompoundShapeURL() : QString();
+    if (!model || !hfm::collisionfile::isFileName(QUrl(fileURL).path())) {
+        _compared.remove(entityID);
+        return;
+    }
+    auto header = _headers.constFind(fileURL);
+    if (header == _headers.constEnd()) {
+        askHeader(fileURL);
+        return;
+    }
+    const QString modelURL = model->getModelURL();
+    auto compared = _compared.constFind(entityID);
+    if (compared != _compared.constEnd() && compared->fileURL == fileURL && compared->modelURL == modelURL) {
+        return;
+    }
+    HFMModel::ConstPointer shown = loadedModel(entityID, modelURL);
+    glm::vec3 minimum, maximum;
+    if (!shown || !collisionbake::sourceExtents(*shown, minimum, maximum)) {
+        return;   // not loaded yet: looked at again
+    }
+    Compared result { fileURL, modelURL, false };
+    result.changed = header->bakeVersion < collisionbake::BAKE_VERSION
+        || glm::any(glm::greaterThan(glm::abs(minimum - header->sourceMinimum), glm::vec3(SAME_EXTENTS_WITHIN)))
+        || glm::any(glm::greaterThan(glm::abs(maximum - header->sourceMaximum), glm::vec3(SAME_EXTENTS_WITHIN)));
+    _compared.insert(entityID, result);
+    if (result.changed) {
+        emit changed(entityID);
+    }
+}
+
+void CollisionBaker::askHeader(const QString& url) {
+    QUrl address(url);
+    if (_headersAsked.contains(url) || (address.scheme() != QStringLiteral("http") && address.scheme() != QStringLiteral("https"))) {
+        return;
+    }
+    _headersAsked.insert(url);
+    QNetworkRequest request(address);
+    request.setRawHeader("Range", QByteArray("bytes=0-") + QByteArray::number((int)hfm::collisionfile::HEADER_BYTES - 1));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply* reply = NetworkAccessManager::getInstance().get(request);
+    // a host that ignores the range sends the whole file: no more than a header's bytes are ever kept
+    connect(reply, &QNetworkReply::readyRead, this, [reply] {
+        if (reply->bytesAvailable() >= (qint64)hfm::collisionfile::HEADER_BYTES) {
+            reply->setProperty("header", reply->read((qint64)hfm::collisionfile::HEADER_BYTES));
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
+        reply->deleteLater();
+        QByteArray bytes = reply->property("header").toByteArray();
+        if (bytes.isEmpty() && reply->error() == QNetworkReply::NoError) {
+            bytes = reply->read((qint64)hfm::collisionfile::HEADER_BYTES);
+        }
+        hfm::collisionfile::Header header;
+        if (hfm::collisionfile::readHeader(bytes, header) != hfm::collisionfile::ReadResult::Ok) {
+            _headersAsked.remove(url);   // asked again at the next look, should the file come within reach
+            return;
+        }
+        _headers.insert(url, header);
+        emit changed(QUuid());   // any line may read differently now
+    });
 }
 
 QString CollisionBaker::refusal(const QUuid& entityID) const {
