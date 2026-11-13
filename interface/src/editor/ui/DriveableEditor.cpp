@@ -91,8 +91,11 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
         collisionrules::Several several;
         for (const QUuid& id : ids) {
             const CollisionBaker::State state = baker->state(id);
-            several.count(state, (state == CollisionBaker::State::NotYet || state == CollisionBaker::State::Driveable)
-                                 && !baker->refusal(id).isEmpty());
+            // the button needs only one Model that can be made again: once one is known, the others driven on
+            // already are not asked (a finished world selected whole is mostly these)
+            const bool ask = state == CollisionBaker::State::NotYet
+                || (state == CollisionBaker::State::Driveable && several.again == 0);
+            several.count(state, ask && !baker->refusal(id).isEmpty());
         }
         collisionrules::words(several, line, button);
         return;

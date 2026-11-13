@@ -302,7 +302,7 @@ struct Several {
     int canBake { 0 };      // NotYet with no refusal
     int changed { 0 };
     int gone { 0 };
-    int again { 0 };        // Driveable with no refusal
+    int again { 0 };        // Driveable with no refusal; only "any" is read (the caller may stop asking after one)
     int custom { 0 };
 
     void count(State state, bool refused) {
