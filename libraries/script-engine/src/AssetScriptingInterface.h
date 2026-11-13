@@ -85,6 +85,11 @@ public:
      */
     /**jsdoc
      * Downloads content from the asset server, from a SHA256-named file.
+     * <p>A file may be 16 MB at most: for a larger one the callback gets an error ("the file is over
+     * the 16 MB limit for what a script downloads") and no data. Models, textures and sounds are loaded through an entity's
+     * properties or the caches' <code>prefetch</code>, which have larger limits of their own.</p>
+     * <p>The callback is also called when the download fails: <code>data</code> is <code>null</code> and
+     * <code>error.errorMessage</code> says why.</p>
      * @function Assets.downloadData
      * @param {string} url - The raw URL of asset to download: <code>atp:</code> followed by the assets's SHA256 hash.
      * @param {Assets~downloadDataCallback} callback - The function to call upon completion.
@@ -179,6 +184,10 @@ public:
      */
     /**jsdoc
      * Downloads content from the asset server.
+     * <p>A file may be 16 MB at most: for a larger one the callback gets an error ("the file is over
+     * the 16 MB limit for what a script downloads") and no data. Models, textures and sounds are loaded through an entity's
+     * properties or the caches' <code>prefetch</code>, which have larger limits of their own.</p>
+     * <p>With <code>decompress</code>, what the file unpacks to may be 16 MB at most too.</p>
      * @function Assets.getAsset
      * @param {string|Assets.GetOptions} source - What to download and download options. If a string, the mapped path or hash 
      *     to download, optionally including a leading <code>"atp:"</code>.
@@ -302,7 +311,8 @@ public:
      * @param {Assets.DecompressResult} result - Information on and the decompressed data.
      */
     /**jsdoc
-     * Decompresses data in memory using gunzip.
+     * Decompresses data in memory using gunzip. The data may unpack to 16 MB at most; past that the callback gets an
+     * error.
      * @function Assets.decompressData
      * @param {Assets.DecompressOptions} source - What to decompress and decompression options.
      * @param {object|Assets.CallbackDetails|Assets~decompressDataCallback} scopeOrCallback - If an object, then the scope that

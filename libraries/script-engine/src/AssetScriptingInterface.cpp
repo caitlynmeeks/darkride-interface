@@ -341,11 +341,18 @@ QVariant AssetScriptingInterface::downloadData(const QString& urlString, const S
         // the callback gets (data, { errorMessage })
         callback.post({ errorOrNull(result.value("data").toString()), QVariantMap { { "errorMessage", error } } });
     });
-    connect(assetRequest, &AssetRequest::finished, assetRequest, [deferred](AssetRequest* request) {
-        if (request->getError() == AssetRequest::Error::NoError) {
+    const ResourceSizeLimit::Kind limit = sizeLimitFor();
+    stopPastSizeLimit(assetRequest, limit, [deferred, limit] { deferred->reject(sizeLimitError(limit)); });
+    connect(assetRequest, &AssetRequest::finished, assetRequest, [deferred, limit](AssetRequest* request) {
+        if (request->getError() == AssetRequest::Error::NoError && request->getData().size() > limit.limit) {
+            // a copy from the cache, or a file that came in one piece
+            deferred->reject(sizeLimitError(limit));
+        } else if (request->getError() == AssetRequest::Error::NoError) {
             deferred->resolve({ { "data", QString::fromUtf8(request->getData()) } });
         } else {
+            // the script hears why, as it does for a file over the limit (it heard nothing before)
             qCDebug(scriptengine) << "AssetScriptingInterface::downloadData ERROR: " << request->getErrorString();
+            deferred->reject(request->getErrorString());
         }
         request->deleteLater();
     });

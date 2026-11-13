@@ -27,6 +27,34 @@
 
 using Promise = MiniPromise::Promise;
 
+ResourceSizeLimit::Kind BaseAssetScriptingInterface::sizeLimitFor() {
+    return { ResourceSizeLimit::SCRIPT_DOWNLOAD, "what a script downloads" };
+}
+
+QString BaseAssetScriptingInterface::sizeLimitError(const ResourceSizeLimit::Kind& limit) {
+    return QString("the file is over the %1 MB limit for %2").arg(limit.limit / ResourceSizeLimit::MIB).arg(limit.name);
+}
+
+void BaseAssetScriptingInterface::stopPastSizeLimit(AssetRequest* request, const ResourceSizeLimit::Kind& limit,
+                                                    std::function<void()> stopped) {
+    const qint64 maxSize = limit.limit;
+    // on the request's own thread, as its finished signal is heard. A total that is not known (zero or less) is not
+    // taken for a fit: what has arrived goes on being counted
+    QObject::connect(request, &AssetRequest::progress, request, [request, maxSize, stopped](qint64 received, qint64 total) {
+        if (received <= maxSize && total <= maxSize) {
+            return;
+        }
+        qCWarning(asset_client) << "Stopped a script's download over the size limit from the asset server:"
+                                << request->getHash() << qMax(received, total) << "bytes, limit" << maxSize
+                                << "(received" << received << "of an announced" << total << ")";
+        // every listener on the request is cut (this one and the caller's finished handler): the asker is answered
+        // once, below
+        request->disconnect();
+        stopped();
+        request->deleteLater();     // gives the transfer up at the asset client
+    });
+}
+
 QSharedPointer<AssetClient> BaseAssetScriptingInterface::assetClient() {
     auto client = DependencyManager::get<AssetClient>();
     Q_ASSERT(client);
@@ -118,7 +146,7 @@ Promise BaseAssetScriptingInterface::saveToCache(const QUrl& url, const QByteArr
     return assetClient()->saveToCacheAsync(url, data, headers, makePromise(__FUNCTION__));
 }
 
-Promise BaseAssetScriptingInterface::loadAsset(QString asset, bool decompress, QString responseType) {
+Promise BaseAssetScriptingInterface::loadAsset(QString asset, bool decompress, QString responseType, ResourceSizeLimit::Kind limit) {
     auto hash = AssetUtils::extractAssetHash(asset);
     auto url = AssetUtils::getATPUrl(hash).toString();
 
@@ -133,7 +161,7 @@ Promise BaseAssetScriptingInterface::loadAsset(QString asset, bool decompress, Q
     Promise completed = makePromise("loadAsset::completed");
     Promise fetched = makePromise("loadAsset::fetched");
 
-    Promise downloaded = downloadBytes(hash);
+    Promise downloaded = downloadBytes(hash, limit);
     downloaded->mixin(metaData);
     downloaded->fail(fetched);
 
@@ -141,7 +169,7 @@ Promise BaseAssetScriptingInterface::loadAsset(QString asset, bool decompress, Q
         downloaded->then([=](QVariantMap result) {
             Q_ASSERT(thread() == QThread::currentThread());
             fetched->mixin(result);
-            Promise decompressed = decompressBytes(result.value("data").toByteArray());
+            Promise decompressed = decompressBytes(result.value("data").toByteArray(), limit);
             decompressed->mixin(result);
             decompressed->ready(fetched);
         });
@@ -198,11 +226,12 @@ Promise BaseAssetScriptingInterface::convertBytes(const QByteArray& dataByteArra
     return conversion->handle(error, result);
 }
 
-Promise BaseAssetScriptingInterface::decompressBytes(const QByteArray& dataByteArray) {
+Promise BaseAssetScriptingInterface::decompressBytes(const QByteArray& dataByteArray, ResourceSizeLimit::Kind limit) {
     QByteArray inflated;
     Promise decompressed = makePromise(__FUNCTION__);
     auto start = usecTimestampNow();
-    if (gunzip(dataByteArray, inflated)) {
+    // what it unpacks to is held to the same limit: past it the unpacking stops and fails
+    if (gunzip(dataByteArray, inflated, qBound(1, limit.limit, GZIP_DEFAULT_MAX_SIZE))) {
         auto end = usecTimestampNow();
         decompressed->resolve({
             { "_compressedByteLength", dataByteArray.size() },
@@ -214,7 +243,7 @@ Promise BaseAssetScriptingInterface::decompressBytes(const QByteArray& dataByteA
             { "data", inflated },
        });
     } else {
-        decompressed->reject("gunzip error");
+        decompressed->reject("gunzip error: not gzip data, or " + sizeLimitError(limit) + " once unpacked");
     }
     return decompressed;
 }
@@ -240,17 +269,26 @@ Promise BaseAssetScriptingInterface::compressBytes(const QByteArray& dataByteArr
     return compressed;
 }
 
-Promise BaseAssetScriptingInterface::downloadBytes(QString hash) {
+Promise BaseAssetScriptingInterface::downloadBytes(QString hash, ResourceSizeLimit::Kind limit) {
     QPointer<AssetRequest> assetRequest = assetClient()->createRequest(hash);
     Promise deferred = makePromise(__FUNCTION__);
 
-    QObject::connect(assetRequest, &AssetRequest::finished, assetRequest, [deferred](AssetRequest* request) {
+    stopPastSizeLimit(assetRequest, limit, [deferred, limit] {
+        deferred->reject(sizeLimitError(limit), { { "error", AssetRequest::Error::UnknownError } });
+    });
+    QObject::connect(assetRequest, &AssetRequest::finished, assetRequest, [deferred, limit](AssetRequest* request) {
         // note: we are now on the "Resource Manager" thread
         Q_ASSERT(QThread::currentThread() == request->thread());
         Q_ASSERT(request->getState() == AssetRequest::Finished);
         QString error;
         QVariantMap result;
-        if (request->getError() == AssetRequest::Error::NoError) {
+        if (request->getError() == AssetRequest::Error::NoError && request->getData().size() > limit.limit) {
+            // a copy from the cache, or a file that came in one piece: no progress was reported before it was whole
+            qCWarning(asset_client) << "Refused a script's download over the size limit from the asset server:"
+                                    << request->getHash() << request->getData().size() << "bytes, limit" << limit.limit;
+            error = sizeLimitError(limit);
+            result = { { "error", AssetRequest::Error::UnknownError } };
+        } else if (request->getError() == AssetRequest::Error::NoError) {
             QByteArray data = request->getData();
             result = {
                 { "url", request->getUrl() },

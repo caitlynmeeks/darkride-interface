@@ -17,6 +17,7 @@
 #include <QtCore/QObject>
 #include <QtCore/QThread>
 #include "AssetClient.h"
+#include "ResourceSizeLimit.h"
 #include <shared/MiniPromises.h>
 #include "NetworkAccessManager.h"
 #include <QtNetwork/QNetworkDiskCache>
@@ -116,13 +117,26 @@ protected:
     Promise loadFromCache(const QUrl& url, bool decompress = false, const QString& responseType = "arraybuffer");
     Promise saveToCache(const QUrl& url, const QByteArray& data, const QVariantMap& metadata = QVariantMap());
 
-    Promise loadAsset(QString asset, bool decompress, QString responseType);
+    // What a script asks for from a world's asset server is held to one limit, whatever the file's ending and whether
+    // the script named a path or a hash (ResourceSizeLimit::SCRIPT_DOWNLOAD): the most the file, and what it unpacks
+    // to, may be. What arrives is copied into the script's memory; a model, a texture or a sound a world needs goes
+    // through the engine's own loaders, which keep the limits by kind.
+    static ResourceSizeLimit::Kind sizeLimitFor();
+    static QString sizeLimitError(const ResourceSizeLimit::Kind& limit);
+    // Gives the request up, and calls stopped (once, on the request's thread), when more than the limit has arrived
+    // or is announced; nothing of the request's is heard after that (every listener on the request is cut: today
+    // those are this one and the caller's finished handler; one added later, a progress report to the script say,
+    // is cut with them). The caller still checks the size of what a finished request holds: a copy from the cache,
+    // or a file that came in one piece, reports no progress first.
+    static void stopPastSizeLimit(AssetRequest* request, const ResourceSizeLimit::Kind& limit, std::function<void()> stopped);
+
+    Promise loadAsset(QString asset, bool decompress, QString responseType, ResourceSizeLimit::Kind limit = sizeLimitFor());
     Promise getAssetInfo(QString asset);
-    Promise downloadBytes(QString hash);
+    Promise downloadBytes(QString hash, ResourceSizeLimit::Kind limit = sizeLimitFor());
     Promise uploadBytes(const QByteArray& bytes);
     Promise compressBytes(const QByteArray& bytes, int level = -1);
     Promise convertBytes(const QByteArray& dataByteArray, const QString& responseType);
-    Promise decompressBytes(const QByteArray& bytes);
+    Promise decompressBytes(const QByteArray& bytes, ResourceSizeLimit::Kind limit = sizeLimitFor());
     Promise symlinkAsset(QString hash, QString path);
 };
 #endif // hifi_BaseAssetScriptingInterface_h
