@@ -851,7 +851,7 @@ Rectangle {
             anchors.top: bar.bottom
             anchors.bottom: statusLine.top
             visible: !root.showPage
-            color: root.fieldColor
+            color: BuildTheme.emptyPage
             Text {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 40, 520)
