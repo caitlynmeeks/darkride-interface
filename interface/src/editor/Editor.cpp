@@ -5092,9 +5092,9 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
                 return;
             }
             const int made = _driveableDone - _driveableFailed;
-            QString note = _driveableQueued == 1 && !ok
-                ? words
-                : QString("Vehicles can drive on %1 more. Saved to My Files.").arg(made);
+            // one: the bake's own words (the reason, or where the file went); several: the count
+            QString note = _driveableQueued > 1 ? QString("Vehicles can drive on %1 more.").arg(made)
+                : ok ? "Vehicles can drive on this. " + words : words;
             if (_driveableQueued > 1 && _driveableFailed > 0) {
                 note = made > 0 ? QString("Vehicles can drive on %1 more · %2 couldn't be made drivable (select one: the Inspector says why)")
                                       .arg(made).arg(_driveableFailed)

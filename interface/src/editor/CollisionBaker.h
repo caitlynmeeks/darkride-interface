@@ -3,8 +3,8 @@
 //  interface/src/editor
 //
 //  Makes a Model entity driveable: bakes its collision file (model-networking/CollisionBake.h, hfm/CollisionFile.h)
-//  from the loaded model on a worker thread, saves it to the builder's My Files under "/collision", named by its
-//  content's SHA-256, and records its address on the entity with one undoable edit. The world's physics server reads
+//  from the loaded model on a worker thread, saves it to the builder's My Files under "/collision" (signed out: to the
+//  world's own files, where the world lets the builder write them), named by its content's SHA-256, and records its address on the entity with one undoable edit. The world's physics server reads
 //  that file, and only while the shape is the static mesh and the entity is not dynamic.
 //
 //  A bake starts only from the builder's own action in Build mode (the Inspector, the Build menu): this object is not
@@ -95,9 +95,12 @@ private:
     void begin();
     void made(const QUuid& entityID, const Baked& baked);
     void upload(const QByteArray& bytes, const QString& fileName);
+    // signed out, where the world lets the builder write its files: the world's own asset server
+    void uploadToWorld(const QByteArray& bytes, const QString& fileName);
     // fetches the saved file as the world's server will, signed out, and records it only if that reads the same file
     void checkReach(const QString& url);
-    void record(const QString& url);
+    // saved: where the file went, for the builder ("Saved to My Files.")
+    void record(const QString& url, const QString& saved);
     void finish(bool ok, const QString& words);
     bool isQueued(const QUuid& entityID) const;
     void askHeader(const QString& url);

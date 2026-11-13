@@ -27,7 +27,11 @@
 #include <EntityTreeElement.h>
 #include <EntityTreeRenderer.h>
 #include <ModelEntityItem.h>
+#include <AssetClient.h>
+#include <AssetUpload.h>
+#include <MappingRequest.h>
 #include <NetworkAccessManager.h>
+#include <NodeList.h>
 #include <RenderableModelEntityItem.h>
 #include <ShapeInfo.h>
 #include <hfm/CollisionFile.h>
@@ -42,6 +46,8 @@
 namespace {
     const QString COLLISION_FOLDER = "/collision";
     const QString COLLISION_MIME_TYPE = "application/octet-stream";
+    const QString WORLD_FILES_SCHEME = "atp:";
+    const QString SAVED_TO_MY_FILES = "Saved to My Files.";
     const int LOAD_WAIT_MSECS = 500;   // a bake waits for its model this long at a time,
     const int MAX_LOAD_WAITS = 120;    // so many times (a minute), then says so
     // a file's source extents against the shown model's, in the model's own units: the same model gives them bit for
@@ -227,7 +233,8 @@ QString CollisionBaker::refusal(const QUuid& entityID) const {
     if (model->getModelURL().isEmpty()) {
         return "it has no model";
     }
-    if (!UserFiles::isLoggedIn()) {
+    // the file goes to the builder's My Files, or signed out to the world's own files where the world lets them write
+    if (!UserFiles::isLoggedIn() && !DependencyManager::get<NodeList>()->getThisNodeCanWriteAssets()) {
         return "Sign in to make this drivable";
     }
     return QString();
@@ -345,7 +352,46 @@ void CollisionBaker::made(const QUuid& entityID, const Baked& baked) {
     }
     qCDebug(interfaceapp) << "collision file made for" << entityID << ":" << baked.triangles << "triangles,"
                           << baked.bytes.size() << "bytes, in" << _job->clock.elapsed() << "ms";
-    upload(baked.bytes, hfm::collisionfile::fileName(baked.bytes));
+    const QString fileName = hfm::collisionfile::fileName(baked.bytes);
+    if (UserFiles::isLoggedIn()) {
+        upload(baked.bytes, fileName);
+    } else {
+        uploadToWorld(baked.bytes, fileName);
+    }
+}
+
+void CollisionBaker::uploadToWorld(const QByteArray& bytes, const QString& fileName) {
+    // signed out: the world's own files (its asset server), which the world's server reads with no sign-in. The file
+    // is stored by the asset server's own hash and given the path that names its content.
+    const QUuid entityID = _job->id;
+    const QString path = COLLISION_FOLDER + "/" + fileName;
+    auto upload = DependencyManager::get<AssetClient>()->createUpload(bytes);
+    connect(upload, &AssetUpload::finished, this, [this, entityID, path](AssetUpload* upload, const QString& hash) {
+        upload->deleteLater();
+        if (!_job || _job->id != entityID) {
+            return;
+        }
+        if (upload->getError() != AssetUpload::NoError || hash.isEmpty()) {
+            qCWarning(interfaceapp) << "collision file: the world's files refused it" << upload->getErrorString();
+            finish(false, "Couldn't save it to this world's files: " + upload->getErrorString());
+            return;
+        }
+        auto request = DependencyManager::get<AssetClient>()->createSetMappingRequest(path, hash);
+        connect(request, &SetMappingRequest::finished, this, [this, entityID, path](SetMappingRequest* request) {
+            request->deleteLater();
+            if (!_job || _job->id != entityID) {
+                return;
+            }
+            if (request->getError() != MappingRequest::NoError) {
+                qCWarning(interfaceapp) << "collision file: its path in the world's files failed" << request->getErrorString();
+                finish(false, "Couldn't save it to this world's files: " + request->getErrorString());
+                return;
+            }
+            record(WORLD_FILES_SCHEME + path, "Saved to this world's files.");
+        });
+        request->start();
+    });
+    upload->start();
 }
 
 void CollisionBaker::upload(const QByteArray& bytes, const QString& fileName) {
@@ -380,7 +426,7 @@ void CollisionBaker::checkReach(const QString& url) {
     // same way gives back the file it names (CollisionFetch.h)
     const QUrl address(url);
     if (!collisionfetch::isWebAddress(address)) {
-        record(url);   // the world's own asset server: nothing to sign in to
+        record(url, SAVED_TO_MY_FILES);   // not a web address: nothing to sign in to
         return;
     }
     const QUuid entityID = _job->id;
@@ -396,11 +442,11 @@ void CollisionBaker::checkReach(const QString& url) {
             finish(false, words);
             return;
         }
-        record(url);
+        record(url, SAVED_TO_MY_FILES);
     });
 }
 
-void CollisionBaker::record(const QString& url) {
+void CollisionBaker::record(const QString& url, const QString& saved) {
     // the entity as it is now: the file is recorded only for the model it was made from, on a shape that reads it
     auto model = meshModel(findEntity(_job->id));
     if (!model) {
@@ -425,7 +471,7 @@ void CollisionBaker::record(const QString& url) {
         after.setCompoundShapeURL(url);
         DependencyManager::get<Editor>()->undoStack().pushPropertyEdit("Make Drivable", { _job->id }, { before }, { after }, false);
     }
-    finish(true, "Saved to My Files.");
+    finish(true, saved);
 }
 
 void CollisionBaker::finish(bool ok, const QString& said) {
