@@ -36,6 +36,16 @@ vec3 evalSafeFrontOrBackFaceNormal(vec3 normal, vec3 worldPos) {
     return evalSafeFrontOrBackFaceNormal(normal, worldPos, false);
 }
 
+// The direction to the viewer that a kept back face is shaded with. Its normal points away from the viewer, so the
+// angle between the two is past 90 degrees; the shading clamps that to "seen edge-on", where the Fresnel term is at
+// its greatest, and the face takes a full reflection of the sky: lit, but washed out against its own front. Mirrored
+// in the surface's plane, the direction shades the back as its front is shaded from the mirrored spot (the absolute
+// view angle, as Unity HDRP's double-sided normal mode None takes it). Anything but a kept back face comes back as it is
+vec3 evalKeptBackFaceEyeDir(vec3 normal, vec3 eyeDir, bool keepBackFace) {
+    float ndotv = dot(normal, eyeDir);
+    return (keepBackFace && ndotv < 0.0) ? eyeDir - 2.0 * ndotv * normal : eyeDir;
+}
+
 // the same where no position is at hand to take the slope from: a degenerate normal points up
 vec3 evalSafeFrontOrBackFaceNormal(vec3 normal) {
     float len = length(normal);

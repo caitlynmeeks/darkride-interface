@@ -237,7 +237,8 @@ void main(void) {
         // control flow is uniform
         vec3 fragPositionWSDx = dFdx(fragPositionWS);
         vec3 fragPositionWSDy = dFdy(fragPositionWS);
-        vec3 fragToEyeDirWS = normalize(cam._viewInverse[3].xyz - fragPositionWS);
+        vec3 fragToEyeDirWS = evalKeptBackFaceEyeDir(fragNormalWS, normalize(cam._viewInverse[3].xyz - fragPositionWS),
+                                                     (matKey & KEEP_BACK_FACE_NORMAL_BIT) != 0);
         SurfaceData surfaceWS = initSurfaceData(roughness, fragNormalWS, fragToEyeDirWS);
 
         vec4 localLighting = vec4(0.0);
@@ -388,7 +389,8 @@ void main(void) {
             vec3 fragPositionWSDx = dFdx(fragPositionWS);
             vec3 fragPositionWSDy = dFdy(fragPositionWS);
             vec3 fragToEyeWS = cam._viewInverse[3].xyz - fragPositionWS;
-            vec3 fragToEyeDirWS = normalize(fragToEyeWS);
+            vec3 fragToEyeDirWS = evalKeptBackFaceEyeDir(fragNormalWS, normalize(fragToEyeWS),
+                                                         (matKey & KEEP_BACK_FACE_NORMAL_BIT) != 0);
             SurfaceData surfaceWS = initSurfaceData(roughness, fragNormalWS, fragToEyeDirWS);
 
             vec4 localLighting = vec4(0.0);
