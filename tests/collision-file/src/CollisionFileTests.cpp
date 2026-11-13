@@ -310,3 +310,56 @@ void CollisionFileTests::everySingleByteChangeIsReadSafely() {
     }
     QVERIFY(accepted > 0);   // the unchanged values among them
 }
+
+void CollisionFileTests::headerAloneGivesWhatTheFileWasBakedFrom() {
+    const QByteArray bytes = goodFile();
+    const CollisionMesh written = square();
+    // the whole file, and only its first 72 bytes: the same answer
+    for (const QByteArray& given : { bytes, bytes.left((int)collisionfile::HEADER_BYTES) }) {
+        collisionfile::Header header;
+        QCOMPARE(collisionfile::readHeader(given, header), ReadResult::Ok);
+        QCOMPARE(header.bakeVersion, (uint32_t)7);
+        QCOMPARE(header.numPoints, (uint32_t)4);
+        QCOMPARE(header.numTriangles, (uint32_t)2);
+        QCOMPARE(header.simplifyError, 0.0f);
+        QVERIFY(header.sourceMinimum == written.sourceMinimum);
+        QVERIFY(header.sourceMaximum == written.sourceMaximum);
+        QCOMPARE(header.fileBytes, (size_t)bytes.size());
+    }
+}
+
+void CollisionFileTests::headerIsRefusedAsReadRefusesIt() {
+    collisionfile::Header header;
+    header.bakeVersion = 12345;   // a refused header leaves it as it was
+    QCOMPARE(collisionfile::readHeader(nullptr, 1000, header), ReadResult::TooShort);
+    QCOMPARE(collisionfile::readHeader(goodFile().left(71), header), ReadResult::TooShort);
+    // every single-byte change of the header: the header alone is refused exactly when the whole file is refused for
+    // its header, and a change read() takes is taken here too
+    const QByteArray good = goodFile();
+    for (int offset = 0; offset < (int)collisionfile::HEADER_BYTES; ++offset) {
+        for (int value : { 0x00, 0x01, 0x7f, 0x80, 0xff }) {
+            QByteArray bytes = good;
+            if ((uchar)bytes[offset] == (uchar)value) {
+                continue;
+            }
+            bytes[offset] = (char)value;
+            CollisionMesh mesh;
+            const ReadResult whole = collisionfile::read(bytes, mesh);
+            const ReadResult alone = collisionfile::readHeader(bytes.left((int)collisionfile::HEADER_BYTES), header);
+            // the checks only the whole file can fail: its length, and its points and triangles
+            const bool wholeOnly = whole == ReadResult::WrongLength || whole == ReadResult::BadPoint ||
+                                   whole == ReadResult::BadIndex || whole == ReadResult::FlatTriangle;
+            if (wholeOnly) {
+                // a changed count gives another length: the header alone may pass, or fail a later header check
+                QVERIFY(alone == ReadResult::Ok || alone == ReadResult::BadHeaderNumber || alone == ReadResult::BoundsTooWide);
+            } else {
+                QCOMPARE(alone, whole);
+            }
+            if (alone != ReadResult::Ok) {
+                QCOMPARE(header.bakeVersion, (uint32_t)12345);
+            } else {
+                header.bakeVersion = 12345;
+            }
+        }
+    }
+}

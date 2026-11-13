@@ -38,6 +38,21 @@ void prepare(hfm::Model& model) {
     }
 }
 
+bool sourceExtents(const hfm::Model& model, glm::vec3& minimum, glm::vec3& maximum) {
+    Extents meshExtents = model.meshExtents;
+    if (!meshExtents.isValid()) {
+        hfm::calculateExtentsForModel(meshExtents, model.shapes);
+    }
+    if (!meshExtents.isValid()) {
+        return false;
+    }
+    const glm::vec3 one = glm::vec3(model.offset * glm::vec4(meshExtents.minimum, 1.0f));
+    const glm::vec3 other = glm::vec3(model.offset * glm::vec4(meshExtents.maximum, 1.0f));
+    minimum = glm::min(one, other);
+    maximum = glm::max(one, other);
+    return true;
+}
+
 bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error) {
     Extents meshExtents = model.meshExtents;
     if (!meshExtents.isValid()) {

@@ -165,6 +165,31 @@ void CollisionBakeTests::aModelWithNoTrianglesGivesNone() {
     QVERIFY(mesh.points.empty());
 }
 
+void CollisionBakeTests::sourceExtentsAreTheCornersTheBakeWrites() {
+    const QByteArray data = boxObj(-2.0f, 0.0f, -3.0f, 4.0f, 0.5f, 7.0f);
+    hfm::Model::Pointer model = ModelLoader().load(data, hifi::VariantMultiHash(), QUrl("file:///box.obj"), std::string());
+    QVERIFY(model);
+    collisionbake::prepare(*model);
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY(collisionbake::bake(*model, mesh, error));
+    glm::vec3 minimum, maximum;
+    QVERIFY(collisionbake::sourceExtents(*model, minimum, maximum));
+    QVERIFY(minimum == mesh.sourceMinimum);
+    QVERIFY(maximum == mesh.sourceMaximum);
+    // and they come back from the written file's header bit for bit
+    const QByteArray bytes = collisionfile::write(mesh);
+    QVERIFY(!bytes.isEmpty());
+    collisionfile::Header header;
+    QCOMPARE(collisionfile::readHeader(bytes.left((int)collisionfile::HEADER_BYTES), header), collisionfile::ReadResult::Ok);
+    QVERIFY(header.sourceMinimum == minimum);
+    QVERIFY(header.sourceMaximum == maximum);
+    QCOMPARE(header.bakeVersion, collisionbake::BAKE_VERSION);
+
+    hfm::Model empty;
+    QVERIFY(!collisionbake::sourceExtents(empty, minimum, maximum));
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     const QStringList arguments = app.arguments();

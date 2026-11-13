@@ -24,6 +24,7 @@ private slots:
     void aBoxBakesToTheUnitBox();
     void theUnitSpaceDoesNotDependOnTheModelsSizeOrPlace();
     void aModelWithNoTrianglesGivesNone();
+    void sourceExtentsAreTheCornersTheBakeWrites();
 };
 
 #endif // hifi_CollisionBakeTests_h

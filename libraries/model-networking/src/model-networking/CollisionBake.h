@@ -29,6 +29,11 @@ const uint32_t BAKE_VERSION = 1;
 // extents, the two things of the model baker's pass the bake reads. A model the app has loaded has them already.
 void prepare(hfm::Model& model);
 
+// The corners bake() writes into a mesh as sourceMinimum and sourceMaximum (the model's mesh extents under its own
+// offset): the same model gives the same two, so a collision file's header can be held against a model without a
+// bake. False when the model has no mesh.
+bool sourceExtents(const hfm::Model& model, glm::vec3& minimum, glm::vec3& maximum);
+
 // The model's collision mesh, welded and fit to write. False with the reason in error (plain words, for the builder)
 // when the model gives none. The model is only read; hold its shared pointer while this runs.
 bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error);
