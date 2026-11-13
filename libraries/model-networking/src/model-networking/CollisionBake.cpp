@@ -63,6 +63,12 @@ bool sourceExtents(const hfm::Model& model, glm::vec3& minimum, glm::vec3& maxim
     return true;
 }
 
+namespace {
+    // model's triangles in the unit space cut from the corners minimum and maximum
+    bool bakeInto(const hfm::Model& model, const glm::vec3& minimum, const glm::vec3& maximum, uint32_t bakeVersion,
+                  const char* outsideWords, hfm::CollisionMesh& mesh, QString& error, float maxSimplifyError);
+}
+
 bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error, float maxSimplifyError) {
     Extents meshExtents = model.meshExtents;
     if (!meshExtents.isValid()) {
@@ -77,6 +83,25 @@ bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error, flo
     // dimensions; here they are fitted to a box of side 1 with its smallest corner at the origin.
     const glm::vec3 minimum = glm::vec3(model.offset * glm::vec4(meshExtents.minimum, 1.0f));
     const glm::vec3 maximum = glm::vec3(model.offset * glm::vec4(meshExtents.maximum, 1.0f));
+    return bakeInto(model, minimum, maximum, BAKE_VERSION, "Part of the model lies far outside its own bounds.", mesh, error,
+                    maxSimplifyError);
+}
+
+bool bakeCollisionModel(const hfm::Model& collisionModel, const glm::vec3& visibleMinimum, const glm::vec3& visibleMaximum,
+                        hfm::CollisionMesh& mesh, QString& error, float maxSimplifyError) {
+    if (!glm::all(glm::lessThanEqual(visibleMinimum, visibleMaximum)) ||
+        glm::any(glm::isnan(visibleMinimum)) || glm::any(glm::isinf(visibleMinimum)) ||
+        glm::any(glm::isnan(visibleMaximum)) || glm::any(glm::isinf(visibleMaximum))) {
+        error = "The model has no mesh.";
+        return false;
+    }
+    return bakeInto(collisionModel, visibleMinimum, visibleMaximum, BAKE_VERSION | FROM_COLLISION_MODEL,
+                    "Part of the Collision Model lies far outside the model it is for.", mesh, error, maxSimplifyError);
+}
+
+namespace {
+bool bakeInto(const hfm::Model& model, const glm::vec3& minimum, const glm::vec3& maximum, uint32_t bakeVersion,
+              const char* outsideWords, hfm::CollisionMesh& mesh, QString& error, float maxSimplifyError) {
     const glm::vec3 MIN_MESH_DIMENSIONS { 1.0e-6f };
     const glm::vec3 meshDimensions = glm::max(maximum - minimum, MIN_MESH_DIMENSIONS);
     // The fit is applied to the finished points, as one matrix after the joints': it stretches each axis by its own
@@ -115,7 +140,7 @@ bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error, flo
     }
 
     hfm::CollisionMesh result;
-    result.bakeVersion = BAKE_VERSION;
+    result.bakeVersion = bakeVersion;
     result.sourceMinimum = glm::min(minimum, maximum);
     result.sourceMaximum = glm::max(minimum, maximum);
     result.points = std::move(points);
@@ -153,12 +178,13 @@ bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error, flo
     const glm::vec3 highest(1.0f + hfm::collisionfile::UNIT_SPACE_MARGIN);
     for (const glm::vec3& point : result.points) {
         if (glm::any(glm::lessThan(point, lowest)) || glm::any(glm::greaterThan(point, highest))) {
-            error = "Part of the model lies far outside its own bounds.";
+            error = outsideWords;
             return false;
         }
     }
     mesh = std::move(result);
     return true;
 }
+}   // namespace
 
 }

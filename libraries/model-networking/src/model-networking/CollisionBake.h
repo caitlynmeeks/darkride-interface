@@ -64,6 +64,23 @@ extern const char* const TOO_DETAILED;
 // the limit: compare two bakes of a simplified model within the error, never triangle for triangle.
 bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error, float maxSimplifyError);
 
+// A mesh's bakeVersion carries this bit when its triangles came from another model than the one the entity shows (a
+// hand-made Collision Model). The file says so itself, whatever else is known of the entity.
+const uint32_t FROM_COLLISION_MODEL = 0x80000000u;
+// the function's version in a mesh's or a header's bakeVersion (to hold against BAKE_VERSION), without the bit above
+inline uint32_t versionOf(uint32_t bakeVersion) { return bakeVersion & ~FROM_COLLISION_MODEL; }
+inline bool isFromCollisionModel(uint32_t bakeVersion) { return (bakeVersion & FROM_COLLISION_MODEL) != 0; }
+
+// The collision mesh of an entity that shows one model and is driven on another: collisionModel's triangles, in the
+// unit space of the VISIBLE model, whose two corners are given as sourceExtents() gives them. Both models are taken to
+// share their coordinates (as two objects made in one scene do), so the driving surface sits where it was made against
+// the visible model and is not stretched to fill its box. The mesh's source corners are the visible model's (a changed
+// visible model shows as it does for bake()), its bakeVersion carries FROM_COLLISION_MODEL. Triangles may reach past
+// the visible model's box by the file's margin (collisionfile::UNIT_SPACE_MARGIN, one box size each way); further
+// is refused in plain words. Simplifying and its limit are as for bake(), measured on the collision model's own points.
+bool bakeCollisionModel(const hfm::Model& collisionModel, const glm::vec3& visibleMinimum, const glm::vec3& visibleMaximum,
+                        hfm::CollisionMesh& mesh, QString& error, float maxSimplifyError);
+
 }
 
 #endif // hifi_CollisionBake_h

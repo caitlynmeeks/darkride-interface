@@ -30,6 +30,7 @@ private slots:
     void aModelUnderTheCountIsNeverSimplified();
     void theShareForASizeIsTwoCentimetresAndNeverOverTheLimit();
     void aModelOfTooManyTrianglesToTryIsRefused();
+    void aCollisionModelSitsWhereItWasMadeInTheVisibleModelsBox();
 };
 
 #endif // hifi_CollisionBakeTests_h

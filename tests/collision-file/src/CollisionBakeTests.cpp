@@ -298,6 +298,57 @@ void CollisionBakeTests::aModelOfTooManyTrianglesToTryIsRefused() {
     QVERIFY(mesh.points.empty());
 }
 
+void CollisionBakeTests::aCollisionModelSitsWhereItWasMadeInTheVisibleModelsBox() {
+    // the visible model: a road with its lamp posts, 40 m x 6 m x 20 m from (-20, 0, -10); the collision model: only
+    // the road's slab, 40 m x 0.5 m x 10 m from (-20, 0, -5), made in the same coordinates
+    hfm::Model::Pointer visible = ModelLoader().load(boxObj(-20.0f, 0.0f, -10.0f, 20.0f, 6.0f, 10.0f), hifi::VariantMultiHash(),
+                                                     QUrl("file:///road.obj"), std::string());
+    hfm::Model::Pointer slab = ModelLoader().load(boxObj(-20.0f, 0.0f, -5.0f, 20.0f, 0.5f, 5.0f), hifi::VariantMultiHash(),
+                                                  QUrl("file:///slab.obj"), std::string());
+    QVERIFY(visible && slab);
+    collisionbake::prepare(*visible);
+    collisionbake::prepare(*slab);
+    glm::vec3 minimum, maximum;
+    QVERIFY(collisionbake::sourceExtents(*visible, minimum, maximum));
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY2(collisionbake::bakeCollisionModel(*slab, minimum, maximum, mesh, error, 0.0f), qPrintable(error));
+    QCOMPARE(mesh.numTriangles(), (size_t)12);
+    // not stretched to the box: the slab fills its width, a twelfth of its height and the middle half of its depth
+    glm::vec3 low(10.0f), high(-10.0f);
+    for (const glm::vec3& point : mesh.points) {
+        low = glm::min(low, point);
+        high = glm::max(high, point);
+    }
+    QVERIFY(glm::length(low - glm::vec3(0.0f, 0.0f, 0.25f)) < 1.0e-5f);
+    QVERIFY(glm::length(high - glm::vec3(1.0f, 0.5f / 6.0f, 0.75f)) < 1.0e-5f);
+    // the file names the visible model's corners and says where its triangles came from
+    QVERIFY(mesh.sourceMinimum == minimum);
+    QVERIFY(mesh.sourceMaximum == maximum);
+    QVERIFY(collisionbake::isFromCollisionModel(mesh.bakeVersion));
+    QCOMPARE(collisionbake::versionOf(mesh.bakeVersion), collisionbake::BAKE_VERSION);
+    const QByteArray bytes = collisionfile::write(mesh);
+    QVERIFY(!bytes.isEmpty());
+    collisionfile::Header header;
+    QCOMPARE(collisionfile::readHeader(bytes, header), collisionfile::ReadResult::Ok);
+    QVERIFY(collisionbake::isFromCollisionModel(header.bakeVersion));
+    // a model's own bake does not carry the mark
+    QVERIFY(collisionbake::bake(*visible, mesh, error, 0.0f));
+    QVERIFY(!collisionbake::isFromCollisionModel(mesh.bakeVersion));
+
+    // a collision model made somewhere else entirely is refused, in words about the Collision Model
+    hfm::Model::Pointer far = ModelLoader().load(boxObj(500.0f, 0.0f, 0.0f, 540.0f, 0.5f, 10.0f), hifi::VariantMultiHash(),
+                                                 QUrl("file:///far.obj"), std::string());
+    QVERIFY(far);
+    collisionbake::prepare(*far);
+    CollisionMesh none;
+    QVERIFY(!collisionbake::bakeCollisionModel(*far, minimum, maximum, none, error, 0.0f));
+    QVERIFY(error.contains("Collision Model"));
+    QVERIFY(none.points.empty());
+    // corners that are no box are refused
+    QVERIFY(!collisionbake::bakeCollisionModel(*slab, maximum, minimum, none, error, 0.0f));
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     const QStringList arguments = app.arguments();
