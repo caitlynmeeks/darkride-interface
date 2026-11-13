@@ -12,6 +12,8 @@
 #include "CollisionFetch.h"
 
 #include <algorithm>
+#include <iterator>
+#include <memory>
 
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtCore/QDateTime>
@@ -94,6 +96,8 @@ namespace {
 }
 
 CollisionBaker::CollisionBaker() {
+    connect(&DependencyManager::get<NodeList>()->getDomainHandler(), &DomainHandler::domainURLChanged, this,
+            [this](QUrl) { forgetWorldFiles(); });
 }
 
 bool CollisionBaker::isQueued(const QUuid& entityID) const {
@@ -298,7 +302,8 @@ void CollisionBaker::askNextWorldHeader() {
             continue;
         }
         ++_worldAsking;
-        connect(mapping, &GetMappingRequest::finished, this, [this, url](GetMappingRequest* mapping) {
+        const int world = _world;
+        connect(mapping, &GetMappingRequest::finished, this, [this, url, world](GetMappingRequest* mapping) {
             mapping->deleteLater();
             auto assets = DependencyManager::get<AssetClient>();
             auto read = mapping->getError() == MappingRequest::NoError && assets
@@ -306,13 +311,26 @@ void CollisionBaker::askNextWorldHeader() {
                 : nullptr;
             if (!read) {
                 // taken out of the world's files: only that answer says so
-                worldHeaderAnswered(url, mapping->getError() == MappingRequest::NotFound, QByteArray());
+                worldHeaderAnswered(url, world, mapping->getError() == MappingRequest::NotFound, QByteArray());
                 return;
             }
-            connect(read, &AssetRequest::finished, this, [this, url](AssetRequest* read) {
+            auto ended = std::make_shared<bool>(false);     // one ending for each read, whichever report comes first
+            connect(read, &AssetRequest::finished, this, [this, url, world, ended](AssetRequest* read) {
                 read->deleteLater();
-                worldHeaderAnswered(url, read->getError() == AssetRequest::NotFound,
-                                    read->getError() == AssetRequest::NoError ? read->getData() : QByteArray());
+                if (!*ended) {
+                    *ended = true;
+                    worldHeaderAnswered(url, world, read->getError() == AssetRequest::NotFound,
+                                        read->getError() == AssetRequest::NoError ? read->getData() : QByteArray());
+                }
+            });
+            // an answer longer than what was asked is given up
+            connect(read, &AssetRequest::progress, this, [this, url, world, ended, read](qint64 received, qint64 total) {
+                if (!*ended && qMax(received, total) > (qint64)hfm::collisionfile::HEADER_BYTES) {
+                    *ended = true;
+                    read->disconnect(this);
+                    read->deleteLater();
+                    worldHeaderAnswered(url, world, false, QByteArray());
+                }
             });
             read->start();
         });
@@ -320,16 +338,37 @@ void CollisionBaker::askNextWorldHeader() {
     }
 }
 
-// the end of one file's asking, however it ended: its place goes to the next that waits
-void CollisionBaker::worldHeaderAnswered(const QString& url, bool gone, const QByteArray& bytes) {
+// the end of one file's asking, however it ended: its place goes to the next that waits. world: the world it was
+// asked of; an answer that comes after a move to another world says nothing of this one's files.
+void CollisionBaker::worldHeaderAnswered(const QString& url, int world, bool gone, const QByteArray& bytes) {
     --_worldAsking;
-    _headersAsked.remove(url);   // a file not read is asked for again at a later look
-    if (gone) {
-        headerGone(url);
-    } else if (!bytes.isEmpty()) {
-        headerRead(url, bytes);
+    if (world == _world) {
+        _headersAsked.remove(url);   // a file not read is asked for again at a later look
+        if (gone) {
+            headerGone(url);
+        } else if (!bytes.isEmpty()) {
+            headerRead(url, bytes);
+        }
     }
     askNextWorldHeader();
+}
+
+// Another world: its files are its own, so what was learnt of the last world's files under the same addresses is let go.
+void CollisionBaker::forgetWorldFiles() {
+    ++_world;
+    auto inWorldFiles = [](const QString& url) { return url.startsWith(WORLD_FILES_SCHEME); };
+    for (auto it = _headers.begin(); it != _headers.end();) {
+        it = inWorldFiles(it.key()) ? _headers.erase(it) : std::next(it);
+    }
+    for (auto it = _gone.begin(); it != _gone.end();) {
+        it = inWorldFiles(it.key()) ? _gone.erase(it) : std::next(it);
+    }
+    for (auto it = _headersAsked.begin(); it != _headersAsked.end();) {
+        it = inWorldFiles(*it) ? _headersAsked.erase(it) : std::next(it);
+    }
+    _worldAsked.clear();
+    _worldWaiting.clear();
+    _compared.clear();      // compared against those headers: looked at again
 }
 
 void CollisionBaker::headerGone(const QString& url) {
