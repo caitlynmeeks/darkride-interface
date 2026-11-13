@@ -5136,7 +5136,8 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
     if (!toAsk.isEmpty()) {
         popup::Alert alert(popup::appIcon(), collisionrules::publicShapeQuestion(toAsk.size()),
                            collisionrules::publicShapeExplanation(toAsk.size()), QString(),
-                           { { "Cancel", popup::Role::Cancel }, { collisionrules::publicShapeButton(), popup::Role::Default } },
+                           // it gives something away: no default button, so Return never saves (mary's sheet 2)
+                           { { "Cancel", popup::Role::Cancel }, { collisionrules::publicShapeButton(), popup::Role::Plain } },
                            qApp->getWindow());
         alert.addRightsLine();
         alert.exec();

@@ -91,15 +91,16 @@ struct One {
 // A model the builder keeps private, baked by a builder who can't write the world's files: its shape would become a
 // public file in My Files. Asked once before; count = how many such models the press covers.
 inline QString publicShapeQuestion(int count) {
-    return count == 1 ? QStringLiteral("Save this model's shape as a public file?")
-                      : QStringLiteral("Save the shapes of %1 private models as public files?").arg(count);
+    return count == 1 ? QStringLiteral("Save this model's collision file as public?")
+                      : QStringLiteral("Save the collision files of %1 private models as public?").arg(count);
 }
+// never "the model stays private" alone: an exact shape is the model's own geometry, without its textures
 inline QString publicShapeExplanation(int count) {
     return count == 1
-        ? QStringLiteral("The model is private in My Files. For vehicles to drive on it, the world has to read its shape, "
-                         "so the shape is saved as a public file in My Files. The model itself stays private.")
-        : QStringLiteral("These models are private in My Files. For vehicles to drive on them, the world has to read "
-                         "their shapes, so each shape is saved as a public file in My Files. The models themselves stay "
+        ? QStringLiteral("Vehicles need the world to read its shape, so the shape is saved as a public file in My Files. "
+                         "Anyone with its address can read the shape. The model file, with its textures, stays private.")
+        : QStringLiteral("Vehicles need the world to read their shapes, so each shape is saved as a public file in My "
+                         "Files. Anyone with its address can read a shape. The model files, with their textures, stay "
                          "private.");
 }
 inline QString publicShapeButton() {
@@ -108,7 +109,7 @@ inline QString publicShapeButton() {
 
 // what the button and the Build menu's two items say they do, before the press
 inline QString whatMakingDoes() {
-    return QStringLiteral("Saves this model's shape as a public file in My Files, so the world can read it");
+    return QStringLiteral("Saves this model's collision shape where the world can read it");
 }
 
 inline QString sentence(const QString& words) {
@@ -134,9 +135,9 @@ inline void words(const One& one, QString& line, QString& button) {
             }
             // where the shape file lives, and that it is public when the model is not
             if (one.where == Where::WorldFiles) {
-                line += " Its shape file is in this world's files.";
+                line += " Its collision file is in this world's files.";
             } else if (one.where == Where::MyFiles) {
-                line += one.modelIsPrivate ? " Its shape file is public, in My Files." : " Its shape file is in My Files.";
+                line += one.modelIsPrivate ? " Its collision file is public, in My Files." : " Its collision file is in My Files.";
             }
             break;
         case State::Changed:
