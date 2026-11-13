@@ -1254,9 +1254,13 @@ void EnumEditor::setValue(const QVariant& value, bool mixed) {
 CollisionMaskEditor::CollisionMaskEditor(const PropertySpec& spec, QWidget* parent) : PropertyEditor(spec, parent) {
     auto layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(2);
+    layout->setSpacing(0);
     for (int i = 0; i < 5; ++i) {
         auto check = new QCheckBox(COLLISION_LABELS[i], this);
+        // stacked check boxes: the Mac style gives a check box a layout rect 6 px shorter than the widget, which
+        // suits only the system's own box; a skin draws the box itself and the rows ran into each other. The rows
+        // are laid out by the widgets' real size, and editor.qss gives the row height (#EditorInspector QCheckBox).
+        check->setAttribute(Qt::WA_LayoutUsesWidgetRect);
         layout->addWidget(check);
         connect(check, &QCheckBox::clicked, this, [this] { emit committed(QVariant(currentMask())); });
         _checks << check;
