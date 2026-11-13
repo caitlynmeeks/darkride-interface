@@ -179,6 +179,7 @@ ScrubSpinBox::up-arrow, ScrubSpinBox::down-arrow {
 }
 #EditorInspector QCheckBox {
     spacing: 6px;
+    min-height: 18px;   /* one row height under every skin: a skin changes colours, never sizes */
 }
 /* a Range's slider, as Unity draws one: a thin groove and a small round handle */
 #EditorInspector QSlider {
