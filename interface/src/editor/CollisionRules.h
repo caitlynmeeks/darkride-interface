@@ -108,15 +108,15 @@ struct One {
 // A collision file made from a Collision Model the entity no longer names (its user data entry was lost): a bake now
 // would be made from the model shown and take the hand-made shape's place. Asked before; count = how many.
 inline QString replaceCustomQuestion(int count) {
-    return count == 1 ? QStringLiteral("Replace this model's custom collision shape?")
-                      : QStringLiteral("Replace the custom collision shapes of %1 models?").arg(count);
+    return count == 1 ? QStringLiteral("Replace the shape from its old Collision Model?")
+                      : QStringLiteral("Replace the old Collision Model shapes of %1 models?").arg(count);
 }
 inline QString replaceCustomExplanation(int count) {
     return count == 1
-        ? QStringLiteral("Vehicles drive on a shape made from a separate Collision Model, which this model no longer "
-                         "names. A new shape is made from the model itself.")
-        : QStringLiteral("Vehicles drive on shapes made from separate Collision Models, which these models no longer "
-                         "name. New shapes are made from the models themselves.");
+        ? QStringLiteral("Vehicles drive on a shape made from a Collision Model this model no longer uses. The new "
+                         "shape is made from the model itself.")
+        : QStringLiteral("Vehicles drive on shapes made from Collision Models these models no longer use. The new "
+                         "shapes are made from the models themselves.");
 }
 inline QString replaceCustomButton() {
     return QStringLiteral("Replace");
@@ -128,15 +128,25 @@ inline QString publicShapeQuestion(int count) {
     return count == 1 ? QStringLiteral("Save this model's collision file as public?")
                       : QStringLiteral("Save the collision files of %1 private models as public?").arg(count);
 }
-// never "the model stays private" alone: an exact shape is the model's own geometry, without its textures
-inline QString publicShapeExplanation(int count) {
-    return count == 1
-        ? QStringLiteral("Vehicles need the world to read its shape, so the shape is saved as a public file in My Files. "
-                         "Anyone who visits this world can get its address, and anyone with the address can read the "
-                         "shape. The model file, with its textures, stays private.")
-        : QStringLiteral("Vehicles need the world to read their shapes, so the shapes are saved as public files in My "
-                         "Files. Anyone who visits this world can get their addresses, and anyone with an address can "
-                         "read that shape. The model files, with their textures, stay private.");
+// which of a Model's files the builder keeps private; several Models: Both when they differ
+enum class PrivateFile { Model, CollisionModel, Both };
+// never "the model stays private" alone: an exact shape is the model's own geometry, without its textures. The last
+// sentence names the file that is private.
+inline QString publicShapeExplanation(int count, PrivateFile which = PrivateFile::Model) {
+    if (count == 1) {
+        return QStringLiteral("Vehicles need the world to read its shape, so the shape is saved as a public file in My Files. "
+                              "Anyone who visits this world can get its address, and anyone with the address can read the "
+                              "shape. ")
+            + (which == PrivateFile::Model ? QStringLiteral("The model file, with its textures, stays private.")
+               : which == PrivateFile::CollisionModel ? QStringLiteral("The Collision Model's file stays private.")
+               : QStringLiteral("The model file, with its textures, and the Collision Model's file stay private."));
+    }
+    return QStringLiteral("Vehicles need the world to read their shapes, so the shapes are saved as public files in My "
+                          "Files. Anyone who visits this world can get their addresses, and anyone with an address can "
+                          "read that shape. ")
+        + (which == PrivateFile::Model ? QStringLiteral("The model files, with their textures, stay private.")
+           : which == PrivateFile::CollisionModel ? QStringLiteral("The Collision Models' files stay private.")
+           : QStringLiteral("The model files, with their textures, and the Collision Models' files stay private."));
 }
 inline QString publicShapeButton() {
     return QStringLiteral("Save as Public");
@@ -162,11 +172,11 @@ inline void words(const One& one, QString& line, QString& button) {
     button.clear();
     switch (one.state) {
         case State::Driveable:
-            line = one.fromCollisionModel ? "Vehicles drive on its Collision Model." : "Vehicles can drive on this.";
+            line = one.fromCollisionModel ? "Vehicles can drive on this, using its Collision Model." : "Vehicles can drive on this.";
             // a shape simplified from a model too detailed: how closely it follows the model, at the entity's size
             if (one.simplifiedWithin > 0.0f) {
                 line = QString(one.fromCollisionModel
-                        ? "Vehicles drive on its Collision Model (simplified, within %1 mm at this size)."
+                        ? "Vehicles can drive on this, using its Collision Model (simplified, within %1 mm at this size)."
                         : "Vehicles can drive on this (simplified, within %1 mm at this size).")
                     .arg(qMax(1, qRound(one.simplifiedWithin * 1000.0f)));
             }
@@ -185,7 +195,7 @@ inline void words(const One& one, QString& line, QString& button) {
             break;
         case State::Custom:
             // the press asks first (replaceCustomQuestion): it would put the model's own shape in the hand-made one's place
-            line = one.lastProblem.isEmpty() ? QString("Vehicles drive on a custom shape.") : sentence(one.lastProblem);
+            line = one.lastProblem.isEmpty() ? QString("Vehicles still drive on its old Collision Model's shape.") : sentence(one.lastProblem);
             button = "Update";
             break;
         case State::Gone:

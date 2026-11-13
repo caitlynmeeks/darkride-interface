@@ -5150,15 +5150,24 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
     }
     QList<QUuid> open, toWorld, toAsk;
     const bool canWriteWorld = CollisionBaker::canWriteWorldFiles();
+    bool askedOfModels = false, askedOfCollisionModels = false;   // which private files the question is about
     for (const QUuid& id : wanted) {
         // the shape of a private Collision Model is as private as the model's own
-        const bool isPrivate = isPrivateFileOfMine(baker->modelAddress(id))
-            || isPrivateFileOfMine(baker->collisionModelAddress(id));
+        const bool modelIsPrivate = isPrivateFileOfMine(baker->modelAddress(id));
+        const bool collisionModelIsPrivate = isPrivateFileOfMine(baker->collisionModelAddress(id));
+        const bool isPrivate = modelIsPrivate || collisionModelIsPrivate;
         (!isPrivate ? open : canWriteWorld ? toWorld : toAsk) << id;
+        if (isPrivate && !canWriteWorld) {
+            askedOfModels = askedOfModels || modelIsPrivate;
+            askedOfCollisionModels = askedOfCollisionModels || collisionModelIsPrivate;
+        }
     }
     if (!toAsk.isEmpty()) {
         popup::Alert alert(popup::appIcon(), collisionrules::publicShapeQuestion(toAsk.size()),
-                           collisionrules::publicShapeExplanation(toAsk.size()), QString(),
+                           collisionrules::publicShapeExplanation(toAsk.size(),
+                               !askedOfCollisionModels ? collisionrules::PrivateFile::Model
+                               : !askedOfModels ? collisionrules::PrivateFile::CollisionModel
+                               : collisionrules::PrivateFile::Both), QString(),
                            // it gives something away: Cancel is the default, so Return never saves
                            { { "Cancel", popup::Role::CancelDefault }, { collisionrules::publicShapeButton(), popup::Role::Plain } },
                            qApp->getWindow());

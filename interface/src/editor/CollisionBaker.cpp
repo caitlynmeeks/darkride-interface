@@ -385,8 +385,8 @@ void CollisionBaker::begin() {
         }
         if (!_job->collisionModel || _job->collisionModel->isFailed()) {
             const QString reason = _job->collisionModel ? _job->collisionModel->getFailureReason() : QString();
-            finish(false, reason.isEmpty() ? QString("Its Collision Model couldn't be loaded.")
-                                           : "Its Collision Model couldn't be loaded: " + reason);
+            finish(false, reason.isEmpty() ? QString("Couldn't load its Collision Model.")
+                                           : "Couldn't load its Collision Model: " + reason);
             return;
         }
         if (!_job->collisionModel->isLoaded() || !_job->collisionModel->isHFMModelLoaded()) {
@@ -587,7 +587,7 @@ void CollisionBaker::record(const QString& url, const QString& saved) {
         return;
     }
     if (collisionrules::collisionModelOf(model->getUserData()) != _job->collisionModelURL) {
-        finish(false, "Its Collision Model changed while this was made.");
+        finish(false, "Its Collision Model changed while its shape was being made. Try again.");
         return;
     }
     // the address must name the content and carry nothing after its path: the server checks the same
