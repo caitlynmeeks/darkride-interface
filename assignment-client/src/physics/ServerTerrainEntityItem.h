@@ -39,6 +39,8 @@ public:
     void update();
 
     bool hasShape() const { return _shapeReady; }
+    // true while the ground's mesh is still on its way: not built yet, and not given up on
+    bool isShapePending() const;
     size_t getTriangleCount() const { return _triangles; }
 
 private:
@@ -52,6 +54,7 @@ private:
     glm::ivec3 _builtVoxelCount { 0 };
     bool _built { false };
     quint64 _retryTime { 0 };   // a fetch that failed is tried again from this time (the file's server may be late)
+    bool _serverLate { false };   // the file's server did not answer the last ask: the start's wait goes on for the next
     ResourceRequest* _request { nullptr };
     bool _building { false };
     uint64_t _fetchSerial { 0 };   // counts the fetches; a finished handler acts only for the fetch it was made for   // the fetched file is being read and built: no new fetch for the same URL and version

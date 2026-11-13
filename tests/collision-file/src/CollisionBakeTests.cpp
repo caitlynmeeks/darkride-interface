@@ -1,0 +1,182 @@
+//
+//  CollisionBakeTests.cpp
+//  tests/collision-file/src
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#include "CollisionBakeTests.h"
+
+#include <cstdio>
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QUrl>
+
+#include <AccountManager.h>
+#include <AddressManager.h>
+#include <AssimpSerializer.h>
+#include <DependencyManager.h>
+#include <FBXSerializer.h>
+#include <NodeList.h>
+#include <OBJSerializer.h>
+#include <ResourceCache.h>
+#include <ResourceManager.h>
+#include <ResourceRequestObserver.h>
+#include <StatTracker.h>
+#include <hfm/CollisionFile.h>
+#include <hfm/ModelFormatRegistry.h>
+#include <model-networking/CollisionBake.h>
+#include <model-networking/ModelLoader.h>
+
+using namespace hfm;
+
+namespace {
+    void registerReaders() {
+        // as AssimpSkinTests does: the glTF reader asks the resource manager to normalize the model's address, and the
+        // resource manager needs a node list
+        if (!DependencyManager::isSet<ResourceManager>()) {
+            DependencyManager::registerInheritance<LimitedNodeList, NodeList>();
+            DependencyManager::set<AccountManager>();
+            DependencyManager::set<AddressManager>();
+            DependencyManager::set<NodeList>(NodeType::Agent);
+            DependencyManager::set<ResourceManager>();
+            DependencyManager::set<ResourceRequestObserver>();
+            DependencyManager::set<ResourceCacheSharedItems>();
+            DependencyManager::set<StatTracker>();
+        }
+        if (!DependencyManager::isSet<ModelFormatRegistry>()) {
+            auto registry = DependencyManager::set<ModelFormatRegistry>();
+            registry->addFormat(FBXSerializer());
+            registry->addFormat(OBJSerializer());
+            registry->addFormat(AssimpSerializer());
+        }
+    }
+
+    // a box from (x0, y0, z0) to (x1, y1, z1), as an OBJ file of twelve triangles
+    QByteArray boxObj(float x0, float y0, float z0, float x1, float y1, float z1) {
+        QByteArray obj;
+        const float xs[2] = { x0, x1 };
+        const float ys[2] = { y0, y1 };
+        const float zs[2] = { z0, z1 };
+        for (int i = 0; i < 8; ++i) {
+            obj += QString("v %1 %2 %3\n").arg(xs[i & 1]).arg(ys[(i >> 1) & 1]).arg(zs[(i >> 2) & 1]).toLatin1();
+        }
+        obj += "f 1 3 4\nf 1 4 2\nf 5 6 8\nf 5 8 7\nf 1 2 6\nf 1 6 5\nf 3 7 8\nf 3 8 4\nf 1 5 7\nf 1 7 3\nf 2 4 8\nf 2 8 6\n";
+        return obj;
+    }
+
+    bool bakeBytes(const QByteArray& data, const QUrl& url, CollisionMesh& mesh, QString& error) {
+        hfm::Model::Pointer model = ModelLoader().load(data, hifi::VariantMultiHash(), url, std::string());
+        if (!model) {
+            error = "not a model file this build can read";
+            return false;
+        }
+        collisionbake::prepare(*model);
+        return collisionbake::bake(*model, mesh, error);
+    }
+
+    int bakeTool(const QString& input, const QString& folder) {
+        QFile file(input);
+        if (!file.open(QIODevice::ReadOnly)) {
+            fprintf(stderr, "cannot read %s\n", qPrintable(input));
+            return 2;
+        }
+        const QByteArray data = file.readAll();
+        CollisionMesh mesh;
+        QString error;
+        if (!bakeBytes(data, QUrl::fromLocalFile(QFileInfo(input).absoluteFilePath()), mesh, error)) {
+            fprintf(stderr, "no collision mesh: %s\n", qPrintable(error));
+            return 3;
+        }
+        collisionfile::ReadResult result;
+        const QByteArray bytes = collisionfile::write(mesh, &result);
+        if (bytes.isEmpty()) {
+            fprintf(stderr, "no collision file (%zu points, %zu triangles): %s\n", mesh.points.size(), mesh.numTriangles(),
+                    collisionfile::describe(result));
+            return 4;
+        }
+        const QString name = collisionfile::fileName(bytes);
+        QDir().mkpath(folder);
+        QFile out(QDir(folder).filePath(name));
+        if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size()) {
+            fprintf(stderr, "cannot write %s\n", qPrintable(out.fileName()));
+            return 5;
+        }
+        out.close();
+        printf("%s\n", qPrintable(name));
+        fprintf(stderr, "%zu points, %zu triangles, %d bytes; the model's mesh from (%g, %g, %g) to (%g, %g, %g)\n",
+                mesh.points.size(), mesh.numTriangles(), (int)bytes.size(),
+                (double)mesh.sourceMinimum.x, (double)mesh.sourceMinimum.y, (double)mesh.sourceMinimum.z,
+                (double)mesh.sourceMaximum.x, (double)mesh.sourceMaximum.y, (double)mesh.sourceMaximum.z);
+        return 0;
+    }
+}
+
+void CollisionBakeTests::initTestCase() {
+    registerReaders();
+}
+
+void CollisionBakeTests::aBoxBakesToTheUnitBox() {
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY2(bakeBytes(boxObj(-2.0f, 0.0f, -3.0f, 2.0f, 0.5f, 3.0f), QUrl("file:///box.obj"), mesh, error), qPrintable(error));
+    QCOMPARE(mesh.numTriangles(), (size_t)12);
+    QCOMPARE(mesh.points.size(), (size_t)8);    // welded: a box has eight corners
+    QCOMPARE(mesh.bakeVersion, collisionbake::BAKE_VERSION);
+    glm::vec3 minimum(10.0f), maximum(-10.0f);
+    for (const glm::vec3& point : mesh.points) {
+        minimum = glm::min(minimum, point);
+        maximum = glm::max(maximum, point);
+        for (int axis = 0; axis < 3; ++axis) {
+            QVERIFY(std::abs(point[axis]) < 1.0e-5f || std::abs(point[axis] - 1.0f) < 1.0e-5f);     // every corner at 0 or 1
+        }
+    }
+    QVERIFY(glm::length(minimum) < 1.0e-5f);
+    QVERIFY(glm::length(maximum - glm::vec3(1.0f)) < 1.0e-5f);
+    QVERIFY(glm::length(mesh.sourceMinimum - glm::vec3(-2.0f, 0.0f, -3.0f)) < 1.0e-5f);
+    QVERIFY(glm::length(mesh.sourceMaximum - glm::vec3(2.0f, 0.5f, 3.0f)) < 1.0e-5f);
+    const QByteArray bytes = collisionfile::write(mesh);
+    QCOMPARE(bytes.size(), 72 + 12 * 8 + 12 * 12);
+}
+
+void CollisionBakeTests::theUnitSpaceDoesNotDependOnTheModelsSizeOrPlace() {
+    CollisionMesh small, large;
+    QString error;
+    QVERIFY2(bakeBytes(boxObj(0.0f, 0.0f, 0.0f, 1.0f, 2.0f, 4.0f), QUrl("file:///small.obj"), small, error), qPrintable(error));
+    QVERIFY2(bakeBytes(boxObj(100.0f, -50.0f, 7.0f, 110.0f, -30.0f, 47.0f), QUrl("file:///large.obj"), large, error), qPrintable(error));
+    QCOMPARE(small.points.size(), large.points.size());
+    QVERIFY(small.indices == large.indices);
+    for (size_t i = 0; i < small.points.size(); ++i) {
+        QVERIFY(glm::length(small.points[i] - large.points[i]) < 1.0e-4f);
+    }
+}
+
+void CollisionBakeTests::aModelWithNoTrianglesGivesNone() {
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY(!bakeBytes(QByteArray("v 0 0 0\nv 1 0 0\nv 0 1 0\n"), QUrl("file:///points.obj"), mesh, error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(mesh.points.empty());
+}
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    const QStringList arguments = app.arguments();
+    const int at = arguments.indexOf("--bake");
+    if (at >= 0) {
+        if (arguments.size() < at + 3) {
+            fprintf(stderr, "usage: --bake <model file> <folder>\n");
+            return 1;
+        }
+        registerReaders();
+        return bakeTool(arguments[at + 1], arguments[at + 2]);
+    }
+    CollisionBakeTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}

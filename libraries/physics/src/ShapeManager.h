@@ -64,6 +64,8 @@ public:
     bool hasShape(const JPH::Shape* shape) const;
 
     uint32_t getWorkRequestCount() const { return _workRequestCount; }
+    // true while a mesh shape asked for is still being built on a worker
+    bool hasPendingMeshShapes() const { return !_pendingMeshShapes.empty(); }
     uint32_t getWorkDeliveryCount() const { return _workDeliveryCount; }
 
 protected slots:

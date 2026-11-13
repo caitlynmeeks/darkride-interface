@@ -19,6 +19,8 @@
 
 #include "ServerTerrainEntityItem.h"
 
+#include "GroundProgress.h"
+
 #include <atomic>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -28,6 +30,7 @@
 #include <QtCore/QUrlQuery>
 
 #include <EntityTree.h>
+#include <NetworkingConstants.h>
 #include <PhysicsLogging.h>
 #include <ResourceManager.h>
 #include <SharedUtil.h>
@@ -81,6 +84,13 @@ void ServerTerrainEntityItem::computeShapeInfo(ShapeInfo& info) {
     withReadLock([&] { info = _shapeInfo; });
 }
 
+bool ServerTerrainEntityItem::isShapePending() const {
+    if (getShapeType() == SHAPE_TYPE_NONE) {
+        return false;
+    }
+    return resultWithReadLock<bool>([&] { return !_built || _serverLate; });
+}
+
 void ServerTerrainEntityItem::update() {
     // The properties are read outside the lock (their getters take the entity's read lock); the fetch and build state
     // under it
@@ -95,6 +105,8 @@ void ServerTerrainEntityItem::update() {
                 return;
             }
             _retryTime = 0;   // a failed fetch, tried again
+        } else {
+            _serverLate = false;   // another file, version or size: the last ask's outcome no longer stands
         }
         if ((_request || _building) && url == _requestURL && version == _requestVersion) {
             return;   // on its way, or being built
@@ -128,7 +140,14 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
     QUrlQuery query(fetchURL);
     query.addQueryItem("v", QString::number(version));
     fetchURL.setQuery(query);
-    ResourceRequest* request = DependencyManager::get<ResourceManager>()->createResourceRequest(this, fetchURL, true, -1, "ServerTerrainEntityItem::fetch");
+    // World content on a server comes from a web server or the world's own asset server: no other kind of address is
+    // asked for. (A web address is then held to the network rule set at the server's start, and its download to the
+    // size limit every web download has.)
+    const QString scheme = fetchURL.scheme().toLower();
+    const bool allowedScheme = scheme == HIFI_URL_SCHEME_HTTP || scheme == HIFI_URL_SCHEME_HTTPS || scheme == URL_SCHEME_ATP;
+    ResourceRequest* request = allowedScheme
+        ? DependencyManager::get<ResourceManager>()->createResourceRequest(this, fetchURL, true, -1, "ServerTerrainEntityItem::fetch")
+        : nullptr;
     const glm::ivec3 voxelCount = getVoxelCount();
     uint64_t serial = 0;
     withWriteLock([&] {
@@ -144,10 +163,13 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
         }
     });
     if (!request) {
-        qCWarning(physics) << "physics-server: terrain file" << url << "cannot be fetched: no request for that kind of URL";
+        qCWarning(physics) << "physics-server: terrain" << getName() << getID() << "has no ground here: its file's address is of a kind"
+            << "this server does not ask (" << scheme << "); a terrain file is fetched over http, https or atp";
         return;
     }
     request->setCacheEnabled(false);
+    // bytes arriving are the ground still on its way: the start's wait for the ground goes on while they come
+    connect(request, &ResourceRequest::progress, this, [](qint64, qint64) { ++groundProgressCounter(); });
     // The handler owns the request from the moment it takes it below: it keeps the object alive until it returns, on
     // every way out, and lets it go only then. While the file is being read and built the entity counts as still
     // fetching (_building), so update() asks once per URL and version.
@@ -174,13 +196,20 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
             _builtVersion = version;
         });
         if (result != ResourceRequest::Success) {
+            // A refusal (the network rule's, or the file's server saying no) is not asked again until the terrain names
+            // another file or version: the answer would be the same. Any other failure is tried again, since the
+            // file's server may only be late.
             const quint64 RETRY_INTERVAL = 10 * USECS_PER_SECOND;
-            qCWarning(physics) << "physics-server: terrain file" << url << "could not be fetched:" << resultString
-                << "(trying again in 10 s)";
+            const bool refused = result == ResourceRequest::AccessDenied;
+            qCWarning(physics) << "physics-server: terrain" << getName() << getID() << "file on" << QUrl(url).host()
+                << "could not be fetched:" << resultString
+                << (refused ? "(not asked again until the terrain's file changes)" : "(trying again in 10 s)");
             withWriteLock([&] {
                 _built = true;
                 _builtVoxelCount = expected;
-                _retryTime = usecTimestampNow() + RETRY_INTERVAL;
+                _retryTime = refused ? 0 : usecTimestampNow() + RETRY_INTERVAL;
+                // only a server that did not answer keeps the start waiting; one that answered settles it
+                _serverLate = result == ResourceRequest::ServerUnavailable || result == ResourceRequest::Timeout;
             });
             done();
             return;
@@ -192,6 +221,7 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
             qCWarning(physics) << "physics-server: terrain file" << url << "is not usable:" << QString::fromStdString(error);
             withWriteLock([&] {
                 _built = true;
+                _serverLate = false;
                 _builtVoxelCount = expected;
             });
             done();
@@ -202,6 +232,7 @@ void ServerTerrainEntityItem::fetch(const QString& url, uint32_t version) {
                 << "x" << grid.getVoxelCount().z << "voxels but the entity's dimensions hold" << expected.x << "x" << expected.y << "x" << expected.z;
             withWriteLock([&] {
                 _built = true;
+                _serverLate = false;
                 _builtVoxelCount = expected;
             });
             done();
@@ -282,6 +313,7 @@ void ServerTerrainEntityItem::build(const terrain::VoxelGrid& grid) {
         _shapeInfo = info;
         _shapeReady = true;
         _built = true;
+        _serverLate = false;
         _builtVoxelCount = voxelCount;
         if (!_collisionless) {
             _flags |= Simulation::DIRTY_SHAPE | Simulation::DIRTY_MASS;

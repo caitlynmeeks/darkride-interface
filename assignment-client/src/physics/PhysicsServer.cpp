@@ -39,6 +39,9 @@
 
 #include "../AssignmentDynamicFactory.h"
 #include "../entities/AssignmentParentFinder.h"
+
+#include "GroundProgress.h"
+#include "ServerModelEntityItem.h"
 #include "ServerTerrainEntityItem.h"
 #include "ServerTrackEntityItem.h"
 
@@ -62,7 +65,10 @@ PhysicsServer::PhysicsServer(ReceivedMessage& message) : ThreadedAssignment(mess
     DependencyManager::set<AssignmentDynamicFactory>();
     DependencyManager::registerInheritance<SpatialParentFinder, AssignmentParentFinder>();
     DependencyManager::set<EntityScriptingInterface>(false)->setPacketSender(&_entityEditSender);
-    DependencyManager::set<ResourceManager>();
+    // every address this server asks is one a world named (a terrain's file): the world-content rule, set once here,
+    // holds each web request to the network rule (judged, then asked at the judged address; every redirect judged
+    // again) and makes no request for any other kind of address
+    DependencyManager::set<ResourceManager>()->ruleWorldContent(QUrl("about:physics-server"));
 
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
     packetReceiver.registerListenerForTypes({ PacketType::OctreeStats, PacketType::EntityData, PacketType::EntityErase,
@@ -97,6 +103,9 @@ void PhysicsServer::run() {
     // Its Track entities hold their guideway's (the beam and pylons) the same way.
     EntityTypes::registerEntityType(EntityTypes::Terrain, "Terrain", ServerTerrainEntityItem::factory);
     EntityTypes::registerEntityType(EntityTypes::Track, "Track", ServerTrackEntityItem::factory);
+    // Its Model entities build a static mesh from the model's file when that is their collision shape (a road or a
+    // wall made from a model), away from the step.
+    EntityTypes::registerEntityType(EntityTypes::Model, "Model", ServerModelEntityItem::factory);
 
     _entityViewer.init();
     EntityTreePointer tree = _entityViewer.getTree();
@@ -159,7 +168,8 @@ void PhysicsServer::step() {
         _entityViewer.queryOctree();
         _lastQueryTime = now;
     }
-    if (now - _lastTerrainTime > TERRAIN_INTERVAL) {
+    // (ten times as often while the start of the world waits for its ground)
+    if (now - _lastTerrainTime > (_holdingForGround ? TERRAIN_INTERVAL / 10 : TERRAIN_INTERVAL)) {
         updateTerrains();
         _lastTerrainTime = now;
     }
@@ -180,9 +190,38 @@ void PhysicsServer::step() {
     // with no train, no vehicle and nothing awake, the step is skipped (round 9): a world of resting things costs nothing
     _physicsEngine->setIdleWhenStill(idleSkipAllowed() && _entitySimulation->getTrackSimulation()->getNumTrains() == 0
                                      && _entitySimulation->getVehicleSimulation()->getNumVehicles() == 0);
-    tree->withWriteLock([&] {
-        _physicsEngine->stepSimulation();
-    });
+    if (_holdingForGround) {
+        // The start of the world: three passes of the ground's update in a row with the first scene in, nothing
+        // fetching or reading and no mesh on a worker, and the hold ends; or the time limit does it.
+        // The limit is on standing still, not on the whole wait: while items keep arriving and finishing the hold
+        // goes on (a slow build is a slow start, never a fall); thirty seconds with nothing moving ends it, and so
+        // does a ceiling on the whole.
+        const quint64 GROUND_STALL_LIMIT = 30 * USECS_PER_SECOND;
+        const quint64 GROUND_HOLD_CEILING = 300 * USECS_PER_SECOND;
+        const int GROUND_CLEAN_PASSES = 3;
+        if (_holdStart == 0) {
+            _holdStart = now;
+            _groundProgressTime = now;
+        }
+        // (the progress time is stamped inside this pass, after `now` was read: never subtract it from an earlier `now`)
+        const bool stalled = now > _groundProgressTime && now - _groundProgressTime > GROUND_STALL_LIMIT;
+        const bool timedOut = stalled || now - _holdStart > GROUND_HOLD_CEILING;
+        if (_groundCleanPasses >= GROUND_CLEAN_PASSES || timedOut) {
+            _holdingForGround = false;
+            if (timedOut) {
+                qCWarning(physics) << "physics-server: THE WORLD'S GROUND IS NOT ALL IN (nothing moved for 30 s, or five minutes passed):"
+                    << "stepping anyway; a vehicle on ground still to come will fall";
+            }
+            qCInfo(physics) << "physics-server: the world's ground is" << (timedOut ? "not all in; stepping" : "in; stepping")
+                << "after" << (now - _holdStart) / 1000 << "ms (" << _physicsEngine->getNumCollisionObjects() << "bodies,"
+                << (_firstSceneIn ? "first scene in" : "no first scene yet") << ")";
+        }
+    }
+    if (!_holdingForGround) {
+        tree->withWriteLock([&] {
+            _physicsEngine->stepSimulation();
+        });
+    }
     if (_physicsEngine->hasOutgoingChanges()) {
         auto& collisionEvents = _physicsEngine->getCollisionEvents();
         tree->withWriteLock([&] {
@@ -272,7 +311,8 @@ void PhysicsServer::publishTrainStates() {
 }
 
 // The Terrain entities fetch their files and build their meshes from here, once a second; the Track entities build
-// their guideways' the same way.
+// their guideways' the same way, and the Model entities start their collision meshes' fetch and read (which run away
+// from this thread).
 void PhysicsServer::updateTerrains() {
     EntityTreePointer tree = _entityViewer.getTree();
     if (!tree) {
@@ -283,7 +323,17 @@ void PhysicsServer::updateTerrains() {
     unsigned int searchFilter = PickFilter::getBitMask(PickFilter::FlagBit::DOMAIN_ENTITIES);
     std::vector<std::shared_ptr<ServerTerrainEntityItem>> terrains;
     std::vector<std::shared_ptr<ServerTrackEntityItem>> tracks;
+    QVector<QUuid> modelIDs;
+    std::vector<std::shared_ptr<ServerModelEntityItem>> models;
+    // timed from here: gathering the entities under the tree's read lock is part of the pass
+    const quint64 updatesBegan = usecTimestampNow();
     tree->withReadLock([&] {
+        tree->evalEntitiesInSphereWithType(Vectors::ZERO, (float)TREE_SCALE, EntityTypes::Model, PickFilter(searchFilter), modelIDs);
+        for (const QUuid& id : modelIDs) {
+            if (auto model = std::dynamic_pointer_cast<ServerModelEntityItem>(tree->findEntityByID(id))) {
+                models.push_back(model);
+            }
+        }
         tree->evalEntitiesInSphereWithType(Vectors::ZERO, (float)TREE_SCALE, EntityTypes::Terrain, PickFilter(searchFilter), terrainIDs);
         for (const QUuid& id : terrainIDs) {
             if (auto terrain = std::dynamic_pointer_cast<ServerTerrainEntityItem>(tree->findEntityByID(id))) {
@@ -302,6 +352,41 @@ void PhysicsServer::updateTerrains() {
     }
     for (auto& track : tracks) {
         track->update();
+    }
+    for (auto& model : models) {
+        model->update();
+    }
+    // this pass runs on the server's own thread, beside the step: a slow one is said
+    const quint64 updatesTook = usecTimestampNow() - updatesBegan;
+    const quint64 SLOW_UPDATES = 1000;  // microseconds
+    if (updatesTook > SLOW_UPDATES) {
+        qCInfo(physics) << "physics-server: the once-a-second look at" << terrains.size() << "terrains," << tracks.size()
+            << "tracks and" << models.size() << "models took" << updatesTook / 1000.0 << "ms";
+    }
+    if (_holdingForGround) {
+        bool pending = !_firstSceneIn || _shapeManager.hasPendingMeshShapes();
+        for (auto& terrain : terrains) {
+            pending = pending || terrain->isShapePending();
+        }
+        for (auto& model : models) {
+            pending = pending || model->isShapePending();
+        }
+        _groundCleanPasses = pending ? 0 : _groundCleanPasses + 1;
+        // the ground's state as one number: how many items there are and how many are still on their way
+        size_t waiting = 0;
+        for (auto& terrain : terrains) {
+            waiting += terrain->isShapePending() ? 1 : 0;
+        }
+        for (auto& model : models) {
+            waiting += model->isShapePending() ? 1 : 0;
+        }
+        // ... and how many bytes of their files have come in: a file still arriving is progress too
+        const quint64 state = (((quint64)(terrains.size() + models.size() + tracks.size()) << 32) | ((quint64)waiting << 1)
+            | (_firstSceneIn ? 1 : 0)) + (groundProgressCounter().load() << 40);
+        if (state != _groundState) {
+            _groundState = state;
+            _groundProgressTime = usecTimestampNow();
+        }
     }
 }
 
@@ -445,6 +530,7 @@ void PhysicsServer::handleOctreePacket(QSharedPointer<ReceivedMessage> message, 
         _entityViewer.processEraseMessage(*message, senderNode);
     } else if (packetType == PacketType::EntityQueryInitialResultsComplete) {
         _entityViewer.handleInitialResultsComplete(message, senderNode);
+        _firstSceneIn = true;
     }
 }
 

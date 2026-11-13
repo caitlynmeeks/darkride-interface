@@ -57,12 +57,8 @@ void HTTPResourceRequest::cleanupTimer() {
     _sendTimer = nullptr;
 }
 
-// The metaverse's files host, files.<metaverse host>: a private file there goes only to a signed-in Darkride client.
-static bool isMetaverseFilesHost(const QUrl& url) {
-    const QUrl metaverse = NetworkingConstants::METAVERSE_SERVER_URL();
-    return url.scheme() == metaverse.scheme() && url.port() == metaverse.port() &&
-        url.host().compare("files." + metaverse.host(), Qt::CaseInsensitive) == 0;
-}
+// The metaverse's files host (NetworkingConstants): a private file there goes only to a signed-in Darkride client.
+using NetworkingConstants::isMetaverseFilesHost;
 
 // The player's login as an Authorization header value, or nothing when signed out or expired. Read as it is, without
 // AccountManager::hasValidAccessToken, which may start a token refresh from this thread.
@@ -82,6 +78,12 @@ void HTTPResourceRequest::doSend() {
     // refused the file is asked: never _url, which may be anyone's and only redirected there
     _requestUrl = _url;
     _viaRedirectCache = false;
+    if (_ourHostsOnly && !_ruled) {
+        // its hops are judged only on the ruled path: refused rather than sent where Qt's redirects lead
+        _hopUrl = _url;
+        finishRefused("our own hosts only, without the network rule");
+        return;
+    }
     if (_withAccessToken) {
         _requestUrl = _accessTokenUrl;
     } else if (_ruled) {
@@ -102,6 +104,10 @@ void HTTPResourceRequest::doSend() {
 }
 
 void HTTPResourceRequest::judgeAndSend() {
+    if (_ourHostsOnly && !NetworkingConstants::isOurContentHost(_hopUrl)) {
+        finishRefused("not one of Darkride's own content hosts");
+        return;
+    }
     const int judging = ++_judging;
     ScriptNetworkPolicy::decide(_hopUrl, _ruleOrigin, this, [this, judging](const ScriptNetworkPolicy::Decision& decision) {
         if (judging != _judging || _state != InProgress) {
@@ -261,6 +267,7 @@ void HTTPResourceRequest::onRequestFinished() {
                 qWarning(networking) << "Refused a download over the size limit for its kind:" << _url.toString()
                                      << _reply->bytesAvailable() << "bytes";
                 _result = Error;
+                _stoppedForSize = true;
                 break;
             }
             _data = _reply->readAll();
@@ -441,6 +448,7 @@ void HTTPResourceRequest::onDownloadProgress(qint64 bytesReceived, qint64 bytesT
         cleanupTimer();
 
         _result = Error;
+        _stoppedForSize = true;
         _state = Finished;
         emit finished();
 

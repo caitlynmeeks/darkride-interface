@@ -77,7 +77,13 @@ void ReceivedMessage::appendPacket(NLPacket& packet) {
 
     ++_numPackets;
 
-    _data.append(packet.getPayload(), packet.getPayloadSize());
+    if (!_discarding) {
+        _data.append(packet.getPayload(), packet.getPayloadSize());
+    } else if (!_data.isNull()) {
+        // nobody reads a message given up: what had arrived is let go here, on the thread that fills it, and is not
+        // kept until a last packet that may never come
+        _data = QByteArray();
+    }
 
     if (_numPackets % EMIT_PROGRESS_EVERY_X_PACKETS == 0) {
         emit progress(getSize());

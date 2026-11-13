@@ -212,8 +212,12 @@ void EntityEditFilters::addFilter(EntityItemID entityID, QString filterURL) {
     _filterDataMap.insert(entityID, filterData);
     _lock.unlock();
    
-    auto scriptRequest = DependencyManager::get<ResourceManager>()->createResourceRequest(
-        this, scriptURL, true, -1, "EntityEditFilters::addFilter");
+    // the server's own filter (no entity: its owner's settings) is asked as it always was, a web address on the
+    // server's computer or network included; a zone's filter is a world's address, held to the server's rule
+    auto resourceManager = DependencyManager::get<ResourceManager>();
+    auto scriptRequest = entityID.isNull()
+        ? resourceManager->createOwnerResourceRequest(this, scriptURL, true, -1, "EntityEditFilters::addFilter")
+        : resourceManager->createResourceRequest(this, scriptURL, true, -1, "EntityEditFilters::addFilter");
     if (!scriptRequest) {
         qWarning() << "Could not create ResourceRequest for Entity Edit filter.";
         scriptRequestFinished(entityID);

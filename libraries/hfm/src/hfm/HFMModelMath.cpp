@@ -360,4 +360,84 @@ MeshSanitizeResult sanitizeMesh(hfm::Mesh& mesh) {
     return result;
 }
 
+StaticMeshPointsResult collectStaticMeshPoints(const hfm::Model& model, const std::vector<glm::mat4>& jointTransforms,
+                                               const glm::mat4& postTransform, std::vector<glm::vec3>& points,
+                                               std::vector<int32_t>& triangleIndices, bool turnMirroredTriangles) {
+    const uint32_t TRIANGLE_STRIDE = 3;
+    points.clear();
+    triangleIndices.clear();
+
+    // A mesh instance is one mesh under one transform; the shapes come grouped by instance, one shape per part of
+    // the mesh. Each instance is named here by its first shape, which carries the instance's joint.
+    std::vector<std::vector<uint32_t>> instancesPerMesh(model.meshes.size());
+    uint32_t numInstances = 0;
+    for (uint32_t shapeIndex = 0; shapeIndex < (uint32_t)model.shapes.size();) {
+        const uint32_t meshIndex = model.shapes[shapeIndex].mesh;
+        if (meshIndex >= (uint32_t)model.meshes.size()) {
+            ++shapeIndex;   // a shape of no mesh: nothing to collide with
+            continue;
+        }
+        const uint32_t numMeshParts = (uint32_t)model.meshes[meshIndex].parts.size();
+        instancesPerMesh[meshIndex].push_back(shapeIndex);
+        shapeIndex += std::max(numMeshParts, 1u);
+        ++numInstances;
+    }
+    if (numInstances > MAX_STATIC_MESH_INSTANCES) {
+        return StaticMeshPointsResult::TooManyInstances;
+    }
+    size_t totalNumVertices = 0;
+    for (uint32_t meshIndex = 0; meshIndex < (uint32_t)model.meshes.size(); ++meshIndex) {
+        totalNumVertices += instancesPerMesh[meshIndex].size() * model.meshes[meshIndex].triangleListMesh.vertices.size();
+    }
+    if (totalNumVertices > MAX_STATIC_MESH_VERTICES) {
+        return StaticMeshPointsResult::TooManyVertices;
+    }
+    points.reserve(totalNumVertices);
+
+    for (uint32_t meshIndex = 0; meshIndex < (uint32_t)model.meshes.size(); ++meshIndex) {
+        const auto& triangleListMesh = model.meshes[meshIndex].triangleListMesh;
+        const auto& vertices = triangleListMesh.vertices;
+        const auto& indices = triangleListMesh.indices;
+        for (uint32_t firstShapeIndex : instancesPerMesh[meshIndex]) {
+            const auto& shape = model.shapes[firstShapeIndex];
+            glm::mat4 localTransform = postTransform;
+            if (shape.joint != hfm::UNDEFINED_KEY) {
+                const glm::mat4 jointMatrix = shape.joint < (uint32_t)jointTransforms.size() ? jointTransforms[shape.joint] : glm::mat4(1.0f);
+                localTransform = postTransform * jointMatrix;
+                if (shape.skinDeformer != hfm::UNDEFINED_KEY && shape.skinDeformer < (uint32_t)model.skinDeformers.size()) {
+                    const auto& clusters = model.skinDeformers[shape.skinDeformer].clusters;
+                    if (!clusters.empty()) {
+                        localTransform = localTransform * clusters.back().inverseBindMatrix;
+                    }
+                }
+            }
+            const uint32_t meshIndexOffset = (uint32_t)points.size();
+            const bool mirrored = turnMirroredTriangles && glm::determinant(glm::mat3(localTransform)) < 0.0f;
+            for (const glm::vec3& vertex : vertices) {
+                points.push_back(glm::vec3(localTransform * glm::vec4(vertex, 1.0f)));
+            }
+            for (const glm::ivec2& part : triangleListMesh.parts) {
+                // a part's index count is cut to whole triangles, and a part reaching past the list is cut to the list
+                if (part.x < 0 || part.y <= 0 || (size_t)part.x >= indices.size()) {
+                    continue;
+                }
+                size_t numIndices = std::min((size_t)part.y, indices.size() - (size_t)part.x);
+                numIndices -= numIndices % TRIANGLE_STRIDE;
+                const size_t firstNewIndex = triangleIndices.size();
+                for (size_t i = 0; i < numIndices; ++i) {
+                    triangleIndices.push_back((int32_t)(indices[(size_t)part.x + i] + meshIndexOffset));
+                }
+                if (mirrored) {
+                    // under a transform that mirrors, a triangle's stored order faces the other way: two of its
+                    // points change places, so its front stays the side the model shows
+                    for (size_t i = firstNewIndex; i + 2 < triangleIndices.size(); i += TRIANGLE_STRIDE) {
+                        std::swap(triangleIndices[i + 1], triangleIndices[i + 2]);
+                    }
+                }
+            }
+        }
+    }
+    return StaticMeshPointsResult::Ok;
+}
+
 };

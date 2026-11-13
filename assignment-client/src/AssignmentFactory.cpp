@@ -20,6 +20,7 @@
 #include "entities/EntityServer.h"
 #include "messages/MessagesMixer.h"
 #include "physics/PhysicsServer.h"
+#include "physics/ServerMemory.h"
 #include "scripts/EntityScriptServer.h"
 
 ThreadedAssignment* AssignmentFactory::unpackAssignment(ReceivedMessage& message) {
@@ -47,6 +48,9 @@ ThreadedAssignment* AssignmentFactory::unpackAssignment(ReceivedMessage& message
         case Assignment::EntityScriptServerType:
             return new EntityScriptServer(message);
         case Assignment::PhysicsServerType:
+            // this process is the physics server from here on: its allocator setting first (physics/ServerMemory.h)
+            qInfo() << "physics-server: freed blocks of 64 KB or more go back to the system:"
+                << (physicsServerMemory::returnFreedBlocks() ? "set" : "nothing to set on this system");
             return new PhysicsServer(message);
         default:
             return nullptr;

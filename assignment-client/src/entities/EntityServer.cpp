@@ -43,7 +43,9 @@ EntityServer::EntityServer(ReceivedMessage& message) :
     OctreeServer(message),
     _entitySimulation(nullptr)
 {
-    DependencyManager::set<ResourceManager>();
+    // a world names what this server fetches (a Zone's shape, a zone's edit filter): held to the network rule, and
+    // nothing of this computer's files
+    DependencyManager::set<ResourceManager>()->ruleWorldContent(QUrl("about:entity-server"));
     DependencyManager::set<ResourceCacheSharedItems>();
     DependencyManager::set<ScriptCache>();
     DependencyManager::set<PluginManager>()->instantiate();

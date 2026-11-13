@@ -16,6 +16,8 @@
 
 #include <QNetworkDiskCache>
 #include <QObject>
+#include <atomic>
+
 #include <QtCore/QMutex>
 #include <QThread>
 
@@ -41,6 +43,15 @@ public:
         const bool isObservable = true,
         const qint64 callerId = -1,
         const QString& extra = "");
+    /// A request the server's owner asked for in its own settings (the entity server's edit filter): made as before
+    /// ruleWorldContent, whatever its scheme or host. Only that one request; a world naming the same address is held
+    /// to the rule as any other.
+    ResourceRequest* createOwnerResourceRequest(
+        QObject* parent,
+        const QUrl& url,
+        const bool isObservable = true,
+        const qint64 callerId = -1,
+        const QString& extra = "");
 
     void init();
     void cleanup();
@@ -57,10 +68,20 @@ public:
     /// requests are all its scripts' (the entity script server: its scripts, their includes, the sounds they load).
     /// Set once, at the process's start.
     void ruleEveryWebRequest(const QUrl& origin);
+    /// A server's world content (the entity server's Zone shapes, the physics server's Terrain files, and the like):
+    /// every web request held to the network rule as ruleEveryWebRequest does, and nothing but http, https, atp and qrc
+    /// made at all in this process: no file of this computer, no ftp, no other scheme. Once, at the server's start.
+    void ruleWorldContent(const QUrl& origin);
+    bool isWorldContentRuled();
+    /// http, https, atp, qrc: the schemes a server's world content may name
+    static bool isWorldContentScheme(const QString& scheme);
 
     QNetworkDiskCache* networkDiskCache = new QNetworkDiskCache();
 
 private:
+    ResourceRequest* makeRequest(QObject* parent, const QUrl& url, bool isObservable, qint64 callerId,
+                                 const QString& extra, bool ownerRequest);
+
     QThread _thread;
 
     using PrefixMap = std::map<QString, QString>;
@@ -70,6 +91,7 @@ private:
     QMutex _prefixMapLock;
 
     QUrl _everyWebRequestRuleOrigin;   // ruleEveryWebRequest; empty: none
+    std::atomic<bool> _worldContentOnly { false };  // ruleWorldContent; read without the lock (the app never sets it)
     QMutex _ruleLock;
 
 };

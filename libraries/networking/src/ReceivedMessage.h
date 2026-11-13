@@ -38,6 +38,10 @@ public:
     void appendPacket(NLPacket& packet);
 
     bool failed() const { return _failed; }
+
+    // The receiver has given this message up (a transfer past its size limit): the packets still to come are counted
+    // and dropped and what had arrived is let go with the next one, so nothing of it is held. Safe from any thread.
+    void discardFurtherData() { _discarding = true; }
     bool isComplete() const { return _isComplete; }
 
     NLPacket::LocalID getSourceID() const { return _sourceID; }
@@ -103,6 +107,7 @@ private:
 
     std::atomic<bool> _isComplete { true };  
     std::atomic<bool> _failed { false };
+    std::atomic<bool> _discarding { false };
 };
 
 Q_DECLARE_METATYPE(ReceivedMessage*)

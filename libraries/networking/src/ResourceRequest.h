@@ -95,6 +95,9 @@ public:
     QUrl getUrl() const { return _url; }
     QUrl getRelativePathUrl() const { return _relativePathURL; }
     bool loadedFromCache() const { return _loadedFromCache; }
+    // true when the request failed because the file is larger than its kind may be (ResourceSizeLimit): the answer
+    // would be the same next time, so the asker need not ask that address again
+    bool stoppedForSize() const { return _stoppedForSize; }
     bool getRangeRequestSuccessful() const { return _rangeRequestSuccessful; }
     uint64_t getTotalSizeOfResource() const { return _totalSizeOfResource; }
     QString getWebMediaType() const { return _webMediaType; }
@@ -106,6 +109,9 @@ public:
     /// world: an HTTP download then judges each address it goes to and connects only to the checked one.
     void setNetworkRule(const QUrl& origin, bool worldIsLocal) { _ruled = true; _ruleOrigin = origin; _ruleWorldIsLocal = worldIsLocal; }
     bool isNetworkRuled() const { return _ruled; }
+    // A web request that may reach only Darkride's own content hosts (NetworkingConstants::isOurContentHost): the
+    // first address and every redirect judged by it, besides the network rule, which it needs (set either first)
+    void setOurHostsOnly(bool ourHostsOnly) { _ourHostsOnly = ourHostsOnly; }
     QUrl networkRuleOrigin() const { return _ruleOrigin; }
 
     static QString toHttpDateString(uint64_t msecsSinceEpoch);
@@ -131,7 +137,9 @@ protected:
     bool _ruled { false };
     QUrl _ruleOrigin;
     bool _ruleWorldIsLocal { false };
+    bool _ourHostsOnly { false };
     bool _loadedFromCache { false };
+    bool _stoppedForSize { false };
     ByteRange _byteRange;
     bool _rangeRequestSuccessful { false };
     uint64_t _totalSizeOfResource { 0 };
