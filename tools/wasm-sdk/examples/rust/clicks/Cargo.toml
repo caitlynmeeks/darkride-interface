@@ -1,0 +1,19 @@
+[package]
+name = "clicks"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+# a script is a library built as one WebAssembly module
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+darkride = { path = "../../../rust/darkride" }
+
+# small and quick to load; a panic is logged with its line (by the darkride crate), then stops the call
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

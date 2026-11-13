@@ -9,11 +9,14 @@
 //
 //  orbit, in Rust: the same script as tools/wasm-sdk/examples/c/orbit.c. On each frame it moves the avatar on a
 //  circle around where it started, adds an entity to orbit around, measures the distance to it with Vec3.distance,
-//  prints what it does, fires a timer, and stops itself after a while.
+//  prints what it does, fires a timer, and stops itself after a while. It is written against the typed API
+//  (darkride::api): a name the engine does not have is a build error.
 //
 
-use darkride::{global, print, set_timeout, Object, Value, Vec3};
+use darkride::api::{self, Entities, MyAvatar, Script, Test};
+use darkride::{print, set_timeout, Connection, Value, Vec3};
 use std::cell::RefCell;
+use std::rc::Rc;
 
 const RADIUS: f64 = 2.0; // metres
 const TURN_SECONDS: f64 = 8.0; // one orbit
@@ -34,9 +37,8 @@ thread_local! {
     static ORBIT: RefCell<Orbit> = RefCell::new(Orbit::default());
 }
 
-/// Adds the entity to orbit around: false when there is no world to add it to yet (the id comes back null).
+/// Adds the entity to orbit around: false when there is no world to add it to yet (the id comes back empty).
 fn add_entity(center: Vec3) -> bool {
-    let entities = global("Entities").unwrap();
     let position = Vec3::new(center.x, center.y + 1.0, center.z);
     let properties = Value::map([
         ("type", "Box".into()),
@@ -46,17 +48,17 @@ fn add_entity(center: Vec3) -> bool {
         ("color", Value::map([("red", 0.into()), ("green", 140.into()), ("blue", 255.into())])),
         ("lifetime", 120.into()),
     ]);
-    match entities.call("addEntity", &[properties]) {
+    match Entities::add_entity(properties) {
         Err(e) => {
             darkride::error(&format!("orbit: addEntity failed: {e}"));
             true // refused for good: not worth another try
         }
-        Ok(id) if id.is_null() => false,
+        Ok(id) if id.is_empty() => false,
         Ok(id) => {
-            print!("orbit: added entity {}", id.text());
-            ORBIT.with(|o| o.borrow_mut().entity = Some(id.text().to_string()));
-            let distance = global("Vec3").unwrap().call("distance", &[center.into(), position.into()]);
-            print!("orbit: Vec3.distance to the entity = {:.3}", distance.map(|d| d.number()).unwrap_or(0.0));
+            print!("orbit: added entity {id}");
+            ORBIT.with(|o| o.borrow_mut().entity = Some(id));
+            // the engine's own Vec3 (api::Vec3), to show a call that answers with a number
+            print!("orbit: Vec3.distance to the entity = {:.3}", api::Vec3::distance(center, position).unwrap_or(0.0));
             true
         }
     }
@@ -79,7 +81,8 @@ fn timer() {
     }
 }
 
-fn update(script: Object, avatar: Object, delta: f64) -> bool {
+/// One frame; false when the script has run its time.
+fn update(delta: f64) -> bool {
     let (position, frames, elapsed, center) = ORBIT.with(|o| {
         let mut o = o.borrow_mut();
         o.elapsed += delta;
@@ -88,18 +91,18 @@ fn update(script: Object, avatar: Object, delta: f64) -> bool {
         let p = Vec3::new(o.center.x + RADIUS * o.angle.cos(), o.center.y, o.center.z + RADIUS * o.angle.sin());
         (p, o.frames, o.elapsed, o.center)
     });
-    if let Err(e) = avatar.set("position", position) {
+    if let Err(e) = MyAvatar::set_position(position) {
         if frames == 1 {
             darkride::error(&format!("orbit: setting MyAvatar.position failed: {e}"));
         }
     }
     if frames % 120 == 0 {
-        let calls = script.call("statistics", &[]).ok().and_then(|s| s.get("calls").map(|c| c.number())).unwrap_or(0.0);
+        let calls = Script::statistics().ok().and_then(|s| s.get("calls").map(|c| c.number())).unwrap_or(0.0);
         print!("orbit: {elapsed:.1} s, {frames} frames, {:.1} Hz, {calls:.0} host calls", frames as f64 / elapsed);
     }
     if elapsed >= RUN_SECONDS {
-        if let Some(at) = avatar.get("position").ok().as_ref().and_then(Vec3::from_value) {
-            let away = ((at.x - center.x).powi(2) + (at.z - center.z).powi(2)).sqrt();
+        if let Ok(at) = MyAvatar::position() {
+            let away = (at - center).horizontal().length();
             print!("orbit: done after {elapsed:.1} s and {frames} frames; the avatar is at ({:.2}, {:.2}, {:.2}), {away:.2} m from the centre", at.x, at.y, at.z);
         }
         return false;
@@ -108,28 +111,26 @@ fn update(script: Object, avatar: Object, delta: f64) -> bool {
 }
 
 fn start() {
-    let (Some(script), Some(avatar), Some(_), Some(_)) = (global("Script"), global("MyAvatar"), global("Entities"), global("Vec3")) else {
-        darkride::error("orbit: missing globals");
-        return;
-    };
-    let Some(center) = avatar.get("position").ok().as_ref().and_then(Vec3::from_value) else {
-        darkride::error("orbit: cannot read MyAvatar.position");
-        return;
+    let center = match MyAvatar::position() {
+        Ok(center) => center,
+        Err(e) => {
+            darkride::error(&format!("orbit: cannot read MyAvatar.position: {e}"));
+            return;
+        }
     };
     ORBIT.with(|o| o.borrow_mut().center = center);
     print!("orbit: starting at ({:.2}, {:.2}, {:.2}), radius {RADIUS:.1} m, one turn in {TURN_SECONDS:.0} s", center.x, center.y, center.z);
     // the entity is added a second from now, and each second after that until the world has loaded
     let _ = set_timeout(1000, timer);
 
-    let connection: std::rc::Rc<RefCell<Option<darkride::Connection>>> = Default::default();
+    let connection: Rc<RefCell<Option<Connection>>> = Default::default();
     let mine = connection.clone();
-    *connection.borrow_mut() = script.connect("update", move |args| {
-        let delta = args.first().map(|d| d.number()).unwrap_or(0.0);
-        if !update(script, avatar, delta) {
+    *connection.borrow_mut() = Script::on_update(move |delta_time| {
+        if !update(delta_time) {
             if let Some(c) = mine.borrow_mut().take() {
                 c.disconnect();
             }
-            let _ = script.call("stop", &[]);
+            let _ = Script::stop();
         }
     });
     if connection.borrow().is_none() {
@@ -139,13 +140,11 @@ fn start() {
 
 fn stop() {
     if let Some(id) = ORBIT.with(|o| o.borrow_mut().entity.take()) {
-        let _ = global("Entities").unwrap().call("deleteEntity", &[id.into()]);
+        let _ = Entities::delete_entity(&id);
     }
     print!("orbit: bye");
     // under --testScript the Test object exists: quit the client, as the test scripts do
-    if let Some(test) = global("Test") {
-        let _ = test.call("quit", &[]);
-    }
+    let _ = Test::quit();
 }
 
 darkride::script!(start, stop);
