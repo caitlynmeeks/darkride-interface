@@ -254,6 +254,10 @@ enum class Action {
     // how far the chest is turned from the person's resting posture (a rotation in the avatar's frame, no position),
     // from face tracking's body: desktop mode turns the spine by it under the arms' IK, on top of the animation
     CHEST_TURN,
+    // where each elbow points (the IK's pole vector: a direction in the avatar's frame, as the pose's translation, no
+    // rotation), from face tracking's body: desktop mode bends the arm toward it instead of guessing
+    LEFT_HAND_POLE_VECTOR,
+    RIGHT_HAND_POLE_VECTOR,
 
     NUM_ACTIONS
 };

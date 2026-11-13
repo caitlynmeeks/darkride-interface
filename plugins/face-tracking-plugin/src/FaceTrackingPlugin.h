@@ -80,6 +80,7 @@ private:
     void stopTracking(bool wait);
     void onOutput(quint64 generation, const FaceTracker::Output& output);
     void releaseFace();
+    void trackArms(const FaceTracker::Output& output);
     void trackHands(const FaceTracker::Output& output, const controller::InputCalibrationData& inputCalibrationData);
     void updateHands(float deltaTime, const controller::InputCalibrationData& inputCalibrationData);
     void releaseHand(int side);
@@ -124,6 +125,7 @@ private:
         glm::quat rotation;
         std::array<std::array<glm::quat, 4>, 5> fingers;  // thumb to little finger, each from its base
         std::array<glm::vec3, HandLandmarker::NUM_LANDMARKS> shape;  // the landmarks from the wrist
+        glm::vec3 pole { 0.0f, -1.0f, 0.0f };  // where the elbow points (the IK's pole vector), a direction
     };
     // the One Euro filter's speeds for a hand (FaceTrackingPlugin.cpp): across and up and down, nearer and farther, its
     // turn and each finger joint's
@@ -131,6 +133,7 @@ private:
         float across { 0.0f };
         float depth { 0.0f };
         float turn { 0.0f };
+        float pole { 0.0f };
         std::array<std::array<float, 4>, 5> fingers {};
     };
     std::array<HandTarget, 2> _handTargets;  // the tracker's, filtered
@@ -142,6 +145,19 @@ private:
     std::array<float, 2> _sinceHand { { 0.0f, 0.0f } };
     std::array<float, 2> _handIn { { 0.0f, 0.0f } };  // 0 at the arm's rest, 1 where the camera sees the hand
     float _sinceHandsFrame { 0.0f };  // since the tracker's last frame with the hands, for the filter
+    // the main thread's: each arm (left, right) as the body model last saw it, in the avatar's frame
+    struct ArmShape {
+        glm::vec3 upper;       // from the shoulder toward the elbow, a direction
+        glm::vec3 fore;        // from the elbow toward the wrist, a direction
+        float split { 0.5f };  // the upper arm's share of the arm's length
+        glm::vec2 wristPixel;  // the wrist in the frame's pixels: whether the hand seen is this arm's
+        quint64 frame { 0 };   // the camera frame it was seen on
+        bool seen { false };
+    };
+    std::array<ArmShape, 2> _arms;
+    std::array<int, 2> _handFrames { { 0, 0 } };     // since the last log line: frames each hand was seen on,
+    std::array<int, 2> _armFrames { { 0, 0 } };      // and of those, the ones its arm placed it
+    QElapsedTimer _sinceArmsLogged;
     glm::vec2 _faceCenter;   // the last face seen: the point between the eyes, and its width, in the frame's pixels
     float _faceWidth { 0.0f };
 

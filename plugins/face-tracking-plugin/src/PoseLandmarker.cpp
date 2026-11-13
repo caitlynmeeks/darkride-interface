@@ -210,8 +210,15 @@ bool PoseLandmarker::landmarks(const QImage& frame, const CropSquare& crop, Resu
 
     const float* points = _landmarker.output(0);
     const float* heatmap = _landmarker.output(3);
+    const float* world = _landmarker.output(4);
     const float c = std::cos(crop.rotation);
     const float s = std::sin(crop.rotation);
+    // the world points are in the crop's frame: turned back by the crop's turn, as MediaPipe does
+    // (WorldLandmarkProjectionCalculator)
+    for (int i = 0; i < NUM_LANDMARKS; i++) {
+        const float* w = world + 3 * i;
+        result.world[i] = glm::vec3(c * w[0] - s * w[1], s * w[0] + c * w[1], w[2]);
+    }
     glm::vec2 cropPoints[2];
     for (int i = 0; i < MODEL_POINTS; i++) {
         if (i >= NUM_LANDMARKS && i != CROP_MIDDLE_POINT && i != CROP_CIRCLE_POINT) {

@@ -49,6 +49,10 @@ public:
         // the frame's pixels, as the camera sees it (not mirrored); z in pixels too, smaller is nearer the camera
         std::array<glm::vec3, NUM_LANDMARKS> landmarks;
         std::array<float, NUM_LANDMARKS> visibility;  // how likely each point is in the frame and not hidden, 0 to 1
+        // the body's own shape in metres, from between the hips: x toward the picture's right, y down, z away from
+        // the camera, as the camera sees it (not mirrored). The model's guess of depth, not the camera's: the same
+        // whatever the camera's field of view
+        std::array<glm::vec3, NUM_LANDMARKS> world;
     };
 
     PoseLandmarker() = default;

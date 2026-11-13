@@ -162,6 +162,15 @@ void MySkeletonModel::updateRig(float deltaTime, glm::mat4 parentTransform) {
         if (chestTurn.isValid()) {
             params.chestTurn = avatarToRigPose.rot() * chestTurn.getRotation() * glm::inverse(avatarToRigPose.rot());
         }
+        // and where its elbows point, for the arms' IK
+        auto leftPole = DependencyManager::get<UserInputMapper>()->getPoseState(controller::Action::LEFT_HAND_POLE_VECTOR);
+        if (leftPole.isValid()) {
+            params.leftHandPoleVector = avatarToRigPose.rot() * leftPole.getTranslation();
+        }
+        auto rightPole = DependencyManager::get<UserInputMapper>()->getPoseState(controller::Action::RIGHT_HAND_POLE_VECTOR);
+        if (rightPole.isValid()) {
+            params.rightHandPoleVector = avatarToRigPose.rot() * rightPole.getTranslation();
+        }
     }
 
     //

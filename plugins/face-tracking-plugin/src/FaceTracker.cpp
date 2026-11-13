@@ -483,6 +483,25 @@ void FaceTracker::process(const QImage& image) {
         bodyTime.start();
         output.body = _poseLandmarker->process(frame);
         output.bodyFresh = true;
+        // a wrist the body model sees in the frame that no followed hand is on is likely a hand coming into view (lifted
+        // from below the frame): the hand model looks for it on the next frame
+        if (_handLandmarker && output.body.found) {
+            const float NEAR = 0.1f * std::max(frame.width(), frame.height());
+            for (int wrist : { PoseLandmarker::LEFT_WRIST, PoseLandmarker::RIGHT_WRIST }) {
+                const glm::vec2 at(output.body.landmarks[wrist]);
+                if (output.body.visibility[wrist] < 0.5f || at.x < 0.0f || at.y < 0.0f || at.x > frame.width() ||
+                    at.y > frame.height()) {
+                    continue;
+                }
+                const bool followed = std::any_of(output.hands.hands.begin(), output.hands.hands.end(),
+                                                  [&](const HandLandmarker::Hand& hand) {
+                    return glm::distance(at, glm::vec2(hand.landmarks[HandLandmarker::WRIST])) < NEAR;
+                });
+                if (!followed) {
+                    _handLandmarker->searchSoon();
+                }
+            }
+        }
         _bodyTimes.push_back(bodyTime.nsecsElapsed() / 1.0e6f);
         _frameTimes.push_back(frameTime.nsecsElapsed() / 1.0e6f);
         if (_bodyTimes.size() >= MODEL_TIMES_LOG_EVERY) {

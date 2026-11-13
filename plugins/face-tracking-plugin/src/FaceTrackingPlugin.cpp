@@ -16,6 +16,7 @@
 
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
+#include <QtCore/QLoggingCategory>
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -28,6 +29,8 @@
 #include <PathUtils.h>
 #include <SettingHandle.h>
 #include <SharedUtil.h>
+
+Q_DECLARE_LOGGING_CATEGORY(faceTracking)  // FaceTracker.cpp's
 
 const char* FaceTrackingPlugin::NAME = "Face Tracking";
 const char* FaceTrackingPlugin::ID = "FaceTracking";
@@ -114,10 +117,11 @@ const std::array<int, NUM_SHAPES>& modelIndices() {
     return indices;
 }
 
-// the head's and the chest's turns: pose channels whose standard joints (the hips, the right thigh) this device doesn't
-// send; its hands' and fingers' channels are their own joints'
+// the head's and the chest's turns and where the elbows point: pose channels whose standard joints (the hips, the right
+// thigh, leg and foot) this device doesn't send; its hands' and fingers' channels are their own joints'
 const int HEAD_TURN_CHANNEL = 0;
 const int CHEST_TURN_CHANNEL = 1;
+const int POLE_CHANNELS[2] = { 2, 3 };  // left, right
 
 // the face eases toward each frame's weights (the camera's 30 a second, drawn at the display's rate): about MediaPipe's
 // prototype's half-way-each-frame at 30 a second
@@ -177,7 +181,9 @@ const int FINGER_LANDMARKS[NUM_FINGERS][JOINTS_PER_FINGER] = {
     { HandLandmarker::PINKY_MCP, HandLandmarker::PINKY_PIP, HandLandmarker::PINKY_DIP, HandLandmarker::PINKY_TIP },
 };
 
-const float WEBCAM_FIELD_OF_VIEW = 65.0f;  // degrees across; most laptop and desk webcams are 60 to 78
+// how far away the face and a hand are comes from how big they look and the camera's field of view, which the system
+// doesn't say (macOS has no such thing for a webcam): a guess, used only where the body model doesn't see the arm
+const float WEBCAM_FIELD_OF_VIEW = 65.0f;  // degrees across; most laptop and desk webcams are 50 to 78
 const float FACE_WIDTH = 0.14f;            // meters across the cheekbones, an adult's
 const float SURE_HANDEDNESS = 0.65f;     // below it, which hand it is may come from the hands followed instead
 // the palm: the wrist and the fingers' bases. A hand whose palm is cut by the frame's edge (typing, at its bottom) is
@@ -188,6 +194,21 @@ const int PALM_LANDMARKS[] = { HandLandmarker::WRIST, HandLandmarker::INDEX_FING
 const float HAND_ARRIVE_SECONDS = 0.25f;  // a hand rises from the arm's rest to where it's seen
 const float HAND_HOLD_SECONDS = 0.3f;     // a hand lost this long is held where it was (a waving hand blurs)
 const float HAND_LEAVE_SECONDS = 0.3f;    // then goes back to the arm's rest, and the animation has the arm again
+
+// The arms come from the body model's own 3D points (its world landmarks, in metres; their depth is the model's guess,
+// the same with any camera): the directions of the upper arm and the forearm, put on the avatar's own arm from its
+// shoulder (retargeting by bone direction). The hand lands where the person's arm shape puts it on this avatar, whatever
+// the avatar's size, and the elbow points where theirs does. An arm is used only where the body model sees it and its
+// wrist is the hand the hand model follows; otherwise the hand is placed from the face, and the elbow hangs.
+const float ARM_SHOULDER_VISIBILITY = 0.5f;
+// the elbow and the wrist: the model places an arm held up well even with its elbow a little below the frame's edge
+// (test-kit, the business-person photo cut above the elbows: 0.89-0.92 and the same shape), not one hidden by the other
+const float ARM_VISIBILITY = 0.3f;
+const float ARM_WRIST_MATCH = 1.5f;   // the body model's wrist within this many palm lengths of the hand model's
+const quint64 ARM_HOLD_FRAMES = 6;    // camera frames an arm seen is used for: the body model looks every other frame
+const float ARM_MIN_SPLIT = 0.45f;    // the upper arm's share of the arm, as measured, kept within a person's
+const float ARM_MAX_SPLIT = 0.62f;
+const qint64 ARMS_LOG_MS = 10000;     // a line in the log this often while hands are seen: how often the arms placed them
 
 // the One Euro filter (Casiez, Roussel and Vogel, CHI 2012) on each camera frame: a low-pass filter whose cutoff rises
 // with speed, so a hand held still doesn't shake and a moving one doesn't lag. The cutoffs in Hz; the betas per meter
@@ -217,6 +238,16 @@ glm::vec3 cameraToAvatar(const glm::vec3& v) {
     return glm::vec3(-v.x, v.y, -v.z);
 }
 
+// the body model's world frame (x toward the picture's right, y down, z away from the camera) as the avatar's
+glm::vec3 bodyToAvatar(const glm::vec3& v) {
+    return glm::vec3(-v.x, -v.y, v.z);
+}
+
+// where an elbow hangs when the camera doesn't say: down, a little out from the body and a little back
+glm::vec3 restPole(int side) {
+    return glm::normalize(glm::vec3(side == 0 ? -0.3f : 0.3f, -1.0f, 0.25f));
+}
+
 // a hand or finger joint's frame as the avatar takes it (OpenXrInputPlugin.cpp): +Y along the bone towards the
 // fingertips, +Z out of the palm, X = Y x Z
 glm::quat jointFrame(const glm::vec3& along, const glm::vec3& palmOut) {
@@ -243,6 +274,17 @@ float oneEuroWeight(float& speed, float distance, float deltaTime, float minCuto
 
 float angleBetween(const glm::quat& a, const glm::quat& b) {
     return 2.0f * std::acos(glm::clamp(std::abs(glm::dot(a, b)), 0.0f, 1.0f));
+}
+
+float angleBetweenDirections(const glm::vec3& a, const glm::vec3& b) {  // both of length 1
+    return std::acos(glm::clamp(glm::dot(a, b), -1.0f, 1.0f));
+}
+
+// a direction part way from one to another (both of length 1)
+glm::vec3 mixDirections(const glm::vec3& from, const glm::vec3& to, float weight) {
+    const glm::vec3 mixed = glm::mix(from, to, weight);
+    const float length = glm::length(mixed);
+    return length > 1.0e-4f ? mixed / length : (weight < 0.5f ? from : to);
 }
 
 using HandShape = std::array<glm::vec3, HandLandmarker::NUM_LANDMARKS>;  // the landmarks from the wrist, avatar's frame
@@ -457,6 +499,9 @@ controller::Input::NamedVector FaceTrackingPlugin::InputDevice::getAvailableInpu
     inputs.push_back(controller::Input::NamedPair(
         controller::Input(_deviceID, CHEST_TURN_CHANNEL, controller::ChannelType::POSE), "ChestTurn"));
     for (int side = 0; side < 2; side++) {
+        inputs.push_back(controller::Input::NamedPair(
+            controller::Input(_deviceID, POLE_CHANNELS[side], controller::ChannelType::POSE),
+            QString(HAND_NAMES[side]) + "HandPoleVector"));
         inputs.push_back(makePair(HAND_CHANNELS[side], QString(HAND_NAMES[side]) + "Hand"));
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
             for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
@@ -574,6 +619,7 @@ void FaceTrackingPlugin::releaseFace() {
 void FaceTrackingPlugin::releaseHand(int side) {
     // the animation takes the arm and fingers back
     _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose();
+    _inputDevice->_poseStateMap[POLE_CHANNELS[side]] = controller::Pose();
     for (int finger = 0; finger < NUM_FINGERS; finger++) {
         for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
             _inputDevice->_poseStateMap[FINGER_CHANNELS[side][finger][joint]] = controller::Pose();
@@ -651,8 +697,48 @@ void FaceTrackingPlugin::updateChest(float deltaTime) {
     _inputDevice->_poseStateMap[CHEST_TURN_CHANNEL] = controller::Pose(glm::vec3(0.0f), turn);
 }
 
+void FaceTrackingPlugin::trackArms(const FaceTracker::Output& output) {
+    // an arm not seen on this look keeps the last one seen until it's too old (ARM_HOLD_FRAMES)
+    const PoseLandmarker::Result& body = output.body;
+    if (!body.found) {
+        return;
+    }
+    const int POINTS[2][3] = {
+        { PoseLandmarker::LEFT_SHOULDER, PoseLandmarker::LEFT_ELBOW, PoseLandmarker::LEFT_WRIST },
+        { PoseLandmarker::RIGHT_SHOULDER, PoseLandmarker::RIGHT_ELBOW, PoseLandmarker::RIGHT_WRIST },
+    };
+    for (int side = 0; side < 2; side++) {
+        const int shoulder = POINTS[side][0];
+        const int elbow = POINTS[side][1];
+        const int wrist = POINTS[side][2];
+        if (body.visibility[shoulder] < ARM_SHOULDER_VISIBILITY || body.visibility[elbow] < ARM_VISIBILITY ||
+            body.visibility[wrist] < ARM_VISIBILITY) {
+            continue;
+        }
+        const glm::vec3 upper = bodyToAvatar(body.world[elbow] - body.world[shoulder]);
+        const glm::vec3 fore = bodyToAvatar(body.world[wrist] - body.world[elbow]);
+        const float upperLength = glm::length(upper);
+        const float foreLength = glm::length(fore);
+        const float MIN_BONE = 0.05f;  // meters: shorter is the model unsure, not an arm
+        if (upperLength < MIN_BONE || foreLength < MIN_BONE) {
+            continue;
+        }
+        ArmShape& arm = _arms[side];
+        arm.upper = upper / upperLength;
+        arm.fore = fore / foreLength;
+        arm.split = glm::clamp(upperLength / (upperLength + foreLength), ARM_MIN_SPLIT, ARM_MAX_SPLIT);
+        arm.wristPixel = glm::vec2(body.landmarks[wrist]);
+        arm.frame = output.frame;
+        arm.seen = true;
+    }
+}
+
 void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
                                     const controller::InputCalibrationData& inputCalibrationData) {
+    // the arms first: the body model looks on frames the hand model may skip
+    if (output.bodyFresh) {
+        trackArms(output);
+    }
     // a frame the hand model skipped has nothing new: the next one is measured over both frames' time
     if (output.hands.skipped) {
         return;
@@ -684,22 +770,60 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
     // the avatar's eyes in its own frame, from its default pose, carried by the chest's lean as yours are by yours; the
     // calibration has them at the sensor's scale, and the poses go out at the world's, as a headset's controllers do
     const float scale = extractUniformScale(inputCalibrationData.sensorToWorldMat);
-    const glm::vec3 eyes = ChestLean(inputCalibrationData, chestLean())
-                               .head(scale * extractTranslation(inputCalibrationData.defaultCenterEyeMat));
+    const ChestLean lean(inputCalibrationData, chestLean());
+    const glm::vec3 eyes = lean.head(scale * extractTranslation(inputCalibrationData.defaultCenterEyeMat));
+    // and its shoulders and arms' reach, for the hands the arms place
+    const Body body(inputCalibrationData, lean);
 
     // the hands to follow, and which is which: the model's word for it, unless two say the same (the less sure is the
     // other), or an unsure one is alone while one hand is followed (it's that one)
     const float width = (float)output.frameSize.width();
     const float height = (float)output.frameSize.height();
     std::vector<std::pair<const HandLandmarker::Hand*, int>> seen;
-    // (how sure each hand is, the tracker has judged already)
-    for (const HandLandmarker::Hand& hand : output.hands.hands) {
-        const bool palmCut = std::any_of(std::begin(PALM_LANDMARKS), std::end(PALM_LANDMARKS), [&](int landmark) {
+    // the palm's size in the frame's pixels and in meters, measured both ways; the landmarks' z (pixels from the wrist's
+    // depth) keeps a tilted palm the same size
+    auto palmSize = [](const HandLandmarker::Hand& hand, float& pixels, float& meters) {
+        const int PALM[][2] = { { HandLandmarker::WRIST, HandLandmarker::INDEX_FINGER_MCP },
+                                { HandLandmarker::WRIST, HandLandmarker::PINKY_MCP },
+                                { HandLandmarker::INDEX_FINGER_MCP, HandLandmarker::PINKY_MCP },
+                                { HandLandmarker::WRIST, HandLandmarker::MIDDLE_FINGER_MCP } };
+        pixels = 0.0f;
+        meters = 0.0f;
+        for (const auto& bone : PALM) {
+            meters += glm::distance(hand.world[bone[0]], hand.world[bone[1]]);
+            pixels += glm::distance(hand.landmarks[bone[0]], hand.landmarks[bone[1]]);
+        }
+    };
+    // whether the body model's arm on that side is fresh and ends at this hand's wrist (its fingers' side of it)
+    auto armFor = [&](int side, const HandLandmarker::Hand& hand, float pixels) {
+        const ArmShape& arm = _arms[side];
+        const float palmLength = 0.25f * pixels;  // the four measures' average
+        return arm.seen && output.frame - arm.frame <= ARM_HOLD_FRAMES &&
+               glm::distance(arm.wristPixel, glm::vec2(hand.landmarks[HandLandmarker::WRIST])) <
+                   ARM_WRIST_MATCH * palmLength;
+    };
+    auto isPalmCut = [&](const HandLandmarker::Hand& hand) {
+        return std::any_of(std::begin(PALM_LANDMARKS), std::end(PALM_LANDMARKS), [&](int landmark) {
             const glm::vec3& at = hand.landmarks[landmark];
             return at.x < 0.0f || at.x > width || at.y < 0.0f || at.y > height;
         });
-        if (!palmCut) {
+    };
+    // (how sure each hand is, the tracker has judged already)
+    for (const HandLandmarker::Hand& hand : output.hands.hands) {
+        if (!isPalmCut(hand)) {
             seen.emplace_back(&hand, hand.right ? 1 : 0);
+            continue;
+        }
+        // a palm cut by the frame's edge (a hand coming up from below it) can't be measured, but where the body model
+        // sees the arm it ends, the arm places it: that arm's side
+        float pixels;
+        float meters;
+        palmSize(hand, pixels, meters);
+        for (int side = 0; side < 2; side++) {
+            if (armFor(side, hand, pixels)) {
+                seen.emplace_back(&hand, side);
+                break;
+            }
         }
     }
     if (seen.size() == 2 && seen[0].second == seen[1].second) {
@@ -712,18 +836,9 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
 
     for (const auto& [handPointer, side] : seen) {
         const HandLandmarker::Hand& hand = *handPointer;
-        // the palm's size, measured both ways; the landmarks' z (pixels from the wrist's depth) keeps a tilted palm the
-        // same size
-        const int PALM[][2] = { { HandLandmarker::WRIST, HandLandmarker::INDEX_FINGER_MCP },
-                                { HandLandmarker::WRIST, HandLandmarker::PINKY_MCP },
-                                { HandLandmarker::INDEX_FINGER_MCP, HandLandmarker::PINKY_MCP },
-                                { HandLandmarker::WRIST, HandLandmarker::MIDDLE_FINGER_MCP } };
-        float meters = 0.0f;
-        float pixels = 0.0f;
-        for (const auto& bone : PALM) {
-            meters += glm::distance(hand.world[bone[0]], hand.world[bone[1]]);
-            pixels += glm::distance(hand.landmarks[bone[0]], hand.landmarks[bone[1]]);
-        }
+        float pixels;
+        float meters;
+        palmSize(hand, pixels, meters);
         if (pixels <= 0.0f) {
             continue;
         }
@@ -743,6 +858,29 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
 
         HandTarget measured;
         measured.position = eyes + scale * cameraToAvatar(wrist - face);
+        measured.pole = restPole(side);
+        // the arm, where the body model sees it and its wrist is this hand's: the hand where the arm's shape puts it on
+        // the avatar's own arm, and the elbow where it points
+        const ArmShape& arm = _arms[side];
+        const glm::vec3 shoulderToWrist = arm.split * arm.upper + (1.0f - arm.split) * arm.fore;
+        const float MIN_REACH = 0.1f;  // of the arm's length: a wrist folded onto its shoulder has no direction
+        const bool byArm = armFor(side, hand, pixels) && glm::length(shoulderToWrist) > MIN_REACH;
+        if (!byArm && isPalmCut(hand)) {
+            continue;  // a cut palm's distance can't be measured (its side may have changed in the handedness vote)
+        }
+        _handFrames[side]++;
+        if (byArm) {
+            measured.position = body.shoulders[side] + body.reach[side] * shoulderToWrist;
+            // the elbow's direction off the line from the shoulder to the wrist; a straight arm has none, and hangs
+            const glm::vec3 along = glm::normalize(shoulderToWrist);
+            const glm::vec3 bend = arm.upper - glm::dot(arm.upper, along) * along;
+            const float REST_SHARE = 0.15f;  // against a bend's sine: a straight arm's elbow turns smoothly to the rest
+            const glm::vec3 pole = bend + REST_SHARE * restPole(side);
+            if (glm::length(pole) > 1.0e-4f) {
+                measured.pole = glm::normalize(pole);
+            }
+            _armFrames[side]++;
+        }
         measured.rotation = jointFrame(points[HandLandmarker::MIDDLE_FINGER_MCP] - fromWrist, palmOut);
         for (int i = 0; i < HandLandmarker::NUM_LANDMARKS; i++) {
             measured.shape[i] = scale * (points[i] - fromWrist);
@@ -775,6 +913,9 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
             const float turnWeight = oneEuroWeight(speeds.turn, angleBetween(target.rotation, measured.rotation),
                                                    deltaTime, TURN_MIN_CUTOFF, TURN_BETA);
             target.rotation = glm::slerp(target.rotation, measured.rotation, turnWeight);
+            const float poleWeight = oneEuroWeight(speeds.pole, angleBetweenDirections(target.pole, measured.pole), deltaTime,
+                                                   TURN_MIN_CUTOFF, TURN_BETA);
+            target.pole = mixDirections(target.pole, measured.pole, poleWeight);
             for (int finger = 0; finger < NUM_FINGERS; finger++) {
                 for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
                     glm::quat& rotation = target.fingers[finger][joint];
@@ -787,6 +928,21 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
             target.shape = measured.shape;
         }
         _sinceHand[side] = 0.0f;
+    }
+
+    // how often the arms placed the hands, for a test's log and a person's
+    if (!_sinceArmsLogged.isValid()) {
+        _sinceArmsLogged.start();
+    } else if (_sinceArmsLogged.elapsed() >= ARMS_LOG_MS) {
+        if (_handFrames[0] > 0 || _handFrames[1] > 0) {
+            auto share = [](int part, int whole) { return whole > 0 ? (100 * part + whole / 2) / whole : 0; };
+            qCInfo(faceTracking).nospace() << "hands placed by the arms: left " << share(_armFrames[0], _handFrames[0])
+                                           << "% of " << _handFrames[0] << " frames, right "
+                                           << share(_armFrames[1], _handFrames[1]) << "% of " << _handFrames[1];
+        }
+        _handFrames = { { 0, 0 } };
+        _armFrames = { { 0, 0 } };
+        _sinceArmsLogged.restart();
     }
 }
 
@@ -828,6 +984,8 @@ void FaceTrackingPlugin::updateHands(float deltaTime, const controller::InputCal
         HandTarget shown;
         shown.position = wrist;
         shown.rotation = glm::slerp(rest, pose.rotation, in);
+        pose.pole = mixDirections(pose.pole, target.pole, ease);
+        shown.pole = mixDirections(restPole(side), pose.pole, in);
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
             for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
                 glm::quat& rotation = pose.fingers[finger][joint];
@@ -853,7 +1011,12 @@ void FaceTrackingPlugin::updateHands(float deltaTime, const controller::InputCal
         if (first || changed(sent.rotation, shown.rotation)) {
             sent.rotation = shown.rotation;
         }
+        if (first || angleBetweenDirections(sent.pole, shown.pole) > HOLD_RADIANS) {
+            sent.pole = shown.pole;
+        }
         _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose(sent.position, sent.rotation);
+        // the elbow's direction goes to this computer's IK only: what the others see is the arm it makes
+        _inputDevice->_poseStateMap[POLE_CHANNELS[side]] = controller::Pose(sent.pole, glm::quat());
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
             glm::quat shownParent = shown.rotation;
             glm::quat sentParent = sent.rotation;

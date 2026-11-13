@@ -74,6 +74,9 @@ const int LOW_POWER_SLOW_RUNS = 5;
 // view, so here every few frames: about 10 times a second with no hand, 3 with one.
 const int SEARCH_EVERY_NO_HAND = 3;
 const int SEARCH_EVERY_ONE_HAND = 10;
+// a hint (searchSoon) brings a look forward to the next frame, but no closer than this to the last: a wrist in view whose
+// palm the detector can't find (cut by the frame's edge, a fist on the desk) costs at most 6 looks a second
+const int SEARCH_HINT_GAP = 5;
 
 // the points the crop from the landmarks is taken around, steadier than the fingertips: the wrist, the thumb's lower
 // joints and each finger's two lower joints
@@ -242,6 +245,7 @@ HandLandmarker::Result HandLandmarker::process(const QImage& image) {
     if (!_landmarker.isLoaded() || image.isNull()) {
         return result;
     }
+    _framesSinceSearch++;
     const QImage frame = image.format() == QImage::Format_RGB32 || image.format() == QImage::Format_ARGB32
                              ? image
                              : image.convertToFormat(QImage::Format_RGB32);
@@ -287,6 +291,7 @@ HandLandmarker::Result HandLandmarker::process(const QImage& image) {
     }
     if (((int)_tracks.size() < MAX_HANDS || anyMissed) && --_framesToSearch <= 0) {
         _framesToSearch = _tracks.empty() ? SEARCH_EVERY_NO_HAND : SEARCH_EVERY_ONE_HAND;
+        _framesSinceSearch = 0;
         for (const CropSquare& palm : palms(frame)) {
             // a palm on a hand still followed is that hand's, however near a missed one it is (crossed hands)
             bool placed = false;
@@ -370,4 +375,10 @@ HandLandmarker::Result HandLandmarker::process(const QImage& image) {
     _tracks = std::move(tracks);
     _lastHands = result.hands;
     return result;
+}
+
+void HandLandmarker::searchSoon() {
+    if ((int)_tracks.size() < MAX_HANDS && _framesSinceSearch >= SEARCH_HINT_GAP) {
+        _framesToSearch = std::min(_framesToSearch, 1);
+    }
 }

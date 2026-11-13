@@ -80,6 +80,10 @@ public:
     // in Low Power Mode, every other frame is skipped while the hands move slowly too, not only while they hold still
     void setLowPower(bool on) { _lowPower = on; }
 
+    // a hand is likely coming into view (the body model sees a wrist no followed hand is on): the palm detector looks on
+    // the next frame instead of in up to a third of a second, unless it looked in the last few frames
+    void searchSoon();
+
 private:
     // a hand followed from frame to frame
     struct Track {
@@ -106,6 +110,7 @@ private:
     std::vector<Track> _tracks;
     int _nextTrack { 1 };
     int _framesToSearch { 0 };          // until the palm detector looks again
+    int _framesSinceSearch { 0 };       // since it last looked
     std::vector<float> _input;
     std::vector<Hand> _lastHands;       // given again on a skipped frame
     bool _skippedLast { false };
