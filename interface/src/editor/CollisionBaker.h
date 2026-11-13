@@ -116,6 +116,8 @@ private:
         int percent { 0 };
         int waits { 0 };        // how often it has waited for the model to load already
         bool toWorldFiles { false };
+        hfm::collisionfile::Header header;      // of the file made, once it is (hasHeader)
+        bool hasHeader { false };
         Asked asked;
         QElapsedTimer clock;
     };
@@ -144,6 +146,10 @@ private:
     void finish(bool ok, const QString& words);
     bool isQueued(const QUuid& entityID) const;
     void askHeader(const QString& url);
+    // a file in the world's own files: asked of the world's asset server
+    void askWorldHeader(const QString& url);
+    void headerGone(const QString& url);
+    void headerRead(const QString& url, const QByteArray& bytes);
 
     std::unique_ptr<Job> _job;
     std::vector<QUuid> _pending;
@@ -152,6 +158,8 @@ private:
     // what a recorded file was made from, by its address
     QHash<QString, hfm::collisionfile::Header> _headers;
     QSet<QString> _headersAsked;
+    // files in the world's own files, with when their header was last asked for (msecs since the epoch)
+    QHash<QString, qint64> _worldAsked;
     // files whose address answered "private or gone", with when (msecs since the epoch): asked again now and then,
     // since their owner can make them public again
     QHash<QString, qint64> _gone;

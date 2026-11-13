@@ -28,6 +28,7 @@
 #include <EntityTreeRenderer.h>
 #include <ModelEntityItem.h>
 #include <AssetClient.h>
+#include <AssetRequest.h>
 #include <AssetUpload.h>
 #include <MappingRequest.h>
 #include <NetworkAccessManager.h>
@@ -54,6 +55,7 @@ namespace {
     // a file's source extents against the shown model's, in the model's own units: the same model gives them bit for
     // bit, so this much allows only for a model exported again with rounding
     const float SAME_EXTENTS_WITHIN = 0.001f;
+    const qint64 WORLD_ASK_AGAIN_MSECS = 10 * 1000;  // a world's-files header not read is asked for this often at most
     const qint64 GONE_ASK_AGAIN_MSECS = 30 * 1000;   // a file that answered "private or gone" is asked for this often
 
     EntityItemPointer findEntity(const QUuid& entityID) {
@@ -237,37 +239,100 @@ void CollisionBaker::look(const QUuid& entityID) {
 
 void CollisionBaker::askHeader(const QString& url) {
     const QUrl address(url);
-    if (_headersAsked.contains(url) || !NetworkingConstants::isOurContentHost(address)) {
-        return;   // only Darkride's own content hosts are asked (the world's own files: not yet)
+    // Darkride's own content hosts, and the world's own files (its asset server): nothing else is asked
+    const bool inWorldFiles = address.scheme() == URL_SCHEME_ATP;
+    if (_headersAsked.contains(url) || (!inWorldFiles && !NetworkingConstants::isOurContentHost(address))) {
+        return;
     }
     auto gone = _gone.constFind(url);
     if (gone != _gone.constEnd() && QDateTime::currentMSecsSinceEpoch() - gone.value() < GONE_ASK_AGAIN_MSECS) {
         return;
     }
+    if (inWorldFiles) {
+        askWorldHeader(url);
+        return;
+    }
     _headersAsked.insert(url);
     collisionfetch::header(NetworkAccessManager::getInstance(), address, NetworkingConstants::isOurContentHost, this,
             [this, url](const collisionfetch::Fetched& fetched) {
-        const QByteArray bytes = fetched.bytes;
         _headersAsked.remove(url);   // a file not read is asked for again at a later look
         if (collisionfetch::saysPrivateOrGone(fetched.httpStatus)) {
             // its owner made it private or deleted it. Only these answers say so: no network or a host in trouble
             // leaves the line as it was.
-            const bool news = !_gone.contains(url);
-            _gone.insert(url, QDateTime::currentMSecsSinceEpoch());
-            if (news) {
-                emit changed(QUuid());
+            headerGone(url);
+            return;
+        }
+        headerRead(url, fetched.bytes);
+    });
+}
+
+// A file in the world's own files: its path's entry in the asset server's map, then the file's first HEADER_BYTES and
+// no more. Two small requests, once for each file; a world whose asset server doesn't answer is asked again no
+// sooner than WORLD_ASK_AGAIN_MSECS later, however often the Inspector looks.
+void CollisionBaker::askWorldHeader(const QString& url) {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    auto tried = _worldAsked.constFind(url);
+    if (tried != _worldAsked.constEnd() && now - tried.value() < WORLD_ASK_AGAIN_MSECS) {
+        return;
+    }
+    auto assets = DependencyManager::get<AssetClient>();
+    auto mapping = assets ? assets->createGetMappingRequest(QUrl(url).path()) : nullptr;
+    if (!mapping) {
+        return;
+    }
+    const int MAX_REMEMBERED = 4096;    // as _named: files long gone are let go with the rest
+    if (_worldAsked.size() >= MAX_REMEMBERED) {
+        _worldAsked.clear();
+    }
+    _worldAsked.insert(url, now);
+    _headersAsked.insert(url);
+    connect(mapping, &GetMappingRequest::finished, this, [this, url](GetMappingRequest* mapping) {
+        mapping->deleteLater();
+        if (mapping->getError() != MappingRequest::NoError) {
+            _headersAsked.remove(url);
+            if (mapping->getError() == MappingRequest::NotFound) {
+                headerGone(url);    // taken out of the world's files: only this answer says so
             }
             return;
         }
-        hfm::collisionfile::Header header;
-        if (hfm::collisionfile::readHeader(bytes, header) != hfm::collisionfile::ReadResult::Ok) {
+        auto assets = DependencyManager::get<AssetClient>();
+        auto read = assets ? assets->createRequest(mapping->getHash(),
+                                                   ByteRange { 0, (int64_t)hfm::collisionfile::HEADER_BYTES }) : nullptr;
+        if (!read) {
+            _headersAsked.remove(url);
             return;
         }
-        _gone.remove(url);
-        _headersAsked.insert(url);   // read: kept for good
-        _headers.insert(url, header);
-        emit changed(QUuid());   // any line may read differently now
+        connect(read, &AssetRequest::finished, this, [this, url](AssetRequest* read) {
+            read->deleteLater();
+            _headersAsked.remove(url);
+            if (read->getError() == AssetRequest::NotFound) {
+                headerGone(url);
+            } else if (read->getError() == AssetRequest::NoError) {
+                headerRead(url, read->getData());
+            }
+        });
+        read->start();
     });
+    mapping->start();
+}
+
+void CollisionBaker::headerGone(const QString& url) {
+    const bool news = !_gone.contains(url);
+    _gone.insert(url, QDateTime::currentMSecsSinceEpoch());
+    if (news) {
+        emit changed(QUuid());
+    }
+}
+
+void CollisionBaker::headerRead(const QString& url, const QByteArray& bytes) {
+    hfm::collisionfile::Header header;
+    if (hfm::collisionfile::readHeader(bytes, header) != hfm::collisionfile::ReadResult::Ok) {
+        return;
+    }
+    _gone.remove(url);
+    _headersAsked.insert(url);   // read: kept for good
+    _headers.insert(url, header);
+    emit changed(QUuid());   // any line may read differently now
 }
 
 QString CollisionBaker::modelAddress(const QUuid& entityID) const {
@@ -494,6 +559,9 @@ void CollisionBaker::made(const QUuid& entityID, const Baked& baked) {
     qCDebug(interfaceapp) << "collision file made for" << entityID << ":" << baked.triangles << "triangles,"
                           << baked.bytes.size() << "bytes, in" << _job->clock.elapsed() << "ms";
     const QString fileName = hfm::collisionfile::fileName(baked.bytes);
+    // what the file says it was made from, kept for the moment it is recorded: its line needs no read of it then
+    _job->hasHeader = hfm::collisionfile::readHeader(baked.bytes.left((int)hfm::collisionfile::HEADER_BYTES), _job->header)
+        == hfm::collisionfile::ReadResult::Ok;
     if (UserFiles::isLoggedIn() && !_job->toWorldFiles) {
         upload(baked.bytes, fileName);
     } else {
@@ -624,6 +692,10 @@ void CollisionBaker::record(const QString& url, const QString& saved) {
         return;
     }
     _gone.remove(url);   // just read signed out
+    if (_job->hasHeader) {
+        _headers.insert(url, _job->header);     // the file's own, as made a moment ago
+        _headersAsked.insert(url);
+    }
     if (model->getCompoundShapeURL() != url) {
         EntityItemProperties before;
         before.setCompoundShapeURL(model->getCompoundShapeURL());
