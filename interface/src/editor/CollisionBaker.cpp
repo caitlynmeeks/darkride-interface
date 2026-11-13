@@ -217,6 +217,11 @@ void CollisionBaker::askHeader(const QString& url) {
     });
 }
 
+QString CollisionBaker::modelAddress(const QUuid& entityID) const {
+    auto model = std::dynamic_pointer_cast<ModelEntityItem>(findEntity(entityID));
+    return model ? model->getModelURL() : QString();
+}
+
 QString CollisionBaker::refusal(const QUuid& entityID) const {
     EntityItemPointer entity = findEntity(entityID);
     if (!entity) {
@@ -244,7 +249,7 @@ QString CollisionBaker::refusal(const QUuid& entityID) const {
         return "it has no model";
     }
     // the file goes to the builder's My Files, or signed out to the world's own files where the world lets them write
-    if (!UserFiles::isLoggedIn() && !DependencyManager::get<NodeList>()->getThisNodeCanWriteAssets()) {
+    if (!UserFiles::isLoggedIn() && !canWriteWorldFiles()) {
         return "Sign in to make this drivable";
     }
     return QString();
@@ -277,9 +282,26 @@ QList<QUuid> CollisionBaker::wanting(const QList<QUuid>& among) const {
     return wanting;
 }
 
-void CollisionBaker::bake(const QUuid& entityID) {
+bool CollisionBaker::canWriteWorldFiles() {
+    return DependencyManager::get<NodeList>()->getThisNodeCanWriteAssets();
+}
+
+collisionrules::Where CollisionBaker::where(const QUuid& entityID) const {
+    auto model = meshModel(findEntity(entityID));
+    const QUrl address(model ? model->getCompoundShapeURL() : QString());
+    if (!model || !hfm::collisionfile::isFileName(address.path())) {
+        return collisionrules::Where::Unknown;
+    }
+    return address.scheme() == URL_SCHEME_ATP ? collisionrules::Where::WorldFiles
+        : NetworkingConstants::isOurContentHost(address) ? collisionrules::Where::MyFiles : collisionrules::Where::Unknown;
+}
+
+void CollisionBaker::bake(const QUuid& entityID, bool toWorldFiles) {
     if ((_job && _job->id == entityID) || isQueued(entityID)) {
         return;
+    }
+    if (toWorldFiles && canWriteWorldFiles()) {
+        _toWorldFiles.insert(entityID);
     }
     if (_job) {
         _pending.push_back(entityID);
@@ -292,6 +314,7 @@ void CollisionBaker::bake(const QUuid& entityID) {
 void CollisionBaker::start(const QUuid& entityID) {
     _job = std::make_unique<Job>();
     _job->id = entityID;
+    _job->toWorldFiles = _toWorldFiles.remove(entityID);
     _job->clock.start();
     emit changed(entityID);
     begin();
@@ -364,7 +387,7 @@ void CollisionBaker::made(const QUuid& entityID, const Baked& baked) {
     qCDebug(interfaceapp) << "collision file made for" << entityID << ":" << baked.triangles << "triangles,"
                           << baked.bytes.size() << "bytes, in" << _job->clock.elapsed() << "ms";
     const QString fileName = hfm::collisionfile::fileName(baked.bytes);
-    if (UserFiles::isLoggedIn()) {
+    if (UserFiles::isLoggedIn() && !_job->toWorldFiles) {
         upload(baked.bytes, fileName);
     } else {
         uploadToWorld(baked.bytes, fileName);

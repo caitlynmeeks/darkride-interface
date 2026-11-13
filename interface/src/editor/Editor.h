@@ -257,6 +257,13 @@ public slots:
     // (CollisionBaker.h); Make All Driveable: every such Model of the world that has none, or an outdated one
     void makeDriveable();
     void makeAllDriveable();
+public:
+    // Starts the bakes of these Models' collision files, with their progress on the status bar. The builder's own
+    // action only: the Build menu's two items, the Inspector's button and the Inspector's own edit call it.
+    void startDriveableBakes(const QList<QUuid>& ids);
+    // true when the address is a private file of the builder's own My Files
+    bool isPrivateFileOfMine(const QString& address) const;
+public slots:
 
 signals:
     void activeChanged(bool active);
@@ -556,7 +563,6 @@ private:
     int _impostorBakesQueued { 0 };       // Bake All's count, for the status bar
     int _impostorBakesDone { 0 };
     bool _impostorBakerConnected { false };
-    void startDriveableBakes(const QList<QUuid>& ids);
     int _driveableQueued { 0 };           // Make (All) Driveable's count, for the status bar
     int _driveableDone { 0 };
     int _driveableFailed { 0 };

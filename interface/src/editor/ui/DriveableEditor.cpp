@@ -18,6 +18,7 @@
 #include <DependencyManager.h>
 
 #include "../CollisionBaker.h"
+#include "../Editor.h"
 
 DriveableEditor::DriveableEditor(const PropertySpec& spec, QWidget* parent) : PropertyEditor(spec, parent) {
     auto layout = new QHBoxLayout(this);
@@ -29,6 +30,7 @@ DriveableEditor::DriveableEditor(const PropertySpec& spec, QWidget* parent) : Pr
     _button = new QPushButton(this);
     _button->setObjectName("EditorInspectorButton");
     layout->addWidget(_button, 0, Qt::AlignTop);
+    _button->setToolTip(collisionrules::whatMakingDoes());
     connect(_button, &QPushButton::clicked, this, &DriveableEditor::press);
 
     auto baker = DependencyManager::get<CollisionBaker>();
@@ -104,6 +106,8 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
         one.refusal = baker->refusal(id);
     } else if (one.state == CollisionBaker::State::Driveable) {
         one.simplifiedWithin = baker->simplifiedWithin(id);
+        one.where = baker->where(id);
+        one.modelIsPrivate = DependencyManager::get<Editor>()->isPrivateFileOfMine(baker->modelAddress(id));
     }
     collisionrules::words(one, line, button);
 }
@@ -126,9 +130,12 @@ void DriveableEditor::refresh() {
 void DriveableEditor::press() {
     // the builder's own action: the one place this editor starts a bake
     auto baker = DependencyManager::get<CollisionBaker>();
-    for (const QUuid& id : baker->wanting(_ids)) {
+    const QList<QUuid> wanting = baker->wanting(_ids);
+    for (const QUuid& id : wanting) {
         _problems.remove(id);
-        baker->bake(id);
+    }
+    if (!wanting.isEmpty()) {
+        DependencyManager::get<Editor>()->startDriveableBakes(wanting);
     }
     refresh();
 }

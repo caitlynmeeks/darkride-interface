@@ -50,6 +50,7 @@
 #include "audio/AudioScope.h"
 #include "avatar/AvatarManager.h"
 #include "AvatarBookmarks.h"
+#include "editor/CollisionRules.h"
 #include "editor/Editor.h"
 #include "editor/EditorCreate.h"
 #include "ui/QuitCheck.h"
@@ -524,10 +525,15 @@ Menu::Menu() {
         // Build > Make Driveable: the selected Models with the exact collision shape get the collision file vehicles
         // drive on; Make All Driveable: every such Model of the world that has none or an outdated one
         buildMenu->addSeparator();
-        editor->addMenuAction(addActionToQMenuAndActionHash(buildMenu, MenuOption::BuildMakeDriveable, 0,
-            editor.data(), SLOT(makeDriveable())));
-        editor->addMenuAction(addActionToQMenuAndActionHash(buildMenu, MenuOption::BuildMakeAllDriveable, 0,
-            editor.data(), SLOT(makeAllDriveable())));
+        for (QAction* action : { addActionToQMenuAndActionHash(buildMenu, MenuOption::BuildMakeDriveable, 0,
+                                     editor.data(), SLOT(makeDriveable())),
+                                 addActionToQMenuAndActionHash(buildMenu, MenuOption::BuildMakeAllDriveable, 0,
+                                     editor.data(), SLOT(makeAllDriveable())) }) {
+            // the file it saves is public: said before the press
+            action->setToolTip(collisionrules::whatMakingDoes());
+            action->setStatusTip(collisionrules::whatMakingDoes());
+            editor->addMenuAction(action);
+        }
     }
 
     //TODO: Remove Navigation menu when these functions are included in GoTo menu

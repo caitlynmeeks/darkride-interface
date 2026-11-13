@@ -98,6 +98,7 @@
 #include "scripting/RenderScriptingInterface.h"
 #include "PropertySpec.h"
 #include "ui/AssetsPanel.h"
+#include "../ui/RightsLine.h"
 #include "ui/CodeEditor.h"   // interface/src/ui: the Code panel
 #include <EntityScriptRights.h>
 #include "ui/PanelTheme.h"
@@ -2322,8 +2323,8 @@ void Editor::commitInspectorEdit(const QString& key, const QVariant& value, cons
     QList<QUuid> toBake = collisionFileFollows(key, ids, before, after);
     auto spec = PropertySpecs::find(key);
     _undo.pushPropertyEdit(spec ? spec->label : key, ids, before, after, alreadyApplied);
-    for (const QUuid& id : toBake) {
-        DependencyManager::get<CollisionBaker>()->bake(id);
+    if (!toBake.isEmpty()) {
+        startDriveableBakes(toBake);
     }
     if (key == VOXEL_SIZE_KEY) {
         _terrain.resample(ids);   // a terrain's voxels follow its new size (its own undo step, after the property's)
@@ -5077,18 +5078,35 @@ void Editor::makeAllDriveable() {
 }
 
 // the builder's own action (the Build menu): with the Inspector's button and its own edits, the only start of a bake
+bool Editor::isPrivateFileOfMine(const QString& address) const {
+    if (QUrl(address).scheme() == URL_SCHEME_TEA) {
+        return true;
+    }
+    UserFiles* files = _assets ? _assets->files() : nullptr;
+    if (!files || address.isEmpty()) {
+        return false;
+    }
+    for (const UserFile& file : files->files()) {
+        if (file.isPrivate && !file.folder && (file.url == address || file.pathUrl == address)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Editor::startDriveableBakes(const QList<QUuid>& ids) {
     auto baker = DependencyManager::get<CollisionBaker>();
     if (!_collisionBakerConnected) {
         _collisionBakerConnected = true;
         connect(baker.data(), &CollisionBaker::finished, this, [this](const QUuid& id, bool ok, const QString& words) {
             if (_driveableQueued == 0) {
-                return;   // the Inspector's own bake: its line says it
+                return;
             }
             ++_driveableDone;
             _driveableFailed += ok ? 0 : 1;
             if (_driveableDone < _driveableQueued) {
-                setStatus(QString("Making drivable: %1 of %2…").arg(_driveableDone).arg(_driveableQueued));
+                setStatus(QString("Making drivable: %1 of %2… · %3").arg(_driveableDone).arg(_driveableQueued)
+                    .arg(rights::sentence()));
                 return;
             }
             const int made = _driveableDone - _driveableFailed;
@@ -5106,10 +5124,37 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
             _driveableFailed = 0;
         });
     }
-    _driveableQueued += ids.size();
-    setStatus(QString("Making drivable: %1 of %2…").arg(_driveableDone).arg(_driveableQueued));
+    // A model the builder keeps private: its shape goes to the world's own files where the builder may write them,
+    // so only this world serves it. Where not, the shape would be a public file in My Files: asked once, for all of
+    // them.
+    QList<QUuid> open, toWorld, toAsk;
+    const bool canWriteWorld = CollisionBaker::canWriteWorldFiles();
     for (const QUuid& id : ids) {
+        const bool isPrivate = isPrivateFileOfMine(baker->modelAddress(id));
+        (!isPrivate ? open : canWriteWorld ? toWorld : toAsk) << id;
+    }
+    if (!toAsk.isEmpty()) {
+        popup::Alert alert(popup::appIcon(), collisionrules::publicShapeQuestion(toAsk.size()),
+                           collisionrules::publicShapeExplanation(toAsk.size()), QString(),
+                           { { "Cancel", popup::Role::Cancel }, { collisionrules::publicShapeButton(), popup::Role::Default } },
+                           qApp->getWindow());
+        alert.addRightsLine();
+        alert.exec();
+        if (alert.answer() == 1) {
+            open << toAsk;
+        }
+    }
+    if (open.isEmpty() && toWorld.isEmpty()) {
+        return;
+    }
+    _driveableQueued += open.size() + toWorld.size();
+    // a file is saved and shared: the rights line all the while, as at every upload
+    setStatus(QString("Making drivable: %1 of %2… · %3").arg(_driveableDone).arg(_driveableQueued).arg(rights::sentence()));
+    for (const QUuid& id : open) {
         baker->bake(id);
+    }
+    for (const QUuid& id : toWorld) {
+        baker->bake(id, true);
     }
 }
 

@@ -54,12 +54,19 @@ public:
     // how far a simplified shape may lie from the model's own at the entity's size, in metres; 0 when the file is the
     // model's own triangles or its header isn't known
     float simplifiedWithin(const QUuid& entityID) const;
+    // the address of the entity's model, empty when it is no Model
+    QString modelAddress(const QUuid& entityID) const;
     // why the entity can't be baked now, in plain words for the builder, to follow "Vehicles can't drive on this: "
     // (collisionrules::refused); empty when it can
     QString refusal(const QUuid& entityID) const;
 
     // Bakes the entity's collision file, behind a bake under way. The builder's own action only (see above).
-    void bake(const QUuid& entityID);
+    // toWorldFiles: saved to the world's own files also when the builder is signed in (a model the builder keeps
+    // private, whose shape then never becomes a public file); it needs the right to write them (canWriteWorldFiles).
+    void bake(const QUuid& entityID, bool toWorldFiles = false);
+    static bool canWriteWorldFiles();
+    // where the entity's recorded collision file is
+    collisionrules::Where where(const QUuid& entityID) const;
     // Of these entities, those a bake would mend now: nothing recorded yet, or a file the model changed under, or one
     // made private or deleted, and nothing that refuses (refusal()). With no entities given, every Model of the world.
     QList<QUuid> wanting(const QList<QUuid>& among = QList<QUuid>()) const;
@@ -81,6 +88,7 @@ private:
         QString modelURL;       // the model the file is made from: a change under the bake drops it
         int percent { 0 };
         int waits { 0 };        // how often it has waited for the model to load already
+        bool toWorldFiles { false };
         QElapsedTimer clock;
     };
     // what the worker hands back
@@ -107,6 +115,7 @@ private:
 
     std::unique_ptr<Job> _job;
     std::vector<QUuid> _pending;
+    QSet<QUuid> _toWorldFiles;     // of the bake under way and those waiting: asked for the world's own files
 
     // what a recorded file was made from, by its address
     QHash<QString, hfm::collisionfile::Header> _headers;
