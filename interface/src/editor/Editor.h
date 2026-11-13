@@ -13,6 +13,8 @@
 #ifndef hifi_Editor_h
 #define hifi_Editor_h
 
+#include <memory>
+
 #include <QtCore/QByteArray>
 #include <QtGui/QColor>
 #include <QtCore/QElapsedTimer>
@@ -253,6 +255,19 @@ public slots:
     // on the status bar; Build > Remove Impostor: the selected entities' entries
     void bakeAllImpostors();
     void removeImpostor();
+    // Build > Make Driveable: the selected Models with the exact collision shape get their collision file
+    // (CollisionBaker.h); Make All Driveable: every such Model of the world that has none, or an outdated one
+    void makeDriveable();
+    void makeAllDriveable();
+public:
+    // Starts the bakes of these Models' collision files, with their progress on the status bar. The builder's own
+    // action only: the Build menu's two items, the Inspector's button and the Inspector's own edit call it.
+    // Where each Model's sources are is judged first (CollisionSource.h), so the bakes and any question come a
+    // moment after the call.
+    void startDriveableBakes(const QList<QUuid>& ids);
+    // true when the address is a private file of the builder's own My Files
+    bool isPrivateFileOfMine(const QString& address) const;
+public slots:
 
 signals:
     void activeChanged(bool active);
@@ -301,6 +316,10 @@ private:
     void onInspectorCommitted(const QString& key, const QVariant& value);
     // an Inspector value for the given entities, as one undo step
     void commitInspectorEdit(const QString& key, const QVariant& value, const QList<QUuid>& targets);
+    // a Model's collision file after the builder's own edit of its shape, Dynamic or model: takes the address off in
+    // the same edit where it is no longer read or names the earlier model, and returns the entities to bake
+    QList<QUuid> collisionFileFollows(const QString& key, const QList<QUuid>& ids, QVector<EntityItemProperties>& before,
+                                      QVector<EntityItemProperties>& after) const;
     void onInspectorEditCancelled(const QString& key);
     // a picture chosen for an Inspector field (a light's Cookie): uploaded, then set on the entities selected now
     void onInspectorUpload(const QString& key, const QString& localPath);
@@ -548,6 +567,16 @@ private:
     int _impostorBakesQueued { 0 };       // Bake All's count, for the status bar
     int _impostorBakesDone { 0 };
     bool _impostorBakerConnected { false };
+    int _driveableQueued { 0 };           // Make (All) Driveable's count, for the status bar
+    int _driveableDone { 0 };
+    int _driveableFailed { 0 };
+    bool _collisionBakerConnected { false };
+    // a Model's two sources as judged (collisionsource::Kind), and the Models being judged now
+    struct DriveableSources;    // Editor.cpp
+    struct DriveableJudging;
+    void judgeNextDriveable(const std::shared_ptr<DriveableJudging>& judging);
+    QSet<QUuid> _driveableJudging;
+    void continueDriveableBakes(const QList<QUuid>& ids, const QHash<QUuid, DriveableSources>& sources);
     QStatusBar* _statusBar { nullptr };   // the bottom of the window, in build mode: notes go there
     QLabel* _statusLabel { nullptr };
     EntityTreeModel* _treeModel { nullptr };

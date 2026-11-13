@@ -84,50 +84,85 @@ const char* describe(ReadResult result) {
     return "unknown";
 }
 
+namespace {
+    // The header's checks, in read()'s order. fileSize is the whole file's length when the caller holds the whole
+    // file, null when it holds only the header.
+    ReadResult parseHeader(const char* data, size_t size, const uint64_t* fileSize, Header& header,
+                           glm::vec3& minimum, glm::vec3& maximum) {
+        if (!data || size < HEADER_BYTES) {
+            return ReadResult::TooShort;
+        }
+        if (fileSize && *fileSize > MAX_BYTES) {
+            return ReadResult::TooLong;
+        }
+        if (memcmp(data, MAGIC, sizeof(MAGIC)) != 0) {
+            return ReadResult::NotACollisionFile;
+        }
+        if (readU32(data + 4) != LAYOUT_VERSION) {
+            return ReadResult::UnknownVersion;
+        }
+        const uint32_t bakeVersion = readU32(data + 8);
+        const uint64_t numPoints = readU32(data + 12);
+        const uint64_t numTriangles = readU32(data + 16);
+        if (numTriangles < 1 || numPoints < 3) {
+            return ReadResult::NoTriangles;
+        }
+        if (numTriangles > MAX_TRIANGLES) {
+            return ReadResult::TooManyTriangles;
+        }
+        if (numPoints > 3 * numTriangles) {
+            return ReadResult::TooManyPoints;
+        }
+        // 64 bits: the counts are checked above, so this cannot wrap
+        const uint64_t expected = (uint64_t)HEADER_BYTES + (uint64_t)BYTES_PER_POINT * numPoints + (uint64_t)BYTES_PER_TRIANGLE * numTriangles;
+        if (fileSize && expected != *fileSize) {
+            return ReadResult::WrongLength;
+        }
+        const float simplifyError = readF32(data + 20);
+        const glm::vec3 sourceMinimum = readVec3(data + 24);
+        const glm::vec3 sourceMaximum = readVec3(data + 36);
+        minimum = readVec3(data + 48);
+        maximum = readVec3(data + 60);
+        if (!std::isfinite(simplifyError) || simplifyError < 0.0f || simplifyError > 1.0f ||
+            !isFinite(sourceMinimum) || !isFinite(sourceMaximum) || !isOrdered(sourceMinimum, sourceMaximum) ||
+            !isFinite(minimum) || !isFinite(maximum) || !isOrdered(minimum, maximum)) {
+            return ReadResult::BadHeaderNumber;
+        }
+        if (!isWithin(minimum, glm::vec3(-UNIT_SPACE_MARGIN), glm::vec3(1.0f + UNIT_SPACE_MARGIN)) ||
+            !isWithin(maximum, glm::vec3(-UNIT_SPACE_MARGIN), glm::vec3(1.0f + UNIT_SPACE_MARGIN))) {
+            return ReadResult::BoundsTooWide;
+        }
+        header.bakeVersion = bakeVersion;
+        header.numPoints = (uint32_t)numPoints;
+        header.numTriangles = (uint32_t)numTriangles;
+        header.simplifyError = simplifyError;
+        header.sourceMinimum = sourceMinimum;
+        header.sourceMaximum = sourceMaximum;
+        header.fileBytes = (size_t)expected;
+        return ReadResult::Ok;
+    }
+}
+
+ReadResult readHeader(const char* data, size_t size, Header& header) {
+    Header result;
+    glm::vec3 minimum, maximum;
+    const ReadResult parsed = parseHeader(data, size, nullptr, result, minimum, maximum);
+    if (parsed == ReadResult::Ok) {
+        header = result;
+    }
+    return parsed;
+}
+
 ReadResult read(const char* data, size_t size, CollisionMesh& mesh) {
-    if (!data || size < HEADER_BYTES) {
-        return ReadResult::TooShort;
+    Header header;
+    glm::vec3 minimum, maximum;
+    const uint64_t fileSize = (uint64_t)size;
+    const ReadResult parsed = parseHeader(data, size, &fileSize, header, minimum, maximum);
+    if (parsed != ReadResult::Ok) {
+        return parsed;
     }
-    if (size > MAX_BYTES) {
-        return ReadResult::TooLong;
-    }
-    if (memcmp(data, MAGIC, sizeof(MAGIC)) != 0) {
-        return ReadResult::NotACollisionFile;
-    }
-    if (readU32(data + 4) != LAYOUT_VERSION) {
-        return ReadResult::UnknownVersion;
-    }
-    const uint32_t bakeVersion = readU32(data + 8);
-    const uint64_t numPoints = readU32(data + 12);
-    const uint64_t numTriangles = readU32(data + 16);
-    if (numTriangles < 1 || numPoints < 3) {
-        return ReadResult::NoTriangles;
-    }
-    if (numTriangles > MAX_TRIANGLES) {
-        return ReadResult::TooManyTriangles;
-    }
-    if (numPoints > 3 * numTriangles) {
-        return ReadResult::TooManyPoints;
-    }
-    // 64 bits: the counts are checked above, so this cannot wrap
-    const uint64_t expected = (uint64_t)HEADER_BYTES + (uint64_t)BYTES_PER_POINT * numPoints + (uint64_t)BYTES_PER_TRIANGLE * numTriangles;
-    if (expected != (uint64_t)size) {
-        return ReadResult::WrongLength;
-    }
-    const float simplifyError = readF32(data + 20);
-    const glm::vec3 sourceMinimum = readVec3(data + 24);
-    const glm::vec3 sourceMaximum = readVec3(data + 36);
-    const glm::vec3 minimum = readVec3(data + 48);
-    const glm::vec3 maximum = readVec3(data + 60);
-    if (!std::isfinite(simplifyError) || simplifyError < 0.0f || simplifyError > 1.0f ||
-        !isFinite(sourceMinimum) || !isFinite(sourceMaximum) || !isOrdered(sourceMinimum, sourceMaximum) ||
-        !isFinite(minimum) || !isFinite(maximum) || !isOrdered(minimum, maximum)) {
-        return ReadResult::BadHeaderNumber;
-    }
-    if (!isWithin(minimum, glm::vec3(-UNIT_SPACE_MARGIN), glm::vec3(1.0f + UNIT_SPACE_MARGIN)) ||
-        !isWithin(maximum, glm::vec3(-UNIT_SPACE_MARGIN), glm::vec3(1.0f + UNIT_SPACE_MARGIN))) {
-        return ReadResult::BoundsTooWide;
-    }
+    const uint64_t numPoints = header.numPoints;
+    const uint64_t numTriangles = header.numTriangles;
 
     // The points and the triangles are checked where they lie; memory is taken only for a file that passes.
     const char* pointData = data + HEADER_BYTES;
@@ -152,10 +187,10 @@ ReadResult read(const char* data, size_t size, CollisionMesh& mesh) {
     }
 
     CollisionMesh result;
-    result.bakeVersion = bakeVersion;
-    result.simplifyError = simplifyError;
-    result.sourceMinimum = sourceMinimum;
-    result.sourceMaximum = sourceMaximum;
+    result.bakeVersion = header.bakeVersion;
+    result.simplifyError = header.simplifyError;
+    result.sourceMinimum = header.sourceMinimum;
+    result.sourceMaximum = header.sourceMaximum;
     result.points.resize((size_t)numPoints);
     for (size_t i = 0; i < (size_t)numPoints; ++i) {
         result.points[i] = readVec3(pointData + BYTES_PER_POINT * i);

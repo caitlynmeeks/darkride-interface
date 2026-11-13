@@ -24,6 +24,7 @@
 
 #include <NetworkAccessManager.h>
 
+#include "DriveableEditor.h"
 #include "ImpostorEditor.h"
 #include "ScriptEditor.h"
 #include "TerrainCapsEditor.h"
@@ -442,6 +443,7 @@ PropertyEditor* PropertyEditor::create(const PropertySpec& spec, QWidget* parent
         case PropertyKind::UserData: return new UserDataEditor(spec, parent);
         case PropertyKind::TerrainLayers: return new TerrainLayersEditor(spec, parent);
         case PropertyKind::TerrainCaps: return new TerrainCapsEditor(spec, parent);
+        case PropertyKind::Driveable: return new DriveableEditor(spec, parent);
         case PropertyKind::Impostor: return new ImpostorEditor(spec, parent);
         case PropertyKind::VehicleWheels:
         case PropertyKind::VehicleSeats: return new VehiclePartsEditor(spec, parent);

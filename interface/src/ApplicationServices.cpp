@@ -80,6 +80,7 @@
 #include "avatar/AvatarManager.h"
 #include "avatar/GrabManager.h"
 #include "editor/Editor.h"
+#include "editor/CollisionBaker.h"
 #include "editor/ImpostorBaker.h"
 #include "raypick/LaserPointerScriptingInterface.h"
 #include "raypick/PickScriptingInterface.h"
@@ -348,6 +349,7 @@ void registerApplicationServices(int listenPort, const QString& defaultScriptsOv
     DependencyManager::set<SelectionScriptingInterface>();
     DependencyManager::set<Editor>();
     DependencyManager::set<ImpostorBaker>();
+    DependencyManager::set<CollisionBaker>();   // not given to scripts: a bake is the builder's own action
     DependencyManager::set<TTSScriptingInterface>();
     DependencyManager::set<ChatScriptingInterface>();
     DependencyManager::set<DiskCacheScriptingInterface>();

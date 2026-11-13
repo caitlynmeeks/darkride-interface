@@ -37,7 +37,9 @@ class QPushButton;
 
 namespace popup {
 
-enum class Role { Default, Cancel, Plain, Destructive };
+// CancelDefault: the Cancel button, which Return presses too. For a question whose other answer gives something away
+// or can't be taken back without being a delete: the builder has to choose that answer, never lands on it.
+enum class Role { Default, Cancel, Plain, Destructive, CancelDefault };
 
 struct Button {
     QString label;  // "&&" for an ampersand: a button reads "&" as a keyboard shortcut mark

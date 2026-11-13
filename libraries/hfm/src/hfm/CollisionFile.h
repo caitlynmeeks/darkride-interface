@@ -92,6 +92,24 @@ const char* describe(ReadResult result);
 ReadResult read(const char* data, size_t size, CollisionMesh& mesh);
 inline ReadResult read(const QByteArray& data, CollisionMesh& mesh) { return read(data.constData(), (size_t)data.size(), mesh); }
 
+// What a file's first HEADER_BYTES say, for a caller that wants to know what a file was baked from without reading
+// its points.
+struct Header {
+    uint32_t bakeVersion { 0 };
+    uint32_t numPoints { 0 };
+    uint32_t numTriangles { 0 };
+    float simplifyError { 0.0f };
+    glm::vec3 sourceMinimum { 0.0f };
+    glm::vec3 sourceMaximum { 0.0f };
+    size_t fileBytes { 0 };             // the length a whole file with these counts has
+};
+
+// Reads and checks the header alone, with every check read() makes on it but the file's length (data may be only the
+// file's first HEADER_BYTES). header is filled only when the result is Ok. Ok here says nothing of the points and
+// triangles: only read() does.
+ReadResult readHeader(const char* data, size_t size, Header& header);
+inline ReadResult readHeader(const QByteArray& data, Header& header) { return readHeader(data.constData(), (size_t)data.size(), header); }
+
 // Makes the mesh fit to write: points that are the same become one, triangles that name a point twice go, points no
 // triangle names go, and the points' corners are measured. Returns the number of triangles left.
 size_t weld(CollisionMesh& mesh);

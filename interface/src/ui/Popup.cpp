@@ -270,8 +270,11 @@ Alert::Alert(const QPixmap& picture, const QString& title, const QString& text, 
         if (buttons[i].role == Role::Default && _default < 0) {
             _default = i;
         }
-        if (buttons[i].role == Role::Cancel && _cancel < 0) {
+        if ((buttons[i].role == Role::Cancel || buttons[i].role == Role::CancelDefault) && _cancel < 0) {
             _cancel = i;
+            if (buttons[i].role == Role::CancelDefault && _default < 0) {
+                _default = i;
+            }
         }
         destructive = destructive || buttons[i].role == Role::Destructive;
     }

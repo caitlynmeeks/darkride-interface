@@ -39,6 +39,8 @@ private slots:
     void refusesATriangleNamingAPointTwice();
     void everyCutOfAGoodFileIsRefused();
     void everySingleByteChangeIsReadSafely();
+    void headerAloneGivesWhatTheFileWasBakedFrom();
+    void headerIsRefusedAsReadRefusesIt();
 };
 
 #endif // hifi_CollisionFileTests_h

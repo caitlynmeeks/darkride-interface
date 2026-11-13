@@ -66,6 +66,10 @@ public:
     // the same for bytes already in memory (a terrain's file), named fileName in remoteFolder
     bool startData(const QByteArray& data, const QString& fileName, const QString& remoteFolder, const QString& mimeType,
                    QString& error);
+    // Before a start: asks the files host to make the file public, also where a file of that path was made private
+    // before (a collision file, which the world's server reads with no sign-in). Not asked, a new file is public and
+    // a replaced one keeps what it was.
+    void setMakePublic(bool makePublic) { _makePublic = makePublic; }
     QString fileName() const { return _fileName; }
     // the name a file is stored under: letters, digits, dot, dash and underscore; anything else becomes "_"
     static QString safeFileName(const QString& name);
@@ -85,6 +89,7 @@ private:
               QString& error);
 
     QString _fileName;
+    bool _makePublic { false };
     QElapsedTimer _timer;
 };
 

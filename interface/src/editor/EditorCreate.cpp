@@ -8,6 +8,8 @@
 
 #include "EditorCreate.h"
 
+#include <hfm/CollisionFile.h>
+
 #include <cmath>
 
 #include <QtCore/QBuffer>
@@ -95,6 +97,10 @@ QString EditorUpload::safeFileName(const QString& name) {
     // past Windows' 260 (an impostor's cache file; qa's 1.1 review #24)
     const int MAX_LENGTH = 64;
     const int MAX_ENDING = 20;
+    // but a collision file's name, which is its content's hash and must stay whole (hfm/CollisionFile.h): a fixed 74
+    if (hfm::collisionfile::isFileName(s)) {
+        return s;
+    }
     if (s.length() > MAX_LENGTH) {
         int dot = s.indexOf('.', s.length() - MAX_ENDING);
         QString ending = dot >= 0 ? s.mid(dot) : QString();
@@ -425,6 +431,13 @@ bool EditorUpload::send(QIODevice* body, const QString& fileName, const QString&
     filePart.setBodyDevice(body);
     body->setParent(multiPart);
     multiPart->append(pathPart);
+    if (_makePublic) {
+        // "teaOnly" false = public. The server takes it only before the file, as it takes the path.
+        QHttpPart publicPart;
+        publicPart.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant("form-data; name=\"teaOnly\""));
+        publicPart.setBody("false");
+        multiPart->append(publicPart);
+    }
     multiPart->append(filePart);
 
     QNetworkRequest request = accountManager->createRequest(FILES_API_PATH, AccountManagerAuth::Required);

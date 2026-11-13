@@ -24,6 +24,14 @@ private slots:
     void aBoxBakesToTheUnitBox();
     void theUnitSpaceDoesNotDependOnTheModelsSizeOrPlace();
     void aModelWithNoTrianglesGivesNone();
+    void sourceExtentsAreTheCornersTheBakeWrites();
+    void aSmoothModelOverTheCountIsSimplifiedInsideTheLimit();
+    void aRoughModelOverTheCountIsRefusedNotFlattened();
+    void aModelUnderTheCountIsNeverSimplified();
+    void theShareForASizeIsTwoCentimetresAndNeverOverTheLimit();
+    void aModelOfTooManyTrianglesToTryIsRefused();
+    void aCollisionModelSitsWhereItWasMadeInTheVisibleModelsBox();
+    void aCollisionModelsSimplifyShareIsOfTheVisibleModel();
 };
 
 #endif // hifi_CollisionBakeTests_h

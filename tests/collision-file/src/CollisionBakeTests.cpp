@@ -10,6 +10,9 @@
 
 #include "CollisionBakeTests.h"
 
+#include <cmath>
+#include <limits>
+
 #include <cstdio>
 
 #include <QtCore/QCoreApplication>
@@ -71,6 +74,36 @@ namespace {
         return obj;
     }
 
+    // a ground of n x n squares (2 n n triangles) over 100 m x 100 m, as an OBJ file; rough = every point at a height
+    // of its own (nothing can go without moving the surface), smooth = gentle hills over fine squares
+    QByteArray groundObj(int n, bool rough) {
+        QByteArray obj;
+        obj.reserve(n * n * 60);
+        quint32 seed = 12345;
+        for (int z = 0; z <= n; ++z) {
+            for (int x = 0; x <= n; ++x) {
+                float y;
+                if (rough) {
+                    seed = seed * 1664525u + 1013904223u;
+                    y = 3.0f * (float)(seed >> 8) / (float)(1u << 24);
+                } else {
+                    y = 0.5f * sinf(6.2831853f * (float)x / (float)n) * cosf(6.2831853f * (float)z / (float)n);
+                }
+                obj += "v " + QByteArray::number(100.0 * x / n, 'f', 4) + ' ' + QByteArray::number((double)y, 'f', 4) + ' ' +
+                       QByteArray::number(100.0 * z / n, 'f', 4) + '\n';
+            }
+        }
+        const int row = n + 1;
+        for (int z = 0; z < n; ++z) {
+            for (int x = 0; x < n; ++x) {
+                const int a = z * row + x + 1;
+                obj += "f " + QByteArray::number(a) + ' ' + QByteArray::number(a + row) + ' ' + QByteArray::number(a + row + 1) + '\n';
+                obj += "f " + QByteArray::number(a) + ' ' + QByteArray::number(a + row + 1) + ' ' + QByteArray::number(a + 1) + '\n';
+            }
+        }
+        return obj;
+    }
+
     bool bakeBytes(const QByteArray& data, const QUrl& url, CollisionMesh& mesh, QString& error) {
         hfm::Model::Pointer model = ModelLoader().load(data, hifi::VariantMultiHash(), url, std::string());
         if (!model) {
@@ -78,7 +111,7 @@ namespace {
             return false;
         }
         collisionbake::prepare(*model);
-        return collisionbake::bake(*model, mesh, error);
+        return collisionbake::bake(*model, mesh, error, collisionbake::MAX_SIMPLIFY_ERROR);
     }
 
     int bakeTool(const QString& input, const QString& folder) {
@@ -163,6 +196,182 @@ void CollisionBakeTests::aModelWithNoTrianglesGivesNone() {
     QVERIFY(!bakeBytes(QByteArray("v 0 0 0\nv 1 0 0\nv 0 1 0\n"), QUrl("file:///points.obj"), mesh, error));
     QVERIFY(!error.isEmpty());
     QVERIFY(mesh.points.empty());
+}
+
+void CollisionBakeTests::sourceExtentsAreTheCornersTheBakeWrites() {
+    const QByteArray data = boxObj(-2.0f, 0.0f, -3.0f, 4.0f, 0.5f, 7.0f);
+    hfm::Model::Pointer model = ModelLoader().load(data, hifi::VariantMultiHash(), QUrl("file:///box.obj"), std::string());
+    QVERIFY(model);
+    collisionbake::prepare(*model);
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY(collisionbake::bake(*model, mesh, error, 0.0f));
+    glm::vec3 minimum, maximum;
+    QVERIFY(collisionbake::sourceExtents(*model, minimum, maximum));
+    QVERIFY(minimum == mesh.sourceMinimum);
+    QVERIFY(maximum == mesh.sourceMaximum);
+    // and they come back from the written file's header bit for bit
+    const QByteArray bytes = collisionfile::write(mesh);
+    QVERIFY(!bytes.isEmpty());
+    collisionfile::Header header;
+    QCOMPARE(collisionfile::readHeader(bytes.left((int)collisionfile::HEADER_BYTES), header), collisionfile::ReadResult::Ok);
+    QVERIFY(header.sourceMinimum == minimum);
+    QVERIFY(header.sourceMaximum == maximum);
+    QCOMPARE(header.bakeVersion, collisionbake::BAKE_VERSION);
+
+    hfm::Model empty;
+    QVERIFY(!collisionbake::sourceExtents(empty, minimum, maximum));
+}
+
+void CollisionBakeTests::aSmoothModelOverTheCountIsSimplifiedInsideTheLimit() {
+    // 330 x 330 squares = 217,800 triangles, over the 200,000 a file holds
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY2(bakeBytes(groundObj(330, false), QUrl("file:///hills.obj"), mesh, error), qPrintable(error));
+    QVERIFY(mesh.numTriangles() <= collisionfile::MAX_TRIANGLES);
+    QVERIFY(mesh.numTriangles() > 1000);   // simplified, not emptied
+    QVERIFY(mesh.simplifyError > 0.0f);
+    QVERIFY(mesh.simplifyError <= collisionbake::MAX_SIMPLIFY_ERROR);
+    // every point left is a point of the full ground (the simplifier moves none): on the hills' own surface
+    for (const glm::vec3& point : mesh.points) {
+        const float x = point.x, z = point.z;   // the unit space: 0..1 across the ground
+        const float y = 0.5f * sinf(6.2831853f * x) * cosf(6.2831853f * z);     // metres, from -0.5 to 0.5
+        QVERIFY(fabsf((point.y - 0.5f) * 1.0f - y) < 0.001f);                    // the unit box's height is that 1 m
+    }
+    // and it writes and reads back, the error with it
+    const QByteArray bytes = collisionfile::write(mesh);
+    QVERIFY(!bytes.isEmpty());
+    collisionfile::Header header;
+    QCOMPARE(collisionfile::readHeader(bytes, header), collisionfile::ReadResult::Ok);
+    QCOMPARE(header.simplifyError, mesh.simplifyError);
+}
+
+void CollisionBakeTests::aRoughModelOverTheCountIsRefusedNotFlattened() {
+    CollisionMesh mesh;
+    QString error;
+    // 450 x 450 squares = 405,000 triangles, every point at its own height: half of them cannot go inside the limit
+    QVERIFY(!bakeBytes(groundObj(450, true), QUrl("file:///rough.obj"), mesh, error));
+    QCOMPARE(error, QString(collisionbake::TOO_DETAILED));
+    QVERIFY(mesh.points.empty());
+    // a caller that allows nothing gets the same answer for the smooth ground
+    hfm::Model::Pointer model = ModelLoader().load(groundObj(330, false), hifi::VariantMultiHash(), QUrl("file:///hills.obj"), std::string());
+    QVERIFY(model);
+    collisionbake::prepare(*model);
+    QVERIFY(!collisionbake::bake(*model, mesh, error, 0.0f));
+    QCOMPARE(error, QString(collisionbake::TOO_DETAILED));
+    // and asking for more than the limit gives no more than the limit
+    QVERIFY(collisionbake::bake(*model, mesh, error, 0.5f));
+    QVERIFY(mesh.simplifyError <= collisionbake::MAX_SIMPLIFY_ERROR);
+}
+
+void CollisionBakeTests::aModelUnderTheCountIsNeverSimplified() {
+    // 300 x 300 squares = 180,000 triangles: all of them stay
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY2(bakeBytes(groundObj(300, false), QUrl("file:///hills.obj"), mesh, error), qPrintable(error));
+    QCOMPARE(mesh.numTriangles(), (size_t)180000);
+    QCOMPARE(mesh.simplifyError, 0.0f);
+}
+
+void CollisionBakeTests::theShareForASizeIsTwoCentimetresAndNeverOverTheLimit() {
+    QCOMPARE(collisionbake::simplifyErrorForSize(600.0f), 0.02f / 600.0f);     // a 600 m road: 2 cm
+    QCOMPARE(collisionbake::simplifyErrorForSize(20.0f), 0.001f);              // 20 m: the limit, 2 cm
+    QCOMPARE(collisionbake::simplifyErrorForSize(2.0f), 0.001f);               // 2 m: the limit, 2 mm
+    QCOMPARE(collisionbake::simplifyErrorForSize(0.0f), 0.0f);
+    QCOMPARE(collisionbake::simplifyErrorForSize(-1.0f), 0.0f);
+    QCOMPARE(collisionbake::simplifyErrorForSize(std::numeric_limits<float>::quiet_NaN()), 0.0f);
+}
+
+void CollisionBakeTests::aModelOfTooManyTrianglesToTryIsRefused() {
+    // four points and one triangle more than the simplifier is given: refused in the same plain words
+    QByteArray obj("v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 1 1\n");
+    const QByteArray faces[2] = { "f 1 2 3\n", "f 1 3 4\n" };
+    const int count = (int)collisionbake::MAX_SIMPLIFY_INPUT_TRIANGLES + 1;
+    obj.reserve(obj.size() + count * 8);
+    for (int i = 0; i < count; ++i) {
+        obj += faces[i & 1];
+    }
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY(!bakeBytes(obj, QUrl("file:///many.obj"), mesh, error));
+    QCOMPARE(error, QString(collisionbake::TOO_DETAILED));
+    QVERIFY(mesh.points.empty());
+}
+
+void CollisionBakeTests::aCollisionModelSitsWhereItWasMadeInTheVisibleModelsBox() {
+    // the visible model: a road with its lamp posts, 40 m x 6 m x 20 m from (-20, 0, -10); the collision model: only
+    // the road's slab, 40 m x 0.5 m x 10 m from (-20, 0, -5), made in the same coordinates
+    hfm::Model::Pointer visible = ModelLoader().load(boxObj(-20.0f, 0.0f, -10.0f, 20.0f, 6.0f, 10.0f), hifi::VariantMultiHash(),
+                                                     QUrl("file:///road.obj"), std::string());
+    hfm::Model::Pointer slab = ModelLoader().load(boxObj(-20.0f, 0.0f, -5.0f, 20.0f, 0.5f, 5.0f), hifi::VariantMultiHash(),
+                                                  QUrl("file:///slab.obj"), std::string());
+    QVERIFY(visible && slab);
+    collisionbake::prepare(*visible);
+    collisionbake::prepare(*slab);
+    glm::vec3 minimum, maximum;
+    QVERIFY(collisionbake::sourceExtents(*visible, minimum, maximum));
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY2(collisionbake::bakeCollisionModel(*slab, minimum, maximum, mesh, error, 0.0f), qPrintable(error));
+    QCOMPARE(mesh.numTriangles(), (size_t)12);
+    // not stretched to the box: the slab fills its width, a twelfth of its height and the middle half of its depth
+    glm::vec3 low(10.0f), high(-10.0f);
+    for (const glm::vec3& point : mesh.points) {
+        low = glm::min(low, point);
+        high = glm::max(high, point);
+    }
+    QVERIFY(glm::length(low - glm::vec3(0.0f, 0.0f, 0.25f)) < 1.0e-5f);
+    QVERIFY(glm::length(high - glm::vec3(1.0f, 0.5f / 6.0f, 0.75f)) < 1.0e-5f);
+    // the file names the visible model's corners and says where its triangles came from
+    QVERIFY(mesh.sourceMinimum == minimum);
+    QVERIFY(mesh.sourceMaximum == maximum);
+    QVERIFY(collisionbake::isFromCollisionModel(mesh.bakeVersion));
+    QCOMPARE(collisionbake::versionOf(mesh.bakeVersion), collisionbake::BAKE_VERSION);
+    const QByteArray bytes = collisionfile::write(mesh);
+    QVERIFY(!bytes.isEmpty());
+    collisionfile::Header header;
+    QCOMPARE(collisionfile::readHeader(bytes, header), collisionfile::ReadResult::Ok);
+    QVERIFY(collisionbake::isFromCollisionModel(header.bakeVersion));
+    // a model's own bake does not carry the mark
+    QVERIFY(collisionbake::bake(*visible, mesh, error, 0.0f));
+    QVERIFY(!collisionbake::isFromCollisionModel(mesh.bakeVersion));
+
+    // a collision model made somewhere else entirely is refused, in words about the Collision Model
+    hfm::Model::Pointer far = ModelLoader().load(boxObj(500.0f, 0.0f, 0.0f, 540.0f, 0.5f, 10.0f), hifi::VariantMultiHash(),
+                                                 QUrl("file:///far.obj"), std::string());
+    QVERIFY(far);
+    collisionbake::prepare(*far);
+    CollisionMesh none;
+    QVERIFY(!collisionbake::bakeCollisionModel(*far, minimum, maximum, none, error, 0.0f));
+    QVERIFY(error.contains("Collision Model"));
+    QVERIFY(none.points.empty());
+    // corners that are no box are refused
+    QVERIFY(!collisionbake::bakeCollisionModel(*slab, maximum, minimum, none, error, 0.0f));
+}
+
+void CollisionBakeTests::aCollisionModelsSimplifyShareIsOfTheVisibleModel() {
+    // a 100 m ground of 217,800 triangles as the Collision Model of a visible model 1 km across: a share of the
+    // visible model is ten times that share of the ground
+    hfm::Model::Pointer ground = ModelLoader().load(groundObj(330, false), hifi::VariantMultiHash(), QUrl("file:///hills.obj"), std::string());
+    QVERIFY(ground);
+    collisionbake::prepare(*ground);
+    const glm::vec3 minimum(-450.0f, -1.0f, -450.0f), maximum(550.0f, 5.0f, 550.0f);
+    CollisionMesh mesh, alone;
+    QString error;
+    // alone, the ground needs some error to reach the count
+    QVERIFY(collisionbake::bake(*ground, alone, error, collisionbake::MAX_SIMPLIFY_ERROR));
+    QVERIFY(alone.simplifyError > 0.0f);
+    qInfo("the ground alone: simplified within %g of its extent", (double)alone.simplifyError);
+    // as a Collision Model, the same distance reads as a tenth of the share
+    QVERIFY2(collisionbake::bakeCollisionModel(*ground, minimum, maximum, mesh, error, collisionbake::MAX_SIMPLIFY_ERROR), qPrintable(error));
+    QVERIFY(mesh.numTriangles() <= collisionfile::MAX_TRIANGLES);
+    QVERIFY(mesh.simplifyError > 0.0f);
+    QVERIFY(mesh.simplifyError <= collisionbake::MAX_SIMPLIFY_ERROR);
+    QVERIFY(mesh.simplifyError < alone.simplifyError);
+    // and a limit under that distance refuses, although the same number would pass as a share of the ground
+    const float tight = alone.simplifyError * 0.05f;    // of 1 km: half the distance the ground needed
+    QVERIFY(!collisionbake::bakeCollisionModel(*ground, minimum, maximum, mesh, error, tight));
+    QCOMPARE(error, QString(collisionbake::TOO_DETAILED));
 }
 
 int main(int argc, char** argv) {
