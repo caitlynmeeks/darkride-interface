@@ -57,6 +57,7 @@ QtObject {
     readonly property color buttonDisabled: skinned("cardPressed", "#424242")
     readonly property color rowHover: skinned("cardPressed", "#404040")     // a list's row under the pointer
     readonly property color inset: skinned("fill", "#313131")               // a strip set into the panel
+    readonly property color radio: skinned("tint", "#067dff")               // a radio that is chosen
     readonly property color sectionLine: skinned("separator", "#2b2b2b")
 
     // text
