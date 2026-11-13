@@ -97,6 +97,7 @@ private:
     bool _hands { false };
 
     bool _stillTest { false };  // DARKRIDE_FACE_TRACKING_STILL
+    bool _armsOn { true };      // DARKRIDE_FACE_TRACKING_ARMS=0: no arms from the body model (a measurement's A side)
     bool _inVR { false };
     QJsonArray _cameras;
     QElapsedTimer _camerasListed;

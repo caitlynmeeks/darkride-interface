@@ -377,8 +377,10 @@ HandLandmarker::Result HandLandmarker::process(const QImage& image) {
     return result;
 }
 
-void HandLandmarker::searchSoon() {
-    if ((int)_tracks.size() < MAX_HANDS && _framesSinceSearch >= SEARCH_HINT_GAP) {
-        _framesToSearch = std::min(_framesToSearch, 1);
+bool HandLandmarker::searchSoon() {
+    if ((int)_tracks.size() < MAX_HANDS && _framesSinceSearch >= SEARCH_HINT_GAP && _framesToSearch > 1) {
+        _framesToSearch = 1;
+        return true;
     }
+    return false;
 }

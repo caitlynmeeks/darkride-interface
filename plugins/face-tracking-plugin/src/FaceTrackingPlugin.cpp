@@ -528,6 +528,11 @@ bool FaceTrackingPlugin::activate() {
     DependencyManager::get<controller::UserInputMapper>()->registerDevice(_inputDevice);
     // a test's picture in place of the camera (FaceTracker.h): on from the start, whatever the setting
     _stillTest = !qEnvironmentVariable("DARKRIDE_FACE_TRACKING_STILL").isEmpty();
+    _armsOn = qEnvironmentVariable("DARKRIDE_FACE_TRACKING_ARMS") != "0";
+    if (!_armsOn) {
+        qCInfo(faceTracking) << "DARKRIDE_FACE_TRACKING_ARMS=0: hands placed from the face only, the elbows guessed, no"
+                             << "palm search brought forward (for a measurement)";
+    }
     // pluginUpdate starts the tracker
     return true;
 }
@@ -736,7 +741,7 @@ void FaceTrackingPlugin::trackArms(const FaceTracker::Output& output) {
 void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
                                     const controller::InputCalibrationData& inputCalibrationData) {
     // the arms first: the body model looks on frames the hand model may skip
-    if (output.bodyFresh) {
+    if (output.bodyFresh && _armsOn) {
         trackArms(output);
     }
     // a frame the hand model skipped has nothing new: the next one is measured over both frames' time
@@ -1015,8 +1020,11 @@ void FaceTrackingPlugin::updateHands(float deltaTime, const controller::InputCal
             sent.pole = shown.pole;
         }
         _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose(sent.position, sent.rotation);
-        // the elbow's direction goes to this computer's IK only: what the others see is the arm it makes
-        _inputDevice->_poseStateMap[POLE_CHANNELS[side]] = controller::Pose(sent.pole, glm::quat());
+        // the elbow's direction goes to this computer's IK only: what the others see is the arm it makes (none: the IK
+        // guesses it)
+        if (_armsOn) {
+            _inputDevice->_poseStateMap[POLE_CHANNELS[side]] = controller::Pose(sent.pole, glm::quat());
+        }
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
             glm::quat shownParent = shown.rotation;
             glm::quat sentParent = sent.rotation;

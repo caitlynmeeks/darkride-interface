@@ -81,8 +81,8 @@ public:
     void setLowPower(bool on) { _lowPower = on; }
 
     // a hand is likely coming into view (the body model sees a wrist no followed hand is on): the palm detector looks on
-    // the next frame instead of in up to a third of a second, unless it looked in the last few frames
-    void searchSoon();
+    // the next frame instead of in up to a third of a second, unless it looked in the last few frames; true if it will
+    bool searchSoon();
 
 private:
     // a hand followed from frame to frame

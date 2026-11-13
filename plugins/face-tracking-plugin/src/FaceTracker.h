@@ -134,6 +134,9 @@ private:
     int _bodySearched { 0 };
     float _bodyRoll { 0.0f };
     std::vector<float> _bodyTimes;   // the body model's last runs' times, ms, for the log
+    std::vector<float> _trackerTimes;  // every frame's models, ms, for the log
+    int _framesReplaced { 0 };       // camera frames replaced by the next before they were processed, since the log
+    int _searchesBrought { 0 };      // palm searches brought forward by the body's wrists, since the log
     std::vector<float> _frameTimes;  // the whole frame's models on those runs
     bool _lowPower { false };  // the computer is in Low Power Mode, as last checked
     QTimer* _permissionCheck { nullptr };  // while macOS asks the user, whether they have answered
