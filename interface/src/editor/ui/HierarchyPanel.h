@@ -96,6 +96,9 @@ public:
     // a toggle's icon in a cell, in the painter's pen, as the rows draw it; and the pen's colour
     static void paintToggle(QPainter& painter, Toggle toggle, const QRectF& cell, bool on);
     static QColor toggleColor(bool on, bool hovered, bool usable);
+    // the icon column under a skin: its fill and its icons' colour; a colour that isn't valid gives Darkride's own.
+    // The caller repaints the panels.
+    static void setGutterColors(const QColor& fill, const QColor& icon);
 
 signals:
     void selectionChangedByUser(const QList<QUuid>& ids);

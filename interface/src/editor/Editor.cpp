@@ -989,9 +989,10 @@ namespace {
             { "#2a2a2a", "fill" }, { "#2f2f2f", "fill" }, { "#323232", "fill" },
             { "#3c3c3c", "card" }, { "#454545", "card" }, { "#3a3a3a", "card" },
             { "#404040", "cardPressed" }, { "#474747", "cardPressed" }, { "#505050", "cardPressed" },
+            { "#424242", "cardPressed" },   // a button that can't be pressed
             { "#1f1f1f", "separator" }, { "#232323", "separator" }, { "#262626", "separator" }, { "#2b2b2b", "separator" },
             { "#5a5a5a", "segmentThumb" }, { "#555555", "segmentThumb" },
-            { "#d2d2d2", "text" }, { "#c4c4c4", "text" }, { "#f0f0f0", "text" },
+            { "#d2d2d2", "text" }, { "#c4c4c4", "text" }, { "#f0f0f0", "text" }, { "#d0d0d0", "text" },
             { "#b8b8b8", "secondaryText" }, { "#9a9a9a", "secondaryText" }, { "#8f8f8f", "secondaryText" },
             { "#8a8a8a", "secondaryText" },
             { "#7a7a7a", "tertiaryText" }, { "#6a6a6a", "tertiaryText" },
@@ -999,6 +1000,19 @@ namespace {
             { "#ff6b6b", "destructive" }
         };
         return ROLES;
+    }
+    // A skin's colour as the panels paint it. A skin may give a see-through colour (a separator, a field's fill:
+    // made to lie over its own background); the panels use each as a whole surface, where a see-through one would
+    // show whatever is behind the window's widgets (the splitters came out black). So it is laid over the skin's
+    // background here, once.
+    QColor solidOver(const QColor& color, const QColor& background) {
+        if (!color.isValid() || color.alpha() == 255 || !background.isValid()) {
+            return color;
+        }
+        const qreal a = color.alphaF();
+        return QColor::fromRgbF(color.redF() * a + background.redF() * (1.0 - a),
+                                color.greenF() * a + background.greenF() * (1.0 - a),
+                                color.blueF() * a + background.blueF() * (1.0 - a));
     }
     const QString STYLE_BEGIN = "/* build mode panels: begin */";
     const QString STYLE_END = "/* build mode panels: end */";
@@ -1012,6 +1026,10 @@ void Editor::applyStyle() {
     // the skin's colours over Darkride's own, where the skin gives that role a colour (a skin may set only some)
     QString themed = _styleSource;
     QVariantMap colors = DependencyManager::get<PanelTheme>()->getSkin().value("colors").toMap();
+    QColor background(colors.value("background").toString());
+    if (background.isValid()) {
+        background.setAlpha(255);
+    }
     if (!colors.isEmpty()) {
         static const QRegularExpression HEX("#[0-9a-fA-F]{6}\\b");
         QString out;
@@ -1020,7 +1038,7 @@ void Editor::applyStyle() {
         while (matches.hasNext()) {
             auto match = matches.next();
             QString role = skinRoleForColor().value(match.captured(0).toLower());
-            QColor skinColor(colors.value(role).toString());
+            QColor skinColor = solidOver(QColor(colors.value(role).toString()), background);
             out += _styleSource.mid(last, match.capturedStart() - last);
             out += (!role.isEmpty() && skinColor.isValid()) ? skinColor.name(QColor::HexArgb) : match.captured(0);
             last = match.capturedEnd();
@@ -1035,6 +1053,16 @@ void Editor::applyStyle() {
         QColor unloaded(colors.value("tertiaryText").toString());
         _treeModel->setRowColors(failed.isValid() ? failed : QColor(255, 107, 107),
                                  unloaded.isValid() ? unloaded : QColor(0x7a, 0x7a, 0x7a));
+    }
+    // the Entities list's icon column: its fill and its icons' colour (the skin's fill and text; Darkride's own
+    // without a skin)
+    HierarchyPanel::setGutterColors(solidOver(QColor(colors.value("fill").toString()), background),
+                                    solidOver(QColor(colors.value("text").toString()), background));
+    if (_hierarchy) {
+        _hierarchy->update();
+        for (QWidget* child : _hierarchy->findChildren<QWidget*>()) {
+            child->update();
+        }
     }
     // the window's sheet holds other parts too: ours goes between its markers, in place
     QString sheet = window->styleSheet();
