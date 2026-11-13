@@ -736,6 +736,18 @@ void FaceTrackingPlugin::pluginUpdate(float deltaTime, const controller::InputCa
     } else if (!wanted && _thread) {
         stopTracking(false);
     }
+    if (!wanted && !_thread) {
+        // off: nothing to read, so someone who never switches it on pays nothing a frame; what was shown goes
+        for (int side = 0; side < 2; side++) {
+            if (_handShown[side]) {
+                releaseHand(side);
+            }
+        }
+        if (_faceShown) {
+            releaseFace();
+        }
+        return;
+    }
 
     FaceTracker::Output output;
     bool fresh;
