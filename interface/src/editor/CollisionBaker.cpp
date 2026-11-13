@@ -539,7 +539,7 @@ void CollisionBaker::upload(const QByteArray& bytes, const QString& fileName) {
     auto uploader = new EditorUpload(this);
     connect(uploader, &EditorUpload::progress, this, [this](qint64 sent, qint64 total) {
         if (_job && total > 0) {
-            _job->percent = (int)qBound<qint64>(0, sent * 100 / total, 100);
+            _job->percent = (int)qBound(qint64(0), sent * 100 / total, qint64(100));   // one type: Qt 6 has two mixed forms
             emit changed(_job->id);
         }
     });
