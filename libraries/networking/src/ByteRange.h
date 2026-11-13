@@ -19,6 +19,12 @@ struct ByteRange {
     bool isSet() const { return fromInclusive < 0 || fromInclusive < toExclusive; }
     int64_t size() const { return toExclusive - fromInclusive; }
 
+    // The range that asks for a whole file of at most maxSize bytes and never more than maxSize + 1: the last
+    // maxSize + 1 bytes. Every asset server since 2017 (fixupRange below, SendAssetTask) answers a file of up to
+    // maxSize + 1 bytes with the whole file and a larger one with its last maxSize + 1 bytes, so a reply of maxSize
+    // bytes or fewer is the whole file and a longer one says the file is over the limit.
+    static ByteRange upTo(int64_t maxSize) { return { -(maxSize + 1), 0 }; }
+
     // byte ranges are invalid if:
     // (1) the toExclusive of the range is negative
     // (2) the toExclusive of the range is less than the fromInclusive, and isn't zero

@@ -40,13 +40,22 @@ public:
         HashVerificationFailed,
         SizeVerificationFailed,
         NetworkError,
-        UnknownError
+        UnknownError,
+        TooLarge        // the file is larger than setMaxSize allows
     };
     Q_ENUM(Error)
     AssetRequest(const QString& hash, const ByteRange& byteRange = ByteRange());
     virtual ~AssetRequest() override;
 
     Q_INVOKABLE void start();
+
+    // The most the file may be, in bytes (set before start; 0, the default, is no limit). A request for the whole
+    // file then asks the asset server for at most maxSize + 1 bytes (ByteRange::upTo), so a file over the limit costs
+    // no more than that to find out; a reply of maxSize bytes or fewer is the whole file and is checked against its
+    // hash and kept in the cache as before. A larger file, from the server or from the cache, fails with TooLarge and
+    // nothing of it is kept. With a byte range of the caller's own, the range is asked for as it is and only what
+    // comes back is judged.
+    void setMaxSize(int64_t maxSize) { _maxSize = maxSize > 0 ? maxSize : 0; }
 
     const QByteArray& getData() const { return _data; }
     const State& getState() const { return _state; }
@@ -71,6 +80,7 @@ private:
     int _numPendingRequests { 0 };
     MessageID _assetRequestID { INVALID_MESSAGE_ID };
     const ByteRange _byteRange;
+    int64_t _maxSize { 0 };
     bool _loadedFromCache { false };
 };
 
