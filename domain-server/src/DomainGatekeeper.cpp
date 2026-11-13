@@ -14,24 +14,32 @@
 #include <openssl/err.h>
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
+#include <algorithm>
 #include <random>
 
 #include <QDataStream>
 
 #include <AccountManager.h>
+#include <AccountName.h>
 #include <Assignment.h>
-#include <RegexCompat.h>
 
 #include "DomainServer.h"
 #include "DomainServerNodeData.h"
+#include <VisitorKeyCache.h>
 #include <shared/WireStream.h>
 
 using SharedAssignmentPointer = QSharedPointer<Assignment>;
+
+// the door's recheck of visitors already inside (VisitorKeyCache::recheck) looks once a minute
+static const int PUBLIC_KEY_RECHECK_TICK_MSECS = 60 * MSECS_PER_SECOND;
 
 DomainGatekeeper::DomainGatekeeper(DomainServer* server) :
     _server(server)
 {
     initLocalIDManagement();
+
+    connect(&_publicKeyRecheckTimer, &QTimer::timeout, this, &DomainGatekeeper::recheckPresentPublicKeys);
+    _publicKeyRecheckTimer.start(PUBLIC_KEY_RECHECK_TICK_MSECS);
 }
 
 void DomainGatekeeper::addPendingAssignedNode(const QUuid& nodeUUID, const QUuid& assignmentUUID, const QString& nodeVersion) {
@@ -106,6 +114,24 @@ void DomainGatekeeper::processConnectRequestPacket(QSharedPointer<ReceivedMessag
                 packetStream >> usernameSignature;
             }
         }
+
+        // The name is checked once, here, and only that checked name, lower-cased, goes on to every later step (the
+        // tables, the token, the metaverse's addresses, what its answers are filed under). A name that can't be an
+        // account's is dropped before anything is asked, answered or kept: no token, no question to the metaverse,
+        // no table entry, nothing sent back. A real app only ever sends its account's name. (No name at all is a
+        // connection without an account, as before.)
+        if (!username.isEmpty() && !account_name::isAccountName(username)) {
+            ++_badNamesSinceLogged;
+            const quint64 now = usecTimestampNow();
+            if (now - _badNameLastLoggedUsecs > 10 * USECS_PER_SECOND) {
+                qDebug() << "Dropped" << _badNamesSinceLogged << "connect request(s) with a name that can't be an account's;"
+                         << "the latest" << username.size() << "characters, starting" << username.left(24);
+                _badNameLastLoggedUsecs = now;
+                _badNamesSinceLogged = 0;
+            }
+            return;
+        }
+        username = username.toLower();
 
         node = processAgentConnectRequest(nodeConnection, username, usernameSignature);
     }
@@ -568,10 +594,14 @@ bool DomainGatekeeper::verifyUserSignature(const QString& username,
                                            const HifiSockAddr& senderSockAddr) {
     // it's possible this user can be allowed to connect, but we need to check their username signature
     auto lowerUsername = username.toLower();
-    KeyFlagPair publicKeyPair = _userPublicKeys.value(lowerUsername);
-
-    QByteArray publicKeyArray = publicKeyPair.first;
-    bool isOptimisticKey = publicKeyPair.second;
+    const quint64 now = usecTimestampNow();
+    bool isOptimisticKey = false;
+    bool pastLifetime = false;
+    QByteArray publicKeyArray = _visitorKeys.keyFor(lowerUsername, now, &isOptimisticKey, &pastLifetime);
+    if (pastLifetime) {
+        // the metaverse hasn't vouched for this key for too long (no answer since): it isn't used until it does again
+        qDebug() << "The key of" << lowerUsername << "is past its time since the metaverse's last answer - not used.";
+    }
 
     const QUuid connectionToken = liveConnectionToken(lowerUsername);
 
@@ -630,8 +660,14 @@ bool DomainGatekeeper::verifyUserSignature(const QString& username,
                     DomainHandler::ConnectionRefusedReason::LoginError);
             }
         }
-    } else {
-        if (!senderSockAddr.isNull()) {
+    } else if (!senderSockAddr.isNull()) {
+        if (publicKeyArray.isEmpty() && _visitorKeys.isRefused(lowerUsername, now)) {
+            // the metaverse said "no" to this name's key: a refusal, not a silent wait, so the visitor's app makes a new
+            // key pair and uploads it after a few (DomainHandler); the fetch below then brings the new key
+            qDebug() << "The metaverse refused the key of" << lowerUsername << "- denying connection.";
+            sendConnectionDeniedPacket("Your sign-in key wasn't recognized.", senderSockAddr,
+                DomainHandler::ConnectionRefusedReason::LoginError);
+        } else {
             qDebug() << "Insufficient data to decrypt username signature - delaying connection.";
         }
     }
@@ -666,6 +702,11 @@ void DomainGatekeeper::requestUserPublicKey(const QString& username, bool isOpti
         return;
     }
 
+    // only an account's name is ever put into an address (the door drops any other; this is the second line)
+    if (!account_name::isAccountName(username)) {
+        return;
+    }
+
     QString lowerUsername = username.toLower();
     if (_inFlightPublicKeyRequests.contains(lowerUsername)) {
         // public-key request for this username is already flight, not rerequesting
@@ -673,59 +714,132 @@ void DomainGatekeeper::requestUserPublicKey(const QString& username, bool isOpti
     }
     _inFlightPublicKeyRequests.insert(lowerUsername, isOptimistic);
 
-    // even if we have a public key for them right now, request a new one in case it has just changed
+    // even if we have a public key for them right now, request a new one in case it has just changed. The answer is
+    // filed under the name the request carries, never one read back from its address.
     JSONCallbackParameters callbackParams;
     callbackParams.callbackReceiver = this;
     callbackParams.jsonCallbackMethod = "publicKeyJSONCallback";
     callbackParams.errorCallbackMethod = "publicKeyJSONErrorCallback";
+    callbackParams.callbackData = account_name::requestData(lowerUsername);
 
+    qDebug().nospace() << "Requesting " << (isOptimistic ? "optimistic " : " ") << "public key for user " << lowerUsername;
 
-    const QString USER_PUBLIC_KEY_PATH = "api/v1/users/%1/public_key";
-
-    qDebug().nospace() << "Requesting " << (isOptimistic ? "optimistic " : " ") << "public key for user " << username;
-
-    DependencyManager::get<AccountManager>()->sendRequest(USER_PUBLIC_KEY_PATH.arg(username),
+    DependencyManager::get<AccountManager>()->sendRequest(account_name::keyRequestPath(lowerUsername),
                                               AccountManagerAuth::None,
                                               QNetworkAccessManager::GetOperation, callbackParams);
 }
 
-QString extractUsernameFromPublicKeyRequest(QNetworkReply* requestReply) {
-    // extract the username from the request url
-    QString username;
-    const QString PUBLIC_KEY_URL_REGEX_STRING = "api\\/v1\\/users\\/([A-Za-z0-9_\\.]+)\\/public_key";
-    static const QRegularExpression PUBLIC_KEY_URL_REGEX = regex_compat::search(PUBLIC_KEY_URL_REGEX_STRING);
-    const QRegularExpressionMatch usernameMatch = PUBLIC_KEY_URL_REGEX.match(requestReply->url().toString());
-    if (usernameMatch.hasMatch()) {
-        username = usernameMatch.captured(1);
-    }
-    return username.toLower();
+// The key route's own answers are JSON objects with a "status": "success" with the key, or "fail" with a 4xx (no
+// account, no key on record, an account the metaverse won't vouch for). Anything else (a timeout, no connection, a
+// 5xx, 408 or 429, a page from something in between such as a proxy's or a CDN's, a route the metaverse doesn't
+// have) is no answer: it never forgets a key or puts anyone out, and never renews a key either.
+static QJsonObject keyRouteAnswer(const QByteArray& body) {
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+    return parseError.error == QJsonParseError::NoError && document.isObject() ? document.object() : QJsonObject();
 }
 
-void DomainGatekeeper::publicKeyJSONCallback(QNetworkReply* requestReply) {
-    QJsonObject jsonObject = QJsonDocument::fromJson(requestReply->readAll()).object();
-    QString username = extractUsernameFromPublicKeyRequest(requestReply);
-
+void DomainGatekeeper::publicKeyJSONCallback(QNetworkReply* requestReply, const QJsonObject& callbackData) {
+    const QString username = account_name::nameFromRequest(callbackData);
+    if (username.isEmpty()) {
+        qDebug() << "An answer about a key came back without the name it was asked about - dropped.";
+        return;
+    }
     bool isOptimisticKey = _inFlightPublicKeyRequests.take(username);
 
-    if (jsonObject["status"].toString() == "success" && !username.isEmpty()) {
-        // pull the public key as a QByteArray from this response
-        const QString JSON_DATA_KEY = "data";
-        const QString JSON_PUBLIC_KEY_KEY = "public_key";
+    // pull the public key as a QByteArray from this response
+    const QJsonObject jsonObject = keyRouteAnswer(requestReply->readAll());
+    const QString JSON_DATA_KEY = "data";
+    const QString JSON_PUBLIC_KEY_KEY = "public_key";
+    const QByteArray key = jsonObject["status"].toString() == "success"
+        ? QByteArray::fromBase64(jsonObject[JSON_DATA_KEY].toObject()[JSON_PUBLIC_KEY_KEY].toString().toUtf8())
+        : QByteArray();
+    if (key.isEmpty()) {
+        qDebug() << "The answer about the key of" << username << "gave no key - taken for no answer.";
+        return;
+    }
 
-        qDebug().nospace() << "Extracted " << (isOptimisticKey ? "optimistic " : " ") << "public key for " << username.toLower();
+    qDebug().nospace() << "Extracted " << (isOptimisticKey ? "optimistic " : " ") << "public key for " << username;
 
-        _userPublicKeys[username.toLower()] =
-            {
-                QByteArray::fromBase64(jsonObject[JSON_DATA_KEY].toObject()[JSON_PUBLIC_KEY_KEY].toString().toUtf8()),
-                isOptimisticKey
-            };
+    if (_visitorKeys.keyAnswered(username, key, isOptimisticKey, usecTimestampNow())) {
+        qWarning() << "The metaverse gave the key of" << username << "again after a \"no\": nobody is put out.";
     }
 }
 
-void DomainGatekeeper::publicKeyJSONErrorCallback(QNetworkReply* requestReply) {
-    qDebug() << "publicKey api call failed:" << requestReply->error();
-    QString username = extractUsernameFromPublicKeyRequest(requestReply);
+void DomainGatekeeper::publicKeyJSONErrorCallback(QNetworkReply* requestReply, const QJsonObject& callbackData) {
+    const QString username = account_name::nameFromRequest(callbackData);
+    if (username.isEmpty()) {
+        qDebug() << "An answer about a key came back without the name it was asked about - dropped.";
+        return;
+    }
     _inFlightPublicKeyRequests.remove(username);
+
+    // "No" is the key route's own refusal: a 4xx (not 408 or 429, which say "later") whose answer says "fail".
+    // Anything else is no answer (keyRouteAnswer): a key it gave before stays, and nobody is put out.
+    const int status = requestReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status >= 400 && status < 500 && status != 408 && status != 429 &&
+        keyRouteAnswer(requestReply->readAll())["status"].toString() == "fail") {
+        refusePublicKey(username, status);
+    } else {
+        qDebug() << "No answer from the metaverse about the key of" << username << "-" << requestReply->error()
+                 << "HTTP" << status << "- a key it gave before stays.";
+    }
+}
+
+void DomainGatekeeper::refusePublicKey(const QString& lowerUsername, int httpStatus) {
+    // anyone in under that name (put out outside eachNode: putting a node out takes the node list's lock)
+    QList<SharedNodePointer> inside;
+    DependencyManager::get<LimitedNodeList>()->eachNode([&lowerUsername, &inside](const SharedNodePointer& node) {
+        if (!node->getPermissions().isAssignment &&
+            node->getPermissions().getVerifiedUserName().compare(lowerUsername, Qt::CaseInsensitive) == 0) {
+            inside << node;
+        }
+    });
+
+    const auto result = _visitorKeys.refused(lowerUsername, !inside.isEmpty(), usecTimestampNow());
+    switch (result.what) {
+        case VisitorKeyCache::Refusal::NobodyInside:
+            if (result.hadKey) {
+                qWarning() << "The metaverse refused the key of" << lowerUsername << "( HTTP" << httpStatus << "): key forgotten,"
+                           << (result.remembered ? "signatures refused for a while." : "refusal table full, not remembered.");
+            } else {
+                // any made-up name in a connect request gets here: not at warning level, so nobody outside fills the log
+                qDebug() << "The metaverse refused the key of" << lowerUsername << "( HTTP" << httpStatus << "): no key on record,"
+                         << "nobody in under it.";
+            }
+            break;
+        case VisitorKeyCache::Refusal::FirstNo:
+            qWarning() << "The metaverse refused the key of" << lowerUsername << "( HTTP" << httpStatus << ") with"
+                       << inside.size() << "in under it: key forgotten; they are put out if it says no again a minute from now.";
+            break;
+        case VisitorKeyCache::Refusal::WaitingToConfirm:
+            qDebug() << "The metaverse refused the key of" << lowerUsername << "again within a minute of the first:"
+                     << "the confirming answer comes from the next recheck.";
+            break;
+        case VisitorKeyCache::Refusal::PutOut:
+            qWarning() << "The metaverse refused the key of" << lowerUsername << "again ( HTTP" << httpStatus << "):"
+                       << inside.size() << "in under it put out.";
+            foreach (auto node, inside) {
+                emit killNode(node);
+            }
+            break;
+    }
+}
+
+void DomainGatekeeper::recheckPresentPublicKeys() {
+    // the signed-in visitors inside; VisitorKeyCache::recheck says whose turn it is (one by one, at most 20 a tick)
+    QSet<QString> inside;
+    DependencyManager::get<LimitedNodeList>()->eachNode([&inside](const SharedNodePointer& node) {
+        if (!node->getPermissions().isAssignment) {
+            const QString lowerUsername = node->getPermissions().getVerifiedUserName().toLower();
+            if (!lowerUsername.isEmpty()) {
+                inside.insert(lowerUsername);
+            }
+        }
+    });
+    for (const auto& lowerUsername : _visitorKeys.recheck(inside, usecTimestampNow())) {
+        requestUserPublicKey(lowerUsername);
+    }
 }
 
 void DomainGatekeeper::sendProtocolMismatchConnectionDenial(const HifiSockAddr& senderSockAddr) {
@@ -926,6 +1040,11 @@ void DomainGatekeeper::getGroupMemberships(const QString& username) {
     QJsonArray groupIDs = QJsonArray::fromStringList(groupIDSet.values());
     json["groups"] = groupIDs;
 
+    // only an account's name is ever put into an address
+    if (!account_name::isAccountName(username)) {
+        return;
+    }
+
     // if we've already asked, wait for the answer before asking again
     QString lowerUsername = username.toLower();
     if (_inFlightGroupMembershipsRequests.contains(lowerUsername)) {
@@ -939,28 +1058,16 @@ void DomainGatekeeper::getGroupMemberships(const QString& username) {
     callbackParams.callbackReceiver = this;
     callbackParams.jsonCallbackMethod = "getIsGroupMemberJSONCallback";
     callbackParams.errorCallbackMethod = "getIsGroupMemberErrorCallback";
+    callbackParams.callbackData = account_name::requestData(lowerUsername);
 
-    const QString GET_IS_GROUP_MEMBER_PATH = "api/v1/groups/members/%2";
-    DependencyManager::get<AccountManager>()->sendRequest(GET_IS_GROUP_MEMBER_PATH.arg(username),
+    DependencyManager::get<AccountManager>()->sendRequest(account_name::groupMembershipsPath(lowerUsername),
                                                           AccountManagerAuth::Required,
                                                           QNetworkAccessManager::PostOperation, callbackParams,
                                                           QJsonDocument(json).toJson());
 
 }
 
-QString extractUsernameFromGroupMembershipsReply(QNetworkReply* requestReply) {
-    // extract the username from the request url
-    QString username;
-    const QString GROUP_MEMBERSHIPS_URL_REGEX_STRING = "api\\/v1\\/groups\\/members\\/([A-Za-z0-9_\\.]+)";
-    static const QRegularExpression GROUP_MEMBERSHIPS_URL_REGEX = regex_compat::search(GROUP_MEMBERSHIPS_URL_REGEX_STRING);
-    const QRegularExpressionMatch usernameMatch = GROUP_MEMBERSHIPS_URL_REGEX.match(requestReply->url().toString());
-    if (usernameMatch.hasMatch()) {
-        username = usernameMatch.captured(1);
-    }
-    return username.toLower();
-}
-
-void DomainGatekeeper::getIsGroupMemberJSONCallback(QNetworkReply* requestReply) {
+void DomainGatekeeper::getIsGroupMemberJSONCallback(QNetworkReply* requestReply, const QJsonObject& callbackData) {
     // {
     //     "data":{
     //         "username":"sethalves",
@@ -977,11 +1084,23 @@ void DomainGatekeeper::getIsGroupMemberJSONCallback(QNetworkReply* requestReply)
     //     "status":"success"
     // }
 
+    // filed under the name the request carried; an answer that names another account is dropped
+    const QString username = account_name::nameFromRequest(callbackData);
+    if (username.isEmpty()) {
+        qDebug() << "An answer about group memberships came back without the name it was asked about - dropped.";
+        return;
+    }
+    _inFlightGroupMembershipsRequests.remove(username);
+
     QJsonObject jsonObject = QJsonDocument::fromJson(requestReply->readAll()).object();
     if (jsonObject["status"].toString() == "success") {
         QJsonObject data = jsonObject["data"].toObject();
         QJsonObject groups = data["groups"].toObject();
-        QString username = data["username"].toString();
+        const QString answeredName = data["username"].toString();
+        if (!answeredName.isEmpty() && answeredName.compare(username, Qt::CaseInsensitive) != 0) {
+            qDebug() << "An answer about the group memberships of" << username << "named another account - dropped.";
+            return;
+        }
         _server->_settingsManager.clearGroupMemberships(username);
         foreach (auto groupID, groups.keys()) {
             QJsonObject group = groups[groupID].toObject();
@@ -992,13 +1111,14 @@ void DomainGatekeeper::getIsGroupMemberJSONCallback(QNetworkReply* requestReply)
     } else {
         qDebug() << "getIsGroupMember api call returned:" << QJsonDocument(jsonObject).toJson(QJsonDocument::Compact);
     }
-
-    _inFlightGroupMembershipsRequests.remove(extractUsernameFromGroupMembershipsReply(requestReply));
 }
 
-void DomainGatekeeper::getIsGroupMemberErrorCallback(QNetworkReply* requestReply) {
+void DomainGatekeeper::getIsGroupMemberErrorCallback(QNetworkReply* requestReply, const QJsonObject& callbackData) {
     qDebug() << "getIsGroupMember api call failed:" << requestReply->error();
-    _inFlightGroupMembershipsRequests.remove(extractUsernameFromGroupMembershipsReply(requestReply));
+    const QString username = account_name::nameFromRequest(callbackData);
+    if (!username.isEmpty()) {
+        _inFlightGroupMembershipsRequests.remove(username);
+    }
 }
 
 void DomainGatekeeper::getDomainOwnerFriendsList() {

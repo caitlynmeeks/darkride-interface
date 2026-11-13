@@ -18,6 +18,8 @@
 #include <unordered_set>
 
 #include <QtCore/QObject>
+#include <QtCore/QJsonObject>
+#include <QtCore/QTimer>
 #include <QtNetwork/QNetworkReply>
 
 #include <DomainHandler.h>
@@ -25,6 +27,8 @@
 #include <NLPacket.h>
 #include <Node.h>
 #include <UUIDHasher.h>
+
+#include <VisitorKeyCache.h>
 
 #include "NodeConnectionData.h"
 #include "PendingAssignedNodeData.h"
@@ -50,11 +54,13 @@ public slots:
     void processICEPingReplyPacket(QSharedPointer<ReceivedMessage> message);
     void processICEPeerInformationPacket(QSharedPointer<ReceivedMessage> message);
 
-    void publicKeyJSONCallback(QNetworkReply* requestReply);
-    void publicKeyJSONErrorCallback(QNetworkReply* requestReply);
+    // each answer is filed under the name its request carried (account_name::requestData), never one read back
+    // from an address
+    void publicKeyJSONCallback(QNetworkReply* requestReply, const QJsonObject& callbackData);
+    void publicKeyJSONErrorCallback(QNetworkReply* requestReply, const QJsonObject& callbackData);
 
-    void getIsGroupMemberJSONCallback(QNetworkReply* requestReply);
-    void getIsGroupMemberErrorCallback(QNetworkReply* requestReply);
+    void getIsGroupMemberJSONCallback(QNetworkReply* requestReply, const QJsonObject& callbackData);
+    void getIsGroupMemberErrorCallback(QNetworkReply* requestReply, const QJsonObject& callbackData);
 
     void getDomainOwnerFriendsListJSONCallback(QNetworkReply* requestReply);
     void getDomainOwnerFriendsListErrorCallback(QNetworkReply* requestReply);
@@ -73,6 +79,7 @@ private slots:
 private:
     SharedNodePointer processAssignmentConnectRequest(const NodeConnectionData& nodeConnection,
                                                       const PendingAssignedNodeData& pendingAssignment);
+    // username: the connect request's name once checked (an account's name, lower-cased), or empty for none
     SharedNodePointer processAgentConnectRequest(const NodeConnectionData& nodeConnection,
                                                  const QString& username,
                                                  const QByteArray& usernameSignature);
@@ -119,12 +126,23 @@ private:
     // we don't send back user signature decryption errors for those keys so that there isn't a thrasing of key re-generation
     // and connection refusal
 
-    using KeyFlagPair = QPair<QByteArray, bool>;
-
-    QHash<QString, KeyFlagPair> _userPublicKeys; // keep track of keys and flag them as optimistic or not
+    // Visitors' public keys as the metaverse last gave them, by lower-case username, and the door's rules for its
+    // answers (VisitorKeyCache: a key's lifetime, a "no" forgets it and refuses that name a while, someone inside is put
+    // out on a confirmed "no", the recheck's turns).
+    VisitorKeyCache _visitorKeys;
     QHash<QString, bool> _inFlightPublicKeyRequests; // keep track of keys we've asked for (and if it was optimistic)
+    void refusePublicKey(const QString& lowerUsername, int httpStatus);
+
+    // Asks the metaverse again about the key of each signed-in visitor already in, each in turn
+    // (VisitorKeyCache::recheck), once a minute.
+    QTimer _publicKeyRecheckTimer;
+    void recheckPresentPublicKeys();
     QSet<QString> _domainOwnerFriends; // keep track of friends of the domain owner
     QSet<QString> _inFlightGroupMembershipsRequests; // keep track of which we've already asked for
+
+    // connect requests dropped for a name that can't be an account's, logged at most once every 10 s
+    quint64 _badNameLastLoggedUsecs { 0 };
+    int _badNamesSinceLogged { 0 };
 
     NodePermissions setPermissionsForUser(bool isLocalUser, QString verifiedUsername, const QHostAddress& senderAddress, 
                                           const QString& hardwareAddress, const QUuid& machineFingerprint);
