@@ -74,7 +74,7 @@ namespace ScriptApiPolicy {
     /// write and signal of its. A short list, each entry with its reason.
     bool allowsAfterWorldLeft(const QMetaObject* meta, const QByteArray& name);
 
-    /// The signals a script of a world that was left still hears (its own ending, timers and sounds): every other
+    /// The signals a script of a world that was left still hears (its own ending and its own sounds; its timers are the engine's own callbacks, not signals): every other
     /// delivery stops when its world is left.
     bool keepsDeliveryAfterWorldLeft(const QMetaObject* meta, const QByteArray& name);
 

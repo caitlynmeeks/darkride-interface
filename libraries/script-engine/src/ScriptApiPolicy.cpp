@@ -164,8 +164,6 @@ const QHash<QByteArray, QSet<QByteArray>> ALLOWED_AFTER_WORLD_LEFT {
 const QHash<QByteArray, QSet<QByteArray>> KEPT_DELIVERIES_AFTER_WORLD_LEFT {
     // the engine tells the script that it ends: where its ending code runs
     { "ScriptEngine", { "scriptEnding" } },
-    // its own timers (Script.setTimeout, setInterval): ending code that tidies up a moment later
-    { "QTimer", { "timeout" } },
     // its own sound ended (a world holds only the injectors Audio.playSound handed it back)
     { "ScriptAudioInjector", { "finished" } }
 };
