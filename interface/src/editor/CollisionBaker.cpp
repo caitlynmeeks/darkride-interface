@@ -120,7 +120,42 @@ CollisionBaker::State CollisionBaker::state(const QUuid& entityID) const {
             && compared->changed) {
         return State::Changed;
     }
+    // the file says which of the two models it was made from: held against the Collision Model the entity names
+    auto header = _headers.constFind(fileURL);
+    if (header != _headers.constEnd()) {
+        const bool named = !collisionrules::collisionModelOf(model->getUserData()).isEmpty();
+        const bool fromOne = collisionbake::isFromCollisionModel(header->bakeVersion);
+        if (fromOne != named) {
+            return fromOne ? State::Custom : State::Changed;
+        }
+    }
     return State::Driveable;
+}
+
+const hfm::collisionfile::Header* CollisionBaker::headerOf(const QUuid& entityID) const {
+    auto model = meshModel(findEntity(entityID));
+    auto header = model ? _headers.constFind(model->getCompoundShapeURL()) : _headers.constEnd();
+    return header == _headers.constEnd() ? nullptr : &header.value();
+}
+
+QString CollisionBaker::collisionModelAddress(const QUuid& entityID) const {
+    auto model = std::dynamic_pointer_cast<ModelEntityItem>(findEntity(entityID));
+    return model ? collisionrules::collisionModelOf(model->getUserData()) : QString();
+}
+
+bool CollisionBaker::fromCollisionModel(const QUuid& entityID) const {
+    auto header = headerOf(entityID);
+    return header && collisionbake::isFromCollisionModel(header->bakeVersion) && !collisionModelAddress(entityID).isEmpty();
+}
+
+bool CollisionBaker::replacesCustomShape(const QUuid& entityID) const {
+    auto header = headerOf(entityID);
+    return header && collisionbake::isFromCollisionModel(header->bakeVersion) && collisionModelAddress(entityID).isEmpty();
+}
+
+bool CollisionBaker::collisionModelWaits(const QUuid& entityID) const {
+    auto header = headerOf(entityID);
+    return header && !collisionbake::isFromCollisionModel(header->bakeVersion) && !collisionModelAddress(entityID).isEmpty();
 }
 
 float CollisionBaker::simplifiedWithin(const QUuid& entityID) const {
@@ -165,7 +200,8 @@ void CollisionBaker::look(const QUuid& entityID) {
         glm::vec3 minimum, maximum;
         const bool measured = collisionbake::sourceExtents(*shown, minimum, maximum);
         Compared result { fileURL, modelURL, false };
-        result.changed = measured && (made.bakeVersion < collisionbake::BAKE_VERSION
+        // the bake's version without the bit that says which model the file was made from
+        result.changed = measured && (collisionbake::versionOf(made.bakeVersion) < collisionbake::BAKE_VERSION
             || glm::any(glm::greaterThan(glm::abs(minimum - made.sourceMinimum), glm::vec3(SAME_EXTENTS_WITHIN)))
             || glm::any(glm::greaterThan(glm::abs(maximum - made.sourceMaximum), glm::vec3(SAME_EXTENTS_WITHIN))));
         if (self) {
@@ -257,6 +293,7 @@ QString CollisionBaker::refusal(const QUuid& entityID) const {
 
 QList<QUuid> CollisionBaker::wanting(const QList<QUuid>& among) const {
     QList<QUuid> candidates = among;
+    const bool chosen = !among.isEmpty();
     if (candidates.isEmpty()) {
         auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
         auto tree = entityTreeRenderer ? entityTreeRenderer->getTree() : nullptr;
@@ -274,8 +311,8 @@ QList<QUuid> CollisionBaker::wanting(const QList<QUuid>& among) const {
     QList<QUuid> wanting;
     for (const QUuid& id : candidates) {
         const State now = state(id);
-        if ((now == State::NotYet || now == State::Changed || now == State::Gone || now == State::Elsewhere)
-                && refusal(id).isEmpty()) {
+        if ((now == State::NotYet || now == State::Changed || now == State::Gone || now == State::Elsewhere
+                || (now == State::Custom && chosen)) && refusal(id).isEmpty()) {
             wanting << id;
         }
     }
@@ -330,17 +367,33 @@ void CollisionBaker::begin() {
     _job->modelURL = std::dynamic_pointer_cast<ModelEntityItem>(findEntity(entityID))->getModelURL();
     HFMModel::ConstPointer model = loadedModel(entityID, _job->modelURL);
     if (!model) {
-        if (_job->waits >= MAX_LOAD_WAITS) {
-            finish(false, "Its model hasn't loaded yet.");
+        waitForModel("Its model hasn't loaded yet.");
+        return;
+    }
+    // A Collision Model, when the entity names one: loaded as any model is and held here; the model shown is needed
+    // too, for the space the file is made in. One named after the bake began starts the wait over.
+    const QString collisionModelURL = collisionModelAddress(entityID);
+    if (collisionModelURL != _job->collisionModelURL) {
+        _job->collisionModelURL = collisionModelURL;
+        _job->collisionModel.reset();
+    }
+    HFMModel::ConstPointer collisionModel;
+    if (!collisionModelURL.isEmpty()) {
+        const QUrl address(collisionModelURL);
+        if (!_job->collisionModel && address.isValid() && !address.scheme().isEmpty()) {
+            _job->collisionModel = DependencyManager::get<ModelCache>()->getModelResource(address);
+        }
+        if (!_job->collisionModel || _job->collisionModel->isFailed()) {
+            const QString reason = _job->collisionModel ? _job->collisionModel->getFailureReason() : QString();
+            finish(false, reason.isEmpty() ? QString("Its Collision Model couldn't be loaded.")
+                                           : "Its Collision Model couldn't be loaded: " + reason);
             return;
         }
-        _job->waits++;
-        QTimer::singleShot(LOAD_WAIT_MSECS, this, [this, entityID] {
-            if (_job && _job->id == entityID) {
-                begin();
-            }
-        });
-        return;
+        if (!_job->collisionModel->isLoaded() || !_job->collisionModel->isHFMModelLoaded()) {
+            waitForModel("Its Collision Model hasn't loaded yet.");
+            return;
+        }
+        collisionModel = _job->collisionModel->getConstHFMModelPointer();
     }
 
     // how far a simplified shape may lie from the model's own, as a share of the model's largest side: the bake's own
@@ -349,12 +402,24 @@ void CollisionBaker::begin() {
     const float largest = glm::max(size.x, glm::max(size.y, size.z));
     const float maxSimplifyError = collisionbake::simplifyErrorForSize(largest);
 
-    // the worker holds the model by its shared pointer and only reads it
+    // the worker holds the models by their shared pointers and only reads them
     QPointer<CollisionBaker> self(this);
-    QtConcurrent::run([self, entityID, model, maxSimplifyError]() {
+    QtConcurrent::run([self, entityID, model, collisionModel, maxSimplifyError]() {
         Baked baked;
         hfm::CollisionMesh mesh;
-        if (collisionbake::bake(*model, mesh, baked.error, maxSimplifyError)) {
+        bool isMade = false;
+        if (collisionModel) {
+            // the Collision Model's triangles, where they were made against the model shown
+            glm::vec3 minimum, maximum;
+            if (collisionbake::sourceExtents(*model, minimum, maximum)) {
+                isMade = collisionbake::bakeCollisionModel(*collisionModel, minimum, maximum, mesh, baked.error, maxSimplifyError);
+            } else {
+                baked.error = "The model has no mesh.";
+            }
+        } else {
+            isMade = collisionbake::bake(*model, mesh, baked.error, maxSimplifyError);
+        }
+        if (isMade) {
             hfm::collisionfile::ReadResult result = hfm::collisionfile::ReadResult::Ok;
             baked.bytes = hfm::collisionfile::write(mesh, &result);
             baked.triangles = (int)mesh.numTriangles();
@@ -374,6 +439,21 @@ void CollisionBaker::begin() {
             }, Qt::QueuedConnection);
         }
     });
+}
+
+bool CollisionBaker::waitForModel(const QString& wordsAtTheEnd) {
+    if (_job->waits >= MAX_LOAD_WAITS) {
+        finish(false, wordsAtTheEnd);
+        return false;
+    }
+    _job->waits++;
+    const QUuid entityID = _job->id;
+    QTimer::singleShot(LOAD_WAIT_MSECS, this, [this, entityID] {
+        if (_job && _job->id == entityID) {
+            begin();
+        }
+    });
+    return true;
 }
 
 void CollisionBaker::made(const QUuid& entityID, const Baked& baked) {
@@ -504,6 +584,10 @@ void CollisionBaker::record(const QString& url, const QString& saved) {
     }
     if (model->getModelURL() != _job->modelURL) {
         finish(false, "Its model changed while this was made.");
+        return;
+    }
+    if (collisionrules::collisionModelOf(model->getUserData()) != _job->collisionModelURL) {
+        finish(false, "Its Collision Model changed while this was made.");
         return;
     }
     // the address must name the content and carry nothing after its path: the server checks the same

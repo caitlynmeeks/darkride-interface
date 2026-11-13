@@ -7,6 +7,10 @@
 //  world's own files, where the world lets the builder write them), named by its content's SHA-256, and records its address on the entity with one undoable edit. The world's physics server reads
 //  that file, and only while the shape is the static mesh and the entity is not dynamic.
 //
+//  A Model may name a Collision Model (the entry "collisionModel" of its user data: a simpler model made by hand in
+//  the same scene, so the two share their coordinates). The file is then made from that model's triangles, set where
+//  they were made against the model shown (collisionbake::bakeCollisionModel), and its header says so.
+//
 //  A bake starts only from the builder's own action in Build mode (the Inspector, the Build menu): this object is not
 //  given to scripts, and an edit that arrives from elsewhere, an undo or a redo never starts one. One bake runs at a
 //  time; the rest wait their turn. An earlier file is never deleted: another world, a copy or an undo may name it.
@@ -34,6 +38,7 @@
 #include <DependencyManager.h>
 #include <EntityItem.h>
 #include <hfm/CollisionFile.h>
+#include <model-networking/ModelCache.h>
 
 #include "CollisionRules.h"
 
@@ -56,6 +61,16 @@ public:
     float simplifiedWithin(const QUuid& entityID) const;
     // the address of the entity's model, empty when it is no Model
     QString modelAddress(const QUuid& entityID) const;
+    // the address of the entity's Collision Model, empty when it names none
+    QString collisionModelAddress(const QUuid& entityID) const;
+    // What the recorded file's header says against the entity's Collision Model entry (false while the header isn't
+    // known): made from the Collision Model the entity names;
+    bool fromCollisionModel(const QUuid& entityID) const;
+    // made from a Collision Model the entity no longer names: a bake now takes the hand-made shape's place, so the
+    // builder is asked first (Editor::startDriveableBakes);
+    bool replacesCustomShape(const QUuid& entityID) const;
+    // made from the model shown although a Collision Model is named
+    bool collisionModelWaits(const QUuid& entityID) const;
     // why the entity can't be baked now, in plain words for the builder, to follow "Vehicles can't drive on this: "
     // (collisionrules::refused); empty when it can
     QString refusal(const QUuid& entityID) const;
@@ -68,7 +83,8 @@ public:
     // where the entity's recorded collision file is
     collisionrules::Where where(const QUuid& entityID) const;
     // Of these entities, those a bake would mend now: nothing recorded yet, or a file the model changed under, or one
-    // made private or deleted, and nothing that refuses (refusal()). With no entities given, every Model of the world.
+    // made private or deleted, and nothing that refuses (refusal()). With no entities given, every Model of the world,
+    // but for those driven on a custom shape (State::Custom): only a press on chosen Models replaces one.
     QList<QUuid> wanting(const QList<QUuid>& among = QList<QUuid>()) const;
 
     bool isBusy() const { return _job != nullptr || !_pending.empty(); }
@@ -86,6 +102,8 @@ private:
     struct Job {
         QUuid id;
         QString modelURL;       // the model the file is made from: a change under the bake drops it
+        QString collisionModelURL;              // the Collision Model named when the bake began, empty for none
+        ModelResource::Pointer collisionModel;  // held while it loads and is read
         int percent { 0 };
         int waits { 0 };        // how often it has waited for the model to load already
         bool toWorldFiles { false };
@@ -101,6 +119,10 @@ private:
     void start(const QUuid& entityID);
     // checks the entity and its model and sets the worker off; waits a while for a model still loading
     void begin();
+    // true when the bake goes on waiting for a model to load; false when it has waited long enough and ended
+    bool waitForModel(const QString& wordsAtTheEnd);
+    // 0 when the entity's recorded file has no header read yet
+    const hfm::collisionfile::Header* headerOf(const QUuid& entityID) const;
     void made(const QUuid& entityID, const Baked& baked);
     void upload(const QByteArray& bytes, const QString& fileName);
     // signed out, where the world lets the builder write its files: the world's own asset server

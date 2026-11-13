@@ -107,7 +107,12 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
     } else if (one.state == CollisionBaker::State::Driveable) {
         one.simplifiedWithin = baker->simplifiedWithin(id);
         one.where = baker->where(id);
-        one.modelIsPrivate = DependencyManager::get<Editor>()->isPrivateFileOfMine(baker->modelAddress(id));
+        auto editor = DependencyManager::get<Editor>();
+        one.modelIsPrivate = editor->isPrivateFileOfMine(baker->modelAddress(id))
+            || editor->isPrivateFileOfMine(baker->collisionModelAddress(id));
+        one.fromCollisionModel = baker->fromCollisionModel(id);
+    } else if (one.state == CollisionBaker::State::Changed) {
+        one.collisionModelWaits = baker->collisionModelWaits(id);
     }
     collisionrules::words(one, line, button);
 }

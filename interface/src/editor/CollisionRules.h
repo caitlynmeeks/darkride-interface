@@ -15,6 +15,8 @@
 #ifndef hifi_CollisionRules_h
 #define hifi_CollisionRules_h
 
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QString>
 #include <QtCore/QUrl>
 #include <QtCore/QtGlobal>
@@ -30,12 +32,21 @@ enum class State {
     Changed,        // recorded, but made from another model than the one shown, or by an earlier bake
     Gone,           // recorded, but the file was made private or deleted: the world can't fetch it any more
     Elsewhere,      // recorded, at an address the world's server doesn't read collision files from
+    Custom,         // recorded and made from a Collision Model, which the entity no longer names
     NotYet,         // none recorded
     Working         // being made, or waiting its turn
 };
 
 // where a recorded collision file is
 enum class Where { Unknown, MyFiles, WorldFiles };
+
+// --- the Collision Model: a simpler model, made by hand, to bake the collision file from instead of the model shown
+
+// its address is the entry "collisionModel" of the entity's user data
+const char* const COLLISION_MODEL_ENTRY = "collisionModel";
+inline QString collisionModelOf(const QString& userData) {
+    return QJsonDocument::fromJson(userData.toUtf8()).object().value(QLatin1String(COLLISION_MODEL_ENTRY)).toString().trimmed();
+}
 
 // --- an edit by the builder
 
@@ -45,8 +56,9 @@ struct Shape {
     bool dynamic { false };
     QString modelURL;
     QString recorded;       // compoundShapeURL
+    QString collisionModel; // the Collision Model's address, empty for none
 };
-enum class Edit { Shape, Dynamic, Model };
+enum class Edit { Shape, Dynamic, Model, CollisionModel };
 struct Follows {
     bool drop { false };    // the recorded address is taken off in the same edit
     bool bake { false };    // the entity's collision file is made after it
@@ -55,19 +67,22 @@ struct Follows {
 // The file is read only while the shape is the static mesh and the Model is not dynamic; a dynamic model or the
 // compound shape would read the same address as hulls. So an edit that leaves that state, or changes the model under
 // it, takes a collision file's address off; an edit that enters it takes a compound shape's own address off and
-// bakes; a change of model inside it bakes. was: the Model before the edit; the edit's own value in the three
+// bakes; a change of model inside it bakes, and so does a change of the Collision Model (named, changed or taken
+// off): the file is made from one of the two. was: the Model before the edit; the edit's own value in the four
 // arguments after (only the one the edit names is read).
-inline Follows follows(Edit edit, const Shape& was, bool staticMesh, bool dynamic, const QString& modelURL) {
+inline Follows follows(Edit edit, const Shape& was, bool staticMesh, bool dynamic, const QString& modelURL,
+                       const QString& collisionModel = QString()) {
     Shape now = was;
     switch (edit) {
         case Edit::Shape: now.staticMesh = staticMesh; break;
         case Edit::Dynamic: now.dynamic = dynamic; break;
         case Edit::Model: now.modelURL = modelURL; break;
+        case Edit::CollisionModel: now.collisionModel = collisionModel; break;
     }
     const bool read = now.staticMesh && !now.dynamic;
     const bool wasRead = was.staticMesh && !was.dynamic;
     const bool isCollisionFile = hfm::collisionfile::isFileName(QUrl(was.recorded).path());
-    const bool modelChanged = now.modelURL != was.modelURL;
+    const bool modelChanged = now.modelURL != was.modelURL || now.collisionModel != was.collisionModel;
     Follows result;
     result.drop = !was.recorded.isEmpty()
         && (isCollisionFile ? (!read || modelChanged) : (read && edit == Edit::Shape));
@@ -85,8 +100,27 @@ struct One {
     int percent { 0 };          // of the upload
     float simplifiedWithin { 0.0f };   // metres; 0 when the shape is the model's own
     Where where { Where::Unknown };    // Driveable: where the recorded file is
-    bool modelIsPrivate { false };     // the model is a private file of the builder's own
+    bool modelIsPrivate { false };     // the model (or its Collision Model) is a private file of the builder's own
+    bool fromCollisionModel { false }; // Driveable: the file was made from the Collision Model the entity names
+    bool collisionModelWaits { false };// Changed: a Collision Model is named, but the file was made from the model shown
 };
+
+// A collision file made from a Collision Model the entity no longer names (its user data entry was lost): a bake now
+// would be made from the model shown and take the hand-made shape's place. Asked before; count = how many.
+inline QString replaceCustomQuestion(int count) {
+    return count == 1 ? QStringLiteral("Replace this model's custom collision shape?")
+                      : QStringLiteral("Replace the custom collision shapes of %1 models?").arg(count);
+}
+inline QString replaceCustomExplanation(int count) {
+    return count == 1
+        ? QStringLiteral("Vehicles drive on a shape made from a separate Collision Model, which this model no longer "
+                         "names. A new shape is made from the model itself.")
+        : QStringLiteral("Vehicles drive on shapes made from separate Collision Models, which these models no longer "
+                         "name. New shapes are made from the models themselves.");
+}
+inline QString replaceCustomButton() {
+    return QStringLiteral("Replace");
+}
 
 // A model the builder keeps private, baked by a builder who can't write the world's files: its shape would become a
 // public file in My Files. Asked once before; count = how many such models the press covers.
@@ -128,10 +162,12 @@ inline void words(const One& one, QString& line, QString& button) {
     button.clear();
     switch (one.state) {
         case State::Driveable:
-            line = "Vehicles can drive on this.";
+            line = one.fromCollisionModel ? "Vehicles drive on its Collision Model." : "Vehicles can drive on this.";
             // a shape simplified from a model too detailed: how closely it follows the model, at the entity's size
             if (one.simplifiedWithin > 0.0f) {
-                line = QString("Vehicles can drive on this (simplified, within %1 mm at this size).")
+                line = QString(one.fromCollisionModel
+                        ? "Vehicles drive on its Collision Model (simplified, within %1 mm at this size)."
+                        : "Vehicles can drive on this (simplified, within %1 mm at this size).")
                     .arg(qMax(1, qRound(one.simplifiedWithin * 1000.0f)));
             }
             // where the shape file lives, and that it is public when the model is not
@@ -142,8 +178,14 @@ inline void words(const One& one, QString& line, QString& button) {
             }
             break;
         case State::Changed:
-            line = one.lastProblem.isEmpty() ? QString("The model changed: vehicles still drive on the old shape.")
-                                             : sentence(one.lastProblem);
+            line = !one.lastProblem.isEmpty() ? sentence(one.lastProblem)
+                : one.collisionModelWaits ? QString("Its Collision Model isn't in use yet: vehicles still drive on the model's own shape.")
+                : QString("The model changed: vehicles still drive on the old shape.");
+            button = "Update";
+            break;
+        case State::Custom:
+            // the press asks first (replaceCustomQuestion): it would put the model's own shape in the hand-made one's place
+            line = one.lastProblem.isEmpty() ? QString("Vehicles drive on a custom shape.") : sentence(one.lastProblem);
             button = "Update";
             break;
         case State::Gone:
@@ -188,7 +230,7 @@ inline void words(const One& one, QString& line, QString& button) {
 // several selected: how many can be driven on, and one button for those a press would mend
 struct Several {
     int total { 0 };
-    int driveable { 0 };    // recorded: Driveable, Changed and Gone together
+    int driveable { 0 };    // recorded: Driveable, Changed, Gone and Custom together
     int working { 0 };
     int canBake { 0 };      // NotYet with no refusal
     int changed { 0 };
@@ -197,7 +239,8 @@ struct Several {
     void count(State state, bool refused) {
         total++;
         switch (state) {
-            case State::Driveable: driveable++; break;
+            case State::Driveable:
+            case State::Custom: driveable++; break;
             case State::Changed: driveable++; changed++; break;
             case State::Gone: driveable++; gone++; break;
             case State::Working: working++; break;

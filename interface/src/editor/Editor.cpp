@@ -2343,7 +2343,9 @@ QList<QUuid> Editor::collisionFileFollows(const QString& key, const QList<QUuid>
     const bool shapeEdit = key == QStringLiteral("shapeType");
     const bool dynamicEdit = key == QStringLiteral("dynamic");
     const bool modelEdit = key == QStringLiteral("modelURL");
-    if (!shapeEdit && !dynamicEdit && !modelEdit) {
+    // the Collision Model's own field, or the whole User Data, where its entry may be typed, changed or deleted
+    const bool userDataEdit = key == QStringLiteral("userData:collisionModel") || key == QStringLiteral("userData");
+    if (!shapeEdit && !dynamicEdit && !modelEdit && !userDataEdit) {
         return toBake;
     }
     for (int i = 0; i < ids.size() && i < before.size() && i < after.size(); ++i) {
@@ -2358,10 +2360,13 @@ QList<QUuid> Editor::collisionFileFollows(const QString& key, const QList<QUuid>
         was.dynamic = now.getDynamic();
         was.modelURL = now.getModelURL();
         was.recorded = now.getCompoundShapeURL();
+        was.collisionModel = collisionrules::collisionModelOf(now.getUserData());
         const collisionrules::Edit edit = shapeEdit ? collisionrules::Edit::Shape
-            : dynamicEdit ? collisionrules::Edit::Dynamic : collisionrules::Edit::Model;
+            : dynamicEdit ? collisionrules::Edit::Dynamic
+            : modelEdit ? collisionrules::Edit::Model : collisionrules::Edit::CollisionModel;
         const collisionrules::Follows follows = collisionrules::follows(edit, was,
-            after[i].getShapeType() == SHAPE_TYPE_STATIC_MESH, after[i].getDynamic(), after[i].getModelURL());
+            after[i].getShapeType() == SHAPE_TYPE_STATIC_MESH, after[i].getDynamic(), after[i].getModelURL(),
+            userDataEdit ? collisionrules::collisionModelOf(after[i].getUserData()) : was.collisionModel);
         if (follows.drop) {
             before[i].setCompoundShapeURL(was.recorded);
             after[i].setCompoundShapeURL(QString());
@@ -5127,10 +5132,28 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
     // A model the builder keeps private: its shape goes to the world's own files where the builder may write them,
     // so only this world serves it. Where not, the shape would be a public file in My Files: asked once, for all of
     // them.
+    // Before that: a Model driven on a shape made from a Collision Model it no longer names would get the shape of
+    // the model itself in its place. Asked once for all of them; refused, they stay as they are.
+    QList<QUuid> wanted, custom;
+    for (const QUuid& id : ids) {
+        (baker->replacesCustomShape(id) ? custom : wanted) << id;
+    }
+    if (!custom.isEmpty()) {
+        popup::Alert alert(popup::appIcon(), collisionrules::replaceCustomQuestion(custom.size()),
+                           collisionrules::replaceCustomExplanation(custom.size()), QString(),
+                           { { "Cancel", popup::Role::CancelDefault }, { collisionrules::replaceCustomButton(), popup::Role::Plain } },
+                           qApp->getWindow());
+        alert.exec();
+        if (alert.answer() == 1) {
+            wanted << custom;
+        }
+    }
     QList<QUuid> open, toWorld, toAsk;
     const bool canWriteWorld = CollisionBaker::canWriteWorldFiles();
-    for (const QUuid& id : ids) {
-        const bool isPrivate = isPrivateFileOfMine(baker->modelAddress(id));
+    for (const QUuid& id : wanted) {
+        // the shape of a private Collision Model is as private as the model's own
+        const bool isPrivate = isPrivateFileOfMine(baker->modelAddress(id))
+            || isPrivateFileOfMine(baker->collisionModelAddress(id));
         (!isPrivate ? open : canWriteWorld ? toWorld : toAsk) << id;
     }
     if (!toAsk.isEmpty()) {

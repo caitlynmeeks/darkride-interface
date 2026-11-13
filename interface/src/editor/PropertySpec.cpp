@@ -547,7 +547,8 @@ namespace {
             // in the order the entries had, a new one last (the User Data list keeps that order)
             p.setUserData(object.isEmpty() ? QString() : JsonOrder::write(object, JsonOrder::scan(text)));
         };
-        for (const char* entry : { "cookie" }) {
+        // "collisionModel": a Model's Collision Model (CollisionRules.h), the simpler model its collision file is made from
+        for (const char* entry : { "cookie", "collisionModel" }) {
             QString name = entry;
             a.insert(QStringLiteral("userData:") + name, Accessor {
                 [=](const EP& p) { return QVariant(userDataEntry(p, name)); },
@@ -1189,6 +1190,9 @@ namespace {
         // the exact shape of a model that isn't dynamic: its collision file's address is in compoundShapeURL, written by
         // the bake alone, so the raw address shows only for the compound shape, which the builder gives
         with(add(spec("collision:driveable", "Drivable", K::Driveable, "model")), "shapeType=static-mesh and dynamic=false");
+        // a simpler model, made by hand in the same scene as the one shown (the two share their coordinates): vehicles
+        // drive on it instead (CollisionBaker.h)
+        with(add(spec("userData:collisionModel", "Collision Model", K::Url, "model")), "shapeType=static-mesh and dynamic=false");
         with(add(spec("compoundShapeURL", "Compound Shape", K::Url, "model")), "shapeType=compound");
         add(spec("animation.url", "Animation", K::Url, "model"));
         add(spec("animation.running", "Play Automatically", K::Bool, "model"));
