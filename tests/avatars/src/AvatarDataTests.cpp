@@ -158,3 +158,161 @@ void AvatarDataTests::changedFaceFlagGoesInAnOverSizePacketTest() {
     QVERIFY(carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::SendAllData)));
     QVERIFY(!carriesAdditionalFlags(sender.encodeAvatarDataPacket(AvatarData::CullSmallData)));
 }
+
+namespace {
+
+const QUrl FIRST_AVATAR("https://example.com/avatars/first.fst");
+const QUrl SECOND_AVATAR("https://example.com/avatars/second.fst");
+const QUrl THIRD_AVATAR("https://example.com/avatars/third.fst");
+
+// what the avatar mixer does with an identity it's sent (AvatarMixer::handleAvatarIdentityPacket)
+void mixerTakes(AvatarData& mixerCopy, const QByteArray& identity) {
+    QDataStream stream(identity);
+    bool identityChanged = false;
+    bool displayNameChanged = false;
+    bool skeletonModelURLChanged = false;
+    mixerCopy.processAvatarIdentity(stream, identityChanged, displayNameChanged, skeletonModelURLChanged);
+}
+
+// an agent's avatar sends its identity: the send numbers it (AvatarData::sendIdentityPacket)
+QByteArray sent(AvatarData& own, const QUrl& avatar) {
+    own.setSkeletonModelURL(avatar);
+    own.pushIdentitySequenceNumber();
+    return own.identityByteArray();
+}
+
+void ownEcho(AvatarData& own, const QByteArray& identity) {
+    QDataStream stream(identity);
+    own.processOwnIdentityEcho(stream);
+}
+
+}
+
+// The mixer moves the identity's number on when it gives the avatar a session display name, and echoes it
+// (AvatarMixer::manageIdentityData): the agent's avatar takes the echo, so its next change reaches the mixer's copy.
+void AvatarDataTests::ownIdentityEchoTest() {
+    AvatarData own;
+    AvatarData mixerCopy;
+    mixerTakes(mixerCopy, sent(own, FIRST_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), FIRST_AVATAR);
+
+    mixerCopy.pushIdentitySequenceNumber();
+    ownEcho(own, mixerCopy.identityByteArray());
+    QCOMPARE(own.getSkeletonModelURL(), FIRST_AVATAR);
+
+    mixerTakes(mixerCopy, sent(own, SECOND_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), SECOND_AVATAR);
+}
+
+// The fault the echo fixes: without it the avatar's next change goes out at the number the mixer already holds and
+// is dropped as old; the change after it gets through.
+void AvatarDataTests::withoutOwnIdentityEchoTest() {
+    AvatarData own;
+    AvatarData mixerCopy;
+    mixerTakes(mixerCopy, sent(own, FIRST_AVATAR));
+    mixerCopy.pushIdentitySequenceNumber();
+
+    mixerTakes(mixerCopy, sent(own, SECOND_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), FIRST_AVATAR);
+    mixerTakes(mixerCopy, sent(own, THIRD_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), THIRD_AVATAR);
+}
+
+// An echo that isn't newer than what the avatar has sent since (it was on its way) changes nothing, and the avatar's
+// next change still reaches the mixer's copy.
+void AvatarDataTests::staleOwnIdentityEchoTest() {
+    AvatarData own;
+    AvatarData mixerCopy;
+    mixerTakes(mixerCopy, sent(own, FIRST_AVATAR));
+    const QByteArray oldEcho = mixerCopy.identityByteArray();
+    mixerTakes(mixerCopy, sent(own, SECOND_AVATAR));
+
+    ownEcho(own, oldEcho);
+    QCOMPARE(own.getSkeletonModelURL(), SECOND_AVATAR);
+
+    mixerTakes(mixerCopy, sent(own, THIRD_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), THIRD_AVATAR);
+}
+
+// readIdentity takes exactly one identity, so an agent's own echo can be cut out of a packet that carries several
+// (AvatarHashMap hands those bytes to the avatar's own thread).
+void AvatarDataTests::readIdentityTest() {
+    AvatarData first;
+    AvatarData second;
+    first.setSkeletonModelURL(FIRST_AVATAR);
+    second.setSkeletonModelURL(SECOND_AVATAR);
+    const QByteArray one = first.identityByteArray();
+    const QByteArray packet = one + second.identityByteArray();
+
+    QDataStream stream(packet);
+    QUuid sessionID;
+    udt::SequenceNumber::Type sequenceNumber;
+    AvatarData::Identity identity;
+    AvatarData::readIdentity(stream, sessionID, sequenceNumber, identity);
+    QCOMPARE(stream.status(), QDataStream::Ok);
+    QCOMPARE(stream.device()->pos(), (qint64)one.size());
+    QCOMPARE(identity.skeletonModelURL, FIRST_AVATAR);
+
+    AvatarData::readIdentity(stream, sessionID, sequenceNumber, identity);
+    QCOMPARE(identity.skeletonModelURL, SECOND_AVATAR);
+    QVERIFY(stream.atEnd());
+}
+
+// The echo takes the number only: an attachment the agent wears from a file, blanked in the mixer's copy (another
+// computer can't read it), stays as the agent set it (security's note, 11-10).
+void AvatarDataTests::ownIdentityEchoKeepsAttachmentsTest() {
+    AvatarData own;
+    AvatarData mixerCopy;
+    AttachmentData hat;
+    hat.modelURL = QUrl("file:///tmp/hat.fbx");
+    hat.jointName = "Head";
+    own.setAttachmentData({ hat });
+    mixerTakes(mixerCopy, sent(own, FIRST_AVATAR));
+    QCOMPARE(mixerCopy.getAttachmentData().size(), 1);
+    QVERIFY(mixerCopy.getAttachmentData()[0].modelURL.isEmpty());
+
+    mixerCopy.pushIdentitySequenceNumber();
+    ownEcho(own, mixerCopy.identityByteArray());
+    QCOMPARE(own.getAttachmentData().size(), 1);
+    QCOMPARE(own.getAttachmentData()[0].modelURL, hat.modelURL);
+}
+
+// AvatarHashMap peeks at each identity's avatar id with a transaction it rolls back, which leaves the stream's status
+// at ReadPastEnd; readIdentityBytes still cuts out exactly the one identity, then the next (the first version of
+// this fix checked the status as it was, and so dropped every echo: avatars' talk test, 11-10).
+void AvatarDataTests::readIdentityBytesAfterPeekTest() {
+    AvatarData first;
+    AvatarData second;
+    first.setSkeletonModelURL(FIRST_AVATAR);
+    second.setSkeletonModelURL(SECOND_AVATAR);
+    const QByteArray one = first.identityByteArray();
+    const QByteArray two = second.identityByteArray();
+    const QByteArray packet = one + two;
+
+    QDataStream stream(packet);
+    for (const QByteArray& expected : { one, two }) {
+        stream.startTransaction();
+        QUuid peeked;
+        stream >> peeked;
+        stream.rollbackTransaction();
+        QCOMPARE(AvatarData::readIdentityBytes(stream, packet), expected);
+    }
+    QVERIFY(stream.atEnd());
+    QVERIFY(AvatarData::readIdentityBytes(stream, packet).isEmpty());
+}
+
+// A world that puts another avatar in place of a forbidden one shows that to everyone else; the echo of it moves the
+// agent's number on but leaves the agent's own avatar address alone, and the agent's next change gets through.
+void AvatarDataTests::ownIdentityEchoTakesOnlyTheNumberTest() {
+    AvatarData own;
+    AvatarData mixerCopy;
+    mixerTakes(mixerCopy, sent(own, FIRST_AVATAR));
+    mixerCopy.setSkeletonModelURL(SECOND_AVATAR);
+    mixerCopy.pushIdentitySequenceNumber();
+    ownEcho(own, mixerCopy.identityByteArray());
+    QCOMPARE(own.getSkeletonModelURL(), FIRST_AVATAR);
+
+    mixerTakes(mixerCopy, sent(own, THIRD_AVATAR));
+    QCOMPARE(mixerCopy.getSkeletonModelURL(), THIRD_AVATAR);
+}
+

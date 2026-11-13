@@ -2071,11 +2071,11 @@ void AvatarData::processAvatarIdentity(
     bool& displayNameChanged,
     bool& skeletonModelURLChanged
 ) {
+    // the sequence number tells us if we should be processing this identity packet at all
     QUuid avatarSessionID;
-
-    // peek the sequence number, this will tell us if we should be processing this identity packet at all
     udt::SequenceNumber::Type incomingSequenceNumberType;
-    packetStream >> avatarSessionID >> incomingSequenceNumberType;
+    Identity identity;
+    readIdentity(packetStream, avatarSessionID, incomingSequenceNumberType, identity);
     udt::SequenceNumber incomingSequenceNumber(incomingSequenceNumberType);
 
     if (!_hasProcessedFirstIdentity) {
@@ -2084,15 +2084,6 @@ void AvatarData::processAvatarIdentity(
         qCDebug(avatars) << "Processing first identity packet for" << avatarSessionID << "-"
             << (udt::SequenceNumber::Type) incomingSequenceNumber;
     }
-
-    Identity identity;
-
-    packetStream
-        >> identity.skeletonModelURL
-        >> identity.attachmentData
-        >> identity.displayName
-        >> identity.sessionDisplayName
-        >> identity.identityFlags;
 
     if (incomingSequenceNumber > _identitySequenceNumber) {
 
@@ -2167,6 +2158,51 @@ void AvatarData::processAvatarIdentity(
             << "is >=" << (udt::SequenceNumber::Type) incomingSequenceNumber;
 #endif
     }
+}
+
+// one identity as identityByteArray writes it; the only place its fields are read
+void AvatarData::readIdentity(QDataStream& packetStream, QUuid& sessionID, udt::SequenceNumber::Type& sequenceNumber,
+                              Identity& identity) {
+    packetStream
+        >> sessionID
+        >> sequenceNumber
+        >> identity.skeletonModelURL
+        >> identity.attachmentData
+        >> identity.displayName
+        >> identity.sessionDisplayName
+        >> identity.identityFlags;
+}
+
+QByteArray AvatarData::readIdentityBytes(QDataStream& packetStream, const QByteArray& data) {
+    // a peek at the avatar's id with rollbackTransaction (AvatarHashMap) leaves the status at ReadPastEnd: start clean,
+    // so the status after the read says whether a whole identity was there
+    packetStream.resetStatus();
+    const qint64 start = packetStream.device()->pos();
+    QUuid sessionID;
+    udt::SequenceNumber::Type sequenceNumber;
+    Identity identity;
+    readIdentity(packetStream, sessionID, sequenceNumber, identity);
+    if (packetStream.status() != QDataStream::Ok) {
+        return QByteArray();
+    }
+    return data.mid(start, packetStream.device()->pos() - start);
+}
+
+void AvatarData::processOwnIdentityEcho(QDataStream& packetStream) {
+    // Only the number is taken. The rest of the echo is this avatar's own identity as the mixer holds it; the agent
+    // keeps those fields as it set them (on this avatar's own thread, where the identity is numbered and sent).
+    // An avatar the world put in place of a forbidden one shows to everyone else; the agent keeps its own.
+    QUuid sessionID;
+    udt::SequenceNumber::Type sequenceNumberType;
+    Identity identity;
+    readIdentity(packetStream, sessionID, sequenceNumberType, identity);
+    const udt::SequenceNumber incoming(sequenceNumberType);
+    const auto before = (udt::SequenceNumber::Type)_identitySequenceNumber;
+    if (incoming > _identitySequenceNumber) {  // an echo that isn't newer than what was sent is dropped
+        _identitySequenceNumber = incoming;
+    }
+    qCDebug(avatars) << "The avatar mixer's echo of our identity: its number" << before << "->"
+                     << (udt::SequenceNumber::Type)_identitySequenceNumber;
 }
 
 QUrl AvatarData::getWireSafeSkeletonModelURL() const {

@@ -25,6 +25,13 @@ private slots:
     void noFaceCoefficientsTest();
     void changedFaceFlagGoesInTheNextPacketTest();
     void changedFaceFlagGoesInAnOverSizePacketTest();
+    void ownIdentityEchoTest();
+    void withoutOwnIdentityEchoTest();
+    void staleOwnIdentityEchoTest();
+    void readIdentityTest();
+    void ownIdentityEchoKeepsAttachmentsTest();
+    void readIdentityBytesAfterPeekTest();
+    void ownIdentityEchoTakesOnlyTheNumberTest();
 };
 
 #endif // hifi_AvatarDataTests_h
