@@ -24,6 +24,7 @@
 
 #include "../PropertySpec.h"
 #include "PropertyEditors.h"
+#include "DriveableEditor.h"
 #include "ImpostorEditor.h"
 #include "ScriptEditor.h"
 #include "TerrainCapsEditor.h"
@@ -427,7 +428,8 @@ QWidget* InspectorPanel::buildSection(const QString& sectionId, QWidget* parent)
                 || spec->kind == PropertyKind::CollisionMask || spec->kind == PropertyKind::TerrainLayers
                 || spec->kind == PropertyKind::Impostor || parts || ScriptEditor::isFor(*spec);
             grid->addWidget(label, rowIndex, 0, Qt::AlignLeft | (tall ? Qt::AlignTop : Qt::AlignVCenter));
-            if (spec->kind == PropertyKind::UserData || spec->kind == PropertyKind::TerrainLayers || spec->kind == PropertyKind::Impostor || parts) {
+            if (spec->kind == PropertyKind::UserData || spec->kind == PropertyKind::TerrainLayers || spec->kind == PropertyKind::Impostor
+                || spec->kind == PropertyKind::Driveable || parts) {
                 grid->addWidget(editor, rowIndex, 0, 1, 2);   // its section's header names it: it takes the whole width
             } else {
                 grid->addWidget(editor, rowIndex, 1);
@@ -494,6 +496,14 @@ void InspectorPanel::applyValues(const QVector<EntityItemProperties>& snapshots,
                 ids << snapshot.getID();
             }
             script->setEntities(ids);
+        }
+        if (auto driveable = qobject_cast<DriveableEditor*>(row.editor)) {
+            // the entities its line is about and its button makes driveable
+            QList<QUuid> ids;
+            for (const auto& snapshot : snapshots) {
+                ids << snapshot.getID();
+            }
+            driveable->setEntities(ids);
         }
         if (auto impostor = qobject_cast<ImpostorEditor*>(row.editor)) {
             // the entities its Bake button bakes, beside the entry it shows

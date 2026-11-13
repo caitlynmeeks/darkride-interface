@@ -699,6 +699,11 @@ namespace {
         // an entity's impostor card (IMPOSTORS.md), the entry "impostor" the baker writes, as one value: its JSON,
         // shown by the Impostor section's own editor; an empty value takes the entry off (Remove), nothing else is
         // written through here (the bake writes the entry itself)
+        // a Model's driveable line (DriveableEditor): its collision file's address, so the line is read again when the
+        // bake records one; nothing is written through here (the bake records the address itself)
+        add("collision:driveable",
+            [](const EP& p) { return QVariant(p.getCompoundShapeURL()); },
+            [](EP& p, const QVariant& v) { Q_UNUSED(p); Q_UNUSED(v); });
         add("userData:impostor",
             [](const EP& p) {
                 QJsonValue entry = QJsonDocument::fromJson(p.getUserData().toUtf8()).object().value("impostor");
@@ -1181,7 +1186,10 @@ namespace {
         add(spec("modelURL", "Model", K::Url, "model"));
         en("shapeType", "Collision Shape", "model", { "none:No Collision", "box:Box", "sphere:Sphere", "compound:Compound",
             "simple-hull:Basic, whole model", "simple-compound:Good, sub-meshes", "static-mesh:Exact, not dynamic" });
-        add(spec("compoundShapeURL", "Compound Shape", K::Url, "model"));
+        // the exact shape of a model that isn't dynamic: its collision file's address is in compoundShapeURL, written by
+        // the bake alone, so the raw address shows only for the compound shape, which the builder gives
+        with(add(spec("collision:driveable", "Driveable", K::Driveable, "model")), "shapeType=static-mesh and dynamic=false");
+        with(add(spec("compoundShapeURL", "Compound Shape", K::Url, "model")), "shapeType=compound");
         add(spec("animation.url", "Animation", K::Url, "model"));
         add(spec("animation.running", "Play Automatically", K::Bool, "model"));
         add(spec("animation.loop", "Loop", K::Bool, "model"));
