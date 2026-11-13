@@ -59,6 +59,9 @@ QtObject {
     readonly property color inset: skinned("fill", "#313131")               // a strip set into the panel
     readonly property color radio: skinned("tint", "#067dff")               // a radio that is chosen
     readonly property color sectionLine: skinned("separator", "#2b2b2b")
+    // an empty page (a sentence where content will be): under a skin it sits on the panel's background, as every
+    // empty state does, so the sentence reads; Darkride's own keeps the field colour
+    readonly property color emptyPage: skinned("background", "#2a2a2a")
 
     // text
     readonly property color text: skinned("text", "#d2d2d2")
@@ -66,7 +69,7 @@ QtObject {
     readonly property color brightText: skinned("text", "#e8e8e8")
     readonly property color icon: skinned("text", "#c8c8c8")                  // a small drawn icon
     readonly property color faintText: skinned("tertiaryText", "#7a7a7a")
-    // a sentence on an empty page, laid over a field: a skin's tertiary text is too faint to read there
+    // a sentence on an empty page (emptyPage behind it): a skin's tertiary text is too faint to read there
     readonly property color emptyText: skinned("secondaryText", "#7a7a7a")
     readonly property color minorText: skinned("secondaryText", "#b8b8b8")    // a minor section's disclosure
     readonly property color accentText: skinned("tint", "#8fb6de")   // a mark or a small heading in blue (the Code list's script colour)
