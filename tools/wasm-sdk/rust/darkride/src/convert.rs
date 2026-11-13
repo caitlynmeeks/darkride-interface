@@ -97,6 +97,16 @@ impl<T: FromHost> FromHost for Vec<T> {
     }
 }
 
+/// A signal's argument by its place, as a Rust type; the type's empty value when the signal gave fewer.
+pub fn argument<T: FromHost>(args: &[Value], index: usize) -> T {
+    T::from_host(args.get(index).cloned().unwrap_or(Value::Undefined))
+}
+
+/// A list of Rust values as one array value (`list(&["a", "b"])`, `list(&points)`).
+pub fn list<T: Clone + Into<Value>>(items: &[T]) -> Value {
+    Value::Array(items.iter().cloned().map(Into::into).collect())
+}
+
 /// A rotation, as the engine's `{x, y, z, w}`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Quat {
@@ -158,5 +168,9 @@ mod tests {
         assert_eq!(Vec::<String>::from_host(Value::Null), Vec::<String>::new());
         assert_eq!(Option::<Object>::from_host(Value::Object(4)), Some(Object(4)));
         assert_eq!(Option::<Object>::from_host(Value::Null), None);
+        assert_eq!(argument::<f64>(&[Value::Float(0.5)], 0), 0.5);
+        assert_eq!(argument::<String>(&[Value::Float(0.5)], 1), "");
+        assert_eq!(list(&["a", "b"]), Value::Array(vec!["a".into(), "b".into()]));
+        assert_eq!(list(&[Vec3::UP]), Value::Array(vec![Vec3::UP.into()]));
     }
 }

@@ -3,28 +3,26 @@
 `darkride/` is the Rust library a script is written against. A script is a small library crate built into one
 WebAssembly module (`.wasm`); Darkride runs it as it runs a JavaScript script, under the same rules.
 
-Status: in development. The library, a first cut of the typed API and two examples are here; entity scripts, a
-starter template and the docs are still to come.
+Status: in development. The library, the typed API and three examples are here; entity scripts, a starter template
+and the docs are still to come.
 
 The typed API (`darkride::api`) has a struct per global and a Rust function per call, so the editor completes names
-and a typo is a build error: `Entities::add_entity(properties)?`, `MyAvatar::position()?`, `Script::on_update(|args|
-...)`. It is generated from the engine's API lists by `generate-api.py <client list> <world-script list>` (`--check`
-says whether the file in the tree still matches them); a call that a world's script does not have says so in its
-documentation. A call can also be made by name: `entities.call("addEntity", &[properties])`.
-Functions a script does not use add nothing to its module.
+and a typo or a wrong argument is a build error. A call can still be made by name
+(`entities.call("addEntity", &[properties])`). Functions a script does not use add nothing to its module.
 
 ## A script
 
 ```rust
-use darkride::{global, print};
+use darkride::api::{Entities, MyAvatar, Script};
+use darkride::{print, OrLog};
 
 fn start() {
-    let script = global("Script").unwrap();
-    let avatar = global("MyAvatar").unwrap();
-    script.connect("update", move |args| {
-        let seconds = args[0].number();
-        let position = avatar.vec3("position");
+    Script::on_update(|seconds| {
+        let position = MyAvatar::position().or_log();
         print!("{seconds:.3} s, at {:.1} {:.1} {:.1}", position.x, position.y, position.z);
+    });
+    Entities::on_mouse_press_on_entity(|entity_id, event| {
+        print!("{} on {entity_id} at {:.2} m up", event.button, event.pos_3d.y);
     });
 }
 
@@ -54,8 +52,34 @@ cargo build --release --target wasm32-wasip1
 ```
 
 The script is `target/wasm32-wasip1/release/<name>.wasm`. `check-module.py <file.wasm>` says whether a file has the
-shape of a Darkride script. `../examples/rust/orbit` is a whole script; `../examples/rust/build.sh` builds the
-examples, and `../examples/rust/run-check.js` runs them in a test client (`--testScript`).
+shape of a Darkride script. The examples in `../examples/rust`: `orbit` is a whole script on the typed API, `clicks`
+shows a signal's typed arguments and a script's own test, `faults` shows calls by name, a refused call and a panic.
+`../examples/rust/build.sh` builds them, and `../examples/rust/run-check.js` runs them in a test client
+(`--testScript`).
+
+## The typed API
+
+`darkride::api` is generated from the engine's API lists by `generate-api.py <client list> <world-script list>`
+(`--check` says whether the files in the tree still match the lists). For each global:
+
+- a function per method: `Entities::add_entity(properties)?`, `Vec3::distance(a, b)?`. Rust has no overloads: the
+  form with the fewest arguments keeps the name, a longer one adds `_with_<the extra arguments>`.
+- a reader and a writer per property: `MyAvatar::position()?`, `MyAvatar::set_position(p)?`.
+- `on_<signal>` per signal; the handler takes the signal's arguments as Rust types:
+  `Entities::on_collision_with_entity(|id_a, id_b, collision| ...)`.
+- the engine's enums as Rust enums: `MyAvatar::get_raw_drive_key(DriveKeys::TranslateZ)?`.
+
+Every call gives a `Result`. `.or_log()` on it gives the value, or writes the failure to the script log with the
+script's file and line and gives the type's empty value. A call that a world's script does not have says so in its
+documentation.
+
+Types: text and ids are `&str` going in and `String` coming out; numbers are `f64`, `i32`, `u32`, `i64`; `Vec3`,
+`Quat`, `Vec2`; `PickRay`, `RayToEntityIntersectionResult`, `RayToAvatarIntersectionResult`, `Collision`,
+`PointerEvent`, `Pose` as structs; lists as slices going in and `Vec` coming out; one of the engine's objects as
+`Option<Object>`. Anything else (an entity's properties among them) is a `Value`.
+
+The same pass writes `../typescript/darkride.d.ts`: the API as TypeScript definitions, for an editor's completion
+in JavaScript scripts.
 
 ## What the library gives
 
@@ -65,7 +89,8 @@ examples, and `../examples/rust/run-check.js` runs them in a test client (`--tes
   `text` to read a property as that type.
 - `Value`: anything that crosses between the script and the engine (numbers, text, arrays, maps, engine objects,
   functions of the script). `Value::map([("type", "Box".into()), ...])` builds an object's properties.
-- `Vec3`, with its arithmetic done inside the script (no call into the engine).
+- `Vec3`, with its arithmetic done inside the script (no call into the engine); `Quat`, `Vec2` and the record
+  types above.
 - `set_timeout`, `callback`, `callback_once`, `callback_returning`: functions of the script the engine calls.
 - `print!`, `warn`, `error`: the script log.
 

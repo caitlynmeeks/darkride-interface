@@ -11,8 +11,8 @@
 //
 
 //! The Darkride API, typed: a struct per global (`Entities`, `MyAvatar`, `Script`, ...), a function per method,
-//! a reader and a writer per property, `on_<signal>` per signal. A global this script does not have answers
-//! every call with an error.
+//! a reader and a writer per property, `on_<signal>` per signal (the handler takes the signal's arguments), an
+//! enum per enum. A global this script does not have answers every call with an error.
 
 #![allow(clippy::too_many_arguments)]
 
@@ -20,6 +20,681 @@ use crate::{Connection, Error, FromHost, Object, Result, Value};
 
 fn object(name: &str) -> Result<Object> {
     crate::global(name).ok_or_else(|| Error::new("ReferenceError", &format!("this script has no {name}")))
+}
+
+/// `Render.AntialiasingMethod`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum AntialiasingMethod {
+    /// `NONE`
+    None = 0,
+    /// `TAA`
+    Taa = 1,
+    /// `FXAA`
+    Fxaa = 2,
+}
+
+impl AntialiasingMethod {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<AntialiasingMethod> {
+        match number {
+            0 => Some(AntialiasingMethod::None),
+            1 => Some(AntialiasingMethod::Taa),
+            2 => Some(AntialiasingMethod::Fxaa),
+            _ => None,
+        }
+    }
+}
+
+impl From<AntialiasingMethod> for Value {
+    fn from(value: AntialiasingMethod) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<AntialiasingMethod> {
+    fn from_host(value: Value) -> Option<AntialiasingMethod> {
+        match value {
+            Value::Int(_) | Value::Float(_) => AntialiasingMethod::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `MyAvatar.DriveKeys`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum DriveKeys {
+    /// `TRANSLATE_X`
+    TranslateX = 0,
+    /// `TRANSLATE_Y`
+    TranslateY = 1,
+    /// `TRANSLATE_Z`
+    TranslateZ = 2,
+    /// `YAW`
+    Yaw = 3,
+    /// `STEP_TRANSLATE_X`
+    StepTranslateX = 4,
+    /// `STEP_TRANSLATE_Y`
+    StepTranslateY = 5,
+    /// `STEP_TRANSLATE_Z`
+    StepTranslateZ = 6,
+    /// `STEP_YAW`
+    StepYaw = 7,
+    /// `PITCH`
+    Pitch = 8,
+    /// `ZOOM`
+    Zoom = 9,
+    /// `DELTA_YAW`
+    DeltaYaw = 10,
+    /// `DELTA_PITCH`
+    DeltaPitch = 11,
+    /// `MAX_DRIVE_KEYS`
+    MaxDriveKeys = 12,
+}
+
+impl DriveKeys {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<DriveKeys> {
+        match number {
+            0 => Some(DriveKeys::TranslateX),
+            1 => Some(DriveKeys::TranslateY),
+            2 => Some(DriveKeys::TranslateZ),
+            3 => Some(DriveKeys::Yaw),
+            4 => Some(DriveKeys::StepTranslateX),
+            5 => Some(DriveKeys::StepTranslateY),
+            6 => Some(DriveKeys::StepTranslateZ),
+            7 => Some(DriveKeys::StepYaw),
+            8 => Some(DriveKeys::Pitch),
+            9 => Some(DriveKeys::Zoom),
+            10 => Some(DriveKeys::DeltaYaw),
+            11 => Some(DriveKeys::DeltaPitch),
+            12 => Some(DriveKeys::MaxDriveKeys),
+            _ => None,
+        }
+    }
+}
+
+impl From<DriveKeys> for Value {
+    fn from(value: DriveKeys) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<DriveKeys> {
+    fn from_host(value: Value) -> Option<DriveKeys> {
+        match value {
+            Value::Int(_) | Value::Float(_) => DriveKeys::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Performance.PerformancePreset`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum PerformancePreset {
+    /// `UNKNOWN`
+    Unknown = 0,
+    /// `POTATO`
+    Potato = 1,
+    /// `LOW`
+    Low = 2,
+    /// `MID`
+    Mid = 3,
+    /// `HIGH`
+    High = 4,
+}
+
+impl PerformancePreset {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<PerformancePreset> {
+        match number {
+            0 => Some(PerformancePreset::Unknown),
+            1 => Some(PerformancePreset::Potato),
+            2 => Some(PerformancePreset::Low),
+            3 => Some(PerformancePreset::Mid),
+            4 => Some(PerformancePreset::High),
+            _ => None,
+        }
+    }
+}
+
+impl From<PerformancePreset> for Value {
+    fn from(value: PerformancePreset) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<PerformancePreset> {
+    fn from_host(value: Value) -> Option<PerformancePreset> {
+        match value {
+            Value::Int(_) | Value::Float(_) => PerformancePreset::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `PlatformInfo.PlatformTier`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum PlatformTier {
+    /// `UNKNOWN`
+    Unknown = 0,
+    /// `LOW`
+    Low = 2,
+    /// `MID`
+    Mid = 3,
+    /// `HIGH`
+    High = 4,
+}
+
+impl PlatformTier {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<PlatformTier> {
+        match number {
+            0 => Some(PlatformTier::Unknown),
+            2 => Some(PlatformTier::Low),
+            3 => Some(PlatformTier::Mid),
+            4 => Some(PlatformTier::High),
+            _ => None,
+        }
+    }
+}
+
+impl From<PlatformTier> for Value {
+    fn from(value: PlatformTier) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<PlatformTier> {
+    fn from_host(value: Value) -> Option<PlatformTier> {
+        match value {
+            Value::Int(_) | Value::Float(_) => PlatformTier::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `DesktopPreviewProvider.PreviewDisabledReasons`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum PreviewDisabledReasons {
+    /// `USER`
+    User = 0,
+    /// `SECURE_SCREEN`
+    SecureScreen = 1,
+    /// `VSYNC`
+    Vsync = 2,
+}
+
+impl PreviewDisabledReasons {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<PreviewDisabledReasons> {
+        match number {
+            0 => Some(PreviewDisabledReasons::User),
+            1 => Some(PreviewDisabledReasons::SecureScreen),
+            2 => Some(PreviewDisabledReasons::Vsync),
+            _ => None,
+        }
+    }
+}
+
+impl From<PreviewDisabledReasons> for Value {
+    fn from(value: PreviewDisabledReasons) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<PreviewDisabledReasons> {
+    fn from_host(value: Value) -> Option<PreviewDisabledReasons> {
+        match value {
+            Value::Int(_) | Value::Float(_) => PreviewDisabledReasons::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Performance.RefreshRateProfile`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum RefreshRateProfile {
+    /// `ECO`
+    Eco = 0,
+    /// `INTERACTIVE`
+    Interactive = 1,
+    /// `REALTIME`
+    Realtime = 2,
+    /// `DISPLAY_BASED`
+    DisplayBased = 3,
+}
+
+impl RefreshRateProfile {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<RefreshRateProfile> {
+        match number {
+            0 => Some(RefreshRateProfile::Eco),
+            1 => Some(RefreshRateProfile::Interactive),
+            2 => Some(RefreshRateProfile::Realtime),
+            3 => Some(RefreshRateProfile::DisplayBased),
+            _ => None,
+        }
+    }
+}
+
+impl From<RefreshRateProfile> for Value {
+    fn from(value: RefreshRateProfile) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<RefreshRateProfile> {
+    fn from_host(value: Value) -> Option<RefreshRateProfile> {
+        match value {
+            Value::Int(_) | Value::Float(_) => RefreshRateProfile::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Performance.RefreshRateRegime`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum RefreshRateRegime {
+    /// `FOCUS_ACTIVE`
+    FocusActive = 0,
+    /// `FOCUS_INACTIVE`
+    FocusInactive = 1,
+    /// `UNFOCUS`
+    Unfocus = 2,
+    /// `MINIMIZED`
+    Minimized = 3,
+    /// `STARTUP`
+    Startup = 4,
+    /// `SHUTDOWN`
+    Shutdown = 5,
+}
+
+impl RefreshRateRegime {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<RefreshRateRegime> {
+        match number {
+            0 => Some(RefreshRateRegime::FocusActive),
+            1 => Some(RefreshRateRegime::FocusInactive),
+            2 => Some(RefreshRateRegime::Unfocus),
+            3 => Some(RefreshRateRegime::Minimized),
+            4 => Some(RefreshRateRegime::Startup),
+            5 => Some(RefreshRateRegime::Shutdown),
+            _ => None,
+        }
+    }
+}
+
+impl From<RefreshRateRegime> for Value {
+    fn from(value: RefreshRateRegime) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<RefreshRateRegime> {
+    fn from_host(value: Value) -> Option<RefreshRateRegime> {
+        match value {
+            Value::Int(_) | Value::Float(_) => RefreshRateRegime::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Render.RenderMethod`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum RenderMethod {
+    /// `DEFERRED`
+    Deferred = 0,
+    /// `FORWARD`
+    Forward = 1,
+}
+
+impl RenderMethod {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<RenderMethod> {
+        match number {
+            0 => Some(RenderMethod::Deferred),
+            1 => Some(RenderMethod::Forward),
+            _ => None,
+        }
+    }
+}
+
+impl From<RenderMethod> for Value {
+    fn from(value: RenderMethod) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<RenderMethod> {
+    fn from_host(value: Value) -> Option<RenderMethod> {
+        match value {
+            Value::Int(_) | Value::Float(_) => RenderMethod::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Script.Type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum ScriptType {
+    /// `CLIENT`
+    Client = 0,
+    /// `ENTITY_CLIENT`
+    EntityClient = 1,
+    /// `ENTITY_SERVER`
+    EntityServer = 2,
+    /// `AGENT`
+    Agent = 3,
+    /// `AVATAR`
+    Avatar = 4,
+}
+
+impl ScriptType {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<ScriptType> {
+        match number {
+            0 => Some(ScriptType::Client),
+            1 => Some(ScriptType::EntityClient),
+            2 => Some(ScriptType::EntityServer),
+            3 => Some(ScriptType::Agent),
+            4 => Some(ScriptType::Avatar),
+            _ => None,
+        }
+    }
+}
+
+impl From<ScriptType> for Value {
+    fn from(value: ScriptType) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<ScriptType> {
+    fn from_host(value: Value) -> Option<ScriptType> {
+        match value {
+            Value::Int(_) | Value::Float(_) => ScriptType::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `MyAvatar.SitStandModelType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum SitStandModelType {
+    /// `ForceSit`
+    ForceSit = 0,
+    /// `ForceStand`
+    ForceStand = 1,
+    /// `Auto`
+    Auto = 2,
+    /// `DisableHMDLean`
+    DisableHMDLean = 3,
+    /// `NumSitStandTypes`
+    NumSitStandTypes = 4,
+}
+
+impl SitStandModelType {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<SitStandModelType> {
+        match number {
+            0 => Some(SitStandModelType::ForceSit),
+            1 => Some(SitStandModelType::ForceStand),
+            2 => Some(SitStandModelType::Auto),
+            3 => Some(SitStandModelType::DisableHMDLean),
+            4 => Some(SitStandModelType::NumSitStandTypes),
+            _ => None,
+        }
+    }
+}
+
+impl From<SitStandModelType> for Value {
+    fn from(value: SitStandModelType) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<SitStandModelType> {
+    fn from_host(value: Value) -> Option<SitStandModelType> {
+        match value {
+            Value::Int(_) | Value::Float(_) => SitStandModelType::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Stats.Flags`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum StatsFlags {
+    /// `ItemClipsChildrenToShape`
+    ItemClipsChildrenToShape = 1,
+    /// `ItemAcceptsInputMethod`
+    ItemAcceptsInputMethod = 2,
+    /// `ItemIsFocusScope`
+    ItemIsFocusScope = 4,
+    /// `ItemHasContents`
+    ItemHasContents = 8,
+    /// `ItemAcceptsDrops`
+    ItemAcceptsDrops = 16,
+}
+
+impl StatsFlags {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<StatsFlags> {
+        match number {
+            1 => Some(StatsFlags::ItemClipsChildrenToShape),
+            2 => Some(StatsFlags::ItemAcceptsInputMethod),
+            4 => Some(StatsFlags::ItemIsFocusScope),
+            8 => Some(StatsFlags::ItemHasContents),
+            16 => Some(StatsFlags::ItemAcceptsDrops),
+            _ => None,
+        }
+    }
+}
+
+impl From<StatsFlags> for Value {
+    fn from(value: StatsFlags) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<StatsFlags> {
+    fn from_host(value: Value) -> Option<StatsFlags> {
+        match value {
+            Value::Int(_) | Value::Float(_) => StatsFlags::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Tablet.TabletAudioEvents`, `tabletInterface.TabletAudioEvents`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum TabletAudioEvents {
+    /// `ButtonClick`
+    ButtonClick = 0,
+    /// `ButtonHover`
+    ButtonHover = 1,
+    /// `TabletOpen`
+    TabletOpen = 2,
+    /// `TabletHandsIn`
+    TabletHandsIn = 3,
+    /// `TabletHandsOut`
+    TabletHandsOut = 4,
+    /// `Last`
+    Last = 5,
+}
+
+impl TabletAudioEvents {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<TabletAudioEvents> {
+        match number {
+            0 => Some(TabletAudioEvents::ButtonClick),
+            1 => Some(TabletAudioEvents::ButtonHover),
+            2 => Some(TabletAudioEvents::TabletOpen),
+            3 => Some(TabletAudioEvents::TabletHandsIn),
+            4 => Some(TabletAudioEvents::TabletHandsOut),
+            5 => Some(TabletAudioEvents::Last),
+            _ => None,
+        }
+    }
+}
+
+impl From<TabletAudioEvents> for Value {
+    fn from(value: TabletAudioEvents) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<TabletAudioEvents> {
+    fn from_host(value: Value) -> Option<TabletAudioEvents> {
+        match value {
+            Value::Int(_) | Value::Float(_) => TabletAudioEvents::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Tablet.TabletConstants`, `tabletInterface.TabletConstants`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum TabletConstants {
+    /// `ButtonsColumnsOnPage`
+    ButtonsColumnsOnPage = 3,
+    /// `ButtonsRowsOnPage`
+    ButtonsRowsOnPage = 4,
+    /// `ButtonsOnPage`
+    ButtonsOnPage = 12,
+}
+
+impl TabletConstants {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<TabletConstants> {
+        match number {
+            3 => Some(TabletConstants::ButtonsColumnsOnPage),
+            4 => Some(TabletConstants::ButtonsRowsOnPage),
+            12 => Some(TabletConstants::ButtonsOnPage),
+            _ => None,
+        }
+    }
+}
+
+impl From<TabletConstants> for Value {
+    fn from(value: TabletConstants) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<TabletConstants> {
+    fn from_host(value: Value) -> Option<TabletConstants> {
+        match value {
+            Value::Int(_) | Value::Float(_) => TabletConstants::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Stats.TransformOrigin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum TransformOrigin {
+    /// `TopLeft`
+    TopLeft = 0,
+    /// `Top`
+    Top = 1,
+    /// `TopRight`
+    TopRight = 2,
+    /// `Left`
+    Left = 3,
+    /// `Center`
+    Center = 4,
+    /// `Right`
+    Right = 5,
+    /// `BottomLeft`
+    BottomLeft = 6,
+    /// `Bottom`
+    Bottom = 7,
+    /// `BottomRight`
+    BottomRight = 8,
+}
+
+impl TransformOrigin {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<TransformOrigin> {
+        match number {
+            0 => Some(TransformOrigin::TopLeft),
+            1 => Some(TransformOrigin::Top),
+            2 => Some(TransformOrigin::TopRight),
+            3 => Some(TransformOrigin::Left),
+            4 => Some(TransformOrigin::Center),
+            5 => Some(TransformOrigin::Right),
+            6 => Some(TransformOrigin::BottomLeft),
+            7 => Some(TransformOrigin::Bottom),
+            8 => Some(TransformOrigin::BottomRight),
+            _ => None,
+        }
+    }
+}
+
+impl From<TransformOrigin> for Value {
+    fn from(value: TransformOrigin) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<TransformOrigin> {
+    fn from_host(value: Value) -> Option<TransformOrigin> {
+        match value {
+            Value::Int(_) | Value::Float(_) => TransformOrigin::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
+/// `Performance.UXMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum UXMode {
+    /// `DESKTOP`
+    Desktop = 0,
+    /// `VR`
+    Vr = 1,
+}
+
+impl UXMode {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<UXMode> {
+        match number {
+            0 => Some(UXMode::Desktop),
+            1 => Some(UXMode::Vr),
+            _ => None,
+        }
+    }
+}
+
+impl From<UXMode> for Value {
+    fn from(value: UXMode) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<UXMode> {
+    fn from_host(value: Value) -> Option<UXMode> {
+        match value {
+            Value::Int(_) | Value::Float(_) => UXMode::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
 }
 
 /// `About` (AboutUtil).
@@ -131,46 +806,46 @@ impl Account {
         Ok(FromHost::from_host(Self::object()?.get("metaverseServerURL")?))
     }
 
-    /// Runs `handler` each time `Account.connected` fires, with its arguments (none).
+    /// Runs `handler` each time `Account.connected` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_connected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("connected", handler)
+    pub fn on_connected(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("connected", move |_| handler())
     }
 
-    /// Runs `handler` each time `Account.disconnected` fires, with its arguments (reason).
+    /// Runs `handler` each time `Account.disconnected` fires, with its arguments (reason: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_disconnected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("disconnected", handler)
+    pub fn on_disconnected(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("disconnected", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Account.myUsernameChanged` fires, with its arguments (username).
+    /// Runs `handler` each time `Account.myUsernameChanged` fires, with its arguments (username: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_my_username_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("myUsernameChanged", handler)
+    pub fn on_my_username_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("myUsernameChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Account.downloadInfoChanged` fires, with its arguments (info).
+    /// Runs `handler` each time `Account.downloadInfoChanged` fires, with its arguments (info: Value).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_download_info_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("downloadInfoChanged", handler)
+    pub fn on_download_info_changed(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("downloadInfoChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Account.findableByChanged` fires, with its arguments (discoverabilityMode).
+    /// Runs `handler` each time `Account.findableByChanged` fires, with its arguments (discoverability_mode: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_findable_by_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("findableByChanged", handler)
+    pub fn on_findable_by_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("findableByChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Account.loggedInChanged` fires, with its arguments (loggedIn).
+    /// Runs `handler` each time `Account.loggedInChanged` fires, with its arguments (logged_in: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_logged_in_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("loggedInChanged", handler)
+    pub fn on_logged_in_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("loggedInChanged", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -243,46 +918,46 @@ impl AccountServices {
         Ok(FromHost::from_host(Self::object()?.get("metaverseServerURL")?))
     }
 
-    /// Runs `handler` each time `AccountServices.connected` fires, with its arguments (none).
+    /// Runs `handler` each time `AccountServices.connected` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_connected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("connected", handler)
+    pub fn on_connected(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("connected", move |_| handler())
     }
 
-    /// Runs `handler` each time `AccountServices.disconnected` fires, with its arguments (reason).
+    /// Runs `handler` each time `AccountServices.disconnected` fires, with its arguments (reason: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_disconnected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("disconnected", handler)
+    pub fn on_disconnected(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("disconnected", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AccountServices.myUsernameChanged` fires, with its arguments (username).
+    /// Runs `handler` each time `AccountServices.myUsernameChanged` fires, with its arguments (username: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_my_username_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("myUsernameChanged", handler)
+    pub fn on_my_username_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("myUsernameChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AccountServices.downloadInfoChanged` fires, with its arguments (info).
+    /// Runs `handler` each time `AccountServices.downloadInfoChanged` fires, with its arguments (info: Value).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_download_info_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("downloadInfoChanged", handler)
+    pub fn on_download_info_changed(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("downloadInfoChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AccountServices.findableByChanged` fires, with its arguments (discoverabilityMode).
+    /// Runs `handler` each time `AccountServices.findableByChanged` fires, with its arguments (discoverability_mode: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_findable_by_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("findableByChanged", handler)
+    pub fn on_findable_by_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("findableByChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AccountServices.loggedInChanged` fires, with its arguments (loggedIn).
+    /// Runs `handler` each time `AccountServices.loggedInChanged` fires, with its arguments (logged_in: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_logged_in_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("loggedInChanged", handler)
+    pub fn on_logged_in_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("loggedInChanged", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -464,73 +1139,73 @@ impl AddressManager {
         Ok(FromHost::from_host(Self::object()?.get("worldDescription")?))
     }
 
-    /// Runs `handler` each time `AddressManager.lookupResultsFinished` fires, with its arguments (none).
+    /// Runs `handler` each time `AddressManager.lookupResultsFinished` fires.
     /// None when this script has no such global or signal.
-    pub fn on_lookup_results_finished(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lookupResultsFinished", handler)
+    pub fn on_lookup_results_finished(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultsFinished", move |_| handler())
     }
 
-    /// Runs `handler` each time `AddressManager.lookupResultIsOffline` fires, with its arguments (name, isUser).
+    /// Runs `handler` each time `AddressManager.lookupResultIsOffline` fires, with its arguments (name: String, is_user: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_lookup_result_is_offline(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lookupResultIsOffline", handler)
+    pub fn on_lookup_result_is_offline(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultIsOffline", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `AddressManager.lookupResultIsNotFound` fires, with its arguments (name, isUser).
+    /// Runs `handler` each time `AddressManager.lookupResultIsNotFound` fires, with its arguments (name: String, is_user: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_lookup_result_is_not_found(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lookupResultIsNotFound", handler)
+    pub fn on_lookup_result_is_not_found(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultIsNotFound", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `AddressManager.lookupResultIsRefused` fires, with its arguments (name, isUser).
+    /// Runs `handler` each time `AddressManager.lookupResultIsRefused` fires, with its arguments (name: String, is_user: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_lookup_result_is_refused(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lookupResultIsRefused", handler)
+    pub fn on_lookup_result_is_refused(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultIsRefused", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `AddressManager.possibleDomainChangeRequired` fires, with its arguments (domainURL, domainID).
+    /// Runs `handler` each time `AddressManager.possibleDomainChangeRequired` fires, with its arguments (domain_url: String, domain_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_possible_domain_change_required(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("possibleDomainChangeRequired", handler)
+    pub fn on_possible_domain_change_required(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("possibleDomainChangeRequired", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `AddressManager.possibleDomainChangeRequiredViaICEForID` fires, with its arguments (iceServerHostname, domainID).
+    /// Runs `handler` each time `AddressManager.possibleDomainChangeRequiredViaICEForID` fires, with its arguments (ice_server_hostname: String, domain_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_possible_domain_change_required_via_ice_for_id(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("possibleDomainChangeRequiredViaICEForID", handler)
+    pub fn on_possible_domain_change_required_via_ice_for_id(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("possibleDomainChangeRequiredViaICEForID", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `AddressManager.locationChangeRequired` fires, with its arguments (newPosition, hasOrientationChange, newOrientation, shouldFaceLocation).
+    /// Runs `handler` each time `AddressManager.locationChangeRequired` fires, with its arguments (new_position: Vec3, has_orientation_change: bool, new_orientation: Quat, should_face_location: bool).
     /// None when this script has no such global or signal.
-    pub fn on_location_change_required(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("locationChangeRequired", handler)
+    pub fn on_location_change_required(mut handler: impl FnMut(crate::Vec3, bool, crate::Quat, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("locationChangeRequired", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2), crate::argument(args, 3)))
     }
 
-    /// Runs `handler` each time `AddressManager.pathChangeRequired` fires, with its arguments (newPath).
+    /// Runs `handler` each time `AddressManager.pathChangeRequired` fires, with its arguments (new_path: String).
     /// None when this script has no such global or signal.
-    pub fn on_path_change_required(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("pathChangeRequired", handler)
+    pub fn on_path_change_required(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("pathChangeRequired", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AddressManager.hostChanged` fires, with its arguments (newHost).
+    /// Runs `handler` each time `AddressManager.hostChanged` fires, with its arguments (new_host: String).
     /// None when this script has no such global or signal.
-    pub fn on_host_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hostChanged", handler)
+    pub fn on_host_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hostChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AddressManager.goBackPossible` fires, with its arguments (isPossible).
+    /// Runs `handler` each time `AddressManager.goBackPossible` fires, with its arguments (is_possible: bool).
     /// None when this script has no such global or signal.
-    pub fn on_go_back_possible(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("goBackPossible", handler)
+    pub fn on_go_back_possible(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("goBackPossible", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AddressManager.goForwardPossible` fires, with its arguments (isPossible).
+    /// Runs `handler` each time `AddressManager.goForwardPossible` fires, with its arguments (is_possible: bool).
     /// None when this script has no such global or signal.
-    pub fn on_go_forward_possible(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("goForwardPossible", handler)
+    pub fn on_go_forward_possible(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("goForwardPossible", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -544,7 +1219,7 @@ impl AnimationCache {
     }
 
     /// `AnimationCache.getResourceList()`
-    pub fn get_resource_list() -> Result<Value> {
+    pub fn get_resource_list() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getResourceList", &[])?))
     }
 
@@ -554,12 +1229,12 @@ impl AnimationCache {
     }
 
     /// `AnimationCache.prefetch(QUrl)`
-    pub fn prefetch(url: &str) -> Result<Value> {
+    pub fn prefetch(url: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into()])?))
     }
 
     /// `AnimationCache.prefetch(QUrl,void*,size_t)`
-    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: impl Into<Value>) -> Result<Value> {
+    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: i64) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into(), extra.into(), extra_hash.into()])?))
     }
 
@@ -569,39 +1244,39 @@ impl AnimationCache {
     }
 
     /// Reads `AnimationCache.numTotal`.
-    pub fn num_total() -> Result<Value> {
+    pub fn num_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numTotal")?))
     }
 
     /// Reads `AnimationCache.numCached`.
-    pub fn num_cached() -> Result<Value> {
+    pub fn num_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numCached")?))
     }
 
     /// Reads `AnimationCache.sizeTotal`.
-    pub fn size_total() -> Result<Value> {
+    pub fn size_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeTotal")?))
     }
 
     /// Reads `AnimationCache.sizeCached`.
-    pub fn size_cached() -> Result<Value> {
+    pub fn size_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeCached")?))
     }
 
     /// Reads `AnimationCache.numGlobalQueriesPending`.
-    pub fn num_global_queries_pending() -> Result<Value> {
+    pub fn num_global_queries_pending() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesPending")?))
     }
 
     /// Reads `AnimationCache.numGlobalQueriesLoading`.
-    pub fn num_global_queries_loading() -> Result<Value> {
+    pub fn num_global_queries_loading() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesLoading")?))
     }
 
-    /// Runs `handler` each time `AnimationCache.dirty` fires, with its arguments (none).
+    /// Runs `handler` each time `AnimationCache.dirty` fires.
     /// None when this script has no such global or signal.
-    pub fn on_dirty(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("dirty", handler)
+    pub fn on_dirty(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("dirty", move |_| handler())
     }
 }
 
@@ -751,14 +1426,14 @@ impl Audio {
 
     /// `Audio.addToSoloList(QVector<QUuid>)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn add_to_solo_list(uuid_list: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("addToSoloList", &[uuid_list.into()])?))
+    pub fn add_to_solo_list(uuid_list: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("addToSoloList", &[Value::Array(uuid_list.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Audio.removeFromSoloList(QVector<QUuid>)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn remove_from_solo_list(uuid_list: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("removeFromSoloList", &[uuid_list.into()])?))
+    pub fn remove_from_solo_list(uuid_list: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("removeFromSoloList", &[Value::Array(uuid_list.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Audio.resetSoloList()`
@@ -804,17 +1479,17 @@ impl Audio {
     }
 
     /// `Audio.playSound(SharedSoundPointer)`
-    pub fn play_sound(sound: impl Into<Value>) -> Result<Value> {
+    pub fn play_sound(sound: Object) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("playSound", &[sound.into()])?))
     }
 
     /// `Audio.playSound(SharedSoundPointer,AudioInjectorOptions)`
-    pub fn play_sound_with_injector_options(sound: impl Into<Value>, injector_options: impl Into<Value>) -> Result<Value> {
+    pub fn play_sound_with_injector_options(sound: Object, injector_options: impl Into<Value>) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("playSound", &[sound.into(), injector_options.into()])?))
     }
 
     /// `Audio.playSystemSound(SharedSoundPointer)`
-    pub fn play_system_sound(sound: impl Into<Value>) -> Result<Value> {
+    pub fn play_system_sound(sound: Object) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("playSystemSound", &[sound.into()])?))
     }
 
@@ -831,7 +1506,7 @@ impl Audio {
 
     /// `Audio.onContextChanged()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_context_changed() -> Result<()> {
+    pub fn call_on_context_changed() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onContextChanged", &[])?))
     }
 
@@ -1017,7 +1692,7 @@ impl Audio {
 
     /// Reads `Audio.devices`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn devices() -> Result<Value> {
+    pub fn devices() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("devices")?))
     }
 
@@ -1111,177 +1786,177 @@ impl Audio {
         Ok(FromHost::from_host(Self::object()?.get("systemInjectorGain")?))
     }
 
-    /// Runs `handler` each time `Audio.mutedByMixer` fires, with its arguments (none).
+    /// Runs `handler` each time `Audio.mutedByMixer` fires.
     /// None when this script has no such global or signal.
-    pub fn on_muted_by_mixer(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mutedByMixer", handler)
+    pub fn on_muted_by_mixer(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mutedByMixer", move |_| handler())
     }
 
-    /// Runs `handler` each time `Audio.environmentMuted` fires, with its arguments (none).
+    /// Runs `handler` each time `Audio.environmentMuted` fires.
     /// None when this script has no such global or signal.
-    pub fn on_environment_muted(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("environmentMuted", handler)
+    pub fn on_environment_muted(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("environmentMuted", move |_| handler())
     }
 
-    /// Runs `handler` each time `Audio.receivedFirstPacket` fires, with its arguments (none).
+    /// Runs `handler` each time `Audio.receivedFirstPacket` fires.
     /// None when this script has no such global or signal.
-    pub fn on_received_first_packet(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("receivedFirstPacket", handler)
+    pub fn on_received_first_packet(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("receivedFirstPacket", move |_| handler())
     }
 
-    /// Runs `handler` each time `Audio.disconnected` fires, with its arguments (none).
+    /// Runs `handler` each time `Audio.disconnected` fires.
     /// None when this script has no such global or signal.
-    pub fn on_disconnected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("disconnected", handler)
+    pub fn on_disconnected(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("disconnected", move |_| handler())
     }
 
-    /// Runs `handler` each time `Audio.noiseGateOpened` fires, with its arguments (none).
+    /// Runs `handler` each time `Audio.noiseGateOpened` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_noise_gate_opened(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("noiseGateOpened", handler)
+    pub fn on_noise_gate_opened(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("noiseGateOpened", move |_| handler())
     }
 
-    /// Runs `handler` each time `Audio.noiseGateClosed` fires, with its arguments (none).
+    /// Runs `handler` each time `Audio.noiseGateClosed` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_noise_gate_closed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("noiseGateClosed", handler)
+    pub fn on_noise_gate_closed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("noiseGateClosed", move |_| handler())
     }
 
-    /// Runs `handler` each time `Audio.inputReceived` fires, with its arguments (inputSamples).
+    /// Runs `handler` each time `Audio.inputReceived` fires, with its arguments (input_samples: Value).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_input_received(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("inputReceived", handler)
+    pub fn on_input_received(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("inputReceived", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.isStereoInputChanged` fires, with its arguments (isStereo).
+    /// Runs `handler` each time `Audio.isStereoInputChanged` fires, with its arguments (is_stereo: bool).
     /// None when this script has no such global or signal.
-    pub fn on_is_stereo_input_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("isStereoInputChanged", handler)
+    pub fn on_is_stereo_input_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("isStereoInputChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.nop` fires, with its arguments (none).
+    /// Runs `handler` each time `Audio.nop` fires.
     /// None when this script has no such global or signal.
-    pub fn on_nop(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("nop", handler)
+    pub fn on_nop(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("nop", move |_| handler())
     }
 
-    /// Runs `handler` each time `Audio.mutedChanged` fires, with its arguments (isMuted).
+    /// Runs `handler` each time `Audio.mutedChanged` fires, with its arguments (is_muted: bool).
     /// None when this script has no such global or signal.
-    pub fn on_muted_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mutedChanged", handler)
+    pub fn on_muted_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mutedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.mutedDesktopChanged` fires, with its arguments (isMuted).
+    /// Runs `handler` each time `Audio.mutedDesktopChanged` fires, with its arguments (is_muted: bool).
     /// None when this script has no such global or signal.
-    pub fn on_muted_desktop_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mutedDesktopChanged", handler)
+    pub fn on_muted_desktop_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mutedDesktopChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.mutedHMDChanged` fires, with its arguments (isMuted).
+    /// Runs `handler` each time `Audio.mutedHMDChanged` fires, with its arguments (is_muted: bool).
     /// None when this script has no such global or signal.
-    pub fn on_muted_hmd_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mutedHMDChanged", handler)
+    pub fn on_muted_hmd_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mutedHMDChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.pushToTalkChanged` fires, with its arguments (enabled).
+    /// Runs `handler` each time `Audio.pushToTalkChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_push_to_talk_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("pushToTalkChanged", handler)
+    pub fn on_push_to_talk_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("pushToTalkChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.pushToTalkDesktopChanged` fires, with its arguments (enabled).
+    /// Runs `handler` each time `Audio.pushToTalkDesktopChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_push_to_talk_desktop_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("pushToTalkDesktopChanged", handler)
+    pub fn on_push_to_talk_desktop_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("pushToTalkDesktopChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.pushToTalkHMDChanged` fires, with its arguments (enabled).
+    /// Runs `handler` each time `Audio.pushToTalkHMDChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_push_to_talk_hmd_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("pushToTalkHMDChanged", handler)
+    pub fn on_push_to_talk_hmd_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("pushToTalkHMDChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.noiseReductionChanged` fires, with its arguments (isEnabled).
+    /// Runs `handler` each time `Audio.noiseReductionChanged` fires, with its arguments (is_enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_noise_reduction_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("noiseReductionChanged", handler)
+    pub fn on_noise_reduction_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("noiseReductionChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.warnWhenMutedChanged` fires, with its arguments (isEnabled).
+    /// Runs `handler` each time `Audio.warnWhenMutedChanged` fires, with its arguments (is_enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_warn_when_muted_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("warnWhenMutedChanged", handler)
+    pub fn on_warn_when_muted_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("warnWhenMutedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.acousticEchoCancellationChanged` fires, with its arguments (isEnabled).
+    /// Runs `handler` each time `Audio.acousticEchoCancellationChanged` fires, with its arguments (is_enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_acoustic_echo_cancellation_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("acousticEchoCancellationChanged", handler)
+    pub fn on_acoustic_echo_cancellation_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("acousticEchoCancellationChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.inputVolumeChanged` fires, with its arguments (volume).
+    /// Runs `handler` each time `Audio.inputVolumeChanged` fires, with its arguments (volume: f64).
     /// None when this script has no such global or signal.
-    pub fn on_input_volume_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("inputVolumeChanged", handler)
+    pub fn on_input_volume_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("inputVolumeChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.inputLevelChanged` fires, with its arguments (level).
-    /// None when this script has no such global or signal.
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_input_level_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("inputLevelChanged", handler)
-    }
-
-    /// Runs `handler` each time `Audio.clippingChanged` fires, with its arguments (isClipping).
+    /// Runs `handler` each time `Audio.inputLevelChanged` fires, with its arguments (level: f64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_clipping_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("clippingChanged", handler)
+    pub fn on_input_level_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("inputLevelChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.contextChanged` fires, with its arguments (context).
+    /// Runs `handler` each time `Audio.clippingChanged` fires, with its arguments (is_clipping: bool).
     /// None when this script has no such global or signal.
-    pub fn on_context_changed_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("contextChanged", handler)
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_clipping_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("clippingChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.pushingToTalkChanged` fires, with its arguments (talking).
+    /// Runs `handler` each time `Audio.contextChanged` fires, with its arguments (context: String).
     /// None when this script has no such global or signal.
-    pub fn on_pushing_to_talk_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("pushingToTalkChanged", handler)
+    pub fn on_context_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("contextChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.avatarGainChanged` fires, with its arguments (gain).
+    /// Runs `handler` each time `Audio.pushingToTalkChanged` fires, with its arguments (talking: bool).
     /// None when this script has no such global or signal.
-    pub fn on_avatar_gain_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarGainChanged", handler)
+    pub fn on_pushing_to_talk_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("pushingToTalkChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.localInjectorGainChanged` fires, with its arguments (gain).
+    /// Runs `handler` each time `Audio.avatarGainChanged` fires, with its arguments (gain: f64).
     /// None when this script has no such global or signal.
-    pub fn on_local_injector_gain_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("localInjectorGainChanged", handler)
+    pub fn on_avatar_gain_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarGainChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.serverInjectorGainChanged` fires, with its arguments (gain).
+    /// Runs `handler` each time `Audio.localInjectorGainChanged` fires, with its arguments (gain: f64).
     /// None when this script has no such global or signal.
-    pub fn on_server_injector_gain_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("serverInjectorGainChanged", handler)
+    pub fn on_local_injector_gain_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("localInjectorGainChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.systemInjectorGainChanged` fires, with its arguments (gain).
+    /// Runs `handler` each time `Audio.serverInjectorGainChanged` fires, with its arguments (gain: f64).
     /// None when this script has no such global or signal.
-    pub fn on_system_injector_gain_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("systemInjectorGainChanged", handler)
+    pub fn on_server_injector_gain_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("serverInjectorGainChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Audio.pushingToTalkOutputGainDesktopChanged` fires, with its arguments (gain).
+    /// Runs `handler` each time `Audio.systemInjectorGainChanged` fires, with its arguments (gain: f64).
     /// None when this script has no such global or signal.
-    pub fn on_pushing_to_talk_output_gain_desktop_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("pushingToTalkOutputGainDesktopChanged", handler)
+    pub fn on_system_injector_gain_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("systemInjectorGainChanged", move |args| handler(crate::argument(args, 0)))
+    }
+
+    /// Runs `handler` each time `Audio.pushingToTalkOutputGainDesktopChanged` fires, with its arguments (gain: f64).
+    /// None when this script has no such global or signal.
+    pub fn on_pushing_to_talk_output_gain_desktop_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("pushingToTalkOutputGainDesktopChanged", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -1398,37 +2073,37 @@ impl AudioScope {
 
     /// `AudioScope.getScopeInput()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_scope_input() -> Result<Value> {
+    pub fn get_scope_input() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.call("getScopeInput", &[])?))
     }
 
     /// `AudioScope.getScopeOutputLeft()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_scope_output_left() -> Result<Value> {
+    pub fn get_scope_output_left() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.call("getScopeOutputLeft", &[])?))
     }
 
     /// `AudioScope.getScopeOutputRight()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_scope_output_right() -> Result<Value> {
+    pub fn get_scope_output_right() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.call("getScopeOutputRight", &[])?))
     }
 
     /// `AudioScope.getTriggerInput()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_trigger_input() -> Result<Value> {
+    pub fn get_trigger_input() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.call("getTriggerInput", &[])?))
     }
 
     /// `AudioScope.getTriggerOutputLeft()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_trigger_output_left() -> Result<Value> {
+    pub fn get_trigger_output_left() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.call("getTriggerOutputLeft", &[])?))
     }
 
     /// `AudioScope.getTriggerOutputRight()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_trigger_output_right() -> Result<Value> {
+    pub fn get_trigger_output_right() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.call("getTriggerOutputRight", &[])?))
     }
 
@@ -1446,52 +2121,52 @@ impl AudioScope {
 
     /// Reads `AudioScope.scopeInput`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn scope_input() -> Result<Value> {
+    pub fn scope_input() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.get("scopeInput")?))
     }
 
     /// Reads `AudioScope.scopeOutputLeft`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn scope_output_left() -> Result<Value> {
+    pub fn scope_output_left() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.get("scopeOutputLeft")?))
     }
 
     /// Reads `AudioScope.scopeOutputRight`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn scope_output_right() -> Result<Value> {
+    pub fn scope_output_right() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.get("scopeOutputRight")?))
     }
 
     /// Reads `AudioScope.triggerInput`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn trigger_input() -> Result<Value> {
+    pub fn trigger_input() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.get("triggerInput")?))
     }
 
     /// Reads `AudioScope.triggerOutputLeft`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn trigger_output_left() -> Result<Value> {
+    pub fn trigger_output_left() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.get("triggerOutputLeft")?))
     }
 
     /// Reads `AudioScope.triggerOutputRight`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn trigger_output_right() -> Result<Value> {
+    pub fn trigger_output_right() -> Result<Vec<i32>> {
         Ok(FromHost::from_host(Self::object()?.get("triggerOutputRight")?))
     }
 
-    /// Runs `handler` each time `AudioScope.pauseChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `AudioScope.pauseChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_pause_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("pauseChanged", handler)
+    pub fn on_pause_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("pauseChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `AudioScope.triggered` fires, with its arguments (none).
+    /// Runs `handler` each time `AudioScope.triggered` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_triggered(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("triggered", handler)
+    pub fn on_triggered(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("triggered", move |_| handler())
     }
 }
 
@@ -1530,121 +2205,121 @@ impl AudioStats {
 
     /// Reads `AudioStats.sentTimegapMsMax`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn sent_timegap_ms_max() -> Result<Value> {
+    pub fn sent_timegap_ms_max() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sentTimegapMsMax")?))
     }
 
     /// Reads `AudioStats.sentTimegapMsAvg`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn sent_timegap_ms_avg() -> Result<Value> {
+    pub fn sent_timegap_ms_avg() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sentTimegapMsAvg")?))
     }
 
     /// Reads `AudioStats.sentTimegapMsMaxWindow`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn sent_timegap_ms_max_window() -> Result<Value> {
+    pub fn sent_timegap_ms_max_window() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sentTimegapMsMaxWindow")?))
     }
 
     /// Reads `AudioStats.sentTimegapMsAvgWindow`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn sent_timegap_ms_avg_window() -> Result<Value> {
+    pub fn sent_timegap_ms_avg_window() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sentTimegapMsAvgWindow")?))
     }
 
     /// Reads `AudioStats.mixerStream`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn mixer_stream() -> Result<Value> {
+    pub fn mixer_stream() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("mixerStream")?))
     }
 
     /// Reads `AudioStats.clientStream`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn client_stream() -> Result<Value> {
+    pub fn client_stream() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("clientStream")?))
     }
 
     /// Reads `AudioStats.injectorStreams`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn injector_streams() -> Result<Value> {
+    pub fn injector_streams() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("injectorStreams")?))
     }
 
-    /// Runs `handler` each time `AudioStats.pingMsChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `AudioStats.pingMsChanged` fires, with its arguments (value: f64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_ping_ms_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("pingMsChanged", handler)
+    pub fn on_ping_ms_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("pingMsChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AudioStats.inputReadMsMaxChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `AudioStats.inputReadMsMaxChanged` fires, with its arguments (value: f64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_input_read_ms_max_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("inputReadMsMaxChanged", handler)
+    pub fn on_input_read_ms_max_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("inputReadMsMaxChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AudioStats.inputUnplayedMsMaxChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `AudioStats.inputUnplayedMsMaxChanged` fires, with its arguments (value: f64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_input_unplayed_ms_max_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("inputUnplayedMsMaxChanged", handler)
+    pub fn on_input_unplayed_ms_max_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("inputUnplayedMsMaxChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AudioStats.outputUnplayedMsMaxChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `AudioStats.outputUnplayedMsMaxChanged` fires, with its arguments (value: f64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_output_unplayed_ms_max_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("outputUnplayedMsMaxChanged", handler)
+    pub fn on_output_unplayed_ms_max_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("outputUnplayedMsMaxChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AudioStats.sentTimegapMsMaxChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `AudioStats.sentTimegapMsMaxChanged` fires, with its arguments (value: i64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_sent_timegap_ms_max_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sentTimegapMsMaxChanged", handler)
+    pub fn on_sent_timegap_ms_max_changed(mut handler: impl FnMut(i64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sentTimegapMsMaxChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AudioStats.sentTimegapMsAvgChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `AudioStats.sentTimegapMsAvgChanged` fires, with its arguments (value: i64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_sent_timegap_ms_avg_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sentTimegapMsAvgChanged", handler)
+    pub fn on_sent_timegap_ms_avg_changed(mut handler: impl FnMut(i64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sentTimegapMsAvgChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AudioStats.sentTimegapMsMaxWindowChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `AudioStats.sentTimegapMsMaxWindowChanged` fires, with its arguments (value: i64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_sent_timegap_ms_max_window_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sentTimegapMsMaxWindowChanged", handler)
+    pub fn on_sent_timegap_ms_max_window_changed(mut handler: impl FnMut(i64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sentTimegapMsMaxWindowChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AudioStats.sentTimegapMsAvgWindowChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `AudioStats.sentTimegapMsAvgWindowChanged` fires, with its arguments (value: i64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_sent_timegap_ms_avg_window_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sentTimegapMsAvgWindowChanged", handler)
+    pub fn on_sent_timegap_ms_avg_window_changed(mut handler: impl FnMut(i64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sentTimegapMsAvgWindowChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AudioStats.mixerStreamChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `AudioStats.mixerStreamChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_mixer_stream_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mixerStreamChanged", handler)
+    pub fn on_mixer_stream_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mixerStreamChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `AudioStats.clientStreamChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `AudioStats.clientStreamChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_client_stream_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("clientStreamChanged", handler)
+    pub fn on_client_stream_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("clientStreamChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `AudioStats.injectorStreamsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `AudioStats.injectorStreamsChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_injector_streams_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("injectorStreamsChanged", handler)
+    pub fn on_injector_streams_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("injectorStreamsChanged", move |_| handler())
     }
 }
 
@@ -1655,18 +2330,6 @@ impl AvatarBookmarks {
     /// The engine's object behind `AvatarBookmarks`.
     pub fn object() -> Result<Object> {
         object("AvatarBookmarks")
-    }
-
-    /// `AvatarBookmarks.deleteBookmark()`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn delete_bookmark() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("deleteBookmark", &[])?))
-    }
-
-    /// `AvatarBookmarks.deleteBookmark()`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn delete_bookmark_with_none() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("deleteBookmark", &[])?))
     }
 
     /// `AvatarBookmarks.addBookmark(QString)`
@@ -1711,31 +2374,37 @@ impl AvatarBookmarks {
         Ok(FromHost::from_host(Self::object()?.call("getBookmarks", &[])?))
     }
 
+    /// `AvatarBookmarks.deleteBookmark()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn delete_bookmark() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("deleteBookmark", &[])?))
+    }
+
     /// `AvatarBookmarks.getBookmark(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_bookmark(bookmark_name: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getBookmark", &[bookmark_name.into()])?))
     }
 
-    /// Runs `handler` each time `AvatarBookmarks.bookmarkLoaded` fires, with its arguments (bookmarkName).
+    /// Runs `handler` each time `AvatarBookmarks.bookmarkLoaded` fires, with its arguments (bookmark_name: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_bookmark_loaded(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("bookmarkLoaded", handler)
+    pub fn on_bookmark_loaded(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("bookmarkLoaded", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarBookmarks.bookmarkDeleted` fires, with its arguments (bookmarkName).
+    /// Runs `handler` each time `AvatarBookmarks.bookmarkDeleted` fires, with its arguments (bookmark_name: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_bookmark_deleted(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("bookmarkDeleted", handler)
+    pub fn on_bookmark_deleted(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("bookmarkDeleted", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarBookmarks.bookmarkAdded` fires, with its arguments (bookmarkName).
+    /// Runs `handler` each time `AvatarBookmarks.bookmarkAdded` fires, with its arguments (bookmark_name: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_bookmark_added(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("bookmarkAdded", handler)
+    pub fn on_bookmark_added(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("bookmarkAdded", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -1796,53 +2465,53 @@ impl AvatarInputs {
         Ok(FromHost::from_host(Self::object()?.get("ignoreRadiusEnabled")?))
     }
 
-    /// Runs `handler` each time `AvatarInputs.isHMDChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `AvatarInputs.isHMDChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_is_hmd_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("isHMDChanged", handler)
+    pub fn on_is_hmd_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("isHMDChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `AvatarInputs.showAudioToolsChanged` fires, with its arguments (show).
+    /// Runs `handler` each time `AvatarInputs.showAudioToolsChanged` fires, with its arguments (show: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_show_audio_tools_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("showAudioToolsChanged", handler)
+    pub fn on_show_audio_tools_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("showAudioToolsChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarInputs.showBubbleToolsChanged` fires, with its arguments (show).
+    /// Runs `handler` each time `AvatarInputs.showBubbleToolsChanged` fires, with its arguments (show: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_show_bubble_tools_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("showBubbleToolsChanged", handler)
+    pub fn on_show_bubble_tools_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("showBubbleToolsChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarInputs.avatarEnteredIgnoreRadius` fires, with its arguments (avatarID).
+    /// Runs `handler` each time `AvatarInputs.avatarEnteredIgnoreRadius` fires, with its arguments (avatar_id: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_avatar_entered_ignore_radius(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarEnteredIgnoreRadius", handler)
+    pub fn on_avatar_entered_ignore_radius(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarEnteredIgnoreRadius", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarInputs.avatarLeftIgnoreRadius` fires, with its arguments (avatarID).
+    /// Runs `handler` each time `AvatarInputs.avatarLeftIgnoreRadius` fires, with its arguments (avatar_id: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_avatar_left_ignore_radius(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarLeftIgnoreRadius", handler)
+    pub fn on_avatar_left_ignore_radius(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarLeftIgnoreRadius", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarInputs.ignoreRadiusEnabledChanged` fires, with its arguments (enabled).
+    /// Runs `handler` each time `AvatarInputs.ignoreRadiusEnabledChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_ignore_radius_enabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("ignoreRadiusEnabledChanged", handler)
+    pub fn on_ignore_radius_enabled_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("ignoreRadiusEnabledChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarInputs.enteredIgnoreRadiusChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `AvatarInputs.enteredIgnoreRadiusChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_entered_ignore_radius_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("enteredIgnoreRadiusChanged", handler)
+    pub fn on_entered_ignore_radius_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("enteredIgnoreRadiusChanged", move |_| handler())
     }
 }
 
@@ -1895,16 +2564,6 @@ impl AvatarList {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarsInRange", &[position.into(), range_meters.into()])?))
     }
 
-    /// `AvatarList.getAvatar(QUuid)`
-    pub fn get_avatar(avatar_id: &str) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("getAvatar", &[avatar_id.into()])?))
-    }
-
-    /// `AvatarList.getAvatar(QUuid)`
-    pub fn get_avatar_with_q_uuid(avatar_id: &str) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("getAvatar", &[avatar_id.into()])?))
-    }
-
     /// `AvatarList.updateAvatarRenderStatus(bool)`
     pub fn update_avatar_render_status(should_render_avatars: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("updateAvatarRenderStatus", &[should_render_avatars.into()])?))
@@ -1918,6 +2577,11 @@ impl AvatarList {
     /// `AvatarList.setUseAvatarPlaceholders(bool)`
     pub fn set_use_avatar_placeholders(is_enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setUseAvatarPlaceholders", &[is_enabled.into()])?))
+    }
+
+    /// `AvatarList.getAvatar(QUuid)`
+    pub fn get_avatar(avatar_id: &str) -> Result<Option<Object>> {
+        Ok(FromHost::from_host(Self::object()?.call("getAvatar", &[avatar_id.into()])?))
     }
 
     /// `AvatarList.getAvatarDataRate(QUuid)`
@@ -1951,13 +2615,13 @@ impl AvatarList {
     }
 
     /// `AvatarList.findRayIntersectionVector(PickRay,QVector<EntityItemID>,QVector<EntityItemID>,bool)`
-    pub fn find_ray_intersection_vector(ray: impl Into<Value>, avatars_to_include: impl Into<Value>, avatars_to_discard: impl Into<Value>, pick_against_mesh: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), avatars_to_include.into(), avatars_to_discard.into(), pick_against_mesh.into()])?))
+    pub fn find_ray_intersection_vector(ray: crate::PickRay, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>], pick_against_mesh: bool) -> Result<crate::RayToAvatarIntersectionResult> {
+        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect()), pick_against_mesh.into()])?))
     }
 
     /// `AvatarList.findParabolaIntersectionVector(PickParabola,QVector<EntityItemID>,QVector<EntityItemID>)`
-    pub fn find_parabola_intersection_vector(pick: impl Into<Value>, avatars_to_include: impl Into<Value>, avatars_to_discard: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findParabolaIntersectionVector", &[pick.into(), avatars_to_include.into(), avatars_to_discard.into()])?))
+    pub fn find_parabola_intersection_vector(pick: impl Into<Value>, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>]) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("findParabolaIntersectionVector", &[pick.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `AvatarList.getAvatarSortCoefficient(QString)`
@@ -1976,26 +2640,26 @@ impl AvatarList {
     }
 
     /// `AvatarList.getPalData(QStringList)`
-    pub fn get_pal_data_with_specific_avatar_identifiers(specific_avatar_identifiers: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("getPalData", &[specific_avatar_identifiers.into()])?))
+    pub fn get_pal_data_with_specific_avatar_identifiers(specific_avatar_identifiers: &[impl AsRef<str>]) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getPalData", &[Value::Array(specific_avatar_identifiers.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
-    /// Runs `handler` each time `AvatarList.avatarAddedEvent` fires, with its arguments (sessionUUID).
+    /// Runs `handler` each time `AvatarList.avatarAddedEvent` fires, with its arguments (session_uuid: String).
     /// None when this script has no such global or signal.
-    pub fn on_avatar_added_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarAddedEvent", handler)
+    pub fn on_avatar_added_event(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarAddedEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarList.avatarRemovedEvent` fires, with its arguments (sessionUUID).
+    /// Runs `handler` each time `AvatarList.avatarRemovedEvent` fires, with its arguments (session_uuid: String).
     /// None when this script has no such global or signal.
-    pub fn on_avatar_removed_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarRemovedEvent", handler)
+    pub fn on_avatar_removed_event(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarRemovedEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarList.avatarSessionChangedEvent` fires, with its arguments (sessionUUID, oldUUID).
+    /// Runs `handler` each time `AvatarList.avatarSessionChangedEvent` fires, with its arguments (session_uuid: String, old_uuid: String).
     /// None when this script has no such global or signal.
-    pub fn on_avatar_session_changed_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarSessionChangedEvent", handler)
+    pub fn on_avatar_session_changed_event(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarSessionChangedEvent", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 }
 
@@ -2048,16 +2712,6 @@ impl AvatarManager {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarsInRange", &[position.into(), range_meters.into()])?))
     }
 
-    /// `AvatarManager.getAvatar(QUuid)`
-    pub fn get_avatar(avatar_id: &str) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("getAvatar", &[avatar_id.into()])?))
-    }
-
-    /// `AvatarManager.getAvatar(QUuid)`
-    pub fn get_avatar_with_q_uuid(avatar_id: &str) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("getAvatar", &[avatar_id.into()])?))
-    }
-
     /// `AvatarManager.updateAvatarRenderStatus(bool)`
     pub fn update_avatar_render_status(should_render_avatars: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("updateAvatarRenderStatus", &[should_render_avatars.into()])?))
@@ -2071,6 +2725,11 @@ impl AvatarManager {
     /// `AvatarManager.setUseAvatarPlaceholders(bool)`
     pub fn set_use_avatar_placeholders(is_enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setUseAvatarPlaceholders", &[is_enabled.into()])?))
+    }
+
+    /// `AvatarManager.getAvatar(QUuid)`
+    pub fn get_avatar(avatar_id: &str) -> Result<Option<Object>> {
+        Ok(FromHost::from_host(Self::object()?.call("getAvatar", &[avatar_id.into()])?))
     }
 
     /// `AvatarManager.getAvatarDataRate(QUuid)`
@@ -2104,13 +2763,13 @@ impl AvatarManager {
     }
 
     /// `AvatarManager.findRayIntersectionVector(PickRay,QVector<EntityItemID>,QVector<EntityItemID>,bool)`
-    pub fn find_ray_intersection_vector(ray: impl Into<Value>, avatars_to_include: impl Into<Value>, avatars_to_discard: impl Into<Value>, pick_against_mesh: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), avatars_to_include.into(), avatars_to_discard.into(), pick_against_mesh.into()])?))
+    pub fn find_ray_intersection_vector(ray: crate::PickRay, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>], pick_against_mesh: bool) -> Result<crate::RayToAvatarIntersectionResult> {
+        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect()), pick_against_mesh.into()])?))
     }
 
     /// `AvatarManager.findParabolaIntersectionVector(PickParabola,QVector<EntityItemID>,QVector<EntityItemID>)`
-    pub fn find_parabola_intersection_vector(pick: impl Into<Value>, avatars_to_include: impl Into<Value>, avatars_to_discard: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findParabolaIntersectionVector", &[pick.into(), avatars_to_include.into(), avatars_to_discard.into()])?))
+    pub fn find_parabola_intersection_vector(pick: impl Into<Value>, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>]) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("findParabolaIntersectionVector", &[pick.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `AvatarManager.getAvatarSortCoefficient(QString)`
@@ -2129,26 +2788,26 @@ impl AvatarManager {
     }
 
     /// `AvatarManager.getPalData(QStringList)`
-    pub fn get_pal_data_with_specific_avatar_identifiers(specific_avatar_identifiers: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("getPalData", &[specific_avatar_identifiers.into()])?))
+    pub fn get_pal_data_with_specific_avatar_identifiers(specific_avatar_identifiers: &[impl AsRef<str>]) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getPalData", &[Value::Array(specific_avatar_identifiers.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
-    /// Runs `handler` each time `AvatarManager.avatarAddedEvent` fires, with its arguments (sessionUUID).
+    /// Runs `handler` each time `AvatarManager.avatarAddedEvent` fires, with its arguments (session_uuid: String).
     /// None when this script has no such global or signal.
-    pub fn on_avatar_added_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarAddedEvent", handler)
+    pub fn on_avatar_added_event(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarAddedEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarManager.avatarRemovedEvent` fires, with its arguments (sessionUUID).
+    /// Runs `handler` each time `AvatarManager.avatarRemovedEvent` fires, with its arguments (session_uuid: String).
     /// None when this script has no such global or signal.
-    pub fn on_avatar_removed_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarRemovedEvent", handler)
+    pub fn on_avatar_removed_event(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarRemovedEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `AvatarManager.avatarSessionChangedEvent` fires, with its arguments (sessionUUID, oldUUID).
+    /// Runs `handler` each time `AvatarManager.avatarSessionChangedEvent` fires, with its arguments (session_uuid: String, old_uuid: String).
     /// None when this script has no such global or signal.
-    pub fn on_avatar_session_changed_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarSessionChangedEvent", handler)
+    pub fn on_avatar_session_changed_event(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarSessionChangedEvent", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 }
 
@@ -2192,7 +2851,7 @@ impl Camera {
     }
 
     /// `Camera.computePickRay(float,float)`
-    pub fn compute_pick_ray(x: f64, y: f64) -> Result<Value> {
+    pub fn compute_pick_ray(x: f64, y: f64) -> Result<crate::PickRay> {
         Ok(FromHost::from_host(Self::object()?.call("computePickRay", &[x.into(), y.into()])?))
     }
 
@@ -2232,8 +2891,8 @@ impl Camera {
     }
 
     /// `Camera.collideBoom(glm::vec3,glm::vec3,QVector<QUuid>)`
-    pub fn collide_boom(pivot: crate::Vec3, wanted: crate::Vec3, ignore: impl Into<Value>) -> Result<f64> {
-        Ok(FromHost::from_host(Self::object()?.call("collideBoom", &[pivot.into(), wanted.into(), ignore.into()])?))
+    pub fn collide_boom(pivot: crate::Vec3, wanted: crate::Vec3, ignore: &[impl AsRef<str>]) -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("collideBoom", &[pivot.into(), wanted.into(), Value::Array(ignore.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Camera.setChaseTarget(QUuid)`
@@ -2326,34 +2985,34 @@ impl Camera {
         Self::object()?.set("localRotation", value)
     }
 
-    /// Runs `handler` each time `Camera.modeUpdated` fires, with its arguments (newMode).
+    /// Runs `handler` each time `Camera.modeUpdated` fires, with its arguments (new_mode: String).
     /// None when this script has no such global or signal.
-    pub fn on_mode_updated(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("modeUpdated", handler)
+    pub fn on_mode_updated(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("modeUpdated", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Camera.parentIDChanged` fires, with its arguments (QUuid).
+    /// Runs `handler` each time `Camera.parentIDChanged` fires, with its arguments (arg1: String).
     /// None when this script has no such global or signal.
-    pub fn on_parent_id_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("parentIDChanged", handler)
+    pub fn on_parent_id_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("parentIDChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Camera.parentJointIndexChanged` fires, with its arguments (int).
+    /// Runs `handler` each time `Camera.parentJointIndexChanged` fires, with its arguments (arg1: i32).
     /// None when this script has no such global or signal.
-    pub fn on_parent_joint_index_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("parentJointIndexChanged", handler)
+    pub fn on_parent_joint_index_changed(mut handler: impl FnMut(i32) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("parentJointIndexChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Camera.localPositionChanged` fires, with its arguments (glm::vec3).
+    /// Runs `handler` each time `Camera.localPositionChanged` fires, with its arguments (arg1: Vec3).
     /// None when this script has no such global or signal.
-    pub fn on_local_position_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("localPositionChanged", handler)
+    pub fn on_local_position_changed(mut handler: impl FnMut(crate::Vec3) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("localPositionChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Camera.localRotationChanged` fires, with its arguments (glm::quat).
+    /// Runs `handler` each time `Camera.localRotationChanged` fires, with its arguments (arg1: Quat).
     /// None when this script has no such global or signal.
-    pub fn on_local_rotation_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("localRotationChanged", handler)
+    pub fn on_local_rotation_changed(mut handler: impl FnMut(crate::Quat) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("localRotationChanged", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -2397,7 +3056,7 @@ impl Chat {
 
     /// `Chat.getCommands()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_commands() -> Result<Value> {
+    pub fn get_commands() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getCommands", &[])?))
     }
 
@@ -2413,16 +3072,16 @@ impl Chat {
         Ok(FromHost::from_host(Self::object()?.call("removeCommand", &[command.into()])?))
     }
 
-    /// Runs `handler` each time `Chat.messageReceived` fires, with its arguments (data, senderID).
+    /// Runs `handler` each time `Chat.messageReceived` fires, with its arguments (data: Value, sender_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_message_received(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("messageReceived", handler)
+    pub fn on_message_received(mut handler: impl FnMut(Value, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("messageReceived", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Chat.messageSent` fires, with its arguments (message).
+    /// Runs `handler` each time `Chat.messageSent` fires, with its arguments (message: String).
     /// None when this script has no such global or signal.
-    pub fn on_message_sent(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("messageSent", handler)
+    pub fn on_message_sent(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("messageSent", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -2467,8 +3126,8 @@ impl Clipboard {
 
     /// `Clipboard.exportEntities(QString,QVector<QUuid>)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn export_entities(filename: &str, entity_i_ds: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("exportEntities", &[filename.into(), entity_i_ds.into()])?))
+    pub fn export_entities(filename: &str, entity_i_ds: &[impl AsRef<str>]) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("exportEntities", &[filename.into(), Value::Array(entity_i_ds.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Clipboard.exportEntities(QString,float,float,float,float)`
@@ -2548,8 +3207,8 @@ impl Controller {
     }
 
     /// `Controller.updateRunningInputDevices(QString,bool,QStringList)`
-    pub fn update_running_input_devices(device_name: &str, is_running: bool, running_devices: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("updateRunningInputDevices", &[device_name.into(), is_running.into(), running_devices.into()])?))
+    pub fn update_running_input_devices(device_name: &str, is_running: bool, running_devices: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("updateRunningInputDevices", &[device_name.into(), is_running.into(), Value::Array(running_devices.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Controller.getAllActions()`
@@ -2603,7 +3262,7 @@ impl Controller {
     }
 
     /// `Controller.getPoseValue(int)`
-    pub fn get_pose_value(source: i32) -> Result<Value> {
+    pub fn get_pose_value(source: i32) -> Result<crate::Pose> {
         Ok(FromHost::from_host(Self::object()?.call("getPoseValue", &[source.into()])?))
     }
 
@@ -2648,12 +3307,12 @@ impl Controller {
     }
 
     /// `Controller.newMapping()`
-    pub fn new_mapping() -> Result<Value> {
+    pub fn new_mapping() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("newMapping", &[])?))
     }
 
     /// `Controller.newMapping(QString)`
-    pub fn new_mapping_with_mapping_name(mapping_name: &str) -> Result<Value> {
+    pub fn new_mapping_with_mapping_name(mapping_name: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("newMapping", &[mapping_name.into()])?))
     }
 
@@ -2674,13 +3333,13 @@ impl Controller {
 
     /// `Controller.parseMapping(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn parse_mapping(json: &str) -> Result<Value> {
+    pub fn parse_mapping(json: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("parseMapping", &[json.into()])?))
     }
 
     /// `Controller.loadMapping(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn load_mapping(json_url: &str) -> Result<Value> {
+    pub fn load_mapping(json_url: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("loadMapping", &[json_url.into()])?))
     }
 
@@ -2783,7 +3442,7 @@ impl Controller {
     }
 
     /// `Controller.getViewportDimensions()`
-    pub fn get_viewport_dimensions() -> Result<Value> {
+    pub fn get_viewport_dimensions() -> Result<crate::Vec2> {
         Ok(FromHost::from_host(Self::object()?.call("getViewportDimensions", &[])?))
     }
 
@@ -2822,94 +3481,94 @@ impl Controller {
         Ok(FromHost::from_host(Self::object()?.get("Standard")?))
     }
 
-    /// Runs `handler` each time `Controller.actionEvent` fires, with its arguments (action, state).
+    /// Runs `handler` each time `Controller.actionEvent` fires, with its arguments (action: i32, state: f64).
     /// None when this script has no such global or signal.
-    pub fn on_action_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("actionEvent", handler)
+    pub fn on_action_event(mut handler: impl FnMut(i32, f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("actionEvent", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Controller.inputEvent` fires, with its arguments (action, state).
+    /// Runs `handler` each time `Controller.inputEvent` fires, with its arguments (action: i32, state: f64).
     /// None when this script has no such global or signal.
-    pub fn on_input_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("inputEvent", handler)
+    pub fn on_input_event(mut handler: impl FnMut(i32, f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("inputEvent", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Controller.hardwareChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Controller.hardwareChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_hardware_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hardwareChanged", handler)
+    pub fn on_hardware_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hardwareChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Controller.inputDeviceRunningChanged` fires, with its arguments (deviceName, isRunning).
+    /// Runs `handler` each time `Controller.inputDeviceRunningChanged` fires, with its arguments (device_name: String, is_running: bool).
     /// None when this script has no such global or signal.
-    pub fn on_input_device_running_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("inputDeviceRunningChanged", handler)
+    pub fn on_input_device_running_changed(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("inputDeviceRunningChanged", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Controller.keyPressEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.keyPressEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_key_press_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("keyPressEvent", handler)
+    pub fn on_key_press_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("keyPressEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.keyReleaseEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.keyReleaseEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_key_release_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("keyReleaseEvent", handler)
+    pub fn on_key_release_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("keyReleaseEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.mouseMoveEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.mouseMoveEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_move_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseMoveEvent", handler)
+    pub fn on_mouse_move_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseMoveEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.mousePressEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.mousePressEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_press_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mousePressEvent", handler)
+    pub fn on_mouse_press_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mousePressEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.mouseDoublePressEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.mouseDoublePressEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_double_press_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseDoublePressEvent", handler)
+    pub fn on_mouse_double_press_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseDoublePressEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.mouseReleaseEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.mouseReleaseEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_release_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseReleaseEvent", handler)
+    pub fn on_mouse_release_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseReleaseEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.touchBeginEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.touchBeginEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_touch_begin_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("touchBeginEvent", handler)
+    pub fn on_touch_begin_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("touchBeginEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.touchEndEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.touchEndEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_touch_end_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("touchEndEvent", handler)
+    pub fn on_touch_end_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("touchEndEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.touchUpdateEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.touchUpdateEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_touch_update_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("touchUpdateEvent", handler)
+    pub fn on_touch_update_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("touchUpdateEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.wheelEvent` fires, with its arguments (event).
+    /// Runs `handler` each time `Controller.wheelEvent` fires, with its arguments (event: Value).
     /// None when this script has no such global or signal.
-    pub fn on_wheel_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("wheelEvent", handler)
+    pub fn on_wheel_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("wheelEvent", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Controller.tabKeyEvent` fires, with its arguments (down).
+    /// Runs `handler` each time `Controller.tabKeyEvent` fires, with its arguments (down: bool).
     /// None when this script has no such global or signal.
-    pub fn on_tab_key_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("tabKeyEvent", handler)
+    pub fn on_tab_key_event(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("tabKeyEvent", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -2996,13 +3655,13 @@ impl Desktop {
 
     /// `Desktop.createWindow(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn create_window(source_url: &str) -> Result<Value> {
+    pub fn create_window(source_url: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("createWindow", &[source_url.into()])?))
     }
 
     /// `Desktop.createWindow(QString,QVariantMap)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn create_window_with_properties(source_url: &str, properties: impl Into<Value>) -> Result<Value> {
+    pub fn create_window_with_properties(source_url: &str, properties: impl Into<Value>) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("createWindow", &[source_url.into(), properties.into()])?))
     }
 
@@ -3098,11 +3757,11 @@ impl DialogsManager {
         Ok(FromHost::from_host(Self::object()?.call("showFeed", &[])?))
     }
 
-    /// Runs `handler` each time `DialogsManager.addressBarShown` fires, with its arguments (visible).
+    /// Runs `handler` each time `DialogsManager.addressBarShown` fires, with its arguments (visible: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_address_bar_shown(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("addressBarShown", handler)
+    pub fn on_address_bar_shown(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("addressBarShown", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -3357,7 +4016,7 @@ impl Entities {
     }
 
     /// `Entities.getEntityObject(QUuid)`
-    pub fn get_entity_object(id: &str) -> Result<Value> {
+    pub fn get_entity_object(id: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getEntityObject", &[id.into()])?))
     }
 
@@ -3382,8 +4041,8 @@ impl Entities {
     }
 
     /// `Entities.callEntityMethod(QUuid,QString,QStringList)`
-    pub fn call_entity_method_with_params(entity_id: &str, method: &str, params: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("callEntityMethod", &[entity_id.into(), method.into(), params.into()])?))
+    pub fn call_entity_method_with_params(entity_id: &str, method: &str, params: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("callEntityMethod", &[entity_id.into(), method.into(), Value::Array(params.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Entities.callEntityServerMethod(QUuid,QString)`
@@ -3392,8 +4051,8 @@ impl Entities {
     }
 
     /// `Entities.callEntityServerMethod(QUuid,QString,QStringList)`
-    pub fn call_entity_server_method_with_params(entity_id: &str, method: &str, params: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("callEntityServerMethod", &[entity_id.into(), method.into(), params.into()])?))
+    pub fn call_entity_server_method_with_params(entity_id: &str, method: &str, params: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("callEntityServerMethod", &[entity_id.into(), method.into(), Value::Array(params.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Entities.callEntityClientMethod(QUuid,QUuid,QString)`
@@ -3402,8 +4061,8 @@ impl Entities {
     }
 
     /// `Entities.callEntityClientMethod(QUuid,QUuid,QString,QStringList)`
-    pub fn call_entity_client_method_with_params(client_session_id: &str, entity_id: &str, method: &str, params: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("callEntityClientMethod", &[client_session_id.into(), entity_id.into(), method.into(), params.into()])?))
+    pub fn call_entity_client_method_with_params(client_session_id: &str, entity_id: &str, method: &str, params: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("callEntityClientMethod", &[client_session_id.into(), entity_id.into(), method.into(), Value::Array(params.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Entities.findClosestEntity(glm::vec3,float)`
@@ -3442,8 +4101,8 @@ impl Entities {
     }
 
     /// `Entities.findRayIntersectionVector(PickRay,bool,QVector<QUuid>,QVector<QUuid>,bool,bool)`
-    pub fn find_ray_intersection_vector(ray: impl Into<Value>, precision_picking: bool, entity_ids_to_include: impl Into<Value>, entity_ids_to_discard: impl Into<Value>, visible_only: bool, collidable_only: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), entity_ids_to_include.into(), entity_ids_to_discard.into(), visible_only.into(), collidable_only.into()])?))
+    pub fn find_ray_intersection_vector(ray: crate::PickRay, precision_picking: bool, entity_ids_to_include: &[impl AsRef<str>], entity_ids_to_discard: &[impl AsRef<str>], visible_only: bool, collidable_only: bool) -> Result<crate::RayToEntityIntersectionResult> {
+        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), Value::Array(entity_ids_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(entity_ids_to_discard.iter().map(|text| text.as_ref().into()).collect()), visible_only.into(), collidable_only.into()])?))
     }
 
     /// `Entities.reloadServerScripts(QUuid)`
@@ -3492,8 +4151,8 @@ impl Entities {
     }
 
     /// `Entities.setAllPoints(QUuid,QVector<glm::vec3>)`
-    pub fn set_all_points(entity_id: &str, points: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("setAllPoints", &[entity_id.into(), points.into()])?))
+    pub fn set_all_points(entity_id: &str, points: &[crate::Vec3]) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("setAllPoints", &[entity_id.into(), crate::list(points)])?))
     }
 
     /// `Entities.appendPoint(QUuid,glm::vec3)`
@@ -3592,18 +4251,18 @@ impl Entities {
     }
 
     /// `Entities.setLocalJointTranslations(QUuid,QVector<glm::vec3>)`
-    pub fn set_local_joint_translations(entity_id: &str, translations: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("setLocalJointTranslations", &[entity_id.into(), translations.into()])?))
+    pub fn set_local_joint_translations(entity_id: &str, translations: &[crate::Vec3]) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("setLocalJointTranslations", &[entity_id.into(), crate::list(translations)])?))
     }
 
     /// `Entities.setLocalJointRotations(QUuid,QVector<glm::quat>)`
-    pub fn set_local_joint_rotations(entity_id: &str, rotations: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("setLocalJointRotations", &[entity_id.into(), rotations.into()])?))
+    pub fn set_local_joint_rotations(entity_id: &str, rotations: &[crate::Quat]) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("setLocalJointRotations", &[entity_id.into(), crate::list(rotations)])?))
     }
 
     /// `Entities.setLocalJointsData(QUuid,QVector<glm::quat>,QVector<glm::vec3>)`
-    pub fn set_local_joints_data(entity_id: &str, rotations: impl Into<Value>, translations: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("setLocalJointsData", &[entity_id.into(), rotations.into(), translations.into()])?))
+    pub fn set_local_joints_data(entity_id: &str, rotations: &[crate::Quat], translations: &[crate::Vec3]) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("setLocalJointsData", &[entity_id.into(), crate::list(rotations), crate::list(translations)])?))
     }
 
     /// `Entities.getJointIndex(QUuid,QString)`
@@ -3652,47 +4311,47 @@ impl Entities {
     }
 
     /// `Entities.sendMousePressOnEntity(EntityItemID,PointerEvent)`
-    pub fn send_mouse_press_on_entity(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_mouse_press_on_entity(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMousePressOnEntity", &[id.into(), event.into()])?))
     }
 
     /// `Entities.sendMouseMoveOnEntity(EntityItemID,PointerEvent)`
-    pub fn send_mouse_move_on_entity(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_mouse_move_on_entity(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMouseMoveOnEntity", &[id.into(), event.into()])?))
     }
 
     /// `Entities.sendMouseReleaseOnEntity(EntityItemID,PointerEvent)`
-    pub fn send_mouse_release_on_entity(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_mouse_release_on_entity(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMouseReleaseOnEntity", &[id.into(), event.into()])?))
     }
 
     /// `Entities.sendClickDownOnEntity(EntityItemID,PointerEvent)`
-    pub fn send_click_down_on_entity(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_click_down_on_entity(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendClickDownOnEntity", &[id.into(), event.into()])?))
     }
 
     /// `Entities.sendHoldingClickOnEntity(EntityItemID,PointerEvent)`
-    pub fn send_holding_click_on_entity(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_holding_click_on_entity(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendHoldingClickOnEntity", &[id.into(), event.into()])?))
     }
 
     /// `Entities.sendClickReleaseOnEntity(EntityItemID,PointerEvent)`
-    pub fn send_click_release_on_entity(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_click_release_on_entity(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendClickReleaseOnEntity", &[id.into(), event.into()])?))
     }
 
     /// `Entities.sendHoverEnterEntity(EntityItemID,PointerEvent)`
-    pub fn send_hover_enter_entity(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_hover_enter_entity(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendHoverEnterEntity", &[id.into(), event.into()])?))
     }
 
     /// `Entities.sendHoverOverEntity(EntityItemID,PointerEvent)`
-    pub fn send_hover_over_entity(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_hover_over_entity(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendHoverOverEntity", &[id.into(), event.into()])?))
     }
 
     /// `Entities.sendHoverLeaveEntity(EntityItemID,PointerEvent)`
-    pub fn send_hover_leave_entity(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_hover_leave_entity(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendHoverLeaveEntity", &[id.into(), event.into()])?))
     }
 
@@ -3901,178 +4560,178 @@ impl Entities {
         Ok(FromHost::from_host(Self::object()?.get("keyboardFocusEntity")?))
     }
 
-    /// Runs `handler` each time `Entities.collisionWithEntity` fires, with its arguments (idA, idB, collision).
+    /// Runs `handler` each time `Entities.collisionWithEntity` fires, with its arguments (id_a: String, id_b: String, collision: Collision).
     /// None when this script has no such global or signal.
-    pub fn on_collision_with_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("collisionWithEntity", handler)
+    pub fn on_collision_with_entity(mut handler: impl FnMut(String, String, crate::Collision) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("collisionWithEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2)))
     }
 
-    /// Runs `handler` each time `Entities.canAdjustLocksChanged` fires, with its arguments (canAdjustLocks).
+    /// Runs `handler` each time `Entities.canAdjustLocksChanged` fires, with its arguments (can_adjust_locks: bool).
     /// None when this script has no such global or signal.
-    pub fn on_can_adjust_locks_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("canAdjustLocksChanged", handler)
+    pub fn on_can_adjust_locks_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canAdjustLocksChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.canRezChanged` fires, with its arguments (canRez).
+    /// Runs `handler` each time `Entities.canRezChanged` fires, with its arguments (can_rez: bool).
     /// None when this script has no such global or signal.
-    pub fn on_can_rez_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("canRezChanged", handler)
+    pub fn on_can_rez_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canRezChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.canRezTmpChanged` fires, with its arguments (canRezTmp).
+    /// Runs `handler` each time `Entities.canRezTmpChanged` fires, with its arguments (can_rez_tmp: bool).
     /// None when this script has no such global or signal.
-    pub fn on_can_rez_tmp_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("canRezTmpChanged", handler)
+    pub fn on_can_rez_tmp_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canRezTmpChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.canRezCertifiedChanged` fires, with its arguments (canRezCertified).
+    /// Runs `handler` each time `Entities.canRezCertifiedChanged` fires, with its arguments (can_rez_certified: bool).
     /// None when this script has no such global or signal.
-    pub fn on_can_rez_certified_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("canRezCertifiedChanged", handler)
+    pub fn on_can_rez_certified_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canRezCertifiedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.canRezTmpCertifiedChanged` fires, with its arguments (canRezTmpCertified).
+    /// Runs `handler` each time `Entities.canRezTmpCertifiedChanged` fires, with its arguments (can_rez_tmp_certified: bool).
     /// None when this script has no such global or signal.
-    pub fn on_can_rez_tmp_certified_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("canRezTmpCertifiedChanged", handler)
+    pub fn on_can_rez_tmp_certified_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canRezTmpCertifiedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.canWriteAssetsChanged` fires, with its arguments (canWriteAssets).
+    /// Runs `handler` each time `Entities.canWriteAssetsChanged` fires, with its arguments (can_write_assets: bool).
     /// None when this script has no such global or signal.
-    pub fn on_can_write_assets_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("canWriteAssetsChanged", handler)
+    pub fn on_can_write_assets_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canWriteAssetsChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.canGetAndSetPrivateUserDataChanged` fires, with its arguments (canGetAndSetPrivateUserData).
+    /// Runs `handler` each time `Entities.canGetAndSetPrivateUserDataChanged` fires, with its arguments (can_get_and_set_private_user_data: bool).
     /// None when this script has no such global or signal.
-    pub fn on_can_get_and_set_private_user_data_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("canGetAndSetPrivateUserDataChanged", handler)
+    pub fn on_can_get_and_set_private_user_data_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canGetAndSetPrivateUserDataChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.mousePressOnEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.mousePressOnEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_press_on_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mousePressOnEntity", handler)
+    pub fn on_mouse_press_on_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mousePressOnEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.mouseDoublePressOnEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.mouseDoublePressOnEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_double_press_on_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseDoublePressOnEntity", handler)
+    pub fn on_mouse_double_press_on_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseDoublePressOnEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.mouseMoveOnEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.mouseMoveOnEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_move_on_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseMoveOnEntity", handler)
+    pub fn on_mouse_move_on_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseMoveOnEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.mouseReleaseOnEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.mouseReleaseOnEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_release_on_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseReleaseOnEntity", handler)
+    pub fn on_mouse_release_on_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseReleaseOnEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.mousePressOffEntity` fires, with its arguments (none).
+    /// Runs `handler` each time `Entities.mousePressOffEntity` fires.
     /// None when this script has no such global or signal.
-    pub fn on_mouse_press_off_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mousePressOffEntity", handler)
+    pub fn on_mouse_press_off_entity(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mousePressOffEntity", move |_| handler())
     }
 
-    /// Runs `handler` each time `Entities.mouseDoublePressOffEntity` fires, with its arguments (none).
+    /// Runs `handler` each time `Entities.mouseDoublePressOffEntity` fires.
     /// None when this script has no such global or signal.
-    pub fn on_mouse_double_press_off_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseDoublePressOffEntity", handler)
+    pub fn on_mouse_double_press_off_entity(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseDoublePressOffEntity", move |_| handler())
     }
 
-    /// Runs `handler` each time `Entities.clickDownOnEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.clickDownOnEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_click_down_on_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("clickDownOnEntity", handler)
+    pub fn on_click_down_on_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("clickDownOnEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.holdingClickOnEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.holdingClickOnEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_holding_click_on_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("holdingClickOnEntity", handler)
+    pub fn on_holding_click_on_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("holdingClickOnEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.clickReleaseOnEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.clickReleaseOnEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_click_release_on_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("clickReleaseOnEntity", handler)
+    pub fn on_click_release_on_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("clickReleaseOnEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.hoverEnterEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.hoverEnterEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_hover_enter_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hoverEnterEntity", handler)
+    pub fn on_hover_enter_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hoverEnterEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.hoverOverEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.hoverOverEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_hover_over_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hoverOverEntity", handler)
+    pub fn on_hover_over_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hoverOverEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.hoverLeaveEntity` fires, with its arguments (entityItemID, event).
+    /// Runs `handler` each time `Entities.hoverLeaveEntity` fires, with its arguments (entity_item_id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_hover_leave_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hoverLeaveEntity", handler)
+    pub fn on_hover_leave_entity(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hoverLeaveEntity", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.enterEntity` fires, with its arguments (entityItemID).
+    /// Runs `handler` each time `Entities.enterEntity` fires, with its arguments (entity_item_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_enter_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("enterEntity", handler)
+    pub fn on_enter_entity(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("enterEntity", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.leaveEntity` fires, with its arguments (entityItemID).
+    /// Runs `handler` each time `Entities.leaveEntity` fires, with its arguments (entity_item_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_leave_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("leaveEntity", handler)
+    pub fn on_leave_entity(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("leaveEntity", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.deletingEntity` fires, with its arguments (entityID).
+    /// Runs `handler` each time `Entities.deletingEntity` fires, with its arguments (entity_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_deleting_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("deletingEntity", handler)
+    pub fn on_deleting_entity(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("deletingEntity", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.addingEntity` fires, with its arguments (entityID).
+    /// Runs `handler` each time `Entities.addingEntity` fires, with its arguments (entity_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_adding_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("addingEntity", handler)
+    pub fn on_adding_entity(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("addingEntity", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.deletingWearable` fires, with its arguments (entityID).
+    /// Runs `handler` each time `Entities.deletingWearable` fires, with its arguments (entity_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_deleting_wearable(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("deletingWearable", handler)
+    pub fn on_deleting_wearable(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("deletingWearable", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.addingWearable` fires, with its arguments (entityID).
+    /// Runs `handler` each time `Entities.addingWearable` fires, with its arguments (entity_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_adding_wearable(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("addingWearable", handler)
+    pub fn on_adding_wearable(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("addingWearable", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Entities.clearingEntities` fires, with its arguments (none).
+    /// Runs `handler` each time `Entities.clearingEntities` fires.
     /// None when this script has no such global or signal.
-    pub fn on_clearing_entities(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("clearingEntities", handler)
+    pub fn on_clearing_entities(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("clearingEntities", move |_| handler())
     }
 
-    /// Runs `handler` each time `Entities.webEventReceived` fires, with its arguments (entityItemID, message).
+    /// Runs `handler` each time `Entities.webEventReceived` fires, with its arguments (entity_item_id: String, message: Value).
     /// None when this script has no such global or signal.
-    pub fn on_web_event_received(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("webEventReceived", handler)
+    pub fn on_web_event_received(mut handler: impl FnMut(String, Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("webEventReceived", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Entities.fromQml` fires, with its arguments (entityItemID, message).
+    /// Runs `handler` each time `Entities.fromQml` fires, with its arguments (entity_item_id: String, message: Value).
     /// None when this script has no such global or signal.
-    pub fn on_from_qml(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("fromQml", handler)
+    pub fn on_from_qml(mut handler: impl FnMut(String, Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("fromQml", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 }
 
@@ -4085,10 +4744,10 @@ impl EntityScriptServerLog {
         object("EntityScriptServerLog")
     }
 
-    /// Runs `handler` each time `EntityScriptServerLog.receivedNewLogLines` fires, with its arguments (logLines).
+    /// Runs `handler` each time `EntityScriptServerLog.receivedNewLogLines` fires, with its arguments (log_lines: String).
     /// None when this script has no such global or signal.
-    pub fn on_received_new_log_lines(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("receivedNewLogLines", handler)
+    pub fn on_received_new_log_lines(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("receivedNewLogLines", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -4119,11 +4778,11 @@ impl File {
         Ok(FromHost::from_host(Self::object()?.call("getTempDir", &[])?))
     }
 
-    /// Runs `handler` each time `File.unzipResult` fires, with its arguments (zipFile, unzipFile, autoAdd, isZip, isBlocks).
+    /// Runs `handler` each time `File.unzipResult` fires, with its arguments (zip_file: String, unzip_file: Vec<String>, auto_add: bool, is_zip: bool, is_blocks: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_unzip_result(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("unzipResult", handler)
+    pub fn on_unzip_result(mut handler: impl FnMut(String, Vec<String>, bool, bool, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("unzipResult", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2), crate::argument(args, 3), crate::argument(args, 4)))
     }
 }
 
@@ -4172,25 +4831,25 @@ impl Friends {
         Ok(FromHost::from_host(Self::object()?.get("canMessage")?))
     }
 
-    /// Runs `handler` each time `Friends.requestCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Friends.requestCountChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_request_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("requestCountChanged", handler)
+    pub fn on_request_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("requestCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Friends.availabilityChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Friends.availabilityChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_availability_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("availabilityChanged", handler)
+    pub fn on_availability_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("availabilityChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Friends.canMessageChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Friends.canMessageChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_can_message_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("canMessageChanged", handler)
+    pub fn on_can_message_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canMessageChanged", move |_| handler())
     }
 }
 
@@ -4263,46 +4922,46 @@ impl GlobalServices {
         Ok(FromHost::from_host(Self::object()?.get("metaverseServerURL")?))
     }
 
-    /// Runs `handler` each time `GlobalServices.connected` fires, with its arguments (none).
+    /// Runs `handler` each time `GlobalServices.connected` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_connected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("connected", handler)
+    pub fn on_connected(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("connected", move |_| handler())
     }
 
-    /// Runs `handler` each time `GlobalServices.disconnected` fires, with its arguments (reason).
+    /// Runs `handler` each time `GlobalServices.disconnected` fires, with its arguments (reason: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_disconnected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("disconnected", handler)
+    pub fn on_disconnected(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("disconnected", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `GlobalServices.myUsernameChanged` fires, with its arguments (username).
+    /// Runs `handler` each time `GlobalServices.myUsernameChanged` fires, with its arguments (username: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_my_username_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("myUsernameChanged", handler)
+    pub fn on_my_username_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("myUsernameChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `GlobalServices.downloadInfoChanged` fires, with its arguments (info).
+    /// Runs `handler` each time `GlobalServices.downloadInfoChanged` fires, with its arguments (info: Value).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_download_info_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("downloadInfoChanged", handler)
+    pub fn on_download_info_changed(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("downloadInfoChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `GlobalServices.findableByChanged` fires, with its arguments (discoverabilityMode).
+    /// Runs `handler` each time `GlobalServices.findableByChanged` fires, with its arguments (discoverability_mode: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_findable_by_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("findableByChanged", handler)
+    pub fn on_findable_by_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("findableByChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `GlobalServices.loggedInChanged` fires, with its arguments (loggedIn).
+    /// Runs `handler` each time `GlobalServices.loggedInChanged` fires, with its arguments (logged_in: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_logged_in_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("loggedInChanged", handler)
+    pub fn on_logged_in_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("loggedInChanged", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -4371,22 +5030,22 @@ impl HMD {
     }
 
     /// `HMD.overlayFromWorldPoint(glm::vec3)`
-    pub fn overlay_from_world_point(position: crate::Vec3) -> Result<Value> {
+    pub fn overlay_from_world_point(position: crate::Vec3) -> Result<crate::Vec2> {
         Ok(FromHost::from_host(Self::object()?.call("overlayFromWorldPoint", &[position.into()])?))
     }
 
     /// `HMD.worldPointFromOverlay(glm::vec2)`
-    pub fn world_point_from_overlay(overlay: impl Into<Value>) -> Result<crate::Vec3> {
+    pub fn world_point_from_overlay(overlay: crate::Vec2) -> Result<crate::Vec3> {
         Ok(FromHost::from_host(Self::object()?.call("worldPointFromOverlay", &[overlay.into()])?))
     }
 
     /// `HMD.sphericalToOverlay(glm::vec2)`
-    pub fn spherical_to_overlay(spherical_pos: impl Into<Value>) -> Result<Value> {
+    pub fn spherical_to_overlay(spherical_pos: crate::Vec2) -> Result<crate::Vec2> {
         Ok(FromHost::from_host(Self::object()?.call("sphericalToOverlay", &[spherical_pos.into()])?))
     }
 
     /// `HMD.overlayToSpherical(glm::vec2)`
-    pub fn overlay_to_spherical(overlay_pos: impl Into<Value>) -> Result<Value> {
+    pub fn overlay_to_spherical(overlay_pos: crate::Vec2) -> Result<crate::Vec2> {
         Ok(FromHost::from_host(Self::object()?.call("overlayToSpherical", &[overlay_pos.into()])?))
     }
 
@@ -4618,7 +5277,7 @@ impl HMD {
     }
 
     /// Reads `HMD.sensorPositions`.
-    pub fn sensor_positions() -> Result<Value> {
+    pub fn sensor_positions() -> Result<Vec<crate::Vec3>> {
         Ok(FromHost::from_host(Self::object()?.get("sensorPositions")?))
     }
 
@@ -4722,40 +5381,40 @@ impl HMD {
         Self::object()?.set("visionSqueezeTurningYFactor", value)
     }
 
-    /// Runs `handler` each time `HMD.IPDScaleChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `HMD.IPDScaleChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_ipd_scale_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("IPDScaleChanged", handler)
+    pub fn on_ipd_scale_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("IPDScaleChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `HMD.displayModeChanged` fires, with its arguments (isHMDMode).
+    /// Runs `handler` each time `HMD.displayModeChanged` fires, with its arguments (is_hmd_mode: bool).
     /// None when this script has no such global or signal.
-    pub fn on_display_mode_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("displayModeChanged", handler)
+    pub fn on_display_mode_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("displayModeChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `HMD.mountedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `HMD.mountedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_mounted_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mountedChanged", handler)
+    pub fn on_mounted_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mountedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `HMD.shouldShowHandControllersChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `HMD.shouldShowHandControllersChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_should_show_hand_controllers_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("shouldShowHandControllersChanged", handler)
+    pub fn on_should_show_hand_controllers_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("shouldShowHandControllersChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `HMD.showTabletChanged` fires, with its arguments (showTablet).
+    /// Runs `handler` each time `HMD.showTabletChanged` fires, with its arguments (show_tablet: bool).
     /// None when this script has no such global or signal.
-    pub fn on_show_tablet_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("showTabletChanged", handler)
+    pub fn on_show_tablet_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("showTabletChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `HMD.awayStateWhenFocusLostInVRChanged` fires, with its arguments (enabled).
+    /// Runs `handler` each time `HMD.awayStateWhenFocusLostInVRChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_away_state_when_focus_lost_in_vr_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("awayStateWhenFocusLostInVRChanged", handler)
+    pub fn on_away_state_when_focus_lost_in_vr_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("awayStateWhenFocusLostInVRChanged", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -4852,11 +5511,11 @@ impl Impostors {
         Ok(FromHost::from_host(Self::object()?.call("remove", &[entity_id.into()])?))
     }
 
-    /// Runs `handler` each time `Impostors.baked` fires, with its arguments (entityID, ok, message).
+    /// Runs `handler` each time `Impostors.baked` fires, with its arguments (entity_id: String, ok: bool, message: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_baked(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("baked", handler)
+    pub fn on_baked(mut handler: impl FnMut(String, bool, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("baked", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2)))
     }
 }
 
@@ -5009,13 +5668,13 @@ impl LaserPointers {
     }
 
     /// `LaserPointers.setIgnoreItemsVector(uint,QVector<QUuid>)`
-    pub fn set_ignore_items_vector(uid: u32, ignore_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), ignore_entities.into()])?))
+    pub fn set_ignore_items_vector(uid: u32, ignore_entities: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), Value::Array(ignore_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `LaserPointers.setIncludeItemsVector(uint,QVector<QUuid>)`
-    pub fn set_include_items_vector(uid: u32, include_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), include_entities.into()])?))
+    pub fn set_include_items_vector(uid: u32, include_entities: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), Value::Array(include_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `LaserPointers.setLockEndUUID(uint,QUuid,bool)`
@@ -5222,73 +5881,73 @@ impl Location {
         Ok(FromHost::from_host(Self::object()?.get("worldDescription")?))
     }
 
-    /// Runs `handler` each time `location.lookupResultsFinished` fires, with its arguments (none).
+    /// Runs `handler` each time `location.lookupResultsFinished` fires.
     /// None when this script has no such global or signal.
-    pub fn on_lookup_results_finished(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lookupResultsFinished", handler)
+    pub fn on_lookup_results_finished(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultsFinished", move |_| handler())
     }
 
-    /// Runs `handler` each time `location.lookupResultIsOffline` fires, with its arguments (name, isUser).
+    /// Runs `handler` each time `location.lookupResultIsOffline` fires, with its arguments (name: String, is_user: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_lookup_result_is_offline(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lookupResultIsOffline", handler)
+    pub fn on_lookup_result_is_offline(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultIsOffline", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `location.lookupResultIsNotFound` fires, with its arguments (name, isUser).
+    /// Runs `handler` each time `location.lookupResultIsNotFound` fires, with its arguments (name: String, is_user: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_lookup_result_is_not_found(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lookupResultIsNotFound", handler)
+    pub fn on_lookup_result_is_not_found(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultIsNotFound", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `location.lookupResultIsRefused` fires, with its arguments (name, isUser).
+    /// Runs `handler` each time `location.lookupResultIsRefused` fires, with its arguments (name: String, is_user: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_lookup_result_is_refused(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lookupResultIsRefused", handler)
+    pub fn on_lookup_result_is_refused(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultIsRefused", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `location.possibleDomainChangeRequired` fires, with its arguments (domainURL, domainID).
+    /// Runs `handler` each time `location.possibleDomainChangeRequired` fires, with its arguments (domain_url: String, domain_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_possible_domain_change_required(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("possibleDomainChangeRequired", handler)
+    pub fn on_possible_domain_change_required(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("possibleDomainChangeRequired", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `location.possibleDomainChangeRequiredViaICEForID` fires, with its arguments (iceServerHostname, domainID).
+    /// Runs `handler` each time `location.possibleDomainChangeRequiredViaICEForID` fires, with its arguments (ice_server_hostname: String, domain_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_possible_domain_change_required_via_ice_for_id(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("possibleDomainChangeRequiredViaICEForID", handler)
+    pub fn on_possible_domain_change_required_via_ice_for_id(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("possibleDomainChangeRequiredViaICEForID", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `location.locationChangeRequired` fires, with its arguments (newPosition, hasOrientationChange, newOrientation, shouldFaceLocation).
+    /// Runs `handler` each time `location.locationChangeRequired` fires, with its arguments (new_position: Vec3, has_orientation_change: bool, new_orientation: Quat, should_face_location: bool).
     /// None when this script has no such global or signal.
-    pub fn on_location_change_required(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("locationChangeRequired", handler)
+    pub fn on_location_change_required(mut handler: impl FnMut(crate::Vec3, bool, crate::Quat, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("locationChangeRequired", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2), crate::argument(args, 3)))
     }
 
-    /// Runs `handler` each time `location.pathChangeRequired` fires, with its arguments (newPath).
+    /// Runs `handler` each time `location.pathChangeRequired` fires, with its arguments (new_path: String).
     /// None when this script has no such global or signal.
-    pub fn on_path_change_required(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("pathChangeRequired", handler)
+    pub fn on_path_change_required(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("pathChangeRequired", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `location.hostChanged` fires, with its arguments (newHost).
+    /// Runs `handler` each time `location.hostChanged` fires, with its arguments (new_host: String).
     /// None when this script has no such global or signal.
-    pub fn on_host_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hostChanged", handler)
+    pub fn on_host_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hostChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `location.goBackPossible` fires, with its arguments (isPossible).
+    /// Runs `handler` each time `location.goBackPossible` fires, with its arguments (is_possible: bool).
     /// None when this script has no such global or signal.
-    pub fn on_go_back_possible(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("goBackPossible", handler)
+    pub fn on_go_back_possible(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("goBackPossible", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `location.goForwardPossible` fires, with its arguments (isPossible).
+    /// Runs `handler` each time `location.goForwardPossible` fires, with its arguments (is_possible: bool).
     /// None when this script has no such global or signal.
-    pub fn on_go_forward_possible(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("goForwardPossible", handler)
+    pub fn on_go_forward_possible(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("goForwardPossible", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -5737,39 +6396,39 @@ impl LODManager {
         Ok(FromHost::from_host(Self::object()?.get("pidO")?))
     }
 
-    /// Runs `handler` each time `LODManager.LODIncreased` fires, with its arguments (none).
+    /// Runs `handler` each time `LODManager.LODIncreased` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_lod_increased(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("LODIncreased", handler)
+    pub fn on_lod_increased(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("LODIncreased", move |_| handler())
     }
 
-    /// Runs `handler` each time `LODManager.LODDecreased` fires, with its arguments (none).
+    /// Runs `handler` each time `LODManager.LODDecreased` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_lod_decreased(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("LODDecreased", handler)
+    pub fn on_lod_decreased(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("LODDecreased", move |_| handler())
     }
 
-    /// Runs `handler` each time `LODManager.autoLODChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `LODManager.autoLODChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_auto_lod_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("autoLODChanged", handler)
+    pub fn on_auto_lod_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("autoLODChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `LODManager.lodQualityLevelChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `LODManager.lodQualityLevelChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_lod_quality_level_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lodQualityLevelChanged", handler)
+    pub fn on_lod_quality_level_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lodQualityLevelChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `LODManager.worldDetailQualityChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `LODManager.worldDetailQualityChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_world_detail_quality_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("worldDetailQualityChanged", handler)
+    pub fn on_world_detail_quality_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("worldDetailQualityChanged", move |_| handler())
     }
 }
 
@@ -5803,8 +6462,8 @@ impl Mat4 {
     }
 
     /// `Mat4.createFromArray(QVector<float>)`
-    pub fn create_from_array(floats: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("createFromArray", &[floats.into()])?))
+    pub fn create_from_array(floats: &[f64]) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("createFromArray", &[crate::list(floats)])?))
     }
 
     /// `Mat4.extractTranslation(glm::mat4)`
@@ -5878,7 +6537,7 @@ impl MaterialCache {
     }
 
     /// `MaterialCache.getResourceList()`
-    pub fn get_resource_list() -> Result<Value> {
+    pub fn get_resource_list() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getResourceList", &[])?))
     }
 
@@ -5888,49 +6547,49 @@ impl MaterialCache {
     }
 
     /// `MaterialCache.prefetch(QUrl)`
-    pub fn prefetch(url: &str) -> Result<Value> {
+    pub fn prefetch(url: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into()])?))
     }
 
     /// `MaterialCache.prefetch(QUrl,void*,size_t)`
-    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: impl Into<Value>) -> Result<Value> {
+    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: i64) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into(), extra.into(), extra_hash.into()])?))
     }
 
     /// Reads `MaterialCache.numTotal`.
-    pub fn num_total() -> Result<Value> {
+    pub fn num_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numTotal")?))
     }
 
     /// Reads `MaterialCache.numCached`.
-    pub fn num_cached() -> Result<Value> {
+    pub fn num_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numCached")?))
     }
 
     /// Reads `MaterialCache.sizeTotal`.
-    pub fn size_total() -> Result<Value> {
+    pub fn size_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeTotal")?))
     }
 
     /// Reads `MaterialCache.sizeCached`.
-    pub fn size_cached() -> Result<Value> {
+    pub fn size_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeCached")?))
     }
 
     /// Reads `MaterialCache.numGlobalQueriesPending`.
-    pub fn num_global_queries_pending() -> Result<Value> {
+    pub fn num_global_queries_pending() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesPending")?))
     }
 
     /// Reads `MaterialCache.numGlobalQueriesLoading`.
-    pub fn num_global_queries_loading() -> Result<Value> {
+    pub fn num_global_queries_loading() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesLoading")?))
     }
 
-    /// Runs `handler` each time `MaterialCache.dirty` fires, with its arguments (none).
+    /// Runs `handler` each time `MaterialCache.dirty` fires.
     /// None when this script has no such global or signal.
-    pub fn on_dirty(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("dirty", handler)
+    pub fn on_dirty(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("dirty", move |_| handler())
     }
 }
 
@@ -6039,11 +6698,11 @@ impl Menu {
         Ok(FromHost::from_host(Self::object()?.call("setMenuEnabled", &[menu_name.into(), is_enabled.into()])?))
     }
 
-    /// Runs `handler` each time `Menu.menuItemEvent` fires, with its arguments (menuItem).
+    /// Runs `handler` each time `Menu.menuItemEvent` fires, with its arguments (menu_item: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_menu_item_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("menuItemEvent", handler)
+    pub fn on_menu_item_event(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("menuItemEvent", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -6091,16 +6750,16 @@ impl Messages {
         Ok(FromHost::from_host(Self::object()?.call("unsubscribe", &[channel.into()])?))
     }
 
-    /// Runs `handler` each time `Messages.messageReceived` fires, with its arguments (channel, message, senderUUID, localOnly, fromOwnScripts).
+    /// Runs `handler` each time `Messages.messageReceived` fires, with its arguments (channel: String, message: String, sender_uuid: String, local_only: bool, from_own_scripts: bool).
     /// None when this script has no such global or signal.
-    pub fn on_message_received(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("messageReceived", handler)
+    pub fn on_message_received(mut handler: impl FnMut(String, String, String, bool, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("messageReceived", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2), crate::argument(args, 3), crate::argument(args, 4)))
     }
 
-    /// Runs `handler` each time `Messages.dataReceived` fires, with its arguments (channel, data, senderUUID, localOnly, fromOwnScripts).
+    /// Runs `handler` each time `Messages.dataReceived` fires, with its arguments (channel: String, data: Value, sender_uuid: String, local_only: bool, from_own_scripts: bool).
     /// None when this script has no such global or signal.
-    pub fn on_data_received(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("dataReceived", handler)
+    pub fn on_data_received(mut handler: impl FnMut(String, Value, String, bool, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("dataReceived", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2), crate::argument(args, 3), crate::argument(args, 4)))
     }
 }
 
@@ -6221,25 +6880,25 @@ impl Midi {
         Ok(FromHost::from_host(Self::object()?.call("typeSystemMessageEnable", &[enable.into()])?))
     }
 
-    /// Runs `handler` each time `Midi.midiNote` fires, with its arguments (eventData).
+    /// Runs `handler` each time `Midi.midiNote` fires, with its arguments (event_data: Value).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_midi_note(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("midiNote", handler)
+    pub fn on_midi_note(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("midiNote", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Midi.midiMessage` fires, with its arguments (eventData).
+    /// Runs `handler` each time `Midi.midiMessage` fires, with its arguments (event_data: Value).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_midi_message(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("midiMessage", handler)
+    pub fn on_midi_message(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("midiMessage", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Midi.midiReset` fires, with its arguments (none).
+    /// Runs `handler` each time `Midi.midiReset` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_midi_reset(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("midiReset", handler)
+    pub fn on_midi_reset(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("midiReset", move |_| handler())
     }
 }
 
@@ -6268,8 +6927,8 @@ impl Model {
     }
 
     /// `Model.newMesh(QVector<glm::vec3>,QVector<glm::vec3>,QVector<MeshFace>)`
-    pub fn new_mesh(vertices: impl Into<Value>, normals: impl Into<Value>, faces: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("newMesh", &[vertices.into(), normals.into(), faces.into()])?))
+    pub fn new_mesh(vertices: &[crate::Vec3], normals: &[crate::Vec3], faces: impl Into<Value>) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("newMesh", &[crate::list(vertices), crate::list(normals), faces.into()])?))
     }
 
     /// `Model.getVertexCount(MeshProxy*)`
@@ -6293,7 +6952,7 @@ impl ModelCache {
     }
 
     /// `ModelCache.getResourceList()`
-    pub fn get_resource_list() -> Result<Value> {
+    pub fn get_resource_list() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getResourceList", &[])?))
     }
 
@@ -6303,49 +6962,49 @@ impl ModelCache {
     }
 
     /// `ModelCache.prefetch(QUrl)`
-    pub fn prefetch(url: &str) -> Result<Value> {
+    pub fn prefetch(url: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into()])?))
     }
 
     /// `ModelCache.prefetch(QUrl,void*,size_t)`
-    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: impl Into<Value>) -> Result<Value> {
+    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: i64) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into(), extra.into(), extra_hash.into()])?))
     }
 
     /// Reads `ModelCache.numTotal`.
-    pub fn num_total() -> Result<Value> {
+    pub fn num_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numTotal")?))
     }
 
     /// Reads `ModelCache.numCached`.
-    pub fn num_cached() -> Result<Value> {
+    pub fn num_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numCached")?))
     }
 
     /// Reads `ModelCache.sizeTotal`.
-    pub fn size_total() -> Result<Value> {
+    pub fn size_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeTotal")?))
     }
 
     /// Reads `ModelCache.sizeCached`.
-    pub fn size_cached() -> Result<Value> {
+    pub fn size_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeCached")?))
     }
 
     /// Reads `ModelCache.numGlobalQueriesPending`.
-    pub fn num_global_queries_pending() -> Result<Value> {
+    pub fn num_global_queries_pending() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesPending")?))
     }
 
     /// Reads `ModelCache.numGlobalQueriesLoading`.
-    pub fn num_global_queries_loading() -> Result<Value> {
+    pub fn num_global_queries_loading() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesLoading")?))
     }
 
-    /// Runs `handler` each time `ModelCache.dirty` fires, with its arguments (none).
+    /// Runs `handler` each time `ModelCache.dirty` fires.
     /// None when this script has no such global or signal.
-    pub fn on_dirty(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("dirty", handler)
+    pub fn on_dirty(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("dirty", move |_| handler())
     }
 }
 
@@ -6371,16 +7030,6 @@ impl MyAvatar {
     /// `MyAvatar.sendIdentityPacket()`
     pub fn send_identity_packet() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.call("sendIdentityPacket", &[])?))
-    }
-
-    /// `MyAvatar.setSessionUUID(QUuid)`
-    pub fn set_session_uuid(session_uuid: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setSessionUUID", &[session_uuid.into()])?))
-    }
-
-    /// `MyAvatar.setSessionUUID(QUuid)`
-    pub fn set_session_uuid_with_q_uuid(session_uuid: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setSessionUUID", &[session_uuid.into()])?))
     }
 
     /// `MyAvatar.getAbsoluteJointRotationInObjectFrame(int)`
@@ -6413,21 +7062,6 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("resetLastSent", &[])?))
     }
 
-    /// `MyAvatar.setProperties(QVariantMap)`
-    pub fn set_properties(props: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setProperties", &[props.into()])?))
-    }
-
-    /// `MyAvatar.setProperties(QVariantMap)`
-    pub fn set_properties_with_q_variant_map(props: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setProperties", &[props.into()])?))
-    }
-
-    /// `MyAvatar.setProperties(QVariantMap)`
-    pub fn set_properties_with_q_variant_map_2(props: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setProperties", &[props.into()])?))
-    }
-
     /// `MyAvatar.getDomainMinScale()`
     pub fn get_domain_min_scale() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getDomainMinScale", &[])?))
@@ -6436,16 +7070,6 @@ impl MyAvatar {
     /// `MyAvatar.getDomainMaxScale()`
     pub fn get_domain_max_scale() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getDomainMaxScale", &[])?))
-    }
-
-    /// `MyAvatar.getEyeHeight()`
-    pub fn get_eye_height() -> Result<f64> {
-        Ok(FromHost::from_host(Self::object()?.call("getEyeHeight", &[])?))
-    }
-
-    /// `MyAvatar.getEyeHeight()`
-    pub fn get_eye_height_with_none() -> Result<f64> {
-        Ok(FromHost::from_host(Self::object()?.call("getEyeHeight", &[])?))
     }
 
     /// `MyAvatar.getHeight()`
@@ -6539,23 +7163,23 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.getJointRotations()`
-    pub fn get_joint_rotations() -> Result<Value> {
+    pub fn get_joint_rotations() -> Result<Vec<crate::Quat>> {
         Ok(FromHost::from_host(Self::object()?.call("getJointRotations", &[])?))
     }
 
     /// `MyAvatar.getJointTranslations()`
-    pub fn get_joint_translations() -> Result<Value> {
+    pub fn get_joint_translations() -> Result<Vec<crate::Vec3>> {
         Ok(FromHost::from_host(Self::object()?.call("getJointTranslations", &[])?))
     }
 
     /// `MyAvatar.setJointRotations(QVector<glm::quat>)`
-    pub fn set_joint_rotations(joint_rotations: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setJointRotations", &[joint_rotations.into()])?))
+    pub fn set_joint_rotations(joint_rotations: &[crate::Quat]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setJointRotations", &[crate::list(joint_rotations)])?))
     }
 
     /// `MyAvatar.setJointTranslations(QVector<glm::vec3>)`
-    pub fn set_joint_translations(joint_translations: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setJointTranslations", &[joint_translations.into()])?))
+    pub fn set_joint_translations(joint_translations: &[crate::Vec3]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setJointTranslations", &[crate::list(joint_translations)])?))
     }
 
     /// `MyAvatar.clearJointsData()`
@@ -6579,7 +7203,7 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.getAttachmentsVariant()`
-    pub fn get_attachments_variant() -> Result<Value> {
+    pub fn get_attachments_variant() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getAttachmentsVariant", &[])?))
     }
 
@@ -6595,30 +7219,6 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("updateAvatarEntity", &[entity_id.into(), entity_data.into()])?))
     }
 
-    /// `MyAvatar.clearAvatarEntity(QUuid)`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn clear_avatar_entity(entity_id: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into()])?))
-    }
-
-    /// `MyAvatar.clearAvatarEntity(QUuid)`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn clear_avatar_entity_with_q_uuid(entity_id: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into()])?))
-    }
-
-    /// `MyAvatar.clearAvatarEntity(QUuid,bool)`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn clear_avatar_entity_with_requires_removal_from_tree(entity_id: &str, requires_removal_from_tree: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into(), requires_removal_from_tree.into()])?))
-    }
-
-    /// `MyAvatar.clearAvatarEntity(QUuid,bool)`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn clear_avatar_entity_with_requires_removal_from_tree_2(entity_id: &str, requires_removal_from_tree: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into(), requires_removal_from_tree.into()])?))
-    }
-
     /// `MyAvatar.setForceFaceTrackerConnected(bool)`
     pub fn set_force_face_tracker_connected(connected: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setForceFaceTrackerConnected", &[connected.into()])?))
@@ -6632,18 +7232,6 @@ impl MyAvatar {
     /// `MyAvatar.getGazeStyles()`
     pub fn get_gaze_styles() -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("getGazeStyles", &[])?))
-    }
-
-    /// `MyAvatar.setSkeletonModelURL(QUrl)`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn set_skeleton_model_url(skeleton_model_url: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setSkeletonModelURL", &[skeleton_model_url.into()])?))
-    }
-
-    /// `MyAvatar.setSkeletonModelURL(QUrl)`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn set_skeleton_model_url_with_q_url(skeleton_model_url: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setSkeletonModelURL", &[skeleton_model_url.into()])?))
     }
 
     /// `MyAvatar.getAttachmentData()`
@@ -6900,6 +7488,12 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("jointToWorldRotation", &[rotation.into(), joint_index.into()])?))
     }
 
+    /// `MyAvatar.setSkeletonModelURL(QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_skeleton_model_url(skeleton_model_url: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setSkeletonModelURL", &[skeleton_model_url.into()])?))
+    }
+
     /// `MyAvatar.setSkeletonOffset(glm::vec3)`
     pub fn set_skeleton_offset(offset: crate::Vec3) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setSkeletonOffset", &[offset.into()])?))
@@ -6946,17 +7540,17 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.getParentJointIndex()`
-    pub fn get_parent_joint_index() -> Result<Value> {
+    pub fn get_parent_joint_index() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("getParentJointIndex", &[])?))
     }
 
     /// `MyAvatar.setParentJointIndex(ushort)`
-    pub fn set_parent_joint_index(parent_joint_index: impl Into<Value>) -> Result<()> {
+    pub fn set_parent_joint_index(parent_joint_index: u32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setParentJointIndex", &[parent_joint_index.into()])?))
     }
 
     /// `MyAvatar.getSkeleton()`
-    pub fn get_skeleton() -> Result<Value> {
+    pub fn get_skeleton() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getSkeleton", &[])?))
     }
 
@@ -6968,6 +7562,16 @@ impl MyAvatar {
     /// `MyAvatar.getSimulationRate(QString)`
     pub fn get_simulation_rate_with_rate_name(rate_name: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getSimulationRate", &[rate_name.into()])?))
+    }
+
+    /// `MyAvatar.getEyeHeight()`
+    pub fn get_eye_height() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getEyeHeight", &[])?))
+    }
+
+    /// `MyAvatar.setSessionUUID(QUuid)`
+    pub fn set_session_uuid(session_uuid: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setSessionUUID", &[session_uuid.into()])?))
     }
 
     /// `MyAvatar.increaseSize()`
@@ -7160,6 +7764,18 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("storeAvatarEntityDataPayload", &[entity_id.into(), payload.into()])?))
     }
 
+    /// `MyAvatar.clearAvatarEntity(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn clear_avatar_entity(entity_id: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into()])?))
+    }
+
+    /// `MyAvatar.clearAvatarEntity(QUuid,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn clear_avatar_entity_with_requires_removal_from_tree(entity_id: &str, requires_removal_from_tree: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into(), requires_removal_from_tree.into()])?))
+    }
+
     /// `MyAvatar.sanitizeAvatarEntityProperties(EntityItemProperties&)`
     pub fn sanitize_avatar_entity_properties(properties: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sanitizeAvatarEntityProperties", &[properties.into()])?))
@@ -7235,6 +7851,11 @@ impl MyAvatar {
     /// `MyAvatar.endReaction(QString)`
     pub fn end_reaction(reaction_name: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("endReaction", &[reaction_name.into()])?))
+    }
+
+    /// `MyAvatar.setProperties(QVariantMap)`
+    pub fn set_properties(props: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setProperties", &[props.into()])?))
     }
 
     /// `MyAvatar.resetSensorsAndBody()`
@@ -7428,22 +8049,22 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.getRawDriveKey(DriveKeys)`
-    pub fn get_raw_drive_key(key: impl Into<Value>) -> Result<f64> {
+    pub fn get_raw_drive_key(key: DriveKeys) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getRawDriveKey", &[key.into()])?))
     }
 
     /// `MyAvatar.disableDriveKey(DriveKeys)`
-    pub fn disable_drive_key(key: impl Into<Value>) -> Result<()> {
+    pub fn disable_drive_key(key: DriveKeys) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("disableDriveKey", &[key.into()])?))
     }
 
     /// `MyAvatar.enableDriveKey(DriveKeys)`
-    pub fn enable_drive_key(key: impl Into<Value>) -> Result<()> {
+    pub fn enable_drive_key(key: DriveKeys) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("enableDriveKey", &[key.into()])?))
     }
 
     /// `MyAvatar.isDriveKeyDisabled(DriveKeys)`
-    pub fn is_drive_key_disabled(key: impl Into<Value>) -> Result<bool> {
+    pub fn is_drive_key_disabled(key: DriveKeys) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isDriveKeyDisabled", &[key.into()])?))
     }
 
@@ -7503,7 +8124,7 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.getTargetAvatar()`
-    pub fn get_target_avatar() -> Result<Value> {
+    pub fn get_target_avatar() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getTargetAvatar", &[])?))
     }
 
@@ -7528,22 +8149,22 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.getLeftHandPose()`
-    pub fn get_left_hand_pose() -> Result<Value> {
+    pub fn get_left_hand_pose() -> Result<crate::Pose> {
         Ok(FromHost::from_host(Self::object()?.call("getLeftHandPose", &[])?))
     }
 
     /// `MyAvatar.getRightHandPose()`
-    pub fn get_right_hand_pose() -> Result<Value> {
+    pub fn get_right_hand_pose() -> Result<crate::Pose> {
         Ok(FromHost::from_host(Self::object()?.call("getRightHandPose", &[])?))
     }
 
     /// `MyAvatar.getLeftHandTipPose()`
-    pub fn get_left_hand_tip_pose() -> Result<Value> {
+    pub fn get_left_hand_tip_pose() -> Result<crate::Pose> {
         Ok(FromHost::from_host(Self::object()?.call("getLeftHandTipPose", &[])?))
     }
 
     /// `MyAvatar.getRightHandTipPose()`
-    pub fn get_right_hand_tip_pose() -> Result<Value> {
+    pub fn get_right_hand_tip_pose() -> Result<crate::Pose> {
         Ok(FromHost::from_host(Self::object()?.call("getRightHandTipPose", &[])?))
     }
 
@@ -7610,7 +8231,7 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.getAvatarEntitiesVariant()`
-    pub fn get_avatar_entities_variant() -> Result<Value> {
+    pub fn get_avatar_entities_variant() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarEntitiesVariant", &[])?))
     }
 
@@ -7840,7 +8461,7 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.getCollidingFlowJoints()`
-    pub fn get_colliding_flow_joints() -> Result<Value> {
+    pub fn get_colliding_flow_joints() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getCollidingFlowJoints", &[])?))
     }
 
@@ -8015,7 +8636,7 @@ impl MyAvatar {
     }
 
     /// Reads `MyAvatar.parentJointIndex`.
-    pub fn parent_joint_index() -> Result<Value> {
+    pub fn parent_joint_index() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.get("parentJointIndex")?))
     }
 
@@ -8420,22 +9041,22 @@ impl MyAvatar {
     }
 
     /// Reads `MyAvatar.leftHandPose`.
-    pub fn left_hand_pose() -> Result<Value> {
+    pub fn left_hand_pose() -> Result<crate::Pose> {
         Ok(FromHost::from_host(Self::object()?.get("leftHandPose")?))
     }
 
     /// Reads `MyAvatar.rightHandPose`.
-    pub fn right_hand_pose() -> Result<Value> {
+    pub fn right_hand_pose() -> Result<crate::Pose> {
         Ok(FromHost::from_host(Self::object()?.get("rightHandPose")?))
     }
 
     /// Reads `MyAvatar.leftHandTipPose`.
-    pub fn left_hand_tip_pose() -> Result<Value> {
+    pub fn left_hand_tip_pose() -> Result<crate::Pose> {
         Ok(FromHost::from_host(Self::object()?.get("leftHandTipPose")?))
     }
 
     /// Reads `MyAvatar.rightHandTipPose`.
-    pub fn right_hand_tip_pose() -> Result<Value> {
+    pub fn right_hand_tip_pose() -> Result<crate::Pose> {
         Ok(FromHost::from_host(Self::object()?.get("rightHandTipPose")?))
     }
 
@@ -8635,12 +9256,12 @@ impl MyAvatar {
     }
 
     /// Reads `MyAvatar.userRecenterModel`.
-    pub fn user_recenter_model() -> Result<Value> {
+    pub fn user_recenter_model() -> Result<Option<SitStandModelType>> {
         Ok(FromHost::from_host(Self::object()?.get("userRecenterModel")?))
     }
 
     /// Writes `MyAvatar.userRecenterModel`.
-    pub fn set_user_recenter_model(value: impl Into<Value>) -> Result<()> {
+    pub fn set_user_recenter_model(value: SitStandModelType) -> Result<()> {
         Self::object()?.set("userRecenterModel", value)
     }
 
@@ -8659,214 +9280,214 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.get("allowTeleporting")?))
     }
 
-    /// Runs `handler` each time `MyAvatar.displayNameChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.displayNameChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_display_name_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("displayNameChanged", handler)
+    pub fn on_display_name_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("displayNameChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.sessionDisplayNameChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.sessionDisplayNameChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_session_display_name_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sessionDisplayNameChanged", handler)
+    pub fn on_session_display_name_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sessionDisplayNameChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.skeletonModelURLChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.skeletonModelURLChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_skeleton_model_url_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("skeletonModelURLChanged", handler)
+    pub fn on_skeleton_model_url_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("skeletonModelURLChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.lookAtSnappingChanged` fires, with its arguments (enabled).
+    /// Runs `handler` each time `MyAvatar.lookAtSnappingChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_look_at_snapping_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lookAtSnappingChanged", handler)
+    pub fn on_look_at_snapping_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookAtSnappingChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.gazeStyleChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.gazeStyleChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gaze_style_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gazeStyleChanged", handler)
+    pub fn on_gaze_style_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gazeStyleChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.sessionUUIDChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.sessionUUIDChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_session_uuid_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sessionUUIDChanged", handler)
+    pub fn on_session_uuid_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sessionUUIDChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.avatarMenuChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.avatarMenuChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_avatar_menu_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarMenuChanged", handler)
+    pub fn on_avatar_menu_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarMenuChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.targetScaleChanged` fires, with its arguments (targetScale).
+    /// Runs `handler` each time `MyAvatar.targetScaleChanged` fires, with its arguments (target_scale: f64).
     /// None when this script has no such global or signal.
-    pub fn on_target_scale_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("targetScaleChanged", handler)
+    pub fn on_target_scale_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("targetScaleChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.sensorToParentMatrixChanged` fires, with its arguments (glm::mat4).
+    /// Runs `handler` each time `MyAvatar.sensorToParentMatrixChanged` fires, with its arguments (arg1: Value).
     /// None when this script has no such global or signal.
-    pub fn on_sensor_to_parent_matrix_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sensorToParentMatrixChanged", handler)
+    pub fn on_sensor_to_parent_matrix_changed(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sensorToParentMatrixChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.parentChanged` fires, with its arguments (parentID, parentJointIndex).
+    /// Runs `handler` each time `MyAvatar.parentChanged` fires, with its arguments (parent_id: String, parent_joint_index: u32).
     /// None when this script has no such global or signal.
-    pub fn on_parent_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("parentChanged", handler)
+    pub fn on_parent_changed(mut handler: impl FnMut(String, u32) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("parentChanged", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `MyAvatar.audioListenerModeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.audioListenerModeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_listener_mode_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioListenerModeChanged", handler)
+    pub fn on_audio_listener_mode_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioListenerModeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.analogPlusWalkSpeedChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `MyAvatar.analogPlusWalkSpeedChanged` fires, with its arguments (value: f64).
     /// None when this script has no such global or signal.
-    pub fn on_analog_plus_walk_speed_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("analogPlusWalkSpeedChanged", handler)
+    pub fn on_analog_plus_walk_speed_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("analogPlusWalkSpeedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.analogPlusSprintSpeedChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `MyAvatar.analogPlusSprintSpeedChanged` fires, with its arguments (value: f64).
     /// None when this script has no such global or signal.
-    pub fn on_analog_plus_sprint_speed_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("analogPlusSprintSpeedChanged", handler)
+    pub fn on_analog_plus_sprint_speed_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("analogPlusSprintSpeedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.sprintSpeedChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `MyAvatar.sprintSpeedChanged` fires, with its arguments (value: f64).
     /// None when this script has no such global or signal.
-    pub fn on_sprint_speed_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sprintSpeedChanged", handler)
+    pub fn on_sprint_speed_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sprintSpeedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.walkBackwardSpeedChanged` fires, with its arguments (value).
+    /// Runs `handler` each time `MyAvatar.walkBackwardSpeedChanged` fires, with its arguments (value: f64).
     /// None when this script has no such global or signal.
-    pub fn on_walk_backward_speed_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("walkBackwardSpeedChanged", handler)
+    pub fn on_walk_backward_speed_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("walkBackwardSpeedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.transformChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.transformChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_transform_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("transformChanged", handler)
+    pub fn on_transform_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("transformChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.newCollisionSoundURL` fires, with its arguments (url).
+    /// Runs `handler` each time `MyAvatar.newCollisionSoundURL` fires, with its arguments (url: String).
     /// None when this script has no such global or signal.
-    pub fn on_new_collision_sound_url(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("newCollisionSoundURL", handler)
+    pub fn on_new_collision_sound_url(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("newCollisionSoundURL", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.collisionWithEntity` fires, with its arguments (collision).
+    /// Runs `handler` each time `MyAvatar.collisionWithEntity` fires, with its arguments (collision: Collision).
     /// None when this script has no such global or signal.
-    pub fn on_collision_with_entity(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("collisionWithEntity", handler)
+    pub fn on_collision_with_entity(mut handler: impl FnMut(crate::Collision) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("collisionWithEntity", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.collisionsEnabledChanged` fires, with its arguments (enabled).
+    /// Runs `handler` each time `MyAvatar.collisionsEnabledChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_collisions_enabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("collisionsEnabledChanged", handler)
+    pub fn on_collisions_enabled_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("collisionsEnabledChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.otherAvatarsCollisionsEnabledChanged` fires, with its arguments (enabled).
+    /// Runs `handler` each time `MyAvatar.otherAvatarsCollisionsEnabledChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
-    pub fn on_other_avatars_collisions_enabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("otherAvatarsCollisionsEnabledChanged", handler)
+    pub fn on_other_avatars_collisions_enabled_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("otherAvatarsCollisionsEnabledChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.animGraphUrlChanged` fires, with its arguments (url).
+    /// Runs `handler` each time `MyAvatar.animGraphUrlChanged` fires, with its arguments (url: String).
     /// None when this script has no such global or signal.
-    pub fn on_anim_graph_url_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("animGraphUrlChanged", handler)
+    pub fn on_anim_graph_url_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("animGraphUrlChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.energyChanged` fires, with its arguments (newEnergy).
+    /// Runs `handler` each time `MyAvatar.energyChanged` fires, with its arguments (new_energy: f64).
     /// None when this script has no such global or signal.
-    pub fn on_energy_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("energyChanged", handler)
+    pub fn on_energy_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("energyChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.positionGoneTo` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.positionGoneTo` fires.
     /// None when this script has no such global or signal.
-    pub fn on_position_gone_to(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("positionGoneTo", handler)
+    pub fn on_position_gone_to(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("positionGoneTo", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.onLoadComplete` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.onLoadComplete` fires.
     /// None when this script has no such global or signal.
-    pub fn on_on_load_complete(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("onLoadComplete", handler)
+    pub fn on_on_load_complete(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("onLoadComplete", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.onLoadFailed` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.onLoadFailed` fires.
     /// None when this script has no such global or signal.
-    pub fn on_on_load_failed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("onLoadFailed", handler)
+    pub fn on_on_load_failed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("onLoadFailed", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.wentAway` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.wentAway` fires.
     /// None when this script has no such global or signal.
-    pub fn on_went_away(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("wentAway", handler)
+    pub fn on_went_away(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("wentAway", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.wentActive` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.wentActive` fires.
     /// None when this script has no such global or signal.
-    pub fn on_went_active(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("wentActive", handler)
+    pub fn on_went_active(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("wentActive", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.skeletonChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.skeletonChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_skeleton_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("skeletonChanged", handler)
+    pub fn on_skeleton_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("skeletonChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.dominantHandChanged` fires, with its arguments (hand).
+    /// Runs `handler` each time `MyAvatar.dominantHandChanged` fires, with its arguments (hand: String).
     /// None when this script has no such global or signal.
-    pub fn on_dominant_hand_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("dominantHandChanged", handler)
+    pub fn on_dominant_hand_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("dominantHandChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.hmdAvatarAlignmentTypeChanged` fires, with its arguments (type).
+    /// Runs `handler` each time `MyAvatar.hmdAvatarAlignmentTypeChanged` fires, with its arguments (type_: String).
     /// None when this script has no such global or signal.
-    pub fn on_hmd_avatar_alignment_type_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hmdAvatarAlignmentTypeChanged", handler)
+    pub fn on_hmd_avatar_alignment_type_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hmdAvatarAlignmentTypeChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.sensorToWorldScaleChanged` fires, with its arguments (sensorToWorldScale).
+    /// Runs `handler` each time `MyAvatar.sensorToWorldScaleChanged` fires, with its arguments (sensor_to_world_scale: f64).
     /// None when this script has no such global or signal.
-    pub fn on_sensor_to_world_scale_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sensorToWorldScaleChanged", handler)
+    pub fn on_sensor_to_world_scale_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sensorToWorldScaleChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.attachmentsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.attachmentsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_attachments_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("attachmentsChanged", handler)
+    pub fn on_attachments_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("attachmentsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.scaleChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `MyAvatar.scaleChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_scale_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("scaleChanged", handler)
+    pub fn on_scale_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("scaleChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `MyAvatar.shouldDisableHandTouchChanged` fires, with its arguments (shouldDisable).
+    /// Runs `handler` each time `MyAvatar.shouldDisableHandTouchChanged` fires, with its arguments (should_disable: bool).
     /// None when this script has no such global or signal.
-    pub fn on_should_disable_hand_touch_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("shouldDisableHandTouchChanged", handler)
+    pub fn on_should_disable_hand_touch_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("shouldDisableHandTouchChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `MyAvatar.disableHandTouchForIDChanged` fires, with its arguments (entityID, disable).
+    /// Runs `handler` each time `MyAvatar.disableHandTouchForIDChanged` fires, with its arguments (entity_id: String, disable: bool).
     /// None when this script has no such global or signal.
-    pub fn on_disable_hand_touch_for_id_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("disableHandTouchForIDChanged", handler)
+    pub fn on_disable_hand_touch_for_id_changed(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("disableHandTouchForIDChanged", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 }
 
@@ -8903,18 +9524,18 @@ impl OffscreenFlags {
         Self::object()?.set("navigationFocusDisabled", value)
     }
 
-    /// Runs `handler` each time `OffscreenFlags.navigationFocusedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `OffscreenFlags.navigationFocusedChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_navigation_focused_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("navigationFocusedChanged", handler)
+    pub fn on_navigation_focused_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("navigationFocusedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `OffscreenFlags.navigationFocusDisabledChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `OffscreenFlags.navigationFocusDisabledChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_navigation_focus_disabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("navigationFocusDisabledChanged", handler)
+    pub fn on_navigation_focus_disabled_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("navigationFocusDisabledChanged", move |_| handler())
     }
 }
 
@@ -8958,12 +9579,12 @@ impl Overlays {
     }
 
     /// `Overlays.getOverlayObject(QUuid)`
-    pub fn get_overlay_object(id: &str) -> Result<Value> {
+    pub fn get_overlay_object(id: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getOverlayObject", &[id.into()])?))
     }
 
     /// `Overlays.getOverlayAtPoint(glm::vec2)`
-    pub fn get_overlay_at_point(point: impl Into<Value>) -> Result<String> {
+    pub fn get_overlay_at_point(point: crate::Vec2) -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getOverlayAtPoint", &[point.into()])?))
     }
 
@@ -8973,8 +9594,8 @@ impl Overlays {
     }
 
     /// `Overlays.getProperties(QUuid,QStringList)`
-    pub fn get_properties(id: &str, properties: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("getProperties", &[id.into(), properties.into()])?))
+    pub fn get_properties(id: &str, properties: &[impl AsRef<str>]) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getProperties", &[id.into(), Value::Array(properties.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Overlays.getOverlaysProperties(QVariant)`
@@ -9013,32 +9634,32 @@ impl Overlays {
     }
 
     /// `Overlays.sendMousePressOnOverlay(QUuid,PointerEvent)`
-    pub fn send_mouse_press_on_overlay(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_mouse_press_on_overlay(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMousePressOnOverlay", &[id.into(), event.into()])?))
     }
 
     /// `Overlays.sendMouseReleaseOnOverlay(QUuid,PointerEvent)`
-    pub fn send_mouse_release_on_overlay(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_mouse_release_on_overlay(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMouseReleaseOnOverlay", &[id.into(), event.into()])?))
     }
 
     /// `Overlays.sendMouseMoveOnOverlay(QUuid,PointerEvent)`
-    pub fn send_mouse_move_on_overlay(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_mouse_move_on_overlay(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMouseMoveOnOverlay", &[id.into(), event.into()])?))
     }
 
     /// `Overlays.sendHoverEnterOverlay(QUuid,PointerEvent)`
-    pub fn send_hover_enter_overlay(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_hover_enter_overlay(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendHoverEnterOverlay", &[id.into(), event.into()])?))
     }
 
     /// `Overlays.sendHoverOverOverlay(QUuid,PointerEvent)`
-    pub fn send_hover_over_overlay(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_hover_over_overlay(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendHoverOverOverlay", &[id.into(), event.into()])?))
     }
 
     /// `Overlays.sendHoverLeaveOverlay(QUuid,PointerEvent)`
-    pub fn send_hover_leave_overlay(id: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn send_hover_leave_overlay(id: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendHoverLeaveOverlay", &[id.into(), event.into()])?))
     }
 
@@ -9053,18 +9674,18 @@ impl Overlays {
     }
 
     /// `Overlays.findRayIntersectionVector(PickRay,bool,QVector<EntityItemID>,QVector<EntityItemID>)`
-    pub fn find_ray_intersection_vector(ray: impl Into<Value>, precision_picking: bool, include: impl Into<Value>, discard: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), include.into(), discard.into()])?))
+    pub fn find_ray_intersection_vector(ray: crate::PickRay, precision_picking: bool, include: &[impl AsRef<str>], discard: &[impl AsRef<str>]) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), Value::Array(include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(discard.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Overlays.findRayIntersectionVector(PickRay,bool,QVector<EntityItemID>,QVector<EntityItemID>,bool)`
-    pub fn find_ray_intersection_vector_with_visible_only(ray: impl Into<Value>, precision_picking: bool, include: impl Into<Value>, discard: impl Into<Value>, visible_only: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), include.into(), discard.into(), visible_only.into()])?))
+    pub fn find_ray_intersection_vector_with_visible_only(ray: crate::PickRay, precision_picking: bool, include: &[impl AsRef<str>], discard: &[impl AsRef<str>], visible_only: bool) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), Value::Array(include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(discard.iter().map(|text| text.as_ref().into()).collect()), visible_only.into()])?))
     }
 
     /// `Overlays.findRayIntersectionVector(PickRay,bool,QVector<EntityItemID>,QVector<EntityItemID>,bool,bool)`
-    pub fn find_ray_intersection_vector_with_visible_only_collidable_only(ray: impl Into<Value>, precision_picking: bool, include: impl Into<Value>, discard: impl Into<Value>, visible_only: bool, collidable_only: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), include.into(), discard.into(), visible_only.into(), collidable_only.into()])?))
+    pub fn find_ray_intersection_vector_with_visible_only_collidable_only(ray: crate::PickRay, precision_picking: bool, include: &[impl AsRef<str>], discard: &[impl AsRef<str>], visible_only: bool, collidable_only: bool) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), Value::Array(include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(discard.iter().map(|text| text.as_ref().into()).collect()), visible_only.into(), collidable_only.into()])?))
     }
 
     /// Reads `Overlays.keyboardFocusOverlay`.
@@ -9072,64 +9693,64 @@ impl Overlays {
         Ok(FromHost::from_host(Self::object()?.get("keyboardFocusOverlay")?))
     }
 
-    /// Runs `handler` each time `Overlays.overlayDeleted` fires, with its arguments (id).
+    /// Runs `handler` each time `Overlays.overlayDeleted` fires, with its arguments (id: String).
     /// None when this script has no such global or signal.
-    pub fn on_overlay_deleted(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("overlayDeleted", handler)
+    pub fn on_overlay_deleted(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("overlayDeleted", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Overlays.mousePressOnOverlay` fires, with its arguments (id, event).
+    /// Runs `handler` each time `Overlays.mousePressOnOverlay` fires, with its arguments (id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_press_on_overlay(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mousePressOnOverlay", handler)
+    pub fn on_mouse_press_on_overlay(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mousePressOnOverlay", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Overlays.mouseDoublePressOnOverlay` fires, with its arguments (id, event).
+    /// Runs `handler` each time `Overlays.mouseDoublePressOnOverlay` fires, with its arguments (id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_double_press_on_overlay(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseDoublePressOnOverlay", handler)
+    pub fn on_mouse_double_press_on_overlay(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseDoublePressOnOverlay", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Overlays.mouseReleaseOnOverlay` fires, with its arguments (id, event).
+    /// Runs `handler` each time `Overlays.mouseReleaseOnOverlay` fires, with its arguments (id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_release_on_overlay(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseReleaseOnOverlay", handler)
+    pub fn on_mouse_release_on_overlay(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseReleaseOnOverlay", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Overlays.mouseMoveOnOverlay` fires, with its arguments (id, event).
+    /// Runs `handler` each time `Overlays.mouseMoveOnOverlay` fires, with its arguments (id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_mouse_move_on_overlay(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseMoveOnOverlay", handler)
+    pub fn on_mouse_move_on_overlay(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseMoveOnOverlay", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Overlays.mousePressOffOverlay` fires, with its arguments (none).
+    /// Runs `handler` each time `Overlays.mousePressOffOverlay` fires.
     /// None when this script has no such global or signal.
-    pub fn on_mouse_press_off_overlay(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mousePressOffOverlay", handler)
+    pub fn on_mouse_press_off_overlay(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mousePressOffOverlay", move |_| handler())
     }
 
-    /// Runs `handler` each time `Overlays.mouseDoublePressOffOverlay` fires, with its arguments (none).
+    /// Runs `handler` each time `Overlays.mouseDoublePressOffOverlay` fires.
     /// None when this script has no such global or signal.
-    pub fn on_mouse_double_press_off_overlay(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mouseDoublePressOffOverlay", handler)
+    pub fn on_mouse_double_press_off_overlay(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mouseDoublePressOffOverlay", move |_| handler())
     }
 
-    /// Runs `handler` each time `Overlays.hoverEnterOverlay` fires, with its arguments (id, event).
+    /// Runs `handler` each time `Overlays.hoverEnterOverlay` fires, with its arguments (id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_hover_enter_overlay(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hoverEnterOverlay", handler)
+    pub fn on_hover_enter_overlay(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hoverEnterOverlay", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Overlays.hoverOverOverlay` fires, with its arguments (id, event).
+    /// Runs `handler` each time `Overlays.hoverOverOverlay` fires, with its arguments (id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_hover_over_overlay(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hoverOverOverlay", handler)
+    pub fn on_hover_over_overlay(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hoverOverOverlay", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Overlays.hoverLeaveOverlay` fires, with its arguments (id, event).
+    /// Runs `handler` each time `Overlays.hoverLeaveOverlay` fires, with its arguments (id: String, event: PointerEvent).
     /// None when this script has no such global or signal.
-    pub fn on_hover_leave_overlay(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("hoverLeaveOverlay", handler)
+    pub fn on_hover_leave_overlay(mut handler: impl FnMut(String, crate::PointerEvent) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("hoverLeaveOverlay", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 }
 
@@ -9226,39 +9847,39 @@ impl Panels {
         Ok(FromHost::from_host(Self::object()?.call("testScreenDialog", &[action.into()])?))
     }
 
-    /// Runs `handler` each time `Panels.openChanged` fires, with its arguments (name, open).
+    /// Runs `handler` each time `Panels.openChanged` fires, with its arguments (name: String, open: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_open_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("openChanged", handler)
+    pub fn on_open_changed(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("openChanged", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Panels.restored` fires, with its arguments (none).
+    /// Runs `handler` each time `Panels.restored` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_restored(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("restored", handler)
+    pub fn on_restored(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("restored", move |_| handler())
     }
 
-    /// Runs `handler` each time `Panels.screenSlotSizeChanged` fires, with its arguments (slot).
+    /// Runs `handler` each time `Panels.screenSlotSizeChanged` fires, with its arguments (slot: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_screen_slot_size_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("screenSlotSizeChanged", handler)
+    pub fn on_screen_slot_size_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("screenSlotSizeChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Panels.screenStateChanged` fires, with its arguments (state).
+    /// Runs `handler` each time `Panels.screenStateChanged` fires, with its arguments (state: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_screen_state_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("screenStateChanged", handler)
+    pub fn on_screen_state_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("screenStateChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Panels.screenSlotFilled` fires, with its arguments (slot).
+    /// Runs `handler` each time `Panels.screenSlotFilled` fires, with its arguments (slot: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_screen_slot_filled(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("screenSlotFilled", handler)
+    pub fn on_screen_slot_filled(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("screenSlotFilled", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -9295,13 +9916,13 @@ impl Performance {
 
     /// `Performance.setPerformancePreset(PerformancePreset)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn set_performance_preset(performance_preset: impl Into<Value>) -> Result<()> {
+    pub fn set_performance_preset(performance_preset: PerformancePreset) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPerformancePreset", &[performance_preset.into()])?))
     }
 
     /// `Performance.getPerformancePreset()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_performance_preset() -> Result<Value> {
+    pub fn get_performance_preset() -> Result<Option<PerformancePreset>> {
         Ok(FromHost::from_host(Self::object()?.call("getPerformancePreset", &[])?))
     }
 
@@ -9313,13 +9934,13 @@ impl Performance {
 
     /// `Performance.setRefreshRateProfile(RefreshRateProfile)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn set_refresh_rate_profile(refresh_rate_profile: impl Into<Value>) -> Result<()> {
+    pub fn set_refresh_rate_profile(refresh_rate_profile: RefreshRateProfile) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setRefreshRateProfile", &[refresh_rate_profile.into()])?))
     }
 
     /// `Performance.getRefreshRateProfile()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_refresh_rate_profile() -> Result<Value> {
+    pub fn get_refresh_rate_profile() -> Result<Option<RefreshRateProfile>> {
         Ok(FromHost::from_host(Self::object()?.call("getRefreshRateProfile", &[])?))
     }
 
@@ -9337,33 +9958,33 @@ impl Performance {
 
     /// `Performance.getUXMode()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_ux_mode() -> Result<Value> {
+    pub fn get_ux_mode() -> Result<Option<UXMode>> {
         Ok(FromHost::from_host(Self::object()?.call("getUXMode", &[])?))
     }
 
     /// `Performance.getRefreshRateRegime()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_refresh_rate_regime() -> Result<Value> {
+    pub fn get_refresh_rate_regime() -> Result<Option<RefreshRateRegime>> {
         Ok(FromHost::from_host(Self::object()?.call("getRefreshRateRegime", &[])?))
     }
 
     /// Reads `Performance.performancePreset`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn performance_preset() -> Result<Value> {
+    pub fn performance_preset() -> Result<Option<PerformancePreset>> {
         Ok(FromHost::from_host(Self::object()?.get("performancePreset")?))
     }
 
     /// Reads `Performance.refreshRateProfile`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn refresh_rate_profile() -> Result<Value> {
+    pub fn refresh_rate_profile() -> Result<Option<RefreshRateProfile>> {
         Ok(FromHost::from_host(Self::object()?.get("refreshRateProfile")?))
     }
 
-    /// Runs `handler` each time `Performance.settingsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Performance.settingsChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_settings_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("settingsChanged", handler)
+    pub fn on_settings_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("settingsChanged", move |_| handler())
     }
 }
 
@@ -9512,7 +10133,7 @@ impl Picks {
     }
 
     /// `Picks.getPicks()`
-    pub fn get_picks() -> Result<Value> {
+    pub fn get_picks() -> Result<Vec<u32>> {
         Ok(FromHost::from_host(Self::object()?.call("getPicks", &[])?))
     }
 
@@ -9527,13 +10148,13 @@ impl Picks {
     }
 
     /// `Picks.setIgnoreItemsVector(uint,QVector<QUuid>)`
-    pub fn set_ignore_items_vector(uid: u32, ignore_items: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), ignore_items.into()])?))
+    pub fn set_ignore_items_vector(uid: u32, ignore_items: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), Value::Array(ignore_items.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Picks.setIncludeItemsVector(uint,QVector<QUuid>)`
-    pub fn set_include_items_vector(uid: u32, include_items: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), include_items.into()])?))
+    pub fn set_include_items_vector(uid: u32, include_items: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), Value::Array(include_items.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Picks.isLeftHand(uint)`
@@ -9577,7 +10198,7 @@ impl PlatformInfo {
     }
 
     /// `PlatformInfo.getInstance()`
-    pub fn get_instance() -> Result<Value> {
+    pub fn get_instance() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getInstance", &[])?))
     }
 
@@ -9687,7 +10308,7 @@ impl PlatformInfo {
     }
 
     /// `PlatformInfo.getTierProfiled()`
-    pub fn get_tier_profiled() -> Result<Value> {
+    pub fn get_tier_profiled() -> Result<Option<PlatformTier>> {
         Ok(FromHost::from_host(Self::object()?.call("getTierProfiled", &[])?))
     }
 
@@ -9742,7 +10363,7 @@ impl Pointers {
     }
 
     /// `Pointers.getPointers()`
-    pub fn get_pointers() -> Result<Value> {
+    pub fn get_pointers() -> Result<Vec<u32>> {
         Ok(FromHost::from_host(Self::object()?.call("getPointers", &[])?))
     }
 
@@ -9772,13 +10393,13 @@ impl Pointers {
     }
 
     /// `Pointers.setIgnoreItemsVector(uint,QVector<QUuid>)`
-    pub fn set_ignore_items_vector(uid: u32, ignore_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), ignore_entities.into()])?))
+    pub fn set_ignore_items_vector(uid: u32, ignore_entities: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), Value::Array(ignore_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Pointers.setIncludeItemsVector(uint,QVector<QUuid>)`
-    pub fn set_include_items_vector(uid: u32, include_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), include_entities.into()])?))
+    pub fn set_include_items_vector(uid: u32, include_entities: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), Value::Array(include_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Pointers.setLockEndUUID(uint,QUuid,bool)`
@@ -10112,13 +10733,13 @@ impl RayPick {
     }
 
     /// `RayPick.setIgnoreItemsVector(uint,QVector<QUuid>)`
-    pub fn set_ignore_items_vector(uid: u32, ignore_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), ignore_entities.into()])?))
+    pub fn set_ignore_items_vector(uid: u32, ignore_entities: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), Value::Array(ignore_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `RayPick.setIncludeItemsVector(uint,QVector<QUuid>)`
-    pub fn set_include_items_vector(uid: u32, include_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), include_entities.into()])?))
+    pub fn set_include_items_vector(uid: u32, include_entities: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), Value::Array(include_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `RayPick.isLeftHand(uint)`
@@ -10338,19 +10959,19 @@ impl Render {
 
     /// `Render.getConfig(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_config(name: &str) -> Result<Value> {
+    pub fn get_config(name: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getConfig", &[name.into()])?))
     }
 
     /// `Render.getRenderMethod()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_render_method() -> Result<Value> {
+    pub fn get_render_method() -> Result<Option<RenderMethod>> {
         Ok(FromHost::from_host(Self::object()?.call("getRenderMethod", &[])?))
     }
 
     /// `Render.setRenderMethod(RenderMethod)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn set_render_method(render_method: impl Into<Value>) -> Result<()> {
+    pub fn set_render_method(render_method: RenderMethod) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setRenderMethod", &[render_method.into()])?))
     }
 
@@ -10398,13 +11019,13 @@ impl Render {
 
     /// `Render.getAntialiasingMethod()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_antialiasing_method() -> Result<Value> {
+    pub fn get_antialiasing_method() -> Result<Option<AntialiasingMethod>> {
         Ok(FromHost::from_host(Self::object()?.call("getAntialiasingMethod", &[])?))
     }
 
     /// `Render.setAntialiasingMethod(AntialiasingMethod)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn set_antialiasing_method(antialiasing_method: impl Into<Value>) -> Result<()> {
+    pub fn set_antialiasing_method(antialiasing_method: AntialiasingMethod) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAntialiasingMethod", &[antialiasing_method.into()])?))
     }
 
@@ -10512,7 +11133,7 @@ impl Render {
 
     /// Reads `Render.renderMethod`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn render_method() -> Result<Value> {
+    pub fn render_method() -> Result<Option<RenderMethod>> {
         Ok(FromHost::from_host(Self::object()?.get("renderMethod")?))
     }
 
@@ -10536,7 +11157,7 @@ impl Render {
 
     /// Reads `Render.antialiasingMethod`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn antialiasing_method() -> Result<Value> {
+    pub fn antialiasing_method() -> Result<Option<AntialiasingMethod>> {
         Ok(FromHost::from_host(Self::object()?.get("antialiasingMethod")?))
     }
 
@@ -10588,11 +11209,11 @@ impl Render {
         Ok(FromHost::from_host(Self::object()?.get("nearClip")?))
     }
 
-    /// Runs `handler` each time `Render.settingsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Render.settingsChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_settings_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("settingsChanged", handler)
+    pub fn on_settings_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("settingsChanged", move |_| handler())
     }
 }
 
@@ -10620,11 +11241,11 @@ impl ResourceRequestObserver {
         object("ResourceRequestObserver")
     }
 
-    /// Runs `handler` each time `ResourceRequestObserver.resourceRequestEvent` fires, with its arguments (result).
+    /// Runs `handler` each time `ResourceRequestObserver.resourceRequestEvent` fires, with its arguments (result: Value).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_resource_request_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("resourceRequestEvent", handler)
+    pub fn on_resource_request_event(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("resourceRequestEvent", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -10651,7 +11272,7 @@ impl Resources {
 
     /// `Resources.getFailures()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_failures() -> Result<Value> {
+    pub fn get_failures() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getFailures", &[])?))
     }
 
@@ -10661,11 +11282,11 @@ impl Resources {
         Ok(FromHost::from_host(Self::object()?.call("clearFailures", &[])?))
     }
 
-    /// Runs `handler` each time `Resources.resourceFailed` fires, with its arguments (url, type, reason).
+    /// Runs `handler` each time `Resources.resourceFailed` fires, with its arguments (url: String, type_: String, reason: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_resource_failed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("resourceFailed", handler)
+    pub fn on_resource_failed(mut handler: impl FnMut(String, String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("resourceFailed", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2)))
     }
 }
 
@@ -10764,7 +11385,7 @@ impl Reticle {
 
     /// `Reticle.getMaximumPosition()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_maximum_position() -> Result<Value> {
+    pub fn get_maximum_position() -> Result<crate::Vec2> {
         Ok(FromHost::from_host(Self::object()?.call("getMaximumPosition", &[])?))
     }
 
@@ -10800,7 +11421,7 @@ impl Reticle {
 
     /// Reads `Reticle.maximumPosition`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn maximum_position() -> Result<Value> {
+    pub fn maximum_position() -> Result<crate::Vec2> {
         Ok(FromHost::from_host(Self::object()?.get("maximumPosition")?))
     }
 
@@ -10856,18 +11477,18 @@ impl Scene {
         Self::object()?.set("shouldRenderEntities", value)
     }
 
-    /// Runs `handler` each time `Scene.shouldRenderAvatarsChanged` fires, with its arguments (shouldRenderAvatars).
+    /// Runs `handler` each time `Scene.shouldRenderAvatarsChanged` fires, with its arguments (should_render_avatars: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_should_render_avatars_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("shouldRenderAvatarsChanged", handler)
+    pub fn on_should_render_avatars_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("shouldRenderAvatarsChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Scene.shouldRenderEntitiesChanged` fires, with its arguments (shouldRenderEntities).
+    /// Runs `handler` each time `Scene.shouldRenderEntitiesChanged` fires, with its arguments (should_render_entities: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_should_render_entities_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("shouldRenderEntitiesChanged", handler)
+    pub fn on_should_render_entities_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("shouldRenderEntitiesChanged", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -10987,18 +11608,18 @@ impl Script {
     }
 
     /// `Script.callEntityScriptMethod(EntityItemID,QString,QStringList)`
-    pub fn call_entity_script_method_with_params(entity_id: &str, method_name: &str, params: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("callEntityScriptMethod", &[entity_id.into(), method_name.into(), params.into()])?))
+    pub fn call_entity_script_method_with_params(entity_id: &str, method_name: &str, params: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("callEntityScriptMethod", &[entity_id.into(), method_name.into(), Value::Array(params.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Script.callEntityScriptMethod(EntityItemID,QString,PointerEvent)`
-    pub fn call_entity_script_method_with_event(entity_id: &str, method_name: &str, event: impl Into<Value>) -> Result<()> {
+    pub fn call_entity_script_method_with_event(entity_id: &str, method_name: &str, event: crate::PointerEvent) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("callEntityScriptMethod", &[entity_id.into(), method_name.into(), event.into()])?))
     }
 
     /// `Script.callEntityScriptMethod(EntityItemID,QString,QStringList,QUuid)`
-    pub fn call_entity_script_method_with_params_remote_caller_id(entity_id: &str, method_name: &str, params: impl Into<Value>, remote_caller_id: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("callEntityScriptMethod", &[entity_id.into(), method_name.into(), params.into(), remote_caller_id.into()])?))
+    pub fn call_entity_script_method_with_params_remote_caller_id(entity_id: &str, method_name: &str, params: &[impl AsRef<str>], remote_caller_id: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("callEntityScriptMethod", &[entity_id.into(), method_name.into(), Value::Array(params.iter().map(|text| text.as_ref().into()).collect()), remote_caller_id.into()])?))
     }
 
     /// `Script.callEntityScriptMethod(EntityItemID,QString,EntityItemID,Collision)`
@@ -11126,106 +11747,106 @@ impl Script {
         Ok(FromHost::from_host(Self::object()?.get("fileName")?))
     }
 
-    /// Runs `handler` each time `Script.scriptLoaded` fires, with its arguments (scriptFilename).
+    /// Runs `handler` each time `Script.scriptLoaded` fires, with its arguments (script_filename: String).
     /// None when this script has no such global or signal.
-    pub fn on_script_loaded(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("scriptLoaded", handler)
+    pub fn on_script_loaded(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("scriptLoaded", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Script.errorLoadingScript` fires, with its arguments (scriptFilename).
+    /// Runs `handler` each time `Script.errorLoadingScript` fires, with its arguments (script_filename: String).
     /// None when this script has no such global or signal.
-    pub fn on_error_loading_script(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("errorLoadingScript", handler)
+    pub fn on_error_loading_script(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("errorLoadingScript", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Script.update` fires, with its arguments (deltaTime).
+    /// Runs `handler` each time `Script.update` fires, with its arguments (delta_time: f64).
     /// None when this script has no such global or signal.
-    pub fn on_update(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("update", handler)
+    pub fn on_update(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("update", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Script.scriptEnding` fires, with its arguments (none).
+    /// Runs `handler` each time `Script.scriptEnding` fires.
     /// None when this script has no such global or signal.
-    pub fn on_script_ending(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("scriptEnding", handler)
+    pub fn on_script_ending(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("scriptEnding", move |_| handler())
     }
 
-    /// Runs `handler` each time `Script.finished` fires, with its arguments (fileNameString, ScriptEnginePointer).
+    /// Runs `handler` each time `Script.finished` fires, with its arguments (file_name_string: String, arg2: Value).
     /// None when this script has no such global or signal.
-    pub fn on_finished(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("finished", handler)
+    pub fn on_finished(mut handler: impl FnMut(String, Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("finished", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Script.cleanupMenuItem` fires, with its arguments (menuItemString).
+    /// Runs `handler` each time `Script.cleanupMenuItem` fires, with its arguments (menu_item_string: String).
     /// None when this script has no such global or signal.
-    pub fn on_cleanup_menu_item(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("cleanupMenuItem", handler)
+    pub fn on_cleanup_menu_item(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("cleanupMenuItem", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Script.printedMessage` fires, with its arguments (message, scriptName).
+    /// Runs `handler` each time `Script.printedMessage` fires, with its arguments (message: String, script_name: String).
     /// None when this script has no such global or signal.
-    pub fn on_printed_message(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("printedMessage", handler)
+    pub fn on_printed_message(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("printedMessage", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Script.errorMessage` fires, with its arguments (message, scriptName).
+    /// Runs `handler` each time `Script.errorMessage` fires, with its arguments (message: String, script_name: String).
     /// None when this script has no such global or signal.
-    pub fn on_error_message(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("errorMessage", handler)
+    pub fn on_error_message(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("errorMessage", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Script.warningMessage` fires, with its arguments (message, scriptName).
+    /// Runs `handler` each time `Script.warningMessage` fires, with its arguments (message: String, script_name: String).
     /// None when this script has no such global or signal.
-    pub fn on_warning_message(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("warningMessage", handler)
+    pub fn on_warning_message(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("warningMessage", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Script.infoMessage` fires, with its arguments (message, scriptName).
+    /// Runs `handler` each time `Script.infoMessage` fires, with its arguments (message: String, script_name: String).
     /// None when this script has no such global or signal.
-    pub fn on_info_message(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("infoMessage", handler)
+    pub fn on_info_message(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("infoMessage", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Script.runningStateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Script.runningStateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_running_state_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("runningStateChanged", handler)
+    pub fn on_running_state_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("runningStateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Script.clearDebugWindow` fires, with its arguments (none).
+    /// Runs `handler` each time `Script.clearDebugWindow` fires.
     /// None when this script has no such global or signal.
-    pub fn on_clear_debug_window(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("clearDebugWindow", handler)
+    pub fn on_clear_debug_window(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("clearDebugWindow", move |_| handler())
     }
 
-    /// Runs `handler` each time `Script.loadScript` fires, with its arguments (scriptName, isUserLoaded).
+    /// Runs `handler` each time `Script.loadScript` fires, with its arguments (script_name: String, is_user_loaded: bool).
     /// None when this script has no such global or signal.
-    pub fn on_load_script(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("loadScript", handler)
+    pub fn on_load_script(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("loadScript", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Script.reloadScript` fires, with its arguments (scriptName, isUserLoaded).
+    /// Runs `handler` each time `Script.reloadScript` fires, with its arguments (script_name: String, is_user_loaded: bool).
     /// None when this script has no such global or signal.
-    pub fn on_reload_script(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("reloadScript", handler)
+    pub fn on_reload_script(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("reloadScript", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Script.doneRunning` fires, with its arguments (none).
+    /// Runs `handler` each time `Script.doneRunning` fires.
     /// None when this script has no such global or signal.
-    pub fn on_done_running(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("doneRunning", handler)
+    pub fn on_done_running(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("doneRunning", move |_| handler())
     }
 
-    /// Runs `handler` each time `Script.entityScriptDetailsUpdated` fires, with its arguments (none).
+    /// Runs `handler` each time `Script.entityScriptDetailsUpdated` fires.
     /// None when this script has no such global or signal.
-    pub fn on_entity_script_details_updated(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("entityScriptDetailsUpdated", handler)
+    pub fn on_entity_script_details_updated(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("entityScriptDetailsUpdated", move |_| handler())
     }
 
-    /// Runs `handler` each time `Script.entityScriptPreloadFinished` fires, with its arguments (entityID).
+    /// Runs `handler` each time `Script.entityScriptPreloadFinished` fires, with its arguments (entity_id: String).
     /// None when this script has no such global or signal.
-    pub fn on_entity_script_preload_finished(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("entityScriptPreloadFinished", handler)
+    pub fn on_entity_script_preload_finished(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("entityScriptPreloadFinished", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -11240,37 +11861,37 @@ impl ScriptDiscoveryService {
 
     /// `ScriptDiscoveryService.onPrintedMessage(QString,QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_printed_message(message: &str, script_name: &str) -> Result<()> {
+    pub fn call_on_printed_message(message: &str, script_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onPrintedMessage", &[message.into(), script_name.into()])?))
     }
 
     /// `ScriptDiscoveryService.onErrorMessage(QString,QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_error_message(message: &str, script_name: &str) -> Result<()> {
+    pub fn call_on_error_message(message: &str, script_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onErrorMessage", &[message.into(), script_name.into()])?))
     }
 
     /// `ScriptDiscoveryService.onWarningMessage(QString,QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_warning_message(message: &str, script_name: &str) -> Result<()> {
+    pub fn call_on_warning_message(message: &str, script_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onWarningMessage", &[message.into(), script_name.into()])?))
     }
 
     /// `ScriptDiscoveryService.onInfoMessage(QString,QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_info_message(message: &str, script_name: &str) -> Result<()> {
+    pub fn call_on_info_message(message: &str, script_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onInfoMessage", &[message.into(), script_name.into()])?))
     }
 
     /// `ScriptDiscoveryService.onErrorLoadingScript(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_error_loading_script(url: &str) -> Result<()> {
+    pub fn call_on_error_loading_script(url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onErrorLoadingScript", &[url.into()])?))
     }
 
     /// `ScriptDiscoveryService.onClearDebugWindow()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_clear_debug_window() -> Result<()> {
+    pub fn call_on_clear_debug_window() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onClearDebugWindow", &[])?))
     }
 
@@ -11360,31 +11981,31 @@ impl ScriptDiscoveryService {
 
     /// `ScriptDiscoveryService.getRunning()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_running() -> Result<Value> {
+    pub fn get_running() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getRunning", &[])?))
     }
 
     /// `ScriptDiscoveryService.getPublic()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_public() -> Result<Value> {
+    pub fn get_public() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getPublic", &[])?))
     }
 
     /// `ScriptDiscoveryService.getLocal()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_local() -> Result<Value> {
+    pub fn get_local() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getLocal", &[])?))
     }
 
     /// Reads `ScriptDiscoveryService.scriptsModel`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn scripts_model() -> Result<Value> {
+    pub fn scripts_model() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("scriptsModel")?))
     }
 
     /// Reads `ScriptDiscoveryService.scriptsModelFilter`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn scripts_model_filter() -> Result<Value> {
+    pub fn scripts_model_filter() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("scriptsModelFilter")?))
     }
 
@@ -11406,74 +12027,74 @@ impl ScriptDiscoveryService {
         Ok(FromHost::from_host(Self::object()?.get("defaultScriptsPath")?))
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.savedScriptsNeedReview` fires, with its arguments (scripts).
+    /// Runs `handler` each time `ScriptDiscoveryService.savedScriptsNeedReview` fires, with its arguments (scripts: Vec<String>).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_saved_scripts_need_review(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("savedScriptsNeedReview", handler)
+    pub fn on_saved_scripts_need_review(mut handler: impl FnMut(Vec<String>) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("savedScriptsNeedReview", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.scriptCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `ScriptDiscoveryService.scriptCountChanged` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_script_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("scriptCountChanged", handler)
+    pub fn on_script_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("scriptCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.scriptsReloading` fires, with its arguments (none).
+    /// Runs `handler` each time `ScriptDiscoveryService.scriptsReloading` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_scripts_reloading(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("scriptsReloading", handler)
+    pub fn on_scripts_reloading(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("scriptsReloading", move |_| handler())
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.scriptLoadError` fires, with its arguments (filename, error).
+    /// Runs `handler` each time `ScriptDiscoveryService.scriptLoadError` fires, with its arguments (filename: String, error: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_script_load_error(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("scriptLoadError", handler)
+    pub fn on_script_load_error(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("scriptLoadError", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.printedMessage` fires, with its arguments (message, engineName).
+    /// Runs `handler` each time `ScriptDiscoveryService.printedMessage` fires, with its arguments (message: String, engine_name: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_printed_message_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("printedMessage", handler)
+    pub fn on_printed_message(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("printedMessage", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.errorMessage` fires, with its arguments (message, engineName).
+    /// Runs `handler` each time `ScriptDiscoveryService.errorMessage` fires, with its arguments (message: String, engine_name: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_error_message_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("errorMessage", handler)
+    pub fn on_error_message(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("errorMessage", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.warningMessage` fires, with its arguments (message, engineName).
+    /// Runs `handler` each time `ScriptDiscoveryService.warningMessage` fires, with its arguments (message: String, engine_name: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_warning_message_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("warningMessage", handler)
+    pub fn on_warning_message(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("warningMessage", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.infoMessage` fires, with its arguments (message, engineName).
+    /// Runs `handler` each time `ScriptDiscoveryService.infoMessage` fires, with its arguments (message: String, engine_name: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_info_message_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("infoMessage", handler)
+    pub fn on_info_message(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("infoMessage", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.errorLoadingScript` fires, with its arguments (url).
+    /// Runs `handler` each time `ScriptDiscoveryService.errorLoadingScript` fires, with its arguments (url: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_error_loading_script_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("errorLoadingScript", handler)
+    pub fn on_error_loading_script(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("errorLoadingScript", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `ScriptDiscoveryService.clearDebugWindow` fires, with its arguments (none).
+    /// Runs `handler` each time `ScriptDiscoveryService.clearDebugWindow` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_clear_debug_window_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("clearDebugWindow", handler)
+    pub fn on_clear_debug_window(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("clearDebugWindow", move |_| handler())
     }
 }
 
@@ -11551,10 +12172,10 @@ impl Selection {
         Ok(FromHost::from_host(Self::object()?.call("getListHighlightStyle", &[list_name.into()])?))
     }
 
-    /// Runs `handler` each time `Selection.selectedItemsListChanged` fires, with its arguments (listName).
+    /// Runs `handler` each time `Selection.selectedItemsListChanged` fires, with its arguments (list_name: String).
     /// None when this script has no such global or signal.
-    pub fn on_selected_items_list_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("selectedItemsListChanged", handler)
+    pub fn on_selected_items_list_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("selectedItemsListChanged", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -11582,10 +12203,10 @@ impl Settings {
         Ok(FromHost::from_host(Self::object()?.call("setValue", &[setting.into(), value.into()])?))
     }
 
-    /// Runs `handler` each time `Settings.valueChanged` fires, with its arguments (setting, value).
+    /// Runs `handler` each time `Settings.valueChanged` fires, with its arguments (setting: String, value: Value).
     /// None when this script has no such global or signal.
-    pub fn on_value_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("valueChanged", handler)
+    pub fn on_value_changed(mut handler: impl FnMut(String, Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("valueChanged", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 }
 
@@ -11628,25 +12249,25 @@ impl Snapshot {
         Ok(FromHost::from_host(Self::object()?.call("deleteFromUserFiles", &[url.into()])?))
     }
 
-    /// Runs `handler` each time `Snapshot.snapshotLocationSet` fires, with its arguments (value).
+    /// Runs `handler` each time `Snapshot.snapshotLocationSet` fires, with its arguments (value: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_snapshot_location_set(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("snapshotLocationSet", handler)
+    pub fn on_snapshot_location_set(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("snapshotLocationSet", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Snapshot.snapshotStored` fires, with its arguments (takenPath, location, inUserFiles, uploadError).
+    /// Runs `handler` each time `Snapshot.snapshotStored` fires, with its arguments (taken_path: String, location: String, in_user_files: bool, upload_error: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_snapshot_stored(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("snapshotStored", handler)
+    pub fn on_snapshot_stored(mut handler: impl FnMut(String, String, bool, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("snapshotStored", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2), crate::argument(args, 3)))
     }
 
-    /// Runs `handler` each time `Snapshot.snapshotDeleted` fires, with its arguments (url, error).
+    /// Runs `handler` each time `Snapshot.snapshotDeleted` fires, with its arguments (url: String, error: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_snapshot_deleted(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("snapshotDeleted", handler)
+    pub fn on_snapshot_deleted(mut handler: impl FnMut(String, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("snapshotDeleted", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 }
 
@@ -11660,7 +12281,7 @@ impl SoundCache {
     }
 
     /// `SoundCache.getResourceList()`
-    pub fn get_resource_list() -> Result<Value> {
+    pub fn get_resource_list() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getResourceList", &[])?))
     }
 
@@ -11670,54 +12291,54 @@ impl SoundCache {
     }
 
     /// `SoundCache.prefetch(QUrl)`
-    pub fn prefetch(url: &str) -> Result<Value> {
+    pub fn prefetch(url: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into()])?))
     }
 
     /// `SoundCache.prefetch(QUrl,void*,size_t)`
-    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: impl Into<Value>) -> Result<Value> {
+    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: i64) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into(), extra.into(), extra_hash.into()])?))
     }
 
     /// `SoundCache.getSound(QUrl)`
-    pub fn get_sound(url: &str) -> Result<Value> {
+    pub fn get_sound(url: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getSound", &[url.into()])?))
     }
 
     /// Reads `SoundCache.numTotal`.
-    pub fn num_total() -> Result<Value> {
+    pub fn num_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numTotal")?))
     }
 
     /// Reads `SoundCache.numCached`.
-    pub fn num_cached() -> Result<Value> {
+    pub fn num_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numCached")?))
     }
 
     /// Reads `SoundCache.sizeTotal`.
-    pub fn size_total() -> Result<Value> {
+    pub fn size_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeTotal")?))
     }
 
     /// Reads `SoundCache.sizeCached`.
-    pub fn size_cached() -> Result<Value> {
+    pub fn size_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeCached")?))
     }
 
     /// Reads `SoundCache.numGlobalQueriesPending`.
-    pub fn num_global_queries_pending() -> Result<Value> {
+    pub fn num_global_queries_pending() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesPending")?))
     }
 
     /// Reads `SoundCache.numGlobalQueriesLoading`.
-    pub fn num_global_queries_loading() -> Result<Value> {
+    pub fn num_global_queries_loading() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesLoading")?))
     }
 
-    /// Runs `handler` each time `SoundCache.dirty` fires, with its arguments (none).
+    /// Runs `handler` each time `SoundCache.dirty` fires.
     /// None when this script has no such global or signal.
-    pub fn on_dirty(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("dirty", handler)
+    pub fn on_dirty(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("dirty", move |_| handler())
     }
 }
 
@@ -11827,17 +12448,17 @@ impl Stats {
     }
 
     /// `Stats.nextItemInFocusChain()`
-    pub fn next_item_in_focus_chain() -> Result<Value> {
+    pub fn next_item_in_focus_chain() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("nextItemInFocusChain", &[])?))
     }
 
     /// `Stats.nextItemInFocusChain(bool)`
-    pub fn next_item_in_focus_chain_with_forward(forward: bool) -> Result<Value> {
+    pub fn next_item_in_focus_chain_with_forward(forward: bool) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("nextItemInFocusChain", &[forward.into()])?))
     }
 
     /// `Stats.childAt(double,double)`
-    pub fn child_at(x: f64, y: f64) -> Result<Value> {
+    pub fn child_at(x: f64, y: f64) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("childAt", &[x.into(), y.into()])?))
     }
 
@@ -11847,7 +12468,7 @@ impl Stats {
     }
 
     /// Reads `Stats.parent`.
-    pub fn parent() -> Result<Value> {
+    pub fn parent() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("parent")?))
     }
 
@@ -11982,7 +12603,7 @@ impl Stats {
     }
 
     /// Reads `Stats.anchors`.
-    pub fn anchors() -> Result<Value> {
+    pub fn anchors() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("anchors")?))
     }
 
@@ -12087,12 +12708,12 @@ impl Stats {
     }
 
     /// Reads `Stats.transformOrigin`.
-    pub fn transform_origin() -> Result<Value> {
+    pub fn transform_origin() -> Result<Option<TransformOrigin>> {
         Ok(FromHost::from_host(Self::object()?.get("transformOrigin")?))
     }
 
     /// Writes `Stats.transformOrigin`.
-    pub fn set_transform_origin(value: impl Into<Value>) -> Result<()> {
+    pub fn set_transform_origin(value: TransformOrigin) -> Result<()> {
         Self::object()?.set("transformOrigin", value)
     }
 
@@ -12147,7 +12768,7 @@ impl Stats {
     }
 
     /// Reads `Stats.containmentMask`.
-    pub fn containment_mask() -> Result<Value> {
+    pub fn containment_mask() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("containmentMask")?))
     }
 
@@ -12157,7 +12778,7 @@ impl Stats {
     }
 
     /// Reads `Stats.layer`.
-    pub fn layer() -> Result<Value> {
+    pub fn layer() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("layer")?))
     }
 
@@ -12861,994 +13482,994 @@ impl Stats {
         Ok(FromHost::from_host(Self::object()?.get("bgColor")?))
     }
 
-    /// Runs `handler` each time `Stats.childrenRectChanged` fires, with its arguments (QRectF).
+    /// Runs `handler` each time `Stats.childrenRectChanged` fires, with its arguments (arg1: Value).
     /// None when this script has no such global or signal.
-    pub fn on_children_rect_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("childrenRectChanged", handler)
+    pub fn on_children_rect_changed(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("childrenRectChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.baselineOffsetChanged` fires, with its arguments (double).
+    /// Runs `handler` each time `Stats.baselineOffsetChanged` fires, with its arguments (arg1: f64).
     /// None when this script has no such global or signal.
-    pub fn on_baseline_offset_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("baselineOffsetChanged", handler)
+    pub fn on_baseline_offset_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("baselineOffsetChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.stateChanged` fires, with its arguments (QString).
+    /// Runs `handler` each time `Stats.stateChanged` fires, with its arguments (arg1: String).
     /// None when this script has no such global or signal.
-    pub fn on_state_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("stateChanged", handler)
+    pub fn on_state_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("stateChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.focusChanged` fires, with its arguments (bool).
+    /// Runs `handler` each time `Stats.focusChanged` fires, with its arguments (arg1: bool).
     /// None when this script has no such global or signal.
-    pub fn on_focus_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("focusChanged", handler)
+    pub fn on_focus_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("focusChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.activeFocusChanged` fires, with its arguments (bool).
+    /// Runs `handler` each time `Stats.activeFocusChanged` fires, with its arguments (arg1: bool).
     /// None when this script has no such global or signal.
-    pub fn on_active_focus_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("activeFocusChanged", handler)
+    pub fn on_active_focus_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("activeFocusChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.activeFocusOnTabChanged` fires, with its arguments (bool).
+    /// Runs `handler` each time `Stats.activeFocusOnTabChanged` fires, with its arguments (arg1: bool).
     /// None when this script has no such global or signal.
-    pub fn on_active_focus_on_tab_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("activeFocusOnTabChanged", handler)
+    pub fn on_active_focus_on_tab_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("activeFocusOnTabChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.parentChanged` fires, with its arguments (QQuickItem*).
+    /// Runs `handler` each time `Stats.parentChanged` fires, with its arguments (arg1: Option<Object>).
     /// None when this script has no such global or signal.
-    pub fn on_parent_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("parentChanged", handler)
+    pub fn on_parent_changed(mut handler: impl FnMut(Option<Object>) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("parentChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.transformOriginChanged` fires, with its arguments (TransformOrigin).
+    /// Runs `handler` each time `Stats.transformOriginChanged` fires, with its arguments (arg1: Option<TransformOrigin>).
     /// None when this script has no such global or signal.
-    pub fn on_transform_origin_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("transformOriginChanged", handler)
+    pub fn on_transform_origin_changed(mut handler: impl FnMut(Option<TransformOrigin>) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("transformOriginChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.smoothChanged` fires, with its arguments (bool).
+    /// Runs `handler` each time `Stats.smoothChanged` fires, with its arguments (arg1: bool).
     /// None when this script has no such global or signal.
-    pub fn on_smooth_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("smoothChanged", handler)
+    pub fn on_smooth_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("smoothChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.antialiasingChanged` fires, with its arguments (bool).
+    /// Runs `handler` each time `Stats.antialiasingChanged` fires, with its arguments (arg1: bool).
     /// None when this script has no such global or signal.
-    pub fn on_antialiasing_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("antialiasingChanged", handler)
+    pub fn on_antialiasing_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("antialiasingChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.clipChanged` fires, with its arguments (bool).
+    /// Runs `handler` each time `Stats.clipChanged` fires, with its arguments (arg1: bool).
     /// None when this script has no such global or signal.
-    pub fn on_clip_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("clipChanged", handler)
+    pub fn on_clip_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("clipChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.windowChanged` fires, with its arguments (window).
+    /// Runs `handler` each time `Stats.windowChanged` fires, with its arguments (window: Option<Object>).
     /// None when this script has no such global or signal.
-    pub fn on_window_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("windowChanged", handler)
+    pub fn on_window_changed(mut handler: impl FnMut(Option<Object>) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("windowChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Stats.childrenChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.childrenChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_children_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("childrenChanged", handler)
+    pub fn on_children_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("childrenChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.opacityChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.opacityChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_opacity_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("opacityChanged", handler)
+    pub fn on_opacity_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("opacityChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.enabledChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.enabledChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_enabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("enabledChanged", handler)
+    pub fn on_enabled_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("enabledChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.visibleChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.visibleChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_visible_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("visibleChanged", handler)
+    pub fn on_visible_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("visibleChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.visibleChildrenChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.visibleChildrenChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_visible_children_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("visibleChildrenChanged", handler)
+    pub fn on_visible_children_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("visibleChildrenChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.rotationChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.rotationChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_rotation_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("rotationChanged", handler)
+    pub fn on_rotation_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("rotationChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.scaleChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.scaleChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_scale_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("scaleChanged", handler)
+    pub fn on_scale_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("scaleChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.xChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.xChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_x_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("xChanged", handler)
+    pub fn on_x_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("xChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.yChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.yChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_y_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("yChanged", handler)
+    pub fn on_y_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("yChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.widthChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.widthChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_width_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("widthChanged", handler)
+    pub fn on_width_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("widthChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.heightChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.heightChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_height_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("heightChanged", handler)
+    pub fn on_height_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("heightChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.zChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.zChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_z_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("zChanged", handler)
+    pub fn on_z_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("zChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.implicitWidthChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.implicitWidthChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_implicit_width_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("implicitWidthChanged", handler)
+    pub fn on_implicit_width_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("implicitWidthChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.implicitHeightChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.implicitHeightChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_implicit_height_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("implicitHeightChanged", handler)
+    pub fn on_implicit_height_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("implicitHeightChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.containmentMaskChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.containmentMaskChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_containment_mask_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("containmentMaskChanged", handler)
+    pub fn on_containment_mask_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("containmentMaskChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.expandedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.expandedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_expanded_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("expandedChanged", handler)
+    pub fn on_expanded_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("expandedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.timingExpandedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.timingExpandedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_timing_expanded_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("timingExpandedChanged", handler)
+    pub fn on_timing_expanded_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("timingExpandedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.serverCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.serverCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_server_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("serverCountChanged", handler)
+    pub fn on_server_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("serverCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.renderrateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.renderrateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_renderrate_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("renderrateChanged", handler)
+    pub fn on_renderrate_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("renderrateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.presentrateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.presentrateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_presentrate_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("presentrateChanged", handler)
+    pub fn on_presentrate_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("presentrateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.stutterrateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.stutterrateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_stutterrate_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("stutterrateChanged", handler)
+    pub fn on_stutterrate_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("stutterrateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.appdroppedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.appdroppedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_appdropped_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("appdroppedChanged", handler)
+    pub fn on_appdropped_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("appdroppedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.longsubmitsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.longsubmitsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_longsubmits_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("longsubmitsChanged", handler)
+    pub fn on_longsubmits_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("longsubmitsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.longrendersChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.longrendersChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_longrenders_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("longrendersChanged", handler)
+    pub fn on_longrenders_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("longrendersChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.longframesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.longframesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_longframes_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("longframesChanged", handler)
+    pub fn on_longframes_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("longframesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.presentnewrateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.presentnewrateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_presentnewrate_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("presentnewrateChanged", handler)
+    pub fn on_presentnewrate_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("presentnewrateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.presentdroprateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.presentdroprateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_presentdroprate_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("presentdroprateChanged", handler)
+    pub fn on_presentdroprate_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("presentdroprateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.bypassPrioritySortingChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.bypassPrioritySortingChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_bypass_priority_sorting_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("bypassPrioritySortingChanged", handler)
+    pub fn on_bypass_priority_sorting_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("bypassPrioritySortingChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gameLoopRateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gameLoopRateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_game_loop_rate_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gameLoopRateChanged", handler)
+    pub fn on_game_loop_rate_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gameLoopRateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.avatarCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.avatarCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_avatar_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarCountChanged", handler)
+    pub fn on_avatar_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.refreshRateTargetChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.refreshRateTargetChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_refresh_rate_target_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("refreshRateTargetChanged", handler)
+    pub fn on_refresh_rate_target_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("refreshRateTargetChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.refreshRateModeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.refreshRateModeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_refresh_rate_mode_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("refreshRateModeChanged", handler)
+    pub fn on_refresh_rate_mode_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("refreshRateModeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.refreshRateRegimeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.refreshRateRegimeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_refresh_rate_regime_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("refreshRateRegimeChanged", handler)
+    pub fn on_refresh_rate_regime_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("refreshRateRegimeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.uxModeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.uxModeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_ux_mode_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("uxModeChanged", handler)
+    pub fn on_ux_mode_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("uxModeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.frameTraceLinesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.frameTraceLinesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_frame_trace_lines_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("frameTraceLinesChanged", handler)
+    pub fn on_frame_trace_lines_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("frameTraceLinesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.heroAvatarCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.heroAvatarCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_hero_avatar_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("heroAvatarCountChanged", handler)
+    pub fn on_hero_avatar_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("heroAvatarCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.physicsObjectCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.physicsObjectCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_physics_object_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("physicsObjectCountChanged", handler)
+    pub fn on_physics_object_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("physicsObjectCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.cameraRideStepMaxMmChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.cameraRideStepMaxMmChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_camera_ride_step_max_mm_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("cameraRideStepMaxMmChanged", handler)
+    pub fn on_camera_ride_step_max_mm_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("cameraRideStepMaxMmChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.cameraStepMinMmChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.cameraStepMinMmChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_camera_step_min_mm_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("cameraStepMinMmChanged", handler)
+    pub fn on_camera_step_min_mm_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("cameraStepMinMmChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.cameraStepMaxMmChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.cameraStepMaxMmChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_camera_step_max_mm_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("cameraStepMaxMmChanged", handler)
+    pub fn on_camera_step_max_mm_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("cameraStepMaxMmChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.updatedAvatarCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.updatedAvatarCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_updated_avatar_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("updatedAvatarCountChanged", handler)
+    pub fn on_updated_avatar_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("updatedAvatarCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.updatedHeroAvatarCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.updatedHeroAvatarCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_updated_hero_avatar_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("updatedHeroAvatarCountChanged", handler)
+    pub fn on_updated_hero_avatar_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("updatedHeroAvatarCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.notUpdatedAvatarCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.notUpdatedAvatarCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_not_updated_avatar_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("notUpdatedAvatarCountChanged", handler)
+    pub fn on_not_updated_avatar_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("notUpdatedAvatarCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.packetInCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.packetInCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_packet_in_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("packetInCountChanged", handler)
+    pub fn on_packet_in_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("packetInCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.packetOutCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.packetOutCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_packet_out_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("packetOutCountChanged", handler)
+    pub fn on_packet_out_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("packetOutCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.mbpsInChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.mbpsInChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_mbps_in_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mbpsInChanged", handler)
+    pub fn on_mbps_in_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mbpsInChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.mbpsOutChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.mbpsOutChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_mbps_out_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mbpsOutChanged", handler)
+    pub fn on_mbps_out_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mbpsOutChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.assetMbpsInChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.assetMbpsInChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_asset_mbps_in_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("assetMbpsInChanged", handler)
+    pub fn on_asset_mbps_in_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("assetMbpsInChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.assetMbpsOutChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.assetMbpsOutChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_asset_mbps_out_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("assetMbpsOutChanged", handler)
+    pub fn on_asset_mbps_out_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("assetMbpsOutChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioPingChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioPingChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_ping_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioPingChanged", handler)
+    pub fn on_audio_ping_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioPingChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.avatarPingChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.avatarPingChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_avatar_ping_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarPingChanged", handler)
+    pub fn on_avatar_ping_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarPingChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.entitiesPingChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.entitiesPingChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_entities_ping_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("entitiesPingChanged", handler)
+    pub fn on_entities_ping_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("entitiesPingChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.assetPingChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.assetPingChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_asset_ping_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("assetPingChanged", handler)
+    pub fn on_asset_ping_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("assetPingChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.messagePingChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.messagePingChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_message_ping_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("messagePingChanged", handler)
+    pub fn on_message_ping_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("messagePingChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.positionChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.positionChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_position_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("positionChanged", handler)
+    pub fn on_position_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("positionChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.speedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.speedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_speed_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("speedChanged", handler)
+    pub fn on_speed_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("speedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.yawChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.yawChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_yaw_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("yawChanged", handler)
+    pub fn on_yaw_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("yawChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.avatarMixerInKbpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.avatarMixerInKbpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_avatar_mixer_in_kbps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarMixerInKbpsChanged", handler)
+    pub fn on_avatar_mixer_in_kbps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarMixerInKbpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.avatarMixerInPpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.avatarMixerInPpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_avatar_mixer_in_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarMixerInPpsChanged", handler)
+    pub fn on_avatar_mixer_in_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarMixerInPpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.avatarMixerOutKbpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.avatarMixerOutKbpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_avatar_mixer_out_kbps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarMixerOutKbpsChanged", handler)
+    pub fn on_avatar_mixer_out_kbps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarMixerOutKbpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.avatarMixerOutPpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.avatarMixerOutPpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_avatar_mixer_out_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarMixerOutPpsChanged", handler)
+    pub fn on_avatar_mixer_out_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarMixerOutPpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.myAvatarSendRateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.myAvatarSendRateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_my_avatar_send_rate_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("myAvatarSendRateChanged", handler)
+    pub fn on_my_avatar_send_rate_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("myAvatarSendRateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioMixerInKbpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioMixerInKbpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_mixer_in_kbps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioMixerInKbpsChanged", handler)
+    pub fn on_audio_mixer_in_kbps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioMixerInKbpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioMixerInPpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioMixerInPpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_mixer_in_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioMixerInPpsChanged", handler)
+    pub fn on_audio_mixer_in_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioMixerInPpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioMixerOutKbpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioMixerOutKbpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_mixer_out_kbps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioMixerOutKbpsChanged", handler)
+    pub fn on_audio_mixer_out_kbps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioMixerOutKbpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioMixerOutPpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioMixerOutPpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_mixer_out_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioMixerOutPpsChanged", handler)
+    pub fn on_audio_mixer_out_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioMixerOutPpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioMixerKbpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioMixerKbpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_mixer_kbps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioMixerKbpsChanged", handler)
+    pub fn on_audio_mixer_kbps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioMixerKbpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioMixerPpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioMixerPpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_mixer_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioMixerPpsChanged", handler)
+    pub fn on_audio_mixer_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioMixerPpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioOutboundPPSChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioOutboundPPSChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_outbound_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioOutboundPPSChanged", handler)
+    pub fn on_audio_outbound_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioOutboundPPSChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioSilentOutboundPPSChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioSilentOutboundPPSChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_silent_outbound_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioSilentOutboundPPSChanged", handler)
+    pub fn on_audio_silent_outbound_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioSilentOutboundPPSChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioInboundPPSChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioInboundPPSChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_inbound_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioInboundPPSChanged", handler)
+    pub fn on_audio_inbound_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioInboundPPSChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioAudioInboundPPSChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioAudioInboundPPSChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_audio_inbound_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioAudioInboundPPSChanged", handler)
+    pub fn on_audio_audio_inbound_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioAudioInboundPPSChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioSilentInboundPPSChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioSilentInboundPPSChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_silent_inbound_pps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioSilentInboundPPSChanged", handler)
+    pub fn on_audio_silent_inbound_pps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioSilentInboundPPSChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioPacketLossChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioPacketLossChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_packet_loss_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioPacketLossChanged", handler)
+    pub fn on_audio_packet_loss_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioPacketLossChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioCodecChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioCodecChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_codec_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioCodecChanged", handler)
+    pub fn on_audio_codec_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioCodecChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioNoiseGateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioNoiseGateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_noise_gate_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioNoiseGateChanged", handler)
+    pub fn on_audio_noise_gate_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioNoiseGateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.audioInjectorsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.audioInjectorsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_audio_injectors_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("audioInjectorsChanged", handler)
+    pub fn on_audio_injectors_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("audioInjectorsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.entityPacketsInKbpsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.entityPacketsInKbpsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_entity_packets_in_kbps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("entityPacketsInKbpsChanged", handler)
+    pub fn on_entity_packets_in_kbps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("entityPacketsInKbpsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.downloadsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.downloadsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_downloads_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("downloadsChanged", handler)
+    pub fn on_downloads_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("downloadsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.downloadLimitChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.downloadLimitChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_download_limit_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("downloadLimitChanged", handler)
+    pub fn on_download_limit_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("downloadLimitChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.downloadsPendingChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.downloadsPendingChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_downloads_pending_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("downloadsPendingChanged", handler)
+    pub fn on_downloads_pending_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("downloadsPendingChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.downloadUrlsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.downloadUrlsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_download_urls_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("downloadUrlsChanged", handler)
+    pub fn on_download_urls_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("downloadUrlsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.processingChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.processingChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_processing_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("processingChanged", handler)
+    pub fn on_processing_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("processingChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.processingPendingChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.processingPendingChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_processing_pending_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("processingPendingChanged", handler)
+    pub fn on_processing_pending_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("processingPendingChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.trianglesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.trianglesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_triangles_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("trianglesChanged", handler)
+    pub fn on_triangles_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("trianglesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.drawcallsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.drawcallsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_drawcalls_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("drawcallsChanged", handler)
+    pub fn on_drawcalls_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("drawcallsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.apiDrawcallsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.apiDrawcallsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_api_drawcalls_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("apiDrawcallsChanged", handler)
+    pub fn on_api_drawcalls_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("apiDrawcallsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.instancedDrawcallsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.instancedDrawcallsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_instanced_drawcalls_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("instancedDrawcallsChanged", handler)
+    pub fn on_instanced_drawcalls_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("instancedDrawcallsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.instancesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.instancesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_instances_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("instancesChanged", handler)
+    pub fn on_instances_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("instancesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.materialSwitchesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.materialSwitchesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_material_switches_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("materialSwitchesChanged", handler)
+    pub fn on_material_switches_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("materialSwitchesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.itemConsideredChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.itemConsideredChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_item_considered_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("itemConsideredChanged", handler)
+    pub fn on_item_considered_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("itemConsideredChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.itemOutOfViewChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.itemOutOfViewChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_item_out_of_view_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("itemOutOfViewChanged", handler)
+    pub fn on_item_out_of_view_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("itemOutOfViewChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.itemTooSmallChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.itemTooSmallChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_item_too_small_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("itemTooSmallChanged", handler)
+    pub fn on_item_too_small_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("itemTooSmallChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.itemRenderedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.itemRenderedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_item_rendered_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("itemRenderedChanged", handler)
+    pub fn on_item_rendered_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("itemRenderedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.shadowConsideredChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.shadowConsideredChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_shadow_considered_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("shadowConsideredChanged", handler)
+    pub fn on_shadow_considered_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("shadowConsideredChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.shadowOutOfViewChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.shadowOutOfViewChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_shadow_out_of_view_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("shadowOutOfViewChanged", handler)
+    pub fn on_shadow_out_of_view_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("shadowOutOfViewChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.shadowTooSmallChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.shadowTooSmallChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_shadow_too_small_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("shadowTooSmallChanged", handler)
+    pub fn on_shadow_too_small_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("shadowTooSmallChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.shadowRenderedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.shadowRenderedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_shadow_rendered_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("shadowRenderedChanged", handler)
+    pub fn on_shadow_rendered_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("shadowRenderedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.localShadowMapsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.localShadowMapsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_local_shadow_maps_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("localShadowMapsChanged", handler)
+    pub fn on_local_shadow_maps_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("localShadowMapsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.localShadowMapsDrawnChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.localShadowMapsDrawnChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_local_shadow_maps_drawn_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("localShadowMapsDrawnChanged", handler)
+    pub fn on_local_shadow_maps_drawn_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("localShadowMapsDrawnChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.localShadowStaticMapsDrawnChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.localShadowStaticMapsDrawnChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_local_shadow_static_maps_drawn_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("localShadowStaticMapsDrawnChanged", handler)
+    pub fn on_local_shadow_static_maps_drawn_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("localShadowStaticMapsDrawnChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.mirrorsDrawnChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.mirrorsDrawnChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_mirrors_drawn_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mirrorsDrawnChanged", handler)
+    pub fn on_mirrors_drawn_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mirrorsDrawnChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.mirrorPixelsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.mirrorPixelsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_mirror_pixels_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mirrorPixelsChanged", handler)
+    pub fn on_mirror_pixels_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mirrorPixelsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.sendingModeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.sendingModeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_sending_mode_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("sendingModeChanged", handler)
+    pub fn on_sending_mode_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("sendingModeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.packetStatsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.packetStatsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_packet_stats_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("packetStatsChanged", handler)
+    pub fn on_packet_stats_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("packetStatsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.lodAngleChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.lodAngleChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_lod_angle_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lodAngleChanged", handler)
+    pub fn on_lod_angle_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lodAngleChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.lodTargetFramerateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.lodTargetFramerateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_lod_target_framerate_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lodTargetFramerateChanged", handler)
+    pub fn on_lod_target_framerate_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lodTargetFramerateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.lodStatusChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.lodStatusChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_lod_status_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("lodStatusChanged", handler)
+    pub fn on_lod_status_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lodStatusChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.numEntityUpdatesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.numEntityUpdatesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_num_entity_updates_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("numEntityUpdatesChanged", handler)
+    pub fn on_num_entity_updates_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("numEntityUpdatesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.numNeededEntityUpdatesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.numNeededEntityUpdatesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_num_needed_entity_updates_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("numNeededEntityUpdatesChanged", handler)
+    pub fn on_num_needed_entity_updates_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("numNeededEntityUpdatesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.timingStatsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.timingStatsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_timing_stats_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("timingStatsChanged", handler)
+    pub fn on_timing_stats_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("timingStatsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gameUpdateStatsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gameUpdateStatsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_game_update_stats_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gameUpdateStatsChanged", handler)
+    pub fn on_game_update_stats_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gameUpdateStatsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.serverElementsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.serverElementsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_server_elements_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("serverElementsChanged", handler)
+    pub fn on_server_elements_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("serverElementsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.serverInternalChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.serverInternalChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_server_internal_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("serverInternalChanged", handler)
+    pub fn on_server_internal_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("serverInternalChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.serverLeavesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.serverLeavesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_server_leaves_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("serverLeavesChanged", handler)
+    pub fn on_server_leaves_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("serverLeavesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.localElementsChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.localElementsChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_local_elements_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("localElementsChanged", handler)
+    pub fn on_local_elements_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("localElementsChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.localInternalChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.localInternalChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_local_internal_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("localInternalChanged", handler)
+    pub fn on_local_internal_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("localInternalChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.localLeavesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.localLeavesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_local_leaves_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("localLeavesChanged", handler)
+    pub fn on_local_leaves_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("localLeavesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.rectifiedTextureCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.rectifiedTextureCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_rectified_texture_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("rectifiedTextureCountChanged", handler)
+    pub fn on_rectified_texture_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("rectifiedTextureCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.decimatedTextureCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.decimatedTextureCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_decimated_texture_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("decimatedTextureCountChanged", handler)
+    pub fn on_decimated_texture_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("decimatedTextureCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuBuffersChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuBuffersChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_buffers_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuBuffersChanged", handler)
+    pub fn on_gpu_buffers_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuBuffersChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuBufferMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuBufferMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_buffer_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuBufferMemoryChanged", handler)
+    pub fn on_gpu_buffer_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuBufferMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuTexturesChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuTexturesChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_textures_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuTexturesChanged", handler)
+    pub fn on_gpu_textures_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuTexturesChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.glContextSwapchainMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.glContextSwapchainMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gl_context_swapchain_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("glContextSwapchainMemoryChanged", handler)
+    pub fn on_gl_context_swapchain_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("glContextSwapchainMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.qmlTextureMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.qmlTextureMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_qml_texture_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("qmlTextureMemoryChanged", handler)
+    pub fn on_qml_texture_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("qmlTextureMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.texturePendingTransfersChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.texturePendingTransfersChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_texture_pending_transfers_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("texturePendingTransfersChanged", handler)
+    pub fn on_texture_pending_transfers_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("texturePendingTransfersChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuTextureMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuTextureMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_texture_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuTextureMemoryChanged", handler)
+    pub fn on_gpu_texture_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuTextureMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuTextureResidentMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuTextureResidentMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_texture_resident_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuTextureResidentMemoryChanged", handler)
+    pub fn on_gpu_texture_resident_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuTextureResidentMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuTextureFramebufferMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuTextureFramebufferMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_texture_framebuffer_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuTextureFramebufferMemoryChanged", handler)
+    pub fn on_gpu_texture_framebuffer_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuTextureFramebufferMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuTextureResourceMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuTextureResourceMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_texture_resource_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuTextureResourceMemoryChanged", handler)
+    pub fn on_gpu_texture_resource_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuTextureResourceMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuTextureResourceIdealMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuTextureResourceIdealMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_texture_resource_ideal_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuTextureResourceIdealMemoryChanged", handler)
+    pub fn on_gpu_texture_resource_ideal_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuTextureResourceIdealMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuTextureResourcePopulatedMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuTextureResourcePopulatedMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_texture_resource_populated_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuTextureResourcePopulatedMemoryChanged", handler)
+    pub fn on_gpu_texture_resource_populated_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuTextureResourcePopulatedMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuTextureExternalMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuTextureExternalMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_texture_external_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuTextureExternalMemoryChanged", handler)
+    pub fn on_gpu_texture_external_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuTextureExternalMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuTextureMemoryPressureStateChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuTextureMemoryPressureStateChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_texture_memory_pressure_state_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuTextureMemoryPressureStateChanged", handler)
+    pub fn on_gpu_texture_memory_pressure_state_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuTextureMemoryPressureStateChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuFreeMemoryChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuFreeMemoryChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_free_memory_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuFreeMemoryChanged", handler)
+    pub fn on_gpu_free_memory_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuFreeMemoryChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuFrameSizeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuFrameSizeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_frame_size_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuFrameSizeChanged", handler)
+    pub fn on_gpu_frame_size_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuFrameSizeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuFrameTimeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuFrameTimeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_frame_time_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuFrameTimeChanged", handler)
+    pub fn on_gpu_frame_time_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuFrameTimeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.gpuFrameTimePerPixelChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.gpuFrameTimePerPixelChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_gpu_frame_time_per_pixel_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("gpuFrameTimePerPixelChanged", handler)
+    pub fn on_gpu_frame_time_per_pixel_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gpuFrameTimePerPixelChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.batchFrameTimeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.batchFrameTimeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_batch_frame_time_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("batchFrameTimeChanged", handler)
+    pub fn on_batch_frame_time_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("batchFrameTimeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.engineFrameTimeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.engineFrameTimeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_engine_frame_time_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("engineFrameTimeChanged", handler)
+    pub fn on_engine_frame_time_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("engineFrameTimeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.avatarSimulationTimeChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.avatarSimulationTimeChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_avatar_simulation_time_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarSimulationTimeChanged", handler)
+    pub fn on_avatar_simulation_time_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarSimulationTimeChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.stylusPicksCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.stylusPicksCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_stylus_picks_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("stylusPicksCountChanged", handler)
+    pub fn on_stylus_picks_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("stylusPicksCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.rayPicksCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.rayPicksCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_ray_picks_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("rayPicksCountChanged", handler)
+    pub fn on_ray_picks_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("rayPicksCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.parabolaPicksCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.parabolaPicksCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_parabola_picks_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("parabolaPicksCountChanged", handler)
+    pub fn on_parabola_picks_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("parabolaPicksCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.collisionPicksCountChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.collisionPicksCountChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_collision_picks_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("collisionPicksCountChanged", handler)
+    pub fn on_collision_picks_count_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("collisionPicksCountChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.stylusPicksUpdatedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.stylusPicksUpdatedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_stylus_picks_updated_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("stylusPicksUpdatedChanged", handler)
+    pub fn on_stylus_picks_updated_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("stylusPicksUpdatedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.rayPicksUpdatedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.rayPicksUpdatedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_ray_picks_updated_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("rayPicksUpdatedChanged", handler)
+    pub fn on_ray_picks_updated_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("rayPicksUpdatedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.parabolaPicksUpdatedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.parabolaPicksUpdatedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_parabola_picks_updated_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("parabolaPicksUpdatedChanged", handler)
+    pub fn on_parabola_picks_updated_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("parabolaPicksUpdatedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.collisionPicksUpdatedChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.collisionPicksUpdatedChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_collision_picks_updated_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("collisionPicksUpdatedChanged", handler)
+    pub fn on_collision_picks_updated_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("collisionPicksUpdatedChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.mainThreadQueueDepthChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.mainThreadQueueDepthChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_main_thread_queue_depth_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("mainThreadQueueDepthChanged", handler)
+    pub fn on_main_thread_queue_depth_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mainThreadQueueDepthChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.nodeListThreadQueueDepthChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.nodeListThreadQueueDepthChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_node_list_thread_queue_depth_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("nodeListThreadQueueDepthChanged", handler)
+    pub fn on_node_list_thread_queue_depth_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("nodeListThreadQueueDepthChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.eventQueueDebuggingOnChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.eventQueueDebuggingOnChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_event_queue_debugging_on_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("eventQueueDebuggingOnChanged", handler)
+    pub fn on_event_queue_debugging_on_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("eventQueueDebuggingOnChanged", move |_| handler())
     }
 
-    /// Runs `handler` each time `Stats.bgColorChanged` fires, with its arguments (none).
+    /// Runs `handler` each time `Stats.bgColorChanged` fires.
     /// None when this script has no such global or signal.
-    pub fn on_bg_color_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("bgColorChanged", handler)
+    pub fn on_bg_color_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("bgColorChanged", move |_| handler())
     }
 }
 
@@ -13862,12 +14483,12 @@ impl Tablet {
     }
 
     /// `Tablet.getTablet(QString)`
-    pub fn get_tablet(tablet_id: &str) -> Result<Value> {
+    pub fn get_tablet(tablet_id: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getTablet", &[tablet_id.into()])?))
     }
 
     /// `Tablet.playSound(TabletAudioEvents)`
-    pub fn play_sound(a_event: impl Into<Value>) -> Result<()> {
+    pub fn play_sound(a_event: TabletAudioEvents) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("playSound", &[a_event.into()])?))
     }
 
@@ -13883,10 +14504,10 @@ impl Tablet {
         Ok(FromHost::from_host(Self::object()?.call("setQmlTabletRoot", &[tablet_id.into(), offscreen_qml_surface.into()])?))
     }
 
-    /// Runs `handler` each time `Tablet.tabletNotification` fires, with its arguments (none).
+    /// Runs `handler` each time `Tablet.tabletNotification` fires.
     /// None when this script has no such global or signal.
-    pub fn on_tablet_notification(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("tabletNotification", handler)
+    pub fn on_tablet_notification(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("tabletNotification", move |_| handler())
     }
 }
 
@@ -13900,12 +14521,12 @@ impl TabletInterface {
     }
 
     /// `tabletInterface.getTablet(QString)`
-    pub fn get_tablet(tablet_id: &str) -> Result<Value> {
+    pub fn get_tablet(tablet_id: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getTablet", &[tablet_id.into()])?))
     }
 
     /// `tabletInterface.playSound(TabletAudioEvents)`
-    pub fn play_sound(a_event: impl Into<Value>) -> Result<()> {
+    pub fn play_sound(a_event: TabletAudioEvents) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("playSound", &[a_event.into()])?))
     }
 
@@ -13921,10 +14542,10 @@ impl TabletInterface {
         Ok(FromHost::from_host(Self::object()?.call("setQmlTabletRoot", &[tablet_id.into(), offscreen_qml_surface.into()])?))
     }
 
-    /// Runs `handler` each time `tabletInterface.tabletNotification` fires, with its arguments (none).
+    /// Runs `handler` each time `tabletInterface.tabletNotification` fires.
     /// None when this script has no such global or signal.
-    pub fn on_tablet_notification(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("tabletNotification", handler)
+    pub fn on_tablet_notification(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("tabletNotification", move |_| handler())
     }
 }
 
@@ -13939,7 +14560,7 @@ impl Test {
 
     /// `Test.getInstance()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_instance() -> Result<Value> {
+    pub fn get_instance() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getInstance", &[])?))
     }
 
@@ -14143,8 +14764,8 @@ impl Test {
 
     /// `Test.selectInEditor(QStringList)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn select_in_editor(ids: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("selectInEditor", &[ids.into()])?))
+    pub fn select_in_editor(ids: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("selectInEditor", &[Value::Array(ids.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Test.frameEditorSelection()`
@@ -14593,8 +15214,8 @@ impl Test {
 
     /// `Test.editorUploadFiles(QStringList)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn editor_upload_files(paths: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("editorUploadFiles", &[paths.into()])?))
+    pub fn editor_upload_files(paths: &[impl AsRef<str>]) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("editorUploadFiles", &[Value::Array(paths.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `Test.editorStatus()`
@@ -14671,7 +15292,7 @@ impl Test {
 
     /// `Test.editorMarqueeIds()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn editor_marquee_ids() -> Result<Value> {
+    pub fn editor_marquee_ids() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("editorMarqueeIds", &[])?))
     }
 
@@ -14695,7 +15316,7 @@ impl Test {
 
     /// `Test.takeRenderTrace()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn take_render_trace() -> Result<Value> {
+    pub fn take_render_trace() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("takeRenderTrace", &[])?))
     }
 
@@ -14707,7 +15328,7 @@ impl Test {
 
     /// `Test.takePresentTrace()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn take_present_trace() -> Result<Value> {
+    pub fn take_present_trace() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("takePresentTrace", &[])?))
     }
 
@@ -14725,7 +15346,7 @@ impl Test {
 
     /// `Test.takeFrameTrace()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn take_frame_trace() -> Result<Value> {
+    pub fn take_frame_trace() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("takeFrameTrace", &[])?))
     }
 
@@ -14737,7 +15358,7 @@ impl Test {
 
     /// `Test.takeRefreshTrace()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn take_refresh_trace() -> Result<Value> {
+    pub fn take_refresh_trace() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("takeRefreshTrace", &[])?))
     }
 
@@ -14814,7 +15435,7 @@ impl TextureCache {
     }
 
     /// `TextureCache.getResourceList()`
-    pub fn get_resource_list() -> Result<Value> {
+    pub fn get_resource_list() -> Result<Vec<Value>> {
         Ok(FromHost::from_host(Self::object()?.call("getResourceList", &[])?))
     }
 
@@ -14824,65 +15445,65 @@ impl TextureCache {
     }
 
     /// `TextureCache.prefetch(QUrl)`
-    pub fn prefetch(url: &str) -> Result<Value> {
+    pub fn prefetch(url: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into()])?))
     }
 
     /// `TextureCache.prefetch(QUrl,int)`
-    pub fn prefetch_with_type(url: &str, type_: i32) -> Result<Value> {
+    pub fn prefetch_with_type(url: &str, type_: i32) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into(), type_.into()])?))
     }
 
     /// `TextureCache.prefetch(QUrl,void*,size_t)`
-    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: impl Into<Value>) -> Result<Value> {
+    pub fn prefetch_with_extra_extra_hash(url: &str, extra: impl Into<Value>, extra_hash: i64) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into(), extra.into(), extra_hash.into()])?))
     }
 
     /// `TextureCache.prefetch(QUrl,int,int)`
-    pub fn prefetch_with_type_max_num_pixels(url: &str, type_: i32, max_num_pixels: i32) -> Result<Value> {
+    pub fn prefetch_with_type_max_num_pixels(url: &str, type_: i32, max_num_pixels: i32) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("prefetch", &[url.into(), type_.into(), max_num_pixels.into()])?))
     }
 
     /// Reads `TextureCache.numTotal`.
-    pub fn num_total() -> Result<Value> {
+    pub fn num_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numTotal")?))
     }
 
     /// Reads `TextureCache.numCached`.
-    pub fn num_cached() -> Result<Value> {
+    pub fn num_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numCached")?))
     }
 
     /// Reads `TextureCache.sizeTotal`.
-    pub fn size_total() -> Result<Value> {
+    pub fn size_total() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeTotal")?))
     }
 
     /// Reads `TextureCache.sizeCached`.
-    pub fn size_cached() -> Result<Value> {
+    pub fn size_cached() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("sizeCached")?))
     }
 
     /// Reads `TextureCache.numGlobalQueriesPending`.
-    pub fn num_global_queries_pending() -> Result<Value> {
+    pub fn num_global_queries_pending() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesPending")?))
     }
 
     /// Reads `TextureCache.numGlobalQueriesLoading`.
-    pub fn num_global_queries_loading() -> Result<Value> {
+    pub fn num_global_queries_loading() -> Result<i64> {
         Ok(FromHost::from_host(Self::object()?.get("numGlobalQueriesLoading")?))
     }
 
-    /// Runs `handler` each time `TextureCache.dirty` fires, with its arguments (none).
+    /// Runs `handler` each time `TextureCache.dirty` fires.
     /// None when this script has no such global or signal.
-    pub fn on_dirty(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("dirty", handler)
+    pub fn on_dirty(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("dirty", move |_| handler())
     }
 
-    /// Runs `handler` each time `TextureCache.spectatorCameraFramebufferReset` fires, with its arguments (none).
+    /// Runs `handler` each time `TextureCache.spectatorCameraFramebufferReset` fires.
     /// None when this script has no such global or signal.
-    pub fn on_spectator_camera_framebuffer_reset(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("spectatorCameraFramebufferReset", handler)
+    pub fn on_spectator_camera_framebuffer_reset(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("spectatorCameraFramebufferReset", move |_| handler())
     }
 }
 
@@ -14897,15 +15518,15 @@ impl Toolbars {
 
     /// `Toolbars.getToolbar(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_toolbar(toolbar_id: &str) -> Result<Value> {
+    pub fn get_toolbar(toolbar_id: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getToolbar", &[toolbar_id.into()])?))
     }
 
-    /// Runs `handler` each time `Toolbars.toolbarVisibleChanged` fires, with its arguments (isVisible, toolbarName).
+    /// Runs `handler` each time `Toolbars.toolbarVisibleChanged` fires, with its arguments (is_visible: bool, toolbar_name: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_toolbar_visible_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("toolbarVisibleChanged", handler)
+    pub fn on_toolbar_visible_changed(mut handler: impl FnMut(bool, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("toolbarVisibleChanged", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 }
 
@@ -15032,39 +15653,39 @@ impl Users {
         Self::object()?.set("requestsDomainListData", value)
     }
 
-    /// Runs `handler` each time `Users.canKickChanged` fires, with its arguments (canKick).
+    /// Runs `handler` each time `Users.canKickChanged` fires, with its arguments (can_kick: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_can_kick_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("canKickChanged", handler)
+    pub fn on_can_kick_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canKickChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Users.ignoreRadiusEnabledChanged` fires, with its arguments (isEnabled).
+    /// Runs `handler` each time `Users.ignoreRadiusEnabledChanged` fires, with its arguments (is_enabled: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_ignore_radius_enabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("ignoreRadiusEnabledChanged", handler)
+    pub fn on_ignore_radius_enabled_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("ignoreRadiusEnabledChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Users.enteredIgnoreRadius` fires, with its arguments (none).
+    /// Runs `handler` each time `Users.enteredIgnoreRadius` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_entered_ignore_radius(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("enteredIgnoreRadius", handler)
+    pub fn on_entered_ignore_radius(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("enteredIgnoreRadius", move |_| handler())
     }
 
-    /// Runs `handler` each time `Users.usernameFromIDReply` fires, with its arguments (nodeID, username, machineFingerprint, isAdmin).
+    /// Runs `handler` each time `Users.usernameFromIDReply` fires, with its arguments (node_id: String, username: String, machine_fingerprint: String, is_admin: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_username_from_id_reply(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("usernameFromIDReply", handler)
+    pub fn on_username_from_id_reply(mut handler: impl FnMut(String, String, String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("usernameFromIDReply", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2), crate::argument(args, 3)))
     }
 
-    /// Runs `handler` each time `Users.avatarDisconnected` fires, with its arguments (nodeID).
+    /// Runs `handler` each time `Users.avatarDisconnected` fires, with its arguments (node_id: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_avatar_disconnected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("avatarDisconnected", handler)
+    pub fn on_avatar_disconnected(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarDisconnected", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -15728,7 +16349,7 @@ impl Window {
     }
 
     /// `Window.getDeviceSize()`
-    pub fn get_device_size() -> Result<Value> {
+    pub fn get_device_size() -> Result<crate::Vec2> {
         Ok(FromHost::from_host(Self::object()?.call("getDeviceSize", &[])?))
     }
 
@@ -15857,170 +16478,170 @@ impl Window {
         Self::object()?.set("interstitialModeEnabled", value)
     }
 
-    /// Runs `handler` each time `Window.domainChanged` fires, with its arguments (domainURL).
+    /// Runs `handler` each time `Window.domainChanged` fires, with its arguments (domain_url: String).
     /// None when this script has no such global or signal.
-    pub fn on_domain_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("domainChanged", handler)
+    pub fn on_domain_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("domainChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.loadingScreenChanged` fires, with its arguments (state).
+    /// Runs `handler` each time `Window.loadingScreenChanged` fires, with its arguments (state: Value).
     /// None when this script has no such global or signal.
-    pub fn on_loading_screen_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("loadingScreenChanged", handler)
+    pub fn on_loading_screen_changed(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("loadingScreenChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.loadingScreenButtonPressed` fires, with its arguments (button).
+    /// Runs `handler` each time `Window.loadingScreenButtonPressed` fires, with its arguments (button: String).
     /// None when this script has no such global or signal.
-    pub fn on_loading_screen_button_pressed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("loadingScreenButtonPressed", handler)
+    pub fn on_loading_screen_button_pressed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("loadingScreenButtonPressed", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.svoImportRequested` fires, with its arguments (url).
+    /// Runs `handler` each time `Window.svoImportRequested` fires, with its arguments (url: String).
     /// None when this script has no such global or signal.
-    pub fn on_svo_import_requested(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("svoImportRequested", handler)
+    pub fn on_svo_import_requested(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("svoImportRequested", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.domainConnectionRefused` fires, with its arguments (reasonMessage, reasonCode, extraInfo).
+    /// Runs `handler` each time `Window.domainConnectionRefused` fires, with its arguments (reason_message: String, reason_code: i32, extra_info: String).
     /// None when this script has no such global or signal.
-    pub fn on_domain_connection_refused(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("domainConnectionRefused", handler)
+    pub fn on_domain_connection_refused(mut handler: impl FnMut(String, i32, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("domainConnectionRefused", move |args| handler(crate::argument(args, 0), crate::argument(args, 1), crate::argument(args, 2)))
     }
 
-    /// Runs `handler` each time `Window.domainConnectionTimedOut` fires, with its arguments (none).
+    /// Runs `handler` each time `Window.domainConnectionTimedOut` fires.
     /// None when this script has no such global or signal.
-    pub fn on_domain_connection_timed_out(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("domainConnectionTimedOut", handler)
+    pub fn on_domain_connection_timed_out(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("domainConnectionTimedOut", move |_| handler())
     }
 
-    /// Runs `handler` each time `Window.startUpWorldUnreachable` fires, with its arguments (from).
+    /// Runs `handler` each time `Window.startUpWorldUnreachable` fires, with its arguments (from: String).
     /// None when this script has no such global or signal.
-    pub fn on_start_up_world_unreachable(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("startUpWorldUnreachable", handler)
+    pub fn on_start_up_world_unreachable(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("startUpWorldUnreachable", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.redirectErrorStateChanged` fires, with its arguments (isInErrorState).
+    /// Runs `handler` each time `Window.redirectErrorStateChanged` fires, with its arguments (is_in_error_state: bool).
     /// None when this script has no such global or signal.
-    pub fn on_redirect_error_state_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("redirectErrorStateChanged", handler)
+    pub fn on_redirect_error_state_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("redirectErrorStateChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.interstitialModeChanged` fires, with its arguments (interstitialMode).
+    /// Runs `handler` each time `Window.interstitialModeChanged` fires, with its arguments (interstitial_mode: bool).
     /// None when this script has no such global or signal.
-    pub fn on_interstitial_mode_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("interstitialModeChanged", handler)
+    pub fn on_interstitial_mode_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("interstitialModeChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.worldLoadingChanged` fires, with its arguments (loading).
+    /// Runs `handler` each time `Window.worldLoadingChanged` fires, with its arguments (loading: bool).
     /// None when this script has no such global or signal.
-    pub fn on_world_loading_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("worldLoadingChanged", handler)
+    pub fn on_world_loading_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("worldLoadingChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.stillSnapshotTaken` fires, with its arguments (pathStillSnapshot, notify).
+    /// Runs `handler` each time `Window.stillSnapshotTaken` fires, with its arguments (path_still_snapshot: String, notify: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_still_snapshot_taken(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("stillSnapshotTaken", handler)
+    pub fn on_still_snapshot_taken(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("stillSnapshotTaken", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Window.snapshot360Taken` fires, with its arguments (path360Snapshot, notify).
+    /// Runs `handler` each time `Window.snapshot360Taken` fires, with its arguments (path360_snapshot: String, notify: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_snapshot360_taken(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("snapshot360Taken", handler)
+    pub fn on_snapshot360_taken(mut handler: impl FnMut(String, bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("snapshot360Taken", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Window.snapshotShared` fires, with its arguments (isError, reply).
+    /// Runs `handler` each time `Window.snapshotShared` fires, with its arguments (is_error: bool, reply: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_snapshot_shared(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("snapshotShared", handler)
+    pub fn on_snapshot_shared(mut handler: impl FnMut(bool, String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("snapshotShared", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Window.processingGifStarted` fires, with its arguments (pathStillSnapshot).
+    /// Runs `handler` each time `Window.processingGifStarted` fires, with its arguments (path_still_snapshot: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_processing_gif_started(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("processingGifStarted", handler)
+    pub fn on_processing_gif_started(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("processingGifStarted", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.processingGifCompleted` fires, with its arguments (pathAnimatedSnapshot).
+    /// Runs `handler` each time `Window.processingGifCompleted` fires, with its arguments (path_animated_snapshot: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_processing_gif_completed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("processingGifCompleted", handler)
+    pub fn on_processing_gif_completed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("processingGifCompleted", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.connectionAdded` fires, with its arguments (connectionName).
+    /// Runs `handler` each time `Window.connectionAdded` fires, with its arguments (connection_name: String).
     /// None when this script has no such global or signal.
-    pub fn on_connection_added(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("connectionAdded", handler)
+    pub fn on_connection_added(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("connectionAdded", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.connectionError` fires, with its arguments (errorString).
+    /// Runs `handler` each time `Window.connectionError` fires, with its arguments (error_string: String).
     /// None when this script has no such global or signal.
-    pub fn on_connection_error(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("connectionError", handler)
+    pub fn on_connection_error(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("connectionError", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.announcement` fires, with its arguments (message).
+    /// Runs `handler` each time `Window.announcement` fires, with its arguments (message: String).
     /// None when this script has no such global or signal.
-    pub fn on_announcement(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("announcement", handler)
+    pub fn on_announcement(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("announcement", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.messageBoxClosed` fires, with its arguments (id, button).
+    /// Runs `handler` each time `Window.messageBoxClosed` fires, with its arguments (id: i32, button: i32).
     /// None when this script has no such global or signal.
-    pub fn on_message_box_closed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("messageBoxClosed", handler)
+    pub fn on_message_box_closed(mut handler: impl FnMut(i32, i32) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("messageBoxClosed", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 
-    /// Runs `handler` each time `Window.browseDirChanged` fires, with its arguments (browseDir).
-    /// None when this script has no such global or signal.
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_browse_dir_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("browseDirChanged", handler)
-    }
-
-    /// Runs `handler` each time `Window.assetsDirChanged` fires, with its arguments (assetsDir).
+    /// Runs `handler` each time `Window.browseDirChanged` fires, with its arguments (browse_dir: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_assets_dir_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("assetsDirChanged", handler)
+    pub fn on_browse_dir_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("browseDirChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.saveFileChanged` fires, with its arguments (filename).
+    /// Runs `handler` each time `Window.assetsDirChanged` fires, with its arguments (assets_dir: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_save_file_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("saveFileChanged", handler)
+    pub fn on_assets_dir_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("assetsDirChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.browseChanged` fires, with its arguments (filename).
+    /// Runs `handler` each time `Window.saveFileChanged` fires, with its arguments (filename: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_browse_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("browseChanged", handler)
+    pub fn on_save_file_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("saveFileChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.promptTextChanged` fires, with its arguments (text).
+    /// Runs `handler` each time `Window.browseChanged` fires, with its arguments (filename: String).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_prompt_text_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("promptTextChanged", handler)
+    pub fn on_browse_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("browseChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.geometryChanged` fires, with its arguments (geometry).
+    /// Runs `handler` each time `Window.promptTextChanged` fires, with its arguments (text: String).
     /// None when this script has no such global or signal.
-    pub fn on_geometry_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("geometryChanged", handler)
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_prompt_text_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("promptTextChanged", move |args| handler(crate::argument(args, 0)))
     }
 
-    /// Runs `handler` each time `Window.minimizedChanged` fires, with its arguments (isMinimized).
+    /// Runs `handler` each time `Window.geometryChanged` fires, with its arguments (geometry: Value).
     /// None when this script has no such global or signal.
-    pub fn on_minimized_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("minimizedChanged", handler)
+    pub fn on_geometry_changed(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("geometryChanged", move |args| handler(crate::argument(args, 0)))
+    }
+
+    /// Runs `handler` each time `Window.minimizedChanged` fires, with its arguments (is_minimized: bool).
+    /// None when this script has no such global or signal.
+    pub fn on_minimized_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("minimizedChanged", move |args| handler(crate::argument(args, 0)))
     }
 }
 
@@ -16059,7 +16680,7 @@ impl Workload {
 
     /// `Workload.getConfig(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_config(name: &str) -> Result<Value> {
+    pub fn get_config(name: &str) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getConfig", &[name.into()])?))
     }
 
@@ -16089,7 +16710,7 @@ impl Workload {
 
     /// `Workload.getSubConfig(int)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn get_sub_config(i: i32) -> Result<Value> {
+    pub fn get_sub_config(i: i32) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("getSubConfig", &[i.into()])?))
     }
 
@@ -16123,24 +16744,24 @@ impl Workload {
         Self::object()?.set("branch", value)
     }
 
-    /// Runs `handler` each time `Workload.loaded` fires, with its arguments (none).
+    /// Runs `handler` each time `Workload.loaded` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_loaded(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("loaded", handler)
+    pub fn on_loaded(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("loaded", move |_| handler())
     }
 
-    /// Runs `handler` each time `Workload.newStats` fires, with its arguments (none).
+    /// Runs `handler` each time `Workload.newStats` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_new_stats(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("newStats", handler)
+    pub fn on_new_stats(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("newStats", move |_| handler())
     }
 
-    /// Runs `handler` each time `Workload.dirtyEnabled` fires, with its arguments (none).
+    /// Runs `handler` each time `Workload.dirtyEnabled` fires.
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn on_dirty_enabled(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("dirtyEnabled", handler)
+    pub fn on_dirty_enabled(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("dirtyEnabled", move |_| handler())
     }
 }

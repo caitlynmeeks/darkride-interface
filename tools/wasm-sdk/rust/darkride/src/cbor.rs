@@ -29,6 +29,12 @@ pub enum Value {
     Callback(i32),
 }
 
+impl Default for Value {
+    fn default() -> Value {
+        Value::Undefined
+    }
+}
+
 impl Value {
     /// A map from text keys.
     pub fn map<const N: usize>(pairs: [(&str, Value); N]) -> Value {

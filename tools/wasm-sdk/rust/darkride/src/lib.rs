@@ -39,6 +39,7 @@ mod cbor;
 mod convert;
 mod host;
 mod memory;
+mod types;
 mod vec3;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -50,7 +51,8 @@ use std::fmt;
 use std::panic::Location;
 
 pub use cbor::Value;
-pub use convert::{FromHost, Quat};
+pub use convert::{argument, list, FromHost, Quat};
+pub use types::{Collision, PickRay, PointerEvent, Pose, RayToAvatarIntersectionResult, RayToEntityIntersectionResult, Vec2};
 pub use vec3::Vec3;
 
 /// The version of the host interface this crate speaks.
@@ -267,6 +269,27 @@ impl Object {
     /// A property read as text; empty when it is not text.
     pub fn text(&self, property: &str) -> String {
         self.get(property).map(|v| v.text().to_string()).unwrap_or_default()
+    }
+}
+
+/// For a typed call made for its effect, or whose failure the script can live with:
+/// `MyAvatar::set_motor_velocity(v).or_log()`, `let feet = MyAvatar::feet_position().or_log();`.
+pub trait OrLog<T> {
+    /// The call's result; a failure is written to the script log as a warning with the script's file and line,
+    /// and the type's empty value (0, false, "", zero) is the result then.
+    fn or_log(self) -> T;
+}
+
+impl<T: Default> OrLog<T> for Result<T> {
+    #[track_caller]
+    fn or_log(self) -> T {
+        match self {
+            Ok(value) => value,
+            Err(e) => {
+                warn(&format!("{}: {e}", place(Location::caller())));
+                T::default()
+            }
+        }
     }
 }
 
