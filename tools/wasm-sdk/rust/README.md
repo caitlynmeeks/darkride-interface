@@ -48,7 +48,8 @@ cargo build --release --target wasm32-wasip1
 ```
 
 The script is `target/wasm32-wasip1/release/<name>.wasm`. `check-module.py <file.wasm>` says whether a file has the
-shape of a Darkride script. `../examples/rust/orbit` is a whole script; `../examples/rust/build.sh` builds it.
+shape of a Darkride script. `../examples/rust/orbit` is a whole script; `../examples/rust/build.sh` builds the
+examples, and `../examples/rust/run-check.js` runs them in a test client (`--testScript`).
 
 ## What the library gives
 
@@ -60,7 +61,10 @@ shape of a Darkride script. `../examples/rust/orbit` is a whole script; `../exam
   functions of the script). `Value::map([("type", "Box".into()), ...])` builds an object's properties.
 - `Vec3`, with its arithmetic done inside the script (no call into the engine).
 - `set_timeout`, `callback`, `callback_once`, `callback_returning`: functions of the script the engine calls.
-- `print!`, `warn`, `error`: the script log. A panic is logged with its file and line.
+- `print!`, `warn`, `error`: the script log.
+
+A panic is written to the script log with its file and line (`panic at src/lib.rs:40:29: index out of bounds ...`);
+the engine then stops that script and runs its stop function. Other scripts go on. `../examples/rust/faults` shows it.
 
 ## Testing a script without a client
 
