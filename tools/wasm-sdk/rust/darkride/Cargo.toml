@@ -1,0 +1,10 @@
+[package]
+name = "darkride"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+description = "Darkride scripts in Rust: the scripting host interface (ABI 1) for a WebAssembly script module"
+license = "MIT"
+
+# No dependencies: a script's module holds this crate and the standard library, nothing else.
+[dependencies]
