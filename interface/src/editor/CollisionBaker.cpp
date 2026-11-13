@@ -31,6 +31,7 @@
 #include <AssetUpload.h>
 #include <MappingRequest.h>
 #include <NetworkAccessManager.h>
+#include <NetworkingConstants.h>
 #include <NodeList.h>
 #include <RenderableModelEntityItem.h>
 #include <ShapeInfo.h>
@@ -59,6 +60,11 @@ namespace {
         auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
         auto tree = entityTreeRenderer ? entityTreeRenderer->getTree() : nullptr;
         return tree ? tree->findEntityByID(entityID) : nullptr;
+    }
+
+    // where the world's server reads a collision file from: the world's own files and Darkride's own content hosts
+    bool readByTheWorld(const QUrl& address) {
+        return address.scheme() == URL_SCHEME_ATP || NetworkingConstants::isOurContentHost(address);
     }
 
     // the Model entity whose shape the server would read a collision file for
@@ -102,6 +108,9 @@ CollisionBaker::State CollisionBaker::state(const QUuid& entityID) const {
     const QString fileURL = model->getCompoundShapeURL();
     if (!hfm::collisionfile::isFileName(QUrl(fileURL).path())) {
         return State::NotYet;
+    }
+    if (!readByTheWorld(QUrl(fileURL))) {
+        return State::Elsewhere;
     }
     if (_gone.contains(fileURL)) {
         return State::Gone;
@@ -175,18 +184,19 @@ void CollisionBaker::look(const QUuid& entityID) {
 
 void CollisionBaker::askHeader(const QString& url) {
     const QUrl address(url);
-    if (_headersAsked.contains(url) || !collisionfetch::isWebAddress(address)) {
-        return;
+    if (_headersAsked.contains(url) || !NetworkingConstants::isOurContentHost(address)) {
+        return;   // only Darkride's own content hosts are asked (the world's own files: not yet)
     }
     auto gone = _gone.constFind(url);
     if (gone != _gone.constEnd() && QDateTime::currentMSecsSinceEpoch() - gone.value() < GONE_ASK_AGAIN_MSECS) {
         return;
     }
     _headersAsked.insert(url);
-    collisionfetch::header(NetworkAccessManager::getInstance(), address, this,
-            [this, url](const QByteArray& bytes, int httpStatus) {
+    collisionfetch::header(NetworkAccessManager::getInstance(), address, NetworkingConstants::isOurContentHost, this,
+            [this, url](const collisionfetch::Fetched& fetched) {
+        const QByteArray bytes = fetched.bytes;
         _headersAsked.remove(url);   // a file not read is asked for again at a later look
-        if (collisionfetch::saysPrivateOrGone(httpStatus)) {
+        if (collisionfetch::saysPrivateOrGone(fetched.httpStatus)) {
             // its owner made it private or deleted it. Only these answers say so: no network or a host in trouble
             // leaves the line as it was.
             const bool news = !_gone.contains(url);
@@ -259,7 +269,8 @@ QList<QUuid> CollisionBaker::wanting(const QList<QUuid>& among) const {
     QList<QUuid> wanting;
     for (const QUuid& id : candidates) {
         const State now = state(id);
-        if ((now == State::NotYet || now == State::Changed || now == State::Gone) && refusal(id).isEmpty()) {
+        if ((now == State::NotYet || now == State::Changed || now == State::Gone || now == State::Elsewhere)
+                && refusal(id).isEmpty()) {
             wanting << id;
         }
     }
@@ -414,6 +425,9 @@ void CollisionBaker::upload(const QByteArray& bytes, const QString& fileName) {
             finish(false, "Couldn't save it to My Files: " + error);
         }
     });
+    // the world's server reads the file with no sign-in: public, also over a file of this name made private before
+    // (the builder's own press asks for it). checkReach() proves it afterwards either way.
+    uploader->setMakePublic(true);
     QString error;
     if (!uploader->startData(bytes, fileName, COLLISION_FOLDER, COLLISION_MIME_TYPE, error)) {
         uploader->deleteLater();
@@ -425,24 +439,36 @@ void CollisionBaker::checkReach(const QString& url) {
     // the world's physics server fetches the file with no sign-in: the address is recorded only if a fetch made the
     // same way gives back the file it names (CollisionFetch.h)
     const QUrl address(url);
-    if (!collisionfetch::isWebAddress(address)) {
-        record(url, SAVED_TO_MY_FILES);   // not a web address: nothing to sign in to
-        return;
-    }
     const QUuid entityID = _job->id;
-    collisionfetch::signedOut(NetworkAccessManager::getInstance(), address, this,
-            [this, url, address, entityID](const collisionfetch::SignedOut& fetched) {
-        if (!_job || _job->id != entityID) {
+    QPointer<CollisionBaker> self(this);
+    auto answer = [self, url, entityID](const collisionfetch::Fetched& fetched, bool bytesMatchName) {
+        if (!self || !self->_job || self->_job->id != entityID) {
             return;
         }
-        const QString words = collisionfetch::problem(fetched, address.path());
+        const QString words = collisionfetch::problem(fetched, bytesMatchName);
         if (!words.isEmpty()) {
             qCWarning(interfaceapp) << "collision file not readable signed out:" << url << "status" << fetched.httpStatus
                                     << fetched.error << fetched.bytes.size() << "bytes";
-            finish(false, words);
+            self->finish(false, words);
             return;
         }
-        record(url, SAVED_TO_MY_FILES);
+        self->record(url, SAVED_TO_MY_FILES);
+    };
+    collisionfetch::signedOut(NetworkAccessManager::getInstance(), address, NetworkingConstants::isOurContentHost, this,
+            [self, address, answer](const collisionfetch::Fetched& fetched) {
+        if (!collisionfetch::gaveFile(fetched)) {
+            answer(fetched, false);
+            return;
+        }
+        // the hash of the whole file on a worker
+        const QString path = address.path();
+        QtConcurrent::run([self, fetched, path, answer]() {
+            const bool matches = hfm::collisionfile::matchesName(fetched.bytes, path);
+            if (self) {
+                QMetaObject::invokeMethod(self.data(), [fetched, matches, answer]() { answer(fetched, matches); },
+                                          Qt::QueuedConnection);
+            }
+        });
     });
 }
 

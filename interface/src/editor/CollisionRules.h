@@ -29,6 +29,7 @@ enum class State {
     Driveable,      // its collision file is recorded
     Changed,        // recorded, but made from another model than the one shown, or by an earlier bake
     Gone,           // recorded, but the file was made private or deleted: the world can't fetch it any more
+    Elsewhere,      // recorded, at an address the world's server doesn't read collision files from
     NotYet,         // none recorded
     Working         // being made, or waiting its turn
 };
@@ -116,6 +117,12 @@ inline void words(const One& one, QString& line, QString& button) {
                 : sentence(one.lastProblem);
             button = "Update";
             break;
+        case State::Elsewhere:
+            line = one.lastProblem.isEmpty()
+                ? QString("Vehicles can't drive on this: its collision file isn't in My Files or this world's files.")
+                : sentence(one.lastProblem);
+            button = "Update";
+            break;
         case State::Working:
             if (!one.underWay) {
                 line = "Waiting to start…";
@@ -158,6 +165,7 @@ struct Several {
             case State::Changed: driveable++; changed++; break;
             case State::Gone: driveable++; gone++; break;
             case State::Working: working++; break;
+            case State::Elsewhere:   // as good as none
             case State::NotYet: canBake += refused ? 0 : 1; break;
             default: break;
         }

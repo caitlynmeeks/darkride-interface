@@ -431,6 +431,13 @@ bool EditorUpload::send(QIODevice* body, const QString& fileName, const QString&
     filePart.setBodyDevice(body);
     body->setParent(multiPart);
     multiPart->append(pathPart);
+    if (_makePublic) {
+        // "teaOnly" false = public. The server takes it only before the file, as it takes the path.
+        QHttpPart publicPart;
+        publicPart.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant("form-data; name=\"teaOnly\""));
+        publicPart.setBody("false");
+        multiPart->append(publicPart);
+    }
     multiPart->append(filePart);
 
     QNetworkRequest request = accountManager->createRequest(FILES_API_PATH, AccountManagerAuth::Required);
