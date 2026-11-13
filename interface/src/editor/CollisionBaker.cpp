@@ -368,7 +368,7 @@ void CollisionBaker::begin() {
     _job->modelURL = std::dynamic_pointer_cast<ModelEntityItem>(findEntity(entityID))->getModelURL();
     // only the two sources the builder's press was judged for (also on every wait for a model to load)
     if (_job->modelURL != _job->asked.modelAddress) {
-        finish(false, "Its model changed while its shape was being made. Try again.");
+        finish(false, "The model changed while its shape was being made. Try again.");
         return;
     }
     if (collisionModelAddress(entityID) != _job->asked.collisionModelAddress) {
@@ -593,7 +593,7 @@ void CollisionBaker::record(const QString& url, const QString& saved) {
         return;
     }
     if (model->getModelURL() != _job->modelURL) {
-        finish(false, "Its model changed while its shape was being made. Try again.");
+        finish(false, "The model changed while its shape was being made. Try again.");
         return;
     }
     if (collisionrules::collisionModelOf(model->getUserData()) != _job->collisionModelURL) {

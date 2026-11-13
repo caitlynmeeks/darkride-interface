@@ -5177,7 +5177,7 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
     auto judging = std::make_shared<Judging>();
     judging->ids = wanted;
     judging->waiting = wanted.size() * 2;
-    setStatus("Make Drivable: looking at where the models are…");
+    setStatus("Make Drivable: checking where the models are…");
     for (const QUuid& id : wanted) {
         _driveableJudging.insert(id);
         const QString addresses[2] = { baker->modelAddress(id), baker->collisionModelAddress(id) };
