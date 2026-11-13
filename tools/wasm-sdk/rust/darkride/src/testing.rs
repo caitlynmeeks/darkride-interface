@@ -13,7 +13,7 @@
 //! It is not Darkride: it knows no avatars, entities or rules. It keeps the globals, signals and properties a
 //! test gives it, records every call the script makes, answers calls through a function the test supplies, and
 //! fires signals and callbacks into the script the way the engine does (the same bytes, through the same entry
-//! points). Each test thread has its own.
+//! points; a failed assertion inside a handler fails the test). Each test thread has its own.
 //!
 //! ```
 //! use darkride::{global, testing, Value};
@@ -214,7 +214,7 @@ pub fn emit(object: Object, signal: &str, args: &[Value]) -> usize {
         // one that an earlier handler disconnected is not fired
         if state(|s| s.connections.contains_key(connection)) {
             let (pointer, length) = place(&cbor::encode_array(args));
-            crate::darkride_on_signal(*connection, pointer, length);
+            crate::on_signal(*connection, pointer, length);
         }
     }
     fired.len()
@@ -225,19 +225,19 @@ pub fn emit(object: Object, signal: &str, args: &[Value]) -> usize {
 pub fn notify(callback: &Value, args: &[Value]) {
     let Value::Callback(id) = callback else { panic!("not a function of the script: {callback:?}") };
     let (pointer, length) = place(&cbor::encode_array(args));
-    crate::darkride_on_callback(*id, pointer, length);
+    crate::on_callback(*id, pointer, length);
 }
 
 /// Calls a function the script gave the host and reads its result.
 pub fn invoke(callback: &Value, args: &[Value]) -> Value {
     let Value::Callback(id) = callback else { panic!("not a function of the script: {callback:?}") };
     let (pointer, length) = place(&cbor::encode_array(args));
-    cbor::decode(&memory::read_returned(crate::darkride_call_callback(*id, pointer, length)))
+    cbor::decode(&memory::read_returned(crate::call_callback(*id, pointer, length)))
 }
 
 /// Bytes placed in the script's memory, as the engine places them: through the script's alloc.
 fn place(bytes: &[u8]) -> (u32, i32) {
-    let pointer = crate::darkride_alloc(bytes.len() as i32);
+    let pointer = crate::alloc(bytes.len() as i32);
     memory::write(pointer, bytes);
     (pointer, bytes.len() as i32)
 }

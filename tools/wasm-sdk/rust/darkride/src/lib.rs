@@ -404,15 +404,27 @@ fn arguments(pointer: u32, length: i32) -> Vec<Value> {
     }
 }
 
+// Each entry point is a plain function with a thin exported wrapper: the stand-in engine of `testing` calls the
+// plain one, so that a failed assertion inside a script's handler fails the test (a panic cannot pass through
+// an exported function).
+
 /// The host asks for `size` bytes of the module's memory, to place arguments or a result in.
 #[export_name = "alloc"]
 pub extern "C" fn darkride_alloc(size: i32) -> u32 {
+    alloc(size)
+}
+
+pub(crate) fn alloc(size: i32) -> u32 {
     memory::alloc(size.max(0) as usize)
 }
 
 /// A signal this script connected to has fired.
 #[export_name = "on_signal"]
 pub extern "C" fn darkride_on_signal(connection: i32, pointer: u32, length: i32) {
+    on_signal(connection, pointer, length)
+}
+
+pub(crate) fn on_signal(connection: i32, pointer: u32, length: i32) {
     let args = arguments(pointer, length);
     let handler = SIGNALS.with(|signals| {
         let mut signals = signals.borrow_mut();
@@ -480,6 +492,10 @@ fn run_callback(id: i32, args: &[Value]) -> Value {
 /// The host calls a function this script gave it, and uses no result.
 #[export_name = "on_callback"]
 pub extern "C" fn darkride_on_callback(id: i32, pointer: u32, length: i32) {
+    on_callback(id, pointer, length)
+}
+
+pub(crate) fn on_callback(id: i32, pointer: u32, length: i32) {
     let args = arguments(pointer, length);
     run_callback(id, &args);
 }
@@ -487,6 +503,10 @@ pub extern "C" fn darkride_on_callback(id: i32, pointer: u32, length: i32) {
 /// The host calls a function this script gave it, and reads its result.
 #[export_name = "call_callback"]
 pub extern "C" fn darkride_call_callback(id: i32, pointer: u32, length: i32) -> i64 {
+    call_callback(id, pointer, length)
+}
+
+pub(crate) fn call_callback(id: i32, pointer: u32, length: i32) -> i64 {
     let args = arguments(pointer, length);
     match run_callback(id, &args) {
         Value::Undefined => 0,

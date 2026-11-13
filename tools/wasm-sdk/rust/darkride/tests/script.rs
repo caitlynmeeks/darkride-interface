@@ -295,6 +295,15 @@ fn the_host_reads_a_callbacks_result() {
     nothing_left();
 }
 
+#[test]
+#[should_panic(expected = "no rail here")]
+fn a_panic_in_a_handler_fails_the_test_that_fired_it() {
+    let script = testing::add_global("Script");
+    testing::add_signal(script, "update");
+    script.connect("update", |_| panic!("no rail here"));
+    testing::emit(script, "update", &[]);
+}
+
 fn start_script() {
     let script = global("Script").unwrap();
     script.connect("update", |_| darkride::print("frame"));
