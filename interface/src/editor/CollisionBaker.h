@@ -35,6 +35,8 @@
 #include <EntityItem.h>
 #include <hfm/CollisionFile.h>
 
+#include "CollisionRules.h"
+
 class CollisionBaker : public QObject, public Dependency {
     Q_OBJECT
     SINGLETON_DEPENDENCY
@@ -42,15 +44,8 @@ class CollisionBaker : public QObject, public Dependency {
 public:
     CollisionBaker();
 
-    // what the Inspector says under Collision Shape
-    enum class State {
-        NotApplicable,  // not a Model, or its shape is not the static mesh, or it is dynamic: no line
-        Driveable,      // its collision file is recorded
-        Changed,        // recorded, but made from another model than the one shown, or by an earlier bake
-        Gone,           // recorded, but the file was made private or deleted: the world can't fetch it any more
-        NotYet,         // none recorded
-        Working         // being made, or waiting its turn
-    };
+    // what the Inspector says under Collision Shape (CollisionRules.h)
+    using State = collisionrules::State;
     State state(const QUuid& entityID) const;
     // Reads what state() and simplifiedWithin() go by for the entity: asks for its recorded file's header once (its
     // first 72 bytes; a file's name is its content, so a header is kept for good) and compares it with the model

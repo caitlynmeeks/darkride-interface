@@ -1,0 +1,179 @@
+//
+//  CollisionRules.h
+//  interface/src/editor
+//
+//  The decisions and the sentences of "Vehicles can drive on this" (CollisionBaker.h, ui/DriveableEditor.h), apart
+//  from the app so each can be checked alone: what an edit of a Model's shape, Dynamic or model does to its recorded
+//  collision file, and what the Inspector's line and button say for each state.
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#ifndef hifi_CollisionRules_h
+#define hifi_CollisionRules_h
+
+#include <QtCore/QString>
+#include <QtCore/QUrl>
+#include <QtCore/QtGlobal>
+
+#include <hfm/CollisionFile.h>
+
+namespace collisionrules {
+
+// what the Inspector says under Collision Shape
+enum class State {
+    NotApplicable,  // not a Model, or its shape is not the static mesh, or it is dynamic: no line
+    Driveable,      // its collision file is recorded
+    Changed,        // recorded, but made from another model than the one shown, or by an earlier bake
+    Gone,           // recorded, but the file was made private or deleted: the world can't fetch it any more
+    NotYet,         // none recorded
+    Working         // being made, or waiting its turn
+};
+
+// --- an edit by the builder
+
+// what the server reads a collision file by, and where its address sits (compoundShapeURL)
+struct Shape {
+    bool staticMesh { false };
+    bool dynamic { false };
+    QString modelURL;
+    QString recorded;       // compoundShapeURL
+};
+enum class Edit { Shape, Dynamic, Model };
+struct Follows {
+    bool drop { false };    // the recorded address is taken off in the same edit
+    bool bake { false };    // the entity's collision file is made after it
+};
+
+// The file is read only while the shape is the static mesh and the Model is not dynamic; a dynamic model or the
+// compound shape would read the same address as hulls. So an edit that leaves that state, or changes the model under
+// it, takes a collision file's address off; an edit that enters it takes a compound shape's own address off and
+// bakes; a change of model inside it bakes. was: the Model before the edit; the edit's own value in the three
+// arguments after (only the one the edit names is read).
+inline Follows follows(Edit edit, const Shape& was, bool staticMesh, bool dynamic, const QString& modelURL) {
+    Shape now = was;
+    switch (edit) {
+        case Edit::Shape: now.staticMesh = staticMesh; break;
+        case Edit::Dynamic: now.dynamic = dynamic; break;
+        case Edit::Model: now.modelURL = modelURL; break;
+    }
+    const bool read = now.staticMesh && !now.dynamic;
+    const bool wasRead = was.staticMesh && !was.dynamic;
+    const bool isCollisionFile = hfm::collisionfile::isFileName(QUrl(was.recorded).path());
+    const bool modelChanged = now.modelURL != was.modelURL;
+    Follows result;
+    result.drop = !was.recorded.isEmpty()
+        && (isCollisionFile ? (!read || modelChanged) : (read && edit == Edit::Shape));
+    result.bake = read && (!wasRead || modelChanged) && !now.modelURL.isEmpty();
+    return result;
+}
+
+// --- the Inspector's line and button
+
+struct One {
+    State state { State::NotApplicable };
+    QString refusal;            // why it can't be baked now (CollisionBaker::refusal); empty when it can
+    QString lastProblem;        // what the last bake of it failed on, if it did
+    bool underWay { false };    // Working: its bake is the one running (not waiting its turn)
+    int percent { 0 };          // of the upload
+    float simplifiedWithin { 0.0f };   // metres; 0 when the shape is the model's own
+};
+
+inline QString sentence(const QString& words) {
+    return words.endsWith('.') ? words : words + ".";
+}
+
+inline void words(const One& one, QString& line, QString& button) {
+    line.clear();
+    button.clear();
+    switch (one.state) {
+        case State::Driveable:
+            line = "Vehicles can drive on this";
+            // a shape simplified from a model too detailed: how closely it follows the model, at the entity's size
+            if (one.simplifiedWithin > 0.0f) {
+                line += QString(" (simplified, within %1 mm at this size)").arg(qMax(1, qRound(one.simplifiedWithin * 1000.0f)));
+            }
+            break;
+        case State::Changed:
+            line = one.lastProblem.isEmpty() ? QString("The model changed: vehicles still drive on the old shape")
+                                             : sentence(one.lastProblem);
+            button = "Update";
+            break;
+        case State::Gone:
+            // the world's server keeps the file it fetched until it next starts, so vehicles drive on for now
+            line = one.lastProblem.isEmpty()
+                ? QString("Its collision file is private or gone: vehicles will stop driving on this when the world restarts")
+                : sentence(one.lastProblem);
+            button = "Update";
+            break;
+        case State::Working:
+            if (!one.underWay) {
+                line = "Waiting to be made driveable…";
+            } else if (one.percent > 0) {
+                line = QString("Making driveable… %1%").arg(one.percent);
+            } else {
+                line = "Making driveable…";
+            }
+            break;
+        case State::NotYet:
+            if (!one.refusal.isEmpty()) {
+                // nothing a press would mend: the reason, no button
+                line = one.refusal.startsWith("Sign in") ? one.refusal : "Vehicles can't drive on this yet. " + sentence(one.refusal);
+            } else if (!one.lastProblem.isEmpty()) {
+                line = sentence(one.lastProblem);
+                button = "Make Driveable";
+            } else {
+                line = "Vehicles can't drive on this yet";
+                button = "Make Driveable";
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+// several selected: how many can be driven on, and one button for those a press would mend
+struct Several {
+    int total { 0 };
+    int driveable { 0 };    // recorded: Driveable, Changed and Gone together
+    int working { 0 };
+    int canBake { 0 };      // NotYet with no refusal
+    int changed { 0 };
+    int gone { 0 };
+
+    void count(State state, bool refused) {
+        total++;
+        switch (state) {
+            case State::Driveable: driveable++; break;
+            case State::Changed: driveable++; changed++; break;
+            case State::Gone: driveable++; gone++; break;
+            case State::Working: working++; break;
+            case State::NotYet: canBake += refused ? 0 : 1; break;
+            default: break;
+        }
+    }
+};
+
+inline void words(const Several& several, QString& line, QString& button) {
+    line.clear();
+    button.clear();
+    if (several.working > 0) {
+        line = QString("Making driveable… %1 to go").arg(several.working);
+        return;
+    }
+    line = QString("Vehicles can drive on %1 of these %2").arg(several.driveable).arg(several.total);
+    if (several.changed > 0) {
+        line += QString("; %1 changed since").arg(several.changed);
+    }
+    if (several.gone > 0) {
+        line += QString("; %1 with a collision file that is private or gone").arg(several.gone);
+    }
+    button = several.canBake > 0 ? QString("Make Driveable") : several.changed + several.gone > 0 ? QString("Update") : QString();
+}
+
+}   // namespace collisionrules
+
+#endif // hifi_CollisionRules_h

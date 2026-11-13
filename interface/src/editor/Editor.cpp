@@ -2350,24 +2350,22 @@ QList<QUuid> Editor::collisionFileFollows(const QString& key, const QList<QUuid>
         if (!EditorUndo::snapshot(ids[i], now) || now.getType() != EntityTypes::Model) {
             continue;
         }
-        // "now" is the entity before this edit, but for a scrub's end; none of the three keys is scrubbed
-        const ShapeType shape = shapeEdit ? after[i].getShapeType() : now.getShapeType();
-        const bool dynamic = dynamicEdit ? after[i].getDynamic() : now.getDynamic();
-        const QString modelURL = modelEdit ? after[i].getModelURL() : now.getModelURL();
-        const bool read = shape == SHAPE_TYPE_STATIC_MESH && !dynamic;
-        const bool wasRead = now.getShapeType() == SHAPE_TYPE_STATIC_MESH && !now.getDynamic();
-        const QString recorded = now.getCompoundShapeURL();
-        const bool isCollisionFile = hfm::collisionfile::isFileName(QUrl(recorded).path());
-        const bool modelChanged = modelEdit && modelURL != now.getModelURL();
-        // the address goes: a collision file when it is no longer read or is the earlier model's; a compound shape's
-        // own address when the shape becomes the static mesh, which would read it as a collision file
-        const bool drop = !recorded.isEmpty()
-            && (isCollisionFile ? (!read || modelChanged) : (read && shapeEdit));
-        if (drop) {
-            before[i].setCompoundShapeURL(recorded);
+        // "now" is the entity before this edit, but for a scrub's end; none of the three keys is scrubbed. The rule
+        // itself is in CollisionRules.h.
+        collisionrules::Shape was;
+        was.staticMesh = now.getShapeType() == SHAPE_TYPE_STATIC_MESH;
+        was.dynamic = now.getDynamic();
+        was.modelURL = now.getModelURL();
+        was.recorded = now.getCompoundShapeURL();
+        const collisionrules::Edit edit = shapeEdit ? collisionrules::Edit::Shape
+            : dynamicEdit ? collisionrules::Edit::Dynamic : collisionrules::Edit::Model;
+        const collisionrules::Follows follows = collisionrules::follows(edit, was,
+            after[i].getShapeType() == SHAPE_TYPE_STATIC_MESH, after[i].getDynamic(), after[i].getModelURL());
+        if (follows.drop) {
+            before[i].setCompoundShapeURL(was.recorded);
             after[i].setCompoundShapeURL(QString());
         }
-        if (read && (!wasRead || modelChanged) && !modelURL.isEmpty()) {
+        if (follows.bake) {
             toBake << ids[i];
         }
     }
