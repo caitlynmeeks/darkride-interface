@@ -189,6 +189,11 @@ QCborValue encodeMaterial(const ValueCodec& codec, const scriptable::ScriptableM
         put("lightmapParams", Material::LIGHTMAP_PARAMS, false, QCborValue());
         put("materialParams", Material::MATERIAL_PARAMS, false, QCborValue());
         put("cullFaceMode", Material::CULL_FACE_MODE, !material.cullFaceMode.isEmpty(), material.cullFaceMode);
+        // it goes with the cull face mode, falling through with it, so a copy into a Material entity keeps it
+        if (!fallsThrough(material, Material::CULL_FACE_MODE) && !material.cullFaceMode.isEmpty() &&
+            !material.doubleSidedNormals.isEmpty()) {
+            map.insert(QStringLiteral("doubleSidedNormals"), material.doubleSidedNormals);
+        }
     } else if (material.model.toStdString() == Material::HIFI_SHADER_SIMPLE) {
         map.insert(QStringLiteral("procedural"), material.procedural);
     }
