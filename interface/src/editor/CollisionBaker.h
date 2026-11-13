@@ -33,6 +33,7 @@
 #include <QtCore/QSet>
 #include <QtCore/QObject>
 #include <QtCore/QString>
+#include <QtCore/QStringList>
 #include <QtCore/QUuid>
 
 #include <DependencyManager.h>
@@ -148,6 +149,8 @@ private:
     void askHeader(const QString& url);
     // a file in the world's own files: asked of the world's asset server
     void askWorldHeader(const QString& url);
+    void askNextWorldHeader();
+    void worldHeaderAnswered(const QString& url, bool gone, const QByteArray& bytes);
     void headerGone(const QString& url);
     void headerRead(const QString& url, const QByteArray& bytes);
 
@@ -160,6 +163,8 @@ private:
     QSet<QString> _headersAsked;
     // files in the world's own files, with when their header was last asked for (msecs since the epoch)
     QHash<QString, qint64> _worldAsked;
+    QStringList _worldWaiting;      // asked for, waiting their turn
+    int _worldAsking { 0 };         // out at the world's asset server now
     // files whose address answered "private or gone", with when (msecs since the epoch): asked again now and then,
     // since their owner can make them public again
     QHash<QString, qint64> _gone;

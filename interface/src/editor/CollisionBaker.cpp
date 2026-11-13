@@ -55,6 +55,7 @@ namespace {
     // a file's source extents against the shown model's, in the model's own units: the same model gives them bit for
     // bit, so this much allows only for a model exported again with rounding
     const float SAME_EXTENTS_WITHIN = 0.001f;
+    const int MAX_WORLD_ASKS = 4;                    // world's-files headers asked for at a time
     const qint64 WORLD_ASK_AGAIN_MSECS = 10 * 1000;  // a world's-files header not read is asked for this often at most
     const qint64 GONE_ASK_AGAIN_MSECS = 30 * 1000;   // a file that answered "private or gone" is asked for this often
 
@@ -268,16 +269,13 @@ void CollisionBaker::askHeader(const QString& url) {
 
 // A file in the world's own files: its path's entry in the asset server's map, then the file's first HEADER_BYTES and
 // no more. Two small requests, once for each file; a world whose asset server doesn't answer is asked again no
-// sooner than WORLD_ASK_AGAIN_MSECS later, however often the Inspector looks.
+// sooner than WORLD_ASK_AGAIN_MSECS later, however often the Inspector looks. At most MAX_WORLD_ASKS files are asked
+// at a time, the rest in their turn: a few hundred Models selected together never stand in front of what the world
+// is loading through the same server.
 void CollisionBaker::askWorldHeader(const QString& url) {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     auto tried = _worldAsked.constFind(url);
     if (tried != _worldAsked.constEnd() && now - tried.value() < WORLD_ASK_AGAIN_MSECS) {
-        return;
-    }
-    auto assets = DependencyManager::get<AssetClient>();
-    auto mapping = assets ? assets->createGetMappingRequest(QUrl(url).path()) : nullptr;
-    if (!mapping) {
         return;
     }
     const int MAX_REMEMBERED = 4096;    // as _named: files long gone are let go with the rest
@@ -286,34 +284,52 @@ void CollisionBaker::askWorldHeader(const QString& url) {
     }
     _worldAsked.insert(url, now);
     _headersAsked.insert(url);
-    connect(mapping, &GetMappingRequest::finished, this, [this, url](GetMappingRequest* mapping) {
-        mapping->deleteLater();
-        if (mapping->getError() != MappingRequest::NoError) {
-            _headersAsked.remove(url);
-            if (mapping->getError() == MappingRequest::NotFound) {
-                headerGone(url);    // taken out of the world's files: only this answer says so
-            }
-            return;
-        }
+    _worldWaiting << url;
+    askNextWorldHeader();
+}
+
+void CollisionBaker::askNextWorldHeader() {
+    while (_worldAsking < MAX_WORLD_ASKS && !_worldWaiting.isEmpty()) {
+        const QString url = _worldWaiting.takeFirst();
         auto assets = DependencyManager::get<AssetClient>();
-        auto read = assets ? assets->createRequest(mapping->getHash(),
-                                                   ByteRange { 0, (int64_t)hfm::collisionfile::HEADER_BYTES }) : nullptr;
-        if (!read) {
+        auto mapping = assets ? assets->createGetMappingRequest(QUrl(url).path()) : nullptr;
+        if (!mapping) {
             _headersAsked.remove(url);
-            return;
+            continue;
         }
-        connect(read, &AssetRequest::finished, this, [this, url](AssetRequest* read) {
-            read->deleteLater();
-            _headersAsked.remove(url);
-            if (read->getError() == AssetRequest::NotFound) {
-                headerGone(url);
-            } else if (read->getError() == AssetRequest::NoError) {
-                headerRead(url, read->getData());
+        ++_worldAsking;
+        connect(mapping, &GetMappingRequest::finished, this, [this, url](GetMappingRequest* mapping) {
+            mapping->deleteLater();
+            auto assets = DependencyManager::get<AssetClient>();
+            auto read = mapping->getError() == MappingRequest::NoError && assets
+                ? assets->createRequest(mapping->getHash(), ByteRange { 0, (int64_t)hfm::collisionfile::HEADER_BYTES })
+                : nullptr;
+            if (!read) {
+                // taken out of the world's files: only that answer says so
+                worldHeaderAnswered(url, mapping->getError() == MappingRequest::NotFound, QByteArray());
+                return;
             }
+            connect(read, &AssetRequest::finished, this, [this, url](AssetRequest* read) {
+                read->deleteLater();
+                worldHeaderAnswered(url, read->getError() == AssetRequest::NotFound,
+                                    read->getError() == AssetRequest::NoError ? read->getData() : QByteArray());
+            });
+            read->start();
         });
-        read->start();
-    });
-    mapping->start();
+        mapping->start();
+    }
+}
+
+// the end of one file's asking, however it ended: its place goes to the next that waits
+void CollisionBaker::worldHeaderAnswered(const QString& url, bool gone, const QByteArray& bytes) {
+    --_worldAsking;
+    _headersAsked.remove(url);   // a file not read is asked for again at a later look
+    if (gone) {
+        headerGone(url);
+    } else if (!bytes.isEmpty()) {
+        headerRead(url, bytes);
+    }
+    askNextWorldHeader();
 }
 
 void CollisionBaker::headerGone(const QString& url) {
