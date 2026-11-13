@@ -82,7 +82,11 @@ std::vector<Detection> decodeDetections(const float* boxes, const float* logits,
                                         int coordinates, int inputSize, float minScore, float minOverlap,
                                         int maxDetections);
 
-// The square's pixels into a width x height x 3 tensor: bilinear, black outside the frame, 0 to 255 mapped to low to
-// high. The frame is RGB32.
+// what a crop holds outside the frame: black (MediaPipe's face and hand graphs) or the frame's nearest edge pixel
+// (its pose landmarks graph)
+enum class SampleBorder { Black, Edge };
+
+// The square's pixels into a width x height x 3 tensor: bilinear, 0 to 255 mapped to low to high, outside the frame
+// as border says. The frame is RGB32.
 void sampleSquare(const QImage& frame, const CropSquare& square, int width, int height, float low, float high,
-                  float* out);
+                  float* out, SampleBorder border = SampleBorder::Black);

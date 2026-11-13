@@ -11,7 +11,8 @@
 
 set(TARGET_NAME face-tracking-plugin)
 
-# The models: MediaPipe's face_landmarker.task and hand_landmarker.task (float16, version 1; Apache-2.0, Google), each
+# The models: MediaPipe's face_landmarker.task, hand_landmarker.task and pose_landmarker_lite.task (float16, version 1;
+# Apache-2.0, Google), each
 # checked against its hash and embedded uncompressed in this plugin, read only while tracking is on. Each is downloaded
 # once into a folder outside the build trees, or a local copy given with -D<NAME>_TASK=<file> (offline builds). A
 # download or hash that fails stops the configure, so no build ships tracking without its models.
@@ -60,12 +61,16 @@ mediapipe_task(face_landmarker
 mediapipe_task(hand_landmarker
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
   "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1" HAND_LANDMARKER_FILE)
+mediapipe_task(pose_landmarker_lite
+  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+  "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a" POSE_LANDMARKER_FILE)
 
 set(MODELS_QRC "${CMAKE_CURRENT_BINARY_DIR}/face-tracking.qrc")
 file(WRITE "${MODELS_QRC}"
      "<!DOCTYPE RCC><RCC version=\"1.0\"><qresource prefix=\"/face-tracking\">"
      "<file alias=\"face_landmarker.task\">${FACE_LANDMARKER_FILE}</file>"
-     "<file alias=\"hand_landmarker.task\">${HAND_LANDMARKER_FILE}</file></qresource></RCC>\n")
+     "<file alias=\"hand_landmarker.task\">${HAND_LANDMARKER_FILE}</file>"
+     "<file alias=\"pose_landmarker_lite.task\">${POSE_LANDMARKER_FILE}</file></qresource></RCC>\n")
 
 setup_hifi_plugin(Multimedia Qml)
 link_hifi_libraries(shared controllers ui plugins ui-plugins input-plugins script-engine)

@@ -190,7 +190,7 @@ std::vector<Detection> decodeDetections(const float* boxes, const float* logits,
 }
 
 void sampleSquare(const QImage& frame, const CropSquare& square, int width, int height, float low, float high,
-                  float* out) {
+                  float* out, SampleBorder border) {
     const float scale = (high - low) / 255.0f;
     const float c = std::cos(square.rotation);
     const float s = std::sin(square.rotation);
@@ -198,8 +198,12 @@ void sampleSquare(const QImage& frame, const CropSquare& square, int width, int 
     const int frameHeight = frame.height();
     const uchar* bits = frame.constBits();
     const int stride = frame.bytesPerLine();
+    const bool edge = border == SampleBorder::Edge;
     auto pixel = [&](int x, int y) -> QRgb {
-        if (x < 0 || y < 0 || x >= frameWidth || y >= frameHeight) {
+        if (edge) {
+            x = std::min(std::max(x, 0), frameWidth - 1);
+            y = std::min(std::max(y, 0), frameHeight - 1);
+        } else if (x < 0 || y < 0 || x >= frameWidth || y >= frameHeight) {
             return 0;
         }
         return reinterpret_cast<const QRgb*>(bits + y * stride)[x];
