@@ -25,6 +25,9 @@ private slots:
     void theUnitSpaceDoesNotDependOnTheModelsSizeOrPlace();
     void aModelWithNoTrianglesGivesNone();
     void sourceExtentsAreTheCornersTheBakeWrites();
+    void aSmoothModelOverTheCountIsSimplifiedInsideTheLimit();
+    void aRoughModelOverTheCountIsRefusedNotFlattened();
+    void aModelUnderTheCountIsNeverSimplified();
 };
 
 #endif // hifi_CollisionBakeTests_h

@@ -16,6 +16,7 @@
 #include <AnimSkeleton.h>
 #include <Extents.h>
 #include <hfm/HFMModelMath.h>
+#include <model-baker/SimplifyCollisionMesh.h>
 
 namespace collisionbake {
 
@@ -38,6 +39,8 @@ void prepare(hfm::Model& model) {
     }
 }
 
+const char* const TOO_DETAILED = "Too detailed to drive on: choose a simpler Collision Model";
+
 bool sourceExtents(const hfm::Model& model, glm::vec3& minimum, glm::vec3& maximum) {
     Extents meshExtents = model.meshExtents;
     if (!meshExtents.isValid()) {
@@ -53,7 +56,7 @@ bool sourceExtents(const hfm::Model& model, glm::vec3& minimum, glm::vec3& maxim
     return true;
 }
 
-bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error) {
+bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error, float maxSimplifyError) {
     Extents meshExtents = model.meshExtents;
     if (!meshExtents.isValid()) {
         hfm::calculateExtentsForModel(meshExtents, model.shapes);
@@ -113,6 +116,26 @@ bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error) {
     if (hfm::collisionfile::weld(result) < 1) {
         error = "The model has no triangles.";
         return false;
+    }
+    if (result.numTriangles() > hfm::collisionfile::MAX_TRIANGLES) {
+        // The simplifier measures in the model's true proportions, not in the unit space's (each axis stretched by
+        // its own amount). It moves no point, so the unit-space points stay and only the triangles change.
+        std::vector<glm::vec3> modelPoints(result.points.size());
+        for (size_t i = 0; i < modelPoints.size(); ++i) {
+            modelPoints[i] = result.points[i] * meshDimensions;
+        }
+        const float allowed = glm::clamp(maxSimplifyError, 0.0f, MAX_SIMPLIFY_ERROR);
+        float made = 0.0f;
+        if (!baker::simplifyCollisionMesh(modelPoints, result.indices, hfm::collisionfile::MAX_TRIANGLES, allowed, made)) {
+            error = TOO_DETAILED;
+            return false;
+        }
+        result.simplifyError = made;
+        // the points no triangle names any more go
+        if (hfm::collisionfile::weld(result) < 1) {
+            error = "The model has no triangles.";
+            return false;
+        }
     }
     const glm::vec3 lowest(-hfm::collisionfile::UNIT_SPACE_MARGIN);
     const glm::vec3 highest(1.0f + hfm::collisionfile::UNIT_SPACE_MARGIN);
