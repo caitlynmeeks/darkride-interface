@@ -11,8 +11,10 @@
 #  Writes the typed Rust API (darkride/src/api.rs) from the engine's API list: the file Script.dumpApi writes
 #  (tests-manual/wasm-scripting/dump-api.sh), which holds every global a script sees with its methods, properties
 #  and signals.
-#      generate-api.py <api list .json> [--check]
-#  --check writes nothing and exits 1 when the api.rs in the tree differs from what the list gives now.
+#      generate-api.py <client list .json> [<world-script list .json>] [--check]
+#  --check writes nothing and exits 1 when the api.rs in the tree differs from what the lists give now.
+#  With the second list (the entity_client context: what a world's script may use), every function a world's
+#  script does not have says so in its documentation.
 #
 #  One unit struct per global; a function per method, a reader (and a writer) per property, on_<signal> per
 #  signal. Rust has no overloads: of several forms of one name the one with the fewest arguments keeps the name,
@@ -98,7 +100,19 @@ def method_names(methods):
     return named
 
 
-def generate(api):
+CLIENT_ONLY = "    /// Not for a world's script: only a script the visitor runs themselves has it."
+
+
+def members(world, global_name):
+    """The methods (by signature), properties and signals a world's script has on a global; None without a list."""
+    if world is None:
+        return None
+    meta = world["globals"].get(global_name, {}).get("meta") or {}
+    return ({m["signature"] for m in meta.get("methods", [])}, {p["name"] for p in meta.get("properties", [])},
+            {s["name"] for s in meta.get("signals", [])})
+
+
+def generate(api, world=None):
     out = []
     emit = out.append
     emit("//")
@@ -124,7 +138,7 @@ def generate(api):
     emit("fn object(name: &str) -> Result<Object> {")
     emit('    crate::global(name).ok_or_else(|| Error::new("ReferenceError", &format!("this script has no {name}")))')
     emit("}")
-    counts = {"globals": 0, "methods": 0, "properties": 0, "signals": 0}
+    counts = {"globals": 0, "methods": 0, "client only": 0, "properties": 0, "signals": 0}
     for global_name in sorted(api["globals"], key=str.lower):
         record = api["globals"][global_name]
         meta = record.get("meta")
@@ -142,6 +156,7 @@ def generate(api):
         emit(f'        object("{global_name}")')
         emit("    }")
         used = {"object"}
+        has = members(world, global_name)
         own = lambda member: member.get("declaringClass") != "QObject"
         for method, name in method_names([m for m in meta["methods"] if own(m)]):
             name = unique(name, used)
@@ -149,6 +164,9 @@ def generate(api):
             counts["methods"] += 1
             emit("")
             emit(f"    /// `{global_name}.{method['signature']}`")
+            if has and method["signature"] not in has[0]:
+                counts["client only"] += 1
+                emit(CLIENT_ONLY)
             emit(f"    pub fn {name}({declared}) -> Result<{result_type(method['returns'])}> {{")
             emit(f'        Ok(FromHost::from_host(Self::object()?.call("{method["name"]}", &[{passed}])?))')
             emit("    }")
@@ -159,6 +177,8 @@ def generate(api):
                 name = unique(snake(prop["name"]), used)
                 emit("")
                 emit(f"    /// Reads `{global_name}.{prop['name']}`.")
+                if has and prop["name"] not in has[1]:
+                    emit(CLIENT_ONLY)
                 emit(f"    pub fn {name}() -> Result<{result_type(prop['type'])}> {{")
                 emit(f'        Ok(FromHost::from_host(Self::object()?.get("{prop["name"]}")?))')
                 emit("    }")
@@ -167,6 +187,8 @@ def generate(api):
                 rust = TYPES.get(prop["type"], (None, None))[0] or "impl Into<Value>"
                 emit("")
                 emit(f"    /// Writes `{global_name}.{prop['name']}`.")
+                if has and prop["name"] not in has[1]:
+                    emit(CLIENT_ONLY)
                 emit(f"    pub fn {name}(value: {rust}) -> Result<()> {{")
                 emit(f'        Self::object()?.set("{prop["name"]}", value)')
                 emit("    }")
@@ -181,6 +203,8 @@ def generate(api):
             emit("")
             emit(f"    /// Runs `handler` each time `{global_name}.{signal['name']}` fires, with its arguments ({names or 'none'}).")
             emit("    /// None when this script has no such global or signal.")
+            if has and signal["name"] not in has[2]:
+                emit(CLIENT_ONLY)
             emit(f"    pub fn {name}(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {{")
             emit(f'        Self::object().ok()?.connect("{signal["name"]}", handler)')
             emit("    }")
@@ -190,13 +214,13 @@ def generate(api):
 
 if __name__ == "__main__":
     paths = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(paths) != 1:
-        sys.exit("usage: generate-api.py <api list .json> [--check]")
-    text, counts = generate(json.load(open(paths[0])))
+    if len(paths) not in (1, 2):
+        sys.exit("usage: generate-api.py <client list .json> [<world-script list .json>] [--check]")
+    text, counts = generate(*[json.load(open(path)) for path in paths])
     summary = ", ".join(f"{n} {what}" for what, n in counts.items())
     if "--check" in sys.argv:
         same = os.path.exists(OUT) and open(OUT).read() == text
-        print(f"api.rs {'matches' if same else 'DIFFERS FROM'} the list ({summary})")
+        print(f"api.rs {'matches' if same else 'DIFFERS FROM'} the lists ({summary})")
         sys.exit(0 if same else 1)
     open(OUT, "w").write(text)
     print(f"wrote {OUT}: {summary}, {len(text.splitlines())} lines")

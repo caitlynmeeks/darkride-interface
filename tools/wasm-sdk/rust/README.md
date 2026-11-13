@@ -8,8 +8,9 @@ starter template and the docs are still to come.
 
 The typed API (`darkride::api`) has a struct per global and a Rust function per call, so the editor completes names
 and a typo is a build error: `Entities::add_entity(properties)?`, `MyAvatar::position()?`, `Script::on_update(|args|
-...)`. It is generated from the engine's API list by `generate-api.py <list.json>` (`--check` says whether the file in
-the tree still matches the list). A call can also be made by name: `entities.call("addEntity", &[properties])`.
+...)`. It is generated from the engine's API lists by `generate-api.py <client list> <world-script list>` (`--check`
+says whether the file in the tree still matches them); a call that a world's script does not have says so in its
+documentation. A call can also be made by name: `entities.call("addEntity", &[properties])`.
 Functions a script does not use add nothing to its module.
 
 ## A script

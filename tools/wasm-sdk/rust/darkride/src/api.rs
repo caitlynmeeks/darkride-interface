@@ -50,6 +50,16 @@ impl About {
     pub fn platform() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("platform")?))
     }
+
+    /// Reads `About.buildCommit`.
+    pub fn build_commit() -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.get("buildCommit")?))
+    }
+
+    /// Reads `About.buildLine`.
+    pub fn build_line() -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.get("buildLine")?))
+    }
 }
 
 /// `Account` (AccountServicesScriptingInterface).
@@ -62,87 +72,103 @@ impl Account {
     }
 
     /// `Account.getDownloadInfo()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_download_info() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getDownloadInfo", &[])?))
     }
 
     /// `Account.updateDownloadInfo()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn update_download_info() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("updateDownloadInfo", &[])?))
     }
 
     /// `Account.isLoggedIn()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_logged_in() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isLoggedIn", &[])?))
     }
 
     /// `Account.checkAndSignalForAccessToken()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn check_and_signal_for_access_token() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("checkAndSignalForAccessToken", &[])?))
     }
 
     /// `Account.logOut()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn log_out() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("logOut", &[])?))
     }
 
     /// Reads `Account.username`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn username() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("username")?))
     }
 
     /// Reads `Account.loggedIn`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn logged_in() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("loggedIn")?))
     }
 
     /// Reads `Account.findableBy`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn findable_by() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("findableBy")?))
     }
 
     /// Writes `Account.findableBy`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_findable_by(value: &str) -> Result<()> {
         Self::object()?.set("findableBy", value)
     }
 
     /// Reads `Account.metaverseServerURL`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn metaverse_server_url() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("metaverseServerURL")?))
     }
 
     /// Runs `handler` each time `Account.connected` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_connected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("connected", handler)
     }
 
     /// Runs `handler` each time `Account.disconnected` fires, with its arguments (reason).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_disconnected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("disconnected", handler)
     }
 
     /// Runs `handler` each time `Account.myUsernameChanged` fires, with its arguments (username).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_my_username_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("myUsernameChanged", handler)
     }
 
     /// Runs `handler` each time `Account.downloadInfoChanged` fires, with its arguments (info).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_download_info_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("downloadInfoChanged", handler)
     }
 
     /// Runs `handler` each time `Account.findableByChanged` fires, with its arguments (discoverabilityMode).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_findable_by_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("findableByChanged", handler)
     }
 
     /// Runs `handler` each time `Account.loggedInChanged` fires, with its arguments (loggedIn).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_logged_in_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("loggedInChanged", handler)
     }
@@ -158,87 +184,103 @@ impl AccountServices {
     }
 
     /// `AccountServices.getDownloadInfo()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_download_info() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getDownloadInfo", &[])?))
     }
 
     /// `AccountServices.updateDownloadInfo()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn update_download_info() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("updateDownloadInfo", &[])?))
     }
 
     /// `AccountServices.isLoggedIn()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_logged_in() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isLoggedIn", &[])?))
     }
 
     /// `AccountServices.checkAndSignalForAccessToken()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn check_and_signal_for_access_token() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("checkAndSignalForAccessToken", &[])?))
     }
 
     /// `AccountServices.logOut()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn log_out() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("logOut", &[])?))
     }
 
     /// Reads `AccountServices.username`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn username() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("username")?))
     }
 
     /// Reads `AccountServices.loggedIn`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn logged_in() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("loggedIn")?))
     }
 
     /// Reads `AccountServices.findableBy`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn findable_by() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("findableBy")?))
     }
 
     /// Writes `AccountServices.findableBy`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_findable_by(value: &str) -> Result<()> {
         Self::object()?.set("findableBy", value)
     }
 
     /// Reads `AccountServices.metaverseServerURL`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn metaverse_server_url() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("metaverseServerURL")?))
     }
 
     /// Runs `handler` each time `AccountServices.connected` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_connected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("connected", handler)
     }
 
     /// Runs `handler` each time `AccountServices.disconnected` fires, with its arguments (reason).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_disconnected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("disconnected", handler)
     }
 
     /// Runs `handler` each time `AccountServices.myUsernameChanged` fires, with its arguments (username).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_my_username_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("myUsernameChanged", handler)
     }
 
     /// Runs `handler` each time `AccountServices.downloadInfoChanged` fires, with its arguments (info).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_download_info_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("downloadInfoChanged", handler)
     }
 
     /// Runs `handler` each time `AccountServices.findableByChanged` fires, with its arguments (discoverabilityMode).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_findable_by_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("findableByChanged", handler)
     }
 
     /// Runs `handler` each time `AccountServices.loggedInChanged` fires, with its arguments (loggedIn).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_logged_in_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("loggedInChanged", handler)
     }
@@ -269,31 +311,37 @@ impl AddressManager {
     }
 
     /// `AddressManager.goBack()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_back() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goBack", &[])?))
     }
 
     /// `AddressManager.goForward()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_forward() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goForward", &[])?))
     }
 
     /// `AddressManager.goToLocalSandbox()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_to_local_sandbox() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goToLocalSandbox", &[])?))
     }
 
     /// `AddressManager.goToLocalSandbox(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_to_local_sandbox_with_path(path: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goToLocalSandbox", &[path.into()])?))
     }
 
     /// `AddressManager.goToLocalSandbox(QString,LookupTrigger)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_to_local_sandbox_with_path_trigger(path: &str, trigger: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goToLocalSandbox", &[path.into(), trigger.into()])?))
     }
 
     /// `AddressManager.reconnect()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn reconnect() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("reconnect", &[])?))
     }
@@ -319,36 +367,49 @@ impl AddressManager {
     }
 
     /// `AddressManager.goToLastAddress()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_to_last_address() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goToLastAddress", &[])?))
     }
 
     /// `AddressManager.canGoBack()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn can_go_back() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("canGoBack", &[])?))
     }
 
+    /// `AddressManager.canGoForward()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn can_go_forward() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("canGoForward", &[])?))
+    }
+
     /// `AddressManager.refreshPreviousLookup()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn refresh_previous_lookup() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("refreshPreviousLookup", &[])?))
     }
 
     /// `AddressManager.storeCurrentAddress()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn store_current_address() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("storeCurrentAddress", &[])?))
     }
 
     /// `AddressManager.copyAddress()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn copy_address() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("copyAddress", &[])?))
     }
 
     /// `AddressManager.copyPath()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn copy_path() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("copyPath", &[])?))
     }
 
     /// `AddressManager.lookupShareableNameForDomainID(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn lookup_shareable_name_for_domain_id(domain_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("lookupShareableNameForDomainID", &[domain_id.into()])?))
     }
@@ -409,16 +470,25 @@ impl AddressManager {
         Self::object().ok()?.connect("lookupResultsFinished", handler)
     }
 
-    /// Runs `handler` each time `AddressManager.lookupResultIsOffline` fires, with its arguments (none).
+    /// Runs `handler` each time `AddressManager.lookupResultIsOffline` fires, with its arguments (name, isUser).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_lookup_result_is_offline(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("lookupResultIsOffline", handler)
     }
 
-    /// Runs `handler` each time `AddressManager.lookupResultIsNotFound` fires, with its arguments (none).
+    /// Runs `handler` each time `AddressManager.lookupResultIsNotFound` fires, with its arguments (name, isUser).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_lookup_result_is_not_found(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("lookupResultIsNotFound", handler)
+    }
+
+    /// Runs `handler` each time `AddressManager.lookupResultIsRefused` fires, with its arguments (name, isUser).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_lookup_result_is_refused(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultIsRefused", handler)
     }
 
     /// Runs `handler` each time `AddressManager.possibleDomainChangeRequired` fires, with its arguments (domainURL, domainID).
@@ -579,54 +649,24 @@ impl Assets {
         Ok(FromHost::from_host(Self::object()?.call("hashDataHex", &[data.into()])?))
     }
 
-    /// `Assets.uploadData(QString,QScriptValue)`
-    pub fn upload_data(data: &str, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("uploadData", &[data.into(), callback.into()])?))
-    }
-
     /// `Assets.uploadData(QString,ScriptCallback)`
-    pub fn upload_data_with_q_string_script_callback(data: &str, callback: impl Into<Value>) -> Result<Value> {
+    pub fn upload_data(data: &str, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("uploadData", &[data.into(), callback.into()])?))
-    }
-
-    /// `Assets.downloadData(QString,QScriptValue)`
-    pub fn download_data(url: &str, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("downloadData", &[url.into(), callback.into()])?))
     }
 
     /// `Assets.downloadData(QString,ScriptCallback)`
-    pub fn download_data_with_q_string_script_callback(url: &str, callback: impl Into<Value>) -> Result<Value> {
+    pub fn download_data(url: &str, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("downloadData", &[url.into(), callback.into()])?))
     }
 
-    /// `Assets.setMapping(QString,QString,QScriptValue)`
-    pub fn set_mapping(path: &str, hash: &str, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setMapping", &[path.into(), hash.into(), callback.into()])?))
-    }
-
     /// `Assets.setMapping(QString,QString,ScriptCallback)`
-    pub fn set_mapping_with_q_string_q_string_script_callback(path: &str, hash: &str, callback: impl Into<Value>) -> Result<Value> {
+    pub fn set_mapping(path: &str, hash: &str, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("setMapping", &[path.into(), hash.into(), callback.into()])?))
-    }
-
-    /// `Assets.getMapping(QString,QScriptValue)`
-    pub fn get_mapping(path: &str, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("getMapping", &[path.into(), callback.into()])?))
     }
 
     /// `Assets.getMapping(QString,ScriptCallback)`
-    pub fn get_mapping_with_q_string_script_callback(path: &str, callback: impl Into<Value>) -> Result<Value> {
+    pub fn get_mapping(path: &str, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getMapping", &[path.into(), callback.into()])?))
-    }
-
-    /// `Assets.setBakingEnabled(QString,bool,QScriptValue)`
-    pub fn set_baking_enabled(path: &str, enabled: bool, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setBakingEnabled", &[path.into(), enabled.into(), callback.into()])?))
-    }
-
-    /// `Assets.setBakingEnabled(QString,bool,ScriptCallback)`
-    pub fn set_baking_enabled_with_q_string_bool_script_callback(path: &str, enabled: bool, callback: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("setBakingEnabled", &[path.into(), enabled.into(), callback.into()])?))
     }
 
     /// `Assets.sendFakedHandshake()`
@@ -634,94 +674,34 @@ impl Assets {
         Ok(FromHost::from_host(Self::object()?.call("sendFakedHandshake", &[])?))
     }
 
-    /// `Assets.getAsset(QScriptValue,QScriptValue)`
-    pub fn get_asset(options: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("getAsset", &[options.into(), scope.into()])?))
-    }
-
     /// `Assets.getAsset(QVariant,ScriptCallback)`
-    pub fn get_asset_with_callback(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn get_asset(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getAsset", &[options.into(), callback.into()])?))
     }
 
-    /// `Assets.getAsset(QScriptValue,QScriptValue,QScriptValue)`
-    pub fn get_asset_with_callback_2(options: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("getAsset", &[options.into(), scope.into(), callback.into()])?))
-    }
-
-    /// `Assets.putAsset(QScriptValue,QScriptValue)`
-    pub fn put_asset(options: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("putAsset", &[options.into(), scope.into()])?))
-    }
-
     /// `Assets.putAsset(QVariant,ScriptCallback)`
-    pub fn put_asset_with_callback(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn put_asset(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("putAsset", &[options.into(), callback.into()])?))
     }
 
-    /// `Assets.putAsset(QScriptValue,QScriptValue,QScriptValue)`
-    pub fn put_asset_with_callback_2(options: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("putAsset", &[options.into(), scope.into(), callback.into()])?))
-    }
-
-    /// `Assets.deleteAsset(QScriptValue,QScriptValue)`
-    pub fn delete_asset(options: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("deleteAsset", &[options.into(), scope.into()])?))
-    }
-
     /// `Assets.deleteAsset(QVariant,ScriptCallback)`
-    pub fn delete_asset_with_callback(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn delete_asset(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("deleteAsset", &[options.into(), callback.into()])?))
     }
 
-    /// `Assets.deleteAsset(QScriptValue,QScriptValue,QScriptValue)`
-    pub fn delete_asset_with_callback_2(options: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("deleteAsset", &[options.into(), scope.into(), callback.into()])?))
-    }
-
-    /// `Assets.resolveAsset(QScriptValue,QScriptValue)`
-    pub fn resolve_asset(options: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("resolveAsset", &[options.into(), scope.into()])?))
-    }
-
     /// `Assets.resolveAsset(QVariant,ScriptCallback)`
-    pub fn resolve_asset_with_callback(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn resolve_asset(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("resolveAsset", &[options.into(), callback.into()])?))
     }
 
-    /// `Assets.resolveAsset(QScriptValue,QScriptValue,QScriptValue)`
-    pub fn resolve_asset_with_callback_2(options: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("resolveAsset", &[options.into(), scope.into(), callback.into()])?))
-    }
-
-    /// `Assets.decompressData(QScriptValue,QScriptValue)`
-    pub fn decompress_data(options: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("decompressData", &[options.into(), scope.into()])?))
-    }
-
     /// `Assets.decompressData(QVariant,ScriptCallback)`
-    pub fn decompress_data_with_callback(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn decompress_data(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("decompressData", &[options.into(), callback.into()])?))
     }
 
-    /// `Assets.decompressData(QScriptValue,QScriptValue,QScriptValue)`
-    pub fn decompress_data_with_callback_2(options: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("decompressData", &[options.into(), scope.into(), callback.into()])?))
-    }
-
-    /// `Assets.compressData(QScriptValue,QScriptValue)`
-    pub fn compress_data(options: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("compressData", &[options.into(), scope.into()])?))
-    }
-
     /// `Assets.compressData(QVariant,ScriptCallback)`
-    pub fn compress_data_with_callback(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn compress_data(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("compressData", &[options.into(), callback.into()])?))
-    }
-
-    /// `Assets.compressData(QScriptValue,QScriptValue,QScriptValue)`
-    pub fn compress_data_with_callback_2(options: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("compressData", &[options.into(), scope.into(), callback.into()])?))
     }
 
     /// `Assets.initializeCache()`
@@ -734,79 +714,29 @@ impl Assets {
         Ok(FromHost::from_host(Self::object()?.call("canWriteCacheValue", &[url.into()])?))
     }
 
-    /// `Assets.getCacheStatus(QScriptValue)`
-    pub fn get_cache_status(scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("getCacheStatus", &[scope.into()])?))
-    }
-
     /// `Assets.getCacheStatus(ScriptCallback)`
-    pub fn get_cache_status_with_callback(callback: impl Into<Value>) -> Result<Value> {
+    pub fn get_cache_status(callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getCacheStatus", &[callback.into()])?))
     }
 
-    /// `Assets.getCacheStatus(QScriptValue,QScriptValue)`
-    pub fn get_cache_status_with_callback_2(scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("getCacheStatus", &[scope.into(), callback.into()])?))
-    }
-
-    /// `Assets.queryCacheMeta(QScriptValue,QScriptValue)`
-    pub fn query_cache_meta(options: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("queryCacheMeta", &[options.into(), scope.into()])?))
-    }
-
     /// `Assets.queryCacheMeta(QVariant,ScriptCallback)`
-    pub fn query_cache_meta_with_callback(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn query_cache_meta(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("queryCacheMeta", &[options.into(), callback.into()])?))
     }
 
-    /// `Assets.queryCacheMeta(QScriptValue,QScriptValue,QScriptValue)`
-    pub fn query_cache_meta_with_callback_2(options: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("queryCacheMeta", &[options.into(), scope.into(), callback.into()])?))
-    }
-
-    /// `Assets.loadFromCache(QScriptValue,QScriptValue)`
-    pub fn load_from_cache(options: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("loadFromCache", &[options.into(), scope.into()])?))
-    }
-
     /// `Assets.loadFromCache(QVariant,ScriptCallback)`
-    pub fn load_from_cache_with_callback(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn load_from_cache(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("loadFromCache", &[options.into(), callback.into()])?))
     }
 
-    /// `Assets.loadFromCache(QScriptValue,QScriptValue,QScriptValue)`
-    pub fn load_from_cache_with_callback_2(options: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("loadFromCache", &[options.into(), scope.into(), callback.into()])?))
-    }
-
-    /// `Assets.saveToCache(QScriptValue,QScriptValue)`
-    pub fn save_to_cache(options: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("saveToCache", &[options.into(), scope.into()])?))
-    }
-
     /// `Assets.saveToCache(QVariant,ScriptCallback)`
-    pub fn save_to_cache_with_callback(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn save_to_cache(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("saveToCache", &[options.into(), callback.into()])?))
     }
 
-    /// `Assets.saveToCache(QScriptValue,QScriptValue,QScriptValue)`
-    pub fn save_to_cache_with_callback_2(options: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("saveToCache", &[options.into(), scope.into(), callback.into()])?))
-    }
-
-    /// `Assets.saveToCache(QUrl,QByteArray,QVariantMap,QScriptValue)`
-    pub fn save_to_cache_with_url_data_metadata(url: &str, data: impl Into<Value>, metadata: impl Into<Value>, scope: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("saveToCache", &[url.into(), data.into(), metadata.into(), scope.into()])?))
-    }
-
     /// `Assets.saveToCache(QUrl,QByteArray,QVariantMap,ScriptCallback)`
-    pub fn save_to_cache_with_url_data_metadata_callback(url: &str, data: impl Into<Value>, metadata: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
+    pub fn save_to_cache_with_url_data_metadata(url: &str, data: impl Into<Value>, metadata: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("saveToCache", &[url.into(), data.into(), metadata.into(), callback.into()])?))
-    }
-
-    /// `Assets.saveToCache(QUrl,QByteArray,QVariantMap,QScriptValue,QScriptValue)`
-    pub fn save_to_cache_with_url_data_metadata_callback_2(url: &str, data: impl Into<Value>, metadata: impl Into<Value>, scope: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("saveToCache", &[url.into(), data.into(), metadata.into(), scope.into(), callback.into()])?))
     }
 }
 
@@ -820,46 +750,55 @@ impl Audio {
     }
 
     /// `Audio.addToSoloList(QVector<QUuid>)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_to_solo_list(uuid_list: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addToSoloList", &[uuid_list.into()])?))
     }
 
     /// `Audio.removeFromSoloList(QVector<QUuid>)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn remove_from_solo_list(uuid_list: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("removeFromSoloList", &[uuid_list.into()])?))
     }
 
     /// `Audio.resetSoloList()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn reset_solo_list() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("resetSoloList", &[])?))
     }
 
     /// `Audio.getServerEcho()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_server_echo() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getServerEcho", &[])?))
     }
 
     /// `Audio.setServerEcho(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_server_echo(server_echo: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setServerEcho", &[server_echo.into()])?))
     }
 
     /// `Audio.toggleServerEcho()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn toggle_server_echo() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("toggleServerEcho", &[])?))
     }
 
     /// `Audio.getLocalEcho()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_local_echo() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getLocalEcho", &[])?))
     }
 
     /// `Audio.setLocalEcho(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_local_echo(local_echo: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setLocalEcho", &[local_echo.into()])?))
     }
 
     /// `Audio.toggleLocalEcho()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn toggle_local_echo() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("toggleLocalEcho", &[])?))
     }
@@ -880,6 +819,7 @@ impl Audio {
     }
 
     /// `Audio.setStereoInput(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_stereo_input(stereo: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setStereoInput", &[stereo.into()])?))
     }
@@ -890,21 +830,25 @@ impl Audio {
     }
 
     /// `Audio.onContextChanged()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_context_changed() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onContextChanged", &[])?))
     }
 
     /// `Audio.handlePushedToTalk(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn handle_pushed_to_talk(enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("handlePushedToTalk", &[enabled.into()])?))
     }
 
     /// `Audio.setInputDevice(HifiAudioDeviceInfo,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_input_device(device: impl Into<Value>, is_hmd: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setInputDevice", &[device.into(), is_hmd.into()])?))
     }
 
     /// `Audio.setOutputDevice(HifiAudioDeviceInfo,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_output_device(device: impl Into<Value>, is_hmd: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setOutputDevice", &[device.into(), is_hmd.into()])?))
     }
@@ -920,6 +864,7 @@ impl Audio {
     }
 
     /// `Audio.setAvatarGain(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_avatar_gain(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAvatarGain", &[gain.into()])?))
     }
@@ -930,6 +875,7 @@ impl Audio {
     }
 
     /// `Audio.setInjectorGain(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_injector_gain(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setInjectorGain", &[gain.into()])?))
     }
@@ -940,6 +886,7 @@ impl Audio {
     }
 
     /// `Audio.setLocalInjectorGain(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_local_injector_gain(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setLocalInjectorGain", &[gain.into()])?))
     }
@@ -950,6 +897,7 @@ impl Audio {
     }
 
     /// `Audio.setSystemInjectorGain(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_system_injector_gain(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setSystemInjectorGain", &[gain.into()])?))
     }
@@ -960,11 +908,13 @@ impl Audio {
     }
 
     /// `Audio.startRecording(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn start_recording(filename: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("startRecording", &[filename.into()])?))
     }
 
     /// `Audio.stopRecording()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_recording() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("stopRecording", &[])?))
     }
@@ -975,6 +925,7 @@ impl Audio {
     }
 
     /// `Audio.setPushingToTalkOutputGainDesktop(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_pushing_to_talk_output_gain_desktop(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPushingToTalkOutputGainDesktop", &[gain.into()])?))
     }
@@ -1065,6 +1016,7 @@ impl Audio {
     }
 
     /// Reads `Audio.devices`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn devices() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("devices")?))
     }
@@ -1185,18 +1137,21 @@ impl Audio {
 
     /// Runs `handler` each time `Audio.noiseGateOpened` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_noise_gate_opened(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("noiseGateOpened", handler)
     }
 
     /// Runs `handler` each time `Audio.noiseGateClosed` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_noise_gate_closed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("noiseGateClosed", handler)
     }
 
     /// Runs `handler` each time `Audio.inputReceived` fires, with its arguments (inputSamples).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_input_received(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("inputReceived", handler)
     }
@@ -1275,12 +1230,14 @@ impl Audio {
 
     /// Runs `handler` each time `Audio.inputLevelChanged` fires, with its arguments (level).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_input_level_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("inputLevelChanged", handler)
     }
 
     /// Runs `handler` each time `Audio.clippingChanged` fires, with its arguments (isClipping).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_clipping_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("clippingChanged", handler)
     }
@@ -1338,168 +1295,201 @@ impl AudioScope {
     }
 
     /// `AudioScope.toggle()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn toggle() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("toggle", &[])?))
     }
 
     /// `AudioScope.setVisible(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_visible(visible: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setVisible", &[visible.into()])?))
     }
 
     /// `AudioScope.getVisible()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_visible() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getVisible", &[])?))
     }
 
     /// `AudioScope.togglePause()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn toggle_pause() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("togglePause", &[])?))
     }
 
     /// `AudioScope.setPause(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_pause(paused: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPause", &[paused.into()])?))
     }
 
     /// `AudioScope.getPause()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_pause() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getPause", &[])?))
     }
 
     /// `AudioScope.toggleTrigger()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn toggle_trigger() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("toggleTrigger", &[])?))
     }
 
     /// `AudioScope.getAutoTrigger()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_auto_trigger() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getAutoTrigger", &[])?))
     }
 
     /// `AudioScope.setAutoTrigger(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_auto_trigger(auto_trigger: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAutoTrigger", &[auto_trigger.into()])?))
     }
 
     /// `AudioScope.setTriggerValues(int,int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_trigger_values(x: i32, y: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setTriggerValues", &[x.into(), y.into()])?))
     }
 
     /// `AudioScope.setTriggered(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_triggered(triggered: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setTriggered", &[triggered.into()])?))
     }
 
     /// `AudioScope.getTriggered()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_triggered() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getTriggered", &[])?))
     }
 
     /// `AudioScope.getFramesPerSecond()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_frames_per_second() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getFramesPerSecond", &[])?))
     }
 
     /// `AudioScope.getFramesPerScope()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_frames_per_scope() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.call("getFramesPerScope", &[])?))
     }
 
     /// `AudioScope.selectAudioScopeFiveFrames()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn select_audio_scope_five_frames() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("selectAudioScopeFiveFrames", &[])?))
     }
 
     /// `AudioScope.selectAudioScopeTwentyFrames()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn select_audio_scope_twenty_frames() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("selectAudioScopeTwentyFrames", &[])?))
     }
 
     /// `AudioScope.selectAudioScopeFiftyFrames()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn select_audio_scope_fifty_frames() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("selectAudioScopeFiftyFrames", &[])?))
     }
 
     /// `AudioScope.getScopeInput()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_scope_input() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getScopeInput", &[])?))
     }
 
     /// `AudioScope.getScopeOutputLeft()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_scope_output_left() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getScopeOutputLeft", &[])?))
     }
 
     /// `AudioScope.getScopeOutputRight()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_scope_output_right() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getScopeOutputRight", &[])?))
     }
 
     /// `AudioScope.getTriggerInput()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_trigger_input() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getTriggerInput", &[])?))
     }
 
     /// `AudioScope.getTriggerOutputLeft()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_trigger_output_left() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getTriggerOutputLeft", &[])?))
     }
 
     /// `AudioScope.getTriggerOutputRight()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_trigger_output_right() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getTriggerOutputRight", &[])?))
     }
 
     /// `AudioScope.setLocalEcho(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_local_echo(local_echo: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setLocalEcho", &[local_echo.into()])?))
     }
 
     /// `AudioScope.setServerEcho(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_server_echo(server_echo: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setServerEcho", &[server_echo.into()])?))
     }
 
     /// Reads `AudioScope.scopeInput`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn scope_input() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("scopeInput")?))
     }
 
     /// Reads `AudioScope.scopeOutputLeft`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn scope_output_left() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("scopeOutputLeft")?))
     }
 
     /// Reads `AudioScope.scopeOutputRight`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn scope_output_right() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("scopeOutputRight")?))
     }
 
     /// Reads `AudioScope.triggerInput`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn trigger_input() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("triggerInput")?))
     }
 
     /// Reads `AudioScope.triggerOutputLeft`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn trigger_output_left() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("triggerOutputLeft")?))
     }
 
     /// Reads `AudioScope.triggerOutputRight`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn trigger_output_right() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("triggerOutputRight")?))
     }
 
     /// Runs `handler` each time `AudioScope.pauseChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_pause_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("pauseChanged", handler)
     }
 
     /// Runs `handler` each time `AudioScope.triggered` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_triggered(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("triggered", handler)
     }
@@ -1515,122 +1505,144 @@ impl AudioStats {
     }
 
     /// Reads `AudioStats.pingMs`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn ping_ms() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pingMs")?))
     }
 
     /// Reads `AudioStats.inputReadMsMax`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn input_read_ms_max() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("inputReadMsMax")?))
     }
 
     /// Reads `AudioStats.inputUnplayedMsMax`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn input_unplayed_ms_max() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("inputUnplayedMsMax")?))
     }
 
     /// Reads `AudioStats.outputUnplayedMsMax`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn output_unplayed_ms_max() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("outputUnplayedMsMax")?))
     }
 
     /// Reads `AudioStats.sentTimegapMsMax`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn sent_timegap_ms_max() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("sentTimegapMsMax")?))
     }
 
     /// Reads `AudioStats.sentTimegapMsAvg`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn sent_timegap_ms_avg() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("sentTimegapMsAvg")?))
     }
 
     /// Reads `AudioStats.sentTimegapMsMaxWindow`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn sent_timegap_ms_max_window() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("sentTimegapMsMaxWindow")?))
     }
 
     /// Reads `AudioStats.sentTimegapMsAvgWindow`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn sent_timegap_ms_avg_window() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("sentTimegapMsAvgWindow")?))
     }
 
     /// Reads `AudioStats.mixerStream`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn mixer_stream() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("mixerStream")?))
     }
 
     /// Reads `AudioStats.clientStream`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn client_stream() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("clientStream")?))
     }
 
     /// Reads `AudioStats.injectorStreams`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn injector_streams() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("injectorStreams")?))
     }
 
     /// Runs `handler` each time `AudioStats.pingMsChanged` fires, with its arguments (value).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_ping_ms_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("pingMsChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.inputReadMsMaxChanged` fires, with its arguments (value).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_input_read_ms_max_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("inputReadMsMaxChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.inputUnplayedMsMaxChanged` fires, with its arguments (value).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_input_unplayed_ms_max_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("inputUnplayedMsMaxChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.outputUnplayedMsMaxChanged` fires, with its arguments (value).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_output_unplayed_ms_max_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("outputUnplayedMsMaxChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.sentTimegapMsMaxChanged` fires, with its arguments (value).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_sent_timegap_ms_max_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("sentTimegapMsMaxChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.sentTimegapMsAvgChanged` fires, with its arguments (value).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_sent_timegap_ms_avg_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("sentTimegapMsAvgChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.sentTimegapMsMaxWindowChanged` fires, with its arguments (value).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_sent_timegap_ms_max_window_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("sentTimegapMsMaxWindowChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.sentTimegapMsAvgWindowChanged` fires, with its arguments (value).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_sent_timegap_ms_avg_window_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("sentTimegapMsAvgWindowChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.mixerStreamChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_mixer_stream_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("mixerStreamChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.clientStreamChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_client_stream_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("clientStreamChanged", handler)
     }
 
     /// Runs `handler` each time `AudioStats.injectorStreamsChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_injector_streams_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("injectorStreamsChanged", handler)
     }
@@ -1646,64 +1658,82 @@ impl AvatarBookmarks {
     }
 
     /// `AvatarBookmarks.deleteBookmark()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn delete_bookmark() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("deleteBookmark", &[])?))
     }
 
     /// `AvatarBookmarks.deleteBookmark()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn delete_bookmark_with_none() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("deleteBookmark", &[])?))
     }
 
     /// `AvatarBookmarks.addBookmark(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_bookmark(bookmark_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addBookmark", &[bookmark_name.into()])?))
     }
 
+    /// `AvatarBookmarks.addBookmarkForLink(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn add_bookmark_for_link(bookmark_name: &str, avatar_url: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("addBookmarkForLink", &[bookmark_name.into(), avatar_url.into()])?))
+    }
+
     /// `AvatarBookmarks.saveBookmark(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_bookmark(bookmark_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("saveBookmark", &[bookmark_name.into()])?))
     }
 
     /// `AvatarBookmarks.loadBookmark(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_bookmark(bookmark_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("loadBookmark", &[bookmark_name.into()])?))
     }
 
     /// `AvatarBookmarks.removeBookmark(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn remove_bookmark(bookmark_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("removeBookmark", &[bookmark_name.into()])?))
     }
 
     /// `AvatarBookmarks.updateAvatarEntities(QVariantList)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn update_avatar_entities(avatar_entities: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("updateAvatarEntities", &[avatar_entities.into()])?))
     }
 
     /// `AvatarBookmarks.getBookmarks()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_bookmarks() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getBookmarks", &[])?))
     }
 
     /// `AvatarBookmarks.getBookmark(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_bookmark(bookmark_name: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getBookmark", &[bookmark_name.into()])?))
     }
 
     /// Runs `handler` each time `AvatarBookmarks.bookmarkLoaded` fires, with its arguments (bookmarkName).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_bookmark_loaded(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("bookmarkLoaded", handler)
     }
 
     /// Runs `handler` each time `AvatarBookmarks.bookmarkDeleted` fires, with its arguments (bookmarkName).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_bookmark_deleted(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("bookmarkDeleted", handler)
     }
 
     /// Runs `handler` each time `AvatarBookmarks.bookmarkAdded` fires, with its arguments (bookmarkName).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_bookmark_added(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("bookmarkAdded", handler)
     }
@@ -1719,83 +1749,98 @@ impl AvatarInputs {
     }
 
     /// `AvatarInputs.setShowAudioTools(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_show_audio_tools(show_audio_tools: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setShowAudioTools", &[show_audio_tools.into()])?))
     }
 
     /// `AvatarInputs.setShowBubbleTools(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_show_bubble_tools(show_bubble_tools: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setShowBubbleTools", &[show_bubble_tools.into()])?))
     }
 
     /// `AvatarInputs.loudnessToAudioLevel(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn loudness_to_audio_level(loudness: f64) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("loudnessToAudioLevel", &[loudness.into()])?))
     }
 
     /// `AvatarInputs.resetSensors()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn reset_sensors() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("resetSensors", &[])?))
     }
 
     /// Reads `AvatarInputs.isHMD`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_hmd() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("isHMD")?))
     }
 
     /// Reads `AvatarInputs.showAudioTools`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn show_audio_tools() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("showAudioTools")?))
     }
 
     /// Reads `AvatarInputs.showBubbleTools`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn show_bubble_tools() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("showBubbleTools")?))
     }
 
     /// Reads `AvatarInputs.ignoreRadiusEnabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn ignore_radius_enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("ignoreRadiusEnabled")?))
     }
 
     /// Runs `handler` each time `AvatarInputs.isHMDChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_is_hmd_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("isHMDChanged", handler)
     }
 
     /// Runs `handler` each time `AvatarInputs.showAudioToolsChanged` fires, with its arguments (show).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_show_audio_tools_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("showAudioToolsChanged", handler)
     }
 
     /// Runs `handler` each time `AvatarInputs.showBubbleToolsChanged` fires, with its arguments (show).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_show_bubble_tools_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("showBubbleToolsChanged", handler)
     }
 
     /// Runs `handler` each time `AvatarInputs.avatarEnteredIgnoreRadius` fires, with its arguments (avatarID).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_avatar_entered_ignore_radius(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("avatarEnteredIgnoreRadius", handler)
     }
 
     /// Runs `handler` each time `AvatarInputs.avatarLeftIgnoreRadius` fires, with its arguments (avatarID).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_avatar_left_ignore_radius(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("avatarLeftIgnoreRadius", handler)
     }
 
     /// Runs `handler` each time `AvatarInputs.ignoreRadiusEnabledChanged` fires, with its arguments (enabled).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_ignore_radius_enabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("ignoreRadiusEnabledChanged", handler)
     }
 
     /// Runs `handler` each time `AvatarInputs.enteredIgnoreRadiusChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_entered_ignore_radius_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("enteredIgnoreRadiusChanged", handler)
     }
@@ -1905,26 +1950,6 @@ impl AvatarList {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarSimulationRate", &[session_id.into(), rate_name.into()])?))
     }
 
-    /// `AvatarList.findRayIntersection(PickRay)`
-    pub fn find_ray_intersection(ray: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into()])?))
-    }
-
-    /// `AvatarList.findRayIntersection(PickRay,QScriptValue)`
-    pub fn find_ray_intersection_with_avatar_ids_to_include(ray: impl Into<Value>, avatar_ids_to_include: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), avatar_ids_to_include.into()])?))
-    }
-
-    /// `AvatarList.findRayIntersection(PickRay,QScriptValue,QScriptValue)`
-    pub fn find_ray_intersection_with_avatar_ids_to_include_avatar_ids_to_discard(ray: impl Into<Value>, avatar_ids_to_include: impl Into<Value>, avatar_ids_to_discard: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), avatar_ids_to_include.into(), avatar_ids_to_discard.into()])?))
-    }
-
-    /// `AvatarList.findRayIntersection(PickRay,QScriptValue,QScriptValue,bool)`
-    pub fn find_ray_intersection_with_avatar_ids_to_include_avatar_ids_to_discard_pick_against_mesh(ray: impl Into<Value>, avatar_ids_to_include: impl Into<Value>, avatar_ids_to_discard: impl Into<Value>, pick_against_mesh: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), avatar_ids_to_include.into(), avatar_ids_to_discard.into(), pick_against_mesh.into()])?))
-    }
-
     /// `AvatarList.findRayIntersectionVector(PickRay,QVector<EntityItemID>,QVector<EntityItemID>,bool)`
     pub fn find_ray_intersection_vector(ray: impl Into<Value>, avatars_to_include: impl Into<Value>, avatars_to_discard: impl Into<Value>, pick_against_mesh: bool) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), avatars_to_include.into(), avatars_to_discard.into(), pick_against_mesh.into()])?))
@@ -1938,11 +1963,6 @@ impl AvatarList {
     /// `AvatarList.getAvatarSortCoefficient(QString)`
     pub fn get_avatar_sort_coefficient(name: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarSortCoefficient", &[name.into()])?))
-    }
-
-    /// `AvatarList.setAvatarSortCoefficient(QString,QScriptValue)`
-    pub fn set_avatar_sort_coefficient(name: &str, value: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setAvatarSortCoefficient", &[name.into(), value.into()])?))
     }
 
     /// `AvatarList.setAvatarSortCoefficientValue(QString,float)`
@@ -2083,26 +2103,6 @@ impl AvatarManager {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarSimulationRate", &[session_id.into(), rate_name.into()])?))
     }
 
-    /// `AvatarManager.findRayIntersection(PickRay)`
-    pub fn find_ray_intersection(ray: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into()])?))
-    }
-
-    /// `AvatarManager.findRayIntersection(PickRay,QScriptValue)`
-    pub fn find_ray_intersection_with_avatar_ids_to_include(ray: impl Into<Value>, avatar_ids_to_include: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), avatar_ids_to_include.into()])?))
-    }
-
-    /// `AvatarManager.findRayIntersection(PickRay,QScriptValue,QScriptValue)`
-    pub fn find_ray_intersection_with_avatar_ids_to_include_avatar_ids_to_discard(ray: impl Into<Value>, avatar_ids_to_include: impl Into<Value>, avatar_ids_to_discard: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), avatar_ids_to_include.into(), avatar_ids_to_discard.into()])?))
-    }
-
-    /// `AvatarManager.findRayIntersection(PickRay,QScriptValue,QScriptValue,bool)`
-    pub fn find_ray_intersection_with_avatar_ids_to_include_avatar_ids_to_discard_pick_against_mesh(ray: impl Into<Value>, avatar_ids_to_include: impl Into<Value>, avatar_ids_to_discard: impl Into<Value>, pick_against_mesh: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), avatar_ids_to_include.into(), avatar_ids_to_discard.into(), pick_against_mesh.into()])?))
-    }
-
     /// `AvatarManager.findRayIntersectionVector(PickRay,QVector<EntityItemID>,QVector<EntityItemID>,bool)`
     pub fn find_ray_intersection_vector(ray: impl Into<Value>, avatars_to_include: impl Into<Value>, avatars_to_discard: impl Into<Value>, pick_against_mesh: bool) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), avatars_to_include.into(), avatars_to_discard.into(), pick_against_mesh.into()])?))
@@ -2116,11 +2116,6 @@ impl AvatarManager {
     /// `AvatarManager.getAvatarSortCoefficient(QString)`
     pub fn get_avatar_sort_coefficient(name: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarSortCoefficient", &[name.into()])?))
-    }
-
-    /// `AvatarManager.setAvatarSortCoefficient(QString,QScriptValue)`
-    pub fn set_avatar_sort_coefficient(name: &str, value: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setAvatarSortCoefficient", &[name.into(), value.into()])?))
     }
 
     /// `AvatarManager.setAvatarSortCoefficientValue(QString,float)`
@@ -2234,6 +2229,26 @@ impl Camera {
     /// `Camera.setCameraEntity(QUuid)`
     pub fn set_camera_entity(entity_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setCameraEntity", &[entity_id.into()])?))
+    }
+
+    /// `Camera.collideBoom(glm::vec3,glm::vec3,QVector<QUuid>)`
+    pub fn collide_boom(pivot: crate::Vec3, wanted: crate::Vec3, ignore: impl Into<Value>) -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("collideBoom", &[pivot.into(), wanted.into(), ignore.into()])?))
+    }
+
+    /// `Camera.setChaseTarget(QUuid)`
+    pub fn set_chase_target(entity_id: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setChaseTarget", &[entity_id.into()])?))
+    }
+
+    /// `Camera.setChaseTarget(QUuid,QVariantMap)`
+    pub fn set_chase_target_with_options(entity_id: &str, options: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setChaseTarget", &[entity_id.into(), options.into()])?))
+    }
+
+    /// `Camera.clearChaseTarget()`
+    pub fn clear_chase_target() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("clearChaseTarget", &[])?))
     }
 
     /// Reads `Camera.position`.
@@ -2352,16 +2367,19 @@ impl Chat {
     }
 
     /// `Chat.sendMessage(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn send_message(message: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMessage", &[message.into()])?))
     }
 
     /// `Chat.sendMessage(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn send_message_with_me(message: &str, me: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMessage", &[message.into(), me.into()])?))
     }
 
     /// `Chat.sendMessage(QString,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn send_message_with_me_tts(message: &str, me: bool, tts: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMessage", &[message.into(), me.into(), tts.into()])?))
     }
@@ -2372,21 +2390,25 @@ impl Chat {
     }
 
     /// `Chat.addCommand(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_command(command: &str, description: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("addCommand", &[command.into(), description.into()])?))
     }
 
     /// `Chat.getCommands()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_commands() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getCommands", &[])?))
     }
 
     /// `Chat.getCommand(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_command(command: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getCommand", &[command.into()])?))
     }
 
     /// `Chat.removeCommand(ChatCommand*)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn remove_command(command: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("removeCommand", &[command.into()])?))
     }
@@ -2414,184 +2436,57 @@ impl Clipboard {
     }
 
     /// `Clipboard.getContentsDimensions()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_contents_dimensions() -> Result<crate::Vec3> {
         Ok(FromHost::from_host(Self::object()?.call("getContentsDimensions", &[])?))
     }
 
     /// `Clipboard.getClipboardContentsLargestDimension()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_clipboard_contents_largest_dimension() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getClipboardContentsLargestDimension", &[])?))
     }
 
     /// `Clipboard.importEntities(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn import_entities(filename: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("importEntities", &[filename.into()])?))
     }
 
     /// `Clipboard.importEntities(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn import_entities_with_is_observable(filename: &str, is_observable: bool) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("importEntities", &[filename.into(), is_observable.into()])?))
     }
 
     /// `Clipboard.importEntities(QString,bool,qlonglong)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn import_entities_with_is_observable_caller_id(filename: &str, is_observable: bool, caller_id: i64) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("importEntities", &[filename.into(), is_observable.into(), caller_id.into()])?))
     }
 
     /// `Clipboard.exportEntities(QString,QVector<QUuid>)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn export_entities(filename: &str, entity_i_ds: impl Into<Value>) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("exportEntities", &[filename.into(), entity_i_ds.into()])?))
     }
 
     /// `Clipboard.exportEntities(QString,float,float,float,float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn export_entities_with_x_y_z_scale(filename: &str, x: f64, y: f64, z: f64, scale: f64) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("exportEntities", &[filename.into(), x.into(), y.into(), z.into(), scale.into()])?))
     }
 
     /// `Clipboard.pasteEntities(glm::vec3)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn paste_entities(position: crate::Vec3) -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("pasteEntities", &[position.into()])?))
     }
 
     /// `Clipboard.pasteEntities(glm::vec3,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn paste_entities_with_entity_host_type(position: crate::Vec3, entity_host_type: &str) -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("pasteEntities", &[position.into(), entity_host_type.into()])?))
-    }
-}
-
-/// `console` (ConsoleScriptingInterface).
-pub struct Console;
-
-impl Console {
-    /// The engine's object behind `console`.
-    pub fn object() -> Result<Object> {
-        object("console")
-    }
-
-    /// `console.time(QString)`
-    pub fn time(label_name: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("time", &[label_name.into()])?))
-    }
-
-    /// `console.timeEnd(QString)`
-    pub fn time_end(label_name: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("timeEnd", &[label_name.into()])?))
-    }
-
-    /// `console.trace()`
-    pub fn trace() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("trace", &[])?))
-    }
-
-    /// `console.clear()`
-    pub fn clear() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("clear", &[])?))
-    }
-}
-
-/// `ContextOverlay` (ContextOverlayInterface).
-pub struct ContextOverlay;
-
-impl ContextOverlay {
-    /// The engine's object behind `ContextOverlay`.
-    pub fn object() -> Result<Object> {
-        object("ContextOverlay")
-    }
-
-    /// `ContextOverlay.clickDownOnEntity(EntityItemID,PointerEvent)`
-    pub fn click_down_on_entity(entity_item_id: &str, event: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("clickDownOnEntity", &[entity_item_id.into(), event.into()])?))
-    }
-
-    /// `ContextOverlay.mouseReleaseOnEntity(EntityItemID,PointerEvent)`
-    pub fn mouse_release_on_entity(entity_item_id: &str, event: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("mouseReleaseOnEntity", &[entity_item_id.into(), event.into()])?))
-    }
-
-    /// `ContextOverlay.createOrDestroyContextOverlay(EntityItemID,PointerEvent)`
-    pub fn create_or_destroy_context_overlay(entity_item_id: &str, event: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("createOrDestroyContextOverlay", &[entity_item_id.into(), event.into()])?))
-    }
-
-    /// `ContextOverlay.destroyContextOverlay(EntityItemID)`
-    pub fn destroy_context_overlay(entity_item_id: &str) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("destroyContextOverlay", &[entity_item_id.into()])?))
-    }
-
-    /// `ContextOverlay.destroyContextOverlay(EntityItemID,PointerEvent)`
-    pub fn destroy_context_overlay_with_event(entity_item_id: &str, event: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("destroyContextOverlay", &[entity_item_id.into(), event.into()])?))
-    }
-
-    /// `ContextOverlay.contextOverlays_hoverEnterOverlay(QUuid,PointerEvent)`
-    pub fn context_overlays_hover_enter_overlay(id: &str, event: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("contextOverlays_hoverEnterOverlay", &[id.into(), event.into()])?))
-    }
-
-    /// `ContextOverlay.contextOverlays_hoverLeaveOverlay(QUuid,PointerEvent)`
-    pub fn context_overlays_hover_leave_overlay(id: &str, event: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("contextOverlays_hoverLeaveOverlay", &[id.into(), event.into()])?))
-    }
-
-    /// `ContextOverlay.contextOverlays_hoverEnterEntity(EntityItemID,PointerEvent)`
-    pub fn context_overlays_hover_enter_entity(entity_id: &str, event: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("contextOverlays_hoverEnterEntity", &[entity_id.into(), event.into()])?))
-    }
-
-    /// `ContextOverlay.contextOverlays_hoverLeaveEntity(EntityItemID,PointerEvent)`
-    pub fn context_overlays_hover_leave_entity(entity_id: &str, event: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("contextOverlays_hoverLeaveEntity", &[entity_id.into(), event.into()])?))
-    }
-
-    /// `ContextOverlay.contextOverlayFilterPassed(EntityItemID)`
-    pub fn context_overlay_filter_passed(entity_item_id: &str) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("contextOverlayFilterPassed", &[entity_item_id.into()])?))
-    }
-
-    /// `ContextOverlay.getCurrentEntityWithContextOverlay()`
-    pub fn get_current_entity_with_context_overlay() -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("getCurrentEntityWithContextOverlay", &[])?))
-    }
-
-    /// `ContextOverlay.requestOwnershipVerification(QUuid)`
-    pub fn request_ownership_verification(entity_id: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("requestOwnershipVerification", &[entity_id.into()])?))
-    }
-
-    /// Reads `ContextOverlay.entityWithContextOverlay`.
-    pub fn entity_with_context_overlay() -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.get("entityWithContextOverlay")?))
-    }
-
-    /// Writes `ContextOverlay.entityWithContextOverlay`.
-    pub fn set_entity_with_context_overlay(value: &str) -> Result<()> {
-        Self::object()?.set("entityWithContextOverlay", value)
-    }
-
-    /// Reads `ContextOverlay.enabled`.
-    pub fn enabled() -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.get("enabled")?))
-    }
-
-    /// Writes `ContextOverlay.enabled`.
-    pub fn set_enabled(value: bool) -> Result<()> {
-        Self::object()?.set("enabled", value)
-    }
-
-    /// Reads `ContextOverlay.isInMarketplaceInspectionMode`.
-    pub fn is_in_marketplace_inspection_mode() -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.get("isInMarketplaceInspectionMode")?))
-    }
-
-    /// Writes `ContextOverlay.isInMarketplaceInspectionMode`.
-    pub fn set_is_in_marketplace_inspection_mode(value: bool) -> Result<()> {
-        Self::object()?.set("isInMarketplaceInspectionMode", value)
-    }
-
-    /// Runs `handler` each time `ContextOverlay.contextOverlayClicked` fires, with its arguments (currentEntityWithContextOverlay).
-    /// None when this script has no such global or signal.
-    pub fn on_context_overlay_clicked(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("contextOverlayClicked", handler)
     }
 }
 
@@ -2605,41 +2500,49 @@ impl Controller {
     }
 
     /// `Controller.captureMouseEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn capture_mouse_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("captureMouseEvents", &[])?))
     }
 
     /// `Controller.releaseMouseEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn release_mouse_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("releaseMouseEvents", &[])?))
     }
 
     /// `Controller.captureTouchEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn capture_touch_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("captureTouchEvents", &[])?))
     }
 
     /// `Controller.releaseTouchEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn release_touch_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("releaseTouchEvents", &[])?))
     }
 
     /// `Controller.captureWheelEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn capture_wheel_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("captureWheelEvents", &[])?))
     }
 
     /// `Controller.releaseWheelEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn release_wheel_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("releaseWheelEvents", &[])?))
     }
 
     /// `Controller.captureActionEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn capture_action_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("captureActionEvents", &[])?))
     }
 
     /// `Controller.releaseActionEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn release_action_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("releaseActionEvents", &[])?))
     }
@@ -2770,11 +2673,13 @@ impl Controller {
     }
 
     /// `Controller.parseMapping(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn parse_mapping(json: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("parseMapping", &[json.into()])?))
     }
 
     /// `Controller.loadMapping(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_mapping(json_url: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("loadMapping", &[json_url.into()])?))
     }
@@ -2795,36 +2700,43 @@ impl Controller {
     }
 
     /// `Controller.startInputRecording()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn start_input_recording() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("startInputRecording", &[])?))
     }
 
     /// `Controller.stopInputRecording()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_input_recording() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("stopInputRecording", &[])?))
     }
 
     /// `Controller.startInputPlayback()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn start_input_playback() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("startInputPlayback", &[])?))
     }
 
     /// `Controller.stopInputPlayback()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_input_playback() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("stopInputPlayback", &[])?))
     }
 
     /// `Controller.saveInputRecording()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_input_recording() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("saveInputRecording", &[])?))
     }
 
     /// `Controller.loadInputRecording(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_input_recording(file: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("loadInputRecording", &[file.into()])?))
     }
 
     /// `Controller.getInputRecorderSaveDirectory()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_input_recorder_save_directory() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getInputRecorderSaveDirectory", &[])?))
     }
@@ -2835,31 +2747,37 @@ impl Controller {
     }
 
     /// `Controller.captureKeyEvents(KeyEvent)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn capture_key_events(event: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("captureKeyEvents", &[event.into()])?))
     }
 
     /// `Controller.releaseKeyEvents(KeyEvent)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn release_key_events(event: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("releaseKeyEvents", &[event.into()])?))
     }
 
     /// `Controller.captureJoystick(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn capture_joystick(joystick_index: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("captureJoystick", &[joystick_index.into()])?))
     }
 
     /// `Controller.releaseJoystick(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn release_joystick(joystick_index: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("releaseJoystick", &[joystick_index.into()])?))
     }
 
     /// `Controller.captureEntityClickEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn capture_entity_click_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("captureEntityClickEvents", &[])?))
     }
 
     /// `Controller.releaseEntityClickEvents()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn release_entity_click_events() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("releaseEntityClickEvents", &[])?))
     }
@@ -3065,56 +2983,67 @@ impl Desktop {
     }
 
     /// `Desktop.setHUDAlpha(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_hud_alpha(alpha: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setHUDAlpha", &[alpha.into()])?))
     }
 
     /// `Desktop.show(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn show(path: &str, title: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("show", &[path.into(), title.into()])?))
     }
 
     /// `Desktop.createWindow(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn create_window(source_url: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("createWindow", &[source_url.into()])?))
     }
 
     /// `Desktop.createWindow(QString,QVariantMap)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn create_window_with_properties(source_url: &str, properties: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("createWindow", &[source_url.into(), properties.into()])?))
     }
 
     /// Reads `Desktop.width`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn width() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("width")?))
     }
 
     /// Reads `Desktop.height`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn height() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("height")?))
     }
 
     /// Reads `Desktop.PresentationMode`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn presentation_mode() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("PresentationMode")?))
     }
 
     /// Reads `Desktop.DockArea`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn dock_area() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("DockArea")?))
     }
 
     /// Reads `Desktop.RelativePositionAnchor`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn relative_position_anchor() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("RelativePositionAnchor")?))
     }
 
     /// Reads `Desktop.ALWAYS_ON_TOP`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn always_on_top() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("ALWAYS_ON_TOP")?))
     }
 
     /// Reads `Desktop.CLOSE_BUTTON_HIDES`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn close_button_hides() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("CLOSE_BUTTON_HIDES")?))
     }
@@ -3130,6 +3059,7 @@ impl DesktopPreviewProvider {
     }
 
     /// `DesktopPreviewProvider.setPreviewDisabledReason(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_preview_disabled_reason(reason: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPreviewDisabledReason", &[reason.into()])?))
     }
@@ -3145,27 +3075,32 @@ impl DialogsManager {
     }
 
     /// `DialogsManager.showAddressBar()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn show_address_bar() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("showAddressBar", &[])?))
     }
 
     /// `DialogsManager.hideAddressBar()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn hide_address_bar() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("hideAddressBar", &[])?))
     }
 
     /// `DialogsManager.showLoginDialog()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn show_login_dialog() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("showLoginDialog", &[])?))
     }
 
     /// `DialogsManager.showFeed()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn show_feed() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("showFeed", &[])?))
     }
 
     /// Runs `handler` each time `DialogsManager.addressBarShown` fires, with its arguments (visible).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_address_bar_shown(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("addressBarShown", handler)
     }
@@ -3181,56 +3116,67 @@ impl DiskCache {
     }
 
     /// `DiskCache.setMaximumCacheSize(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_maximum_cache_size(maximum_cache_size: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setMaximumCacheSize", &[maximum_cache_size.into()])?))
     }
 
     /// `DiskCache.getMaximumCacheSize()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_maximum_cache_size() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getMaximumCacheSize", &[])?))
     }
 
     /// `DiskCache.getUsedCacheSize()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_used_cache_size() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getUsedCacheSize", &[])?))
     }
 
     /// `DiskCache.setCacheDirectory(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_cache_directory(cache_directory: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setCacheDirectory", &[cache_directory.into()])?))
     }
 
     /// `DiskCache.getCacheDirectory()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_cache_directory() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getCacheDirectory", &[])?))
     }
 
     /// `DiskCache.restoreDefaultMaximumCacheSize()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn restore_default_maximum_cache_size() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("restoreDefaultMaximumCacheSize", &[])?))
     }
 
     /// `DiskCache.restoreDefaultCacheDirectory()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn restore_default_cache_directory() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("restoreDefaultCacheDirectory", &[])?))
     }
 
     /// `DiskCache.clearCache()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn clear_cache() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("clearCache", &[])?))
     }
 
     /// Reads `DiskCache.maximumCacheSize`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn maximum_cache_size() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("maximumCacheSize")?))
     }
 
     /// Reads `DiskCache.usedCacheSize`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn used_cache_size() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("usedCacheSize")?))
     }
 
     /// Reads `DiskCache.cacheDirectory`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn cache_directory() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("cacheDirectory")?))
     }
@@ -3495,34 +3441,9 @@ impl Entities {
         Ok(FromHost::from_host(Self::object()?.call("findEntitiesByName", &[entity_name.into(), center.into(), radius.into(), case_sensitive_search.into()])?))
     }
 
-    /// `Entities.findRayIntersection(PickRay)`
-    pub fn find_ray_intersection(ray: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into()])?))
-    }
-
-    /// `Entities.findRayIntersection(PickRay,bool)`
-    pub fn find_ray_intersection_with_precision_picking(ray: impl Into<Value>, precision_picking: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into()])?))
-    }
-
-    /// `Entities.findRayIntersection(PickRay,bool,QScriptValue)`
-    pub fn find_ray_intersection_with_precision_picking_entity_ids_to_include(ray: impl Into<Value>, precision_picking: bool, entity_ids_to_include: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into(), entity_ids_to_include.into()])?))
-    }
-
-    /// `Entities.findRayIntersection(PickRay,bool,QScriptValue,QScriptValue)`
-    pub fn find_ray_intersection_with_precision_picking_entity_ids_to_include_entity_ids_to_discard(ray: impl Into<Value>, precision_picking: bool, entity_ids_to_include: impl Into<Value>, entity_ids_to_discard: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into(), entity_ids_to_include.into(), entity_ids_to_discard.into()])?))
-    }
-
-    /// `Entities.findRayIntersection(PickRay,bool,QScriptValue,QScriptValue,bool)`
-    pub fn find_ray_intersection_with_precision_picking_entity_ids_to_include_entity_ids_to_discard_visible_only(ray: impl Into<Value>, precision_picking: bool, entity_ids_to_include: impl Into<Value>, entity_ids_to_discard: impl Into<Value>, visible_only: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into(), entity_ids_to_include.into(), entity_ids_to_discard.into(), visible_only.into()])?))
-    }
-
-    /// `Entities.findRayIntersection(PickRay,bool,QScriptValue,QScriptValue,bool,bool)`
-    pub fn find_ray_intersection_with_precision_picking_entity_ids_to_include_entity_ids_to_discard_visible_only_collidable_only(ray: impl Into<Value>, precision_picking: bool, entity_ids_to_include: impl Into<Value>, entity_ids_to_discard: impl Into<Value>, visible_only: bool, collidable_only: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into(), entity_ids_to_include.into(), entity_ids_to_discard.into(), visible_only.into(), collidable_only.into()])?))
+    /// `Entities.findRayIntersectionVector(PickRay,bool,QVector<QUuid>,QVector<QUuid>,bool,bool)`
+    pub fn find_ray_intersection_vector(ray: impl Into<Value>, precision_picking: bool, entity_ids_to_include: impl Into<Value>, entity_ids_to_discard: impl Into<Value>, visible_only: bool, collidable_only: bool) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), entity_ids_to_include.into(), entity_ids_to_discard.into(), visible_only.into(), collidable_only.into()])?))
     }
 
     /// `Entities.reloadServerScripts(QUuid)`
@@ -3530,19 +3451,14 @@ impl Entities {
         Ok(FromHost::from_host(Self::object()?.call("reloadServerScripts", &[entity_id.into()])?))
     }
 
-    /// `Entities.getServerScriptStatus(QUuid,QScriptValue)`
+    /// `Entities.getServerScriptStatus(QUuid,ScriptCallback)`
     pub fn get_server_script_status(entity_id: &str, callback: impl Into<Value>) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getServerScriptStatus", &[entity_id.into(), callback.into()])?))
     }
 
-    /// `Entities.queryPropertyMetadata(QUuid,QScriptValue,QScriptValue)`
-    pub fn query_property_metadata(entity_id: &str, property: impl Into<Value>, scope_or_callback: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("queryPropertyMetadata", &[entity_id.into(), property.into(), scope_or_callback.into()])?))
-    }
-
-    /// `Entities.queryPropertyMetadata(QUuid,QScriptValue,QScriptValue,QScriptValue)`
-    pub fn query_property_metadata_with_method_or_name(entity_id: &str, property: impl Into<Value>, scope_or_callback: impl Into<Value>, method_or_name: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("queryPropertyMetadata", &[entity_id.into(), property.into(), scope_or_callback.into(), method_or_name.into()])?))
+    /// `Entities.queryPropertyMetadata(QUuid,QString,ScriptCallback)`
+    pub fn query_property_metadata(entity_id: &str, property: &str, callback: impl Into<Value>) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("queryPropertyMetadata", &[entity_id.into(), property.into(), callback.into()])?))
     }
 
     /// `Entities.setLightsArePickable(bool)`
@@ -3573,51 +3489,6 @@ impl Entities {
     /// `Entities.getDrawZoneBoundaries()`
     pub fn get_draw_zone_boundaries() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getDrawZoneBoundaries", &[])?))
-    }
-
-    /// `Entities.setVoxelSphere(QUuid,glm::vec3,float,int)`
-    pub fn set_voxel_sphere(entity_id: &str, center: crate::Vec3, radius: f64, value: i32) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("setVoxelSphere", &[entity_id.into(), center.into(), radius.into(), value.into()])?))
-    }
-
-    /// `Entities.setVoxelCapsule(QUuid,glm::vec3,glm::vec3,float,int)`
-    pub fn set_voxel_capsule(entity_id: &str, start: crate::Vec3, end: crate::Vec3, radius: f64, value: i32) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("setVoxelCapsule", &[entity_id.into(), start.into(), end.into(), radius.into(), value.into()])?))
-    }
-
-    /// `Entities.setVoxel(QUuid,glm::vec3,int)`
-    pub fn set_voxel(entity_id: &str, position: crate::Vec3, value: i32) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("setVoxel", &[entity_id.into(), position.into(), value.into()])?))
-    }
-
-    /// `Entities.setAllVoxels(QUuid,int)`
-    pub fn set_all_voxels(entity_id: &str, value: i32) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("setAllVoxels", &[entity_id.into(), value.into()])?))
-    }
-
-    /// `Entities.setVoxelsInCuboid(QUuid,glm::vec3,glm::vec3,int)`
-    pub fn set_voxels_in_cuboid(entity_id: &str, low_position: crate::Vec3, cuboid_size: crate::Vec3, value: i32) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("setVoxelsInCuboid", &[entity_id.into(), low_position.into(), cuboid_size.into(), value.into()])?))
-    }
-
-    /// `Entities.voxelCoordsToWorldCoords(QUuid,glm::vec3)`
-    pub fn voxel_coords_to_world_coords(entity_id: &str, voxel_coords: crate::Vec3) -> Result<crate::Vec3> {
-        Ok(FromHost::from_host(Self::object()?.call("voxelCoordsToWorldCoords", &[entity_id.into(), voxel_coords.into()])?))
-    }
-
-    /// `Entities.worldCoordsToVoxelCoords(QUuid,glm::vec3)`
-    pub fn world_coords_to_voxel_coords(entity_id: &str, world_coords: crate::Vec3) -> Result<crate::Vec3> {
-        Ok(FromHost::from_host(Self::object()?.call("worldCoordsToVoxelCoords", &[entity_id.into(), world_coords.into()])?))
-    }
-
-    /// `Entities.voxelCoordsToLocalCoords(QUuid,glm::vec3)`
-    pub fn voxel_coords_to_local_coords(entity_id: &str, voxel_coords: crate::Vec3) -> Result<crate::Vec3> {
-        Ok(FromHost::from_host(Self::object()?.call("voxelCoordsToLocalCoords", &[entity_id.into(), voxel_coords.into()])?))
-    }
-
-    /// `Entities.localCoordsToVoxelCoords(QUuid,glm::vec3)`
-    pub fn local_coords_to_voxel_coords(entity_id: &str, local_coords: crate::Vec3) -> Result<crate::Vec3> {
-        Ok(FromHost::from_host(Self::object()?.call("localCoordsToVoxelCoords", &[entity_id.into(), local_coords.into()])?))
     }
 
     /// `Entities.setAllPoints(QUuid,QVector<glm::vec3>)`
@@ -3700,6 +3571,21 @@ impl Entities {
         Ok(FromHost::from_host(Self::object()?.call("setLocalJointTranslation", &[entity_id.into(), joint_index.into(), translation.into()])?))
     }
 
+    /// `Entities.setVehicleControls(QUuid,QVariantMap)`
+    pub fn set_vehicle_controls(entity_id: &str, controls: impl Into<Value>) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("setVehicleControls", &[entity_id.into(), controls.into()])?))
+    }
+
+    /// `Entities.clearVehicleControls(QUuid)`
+    pub fn clear_vehicle_controls(entity_id: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("clearVehicleControls", &[entity_id.into()])?))
+    }
+
+    /// `Entities.getVehicleStats()`
+    pub fn get_vehicle_stats() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getVehicleStats", &[])?))
+    }
+
     /// `Entities.setLocalJointRotation(QUuid,int,glm::quat)`
     pub fn set_local_joint_rotation(entity_id: &str, joint_index: i32, rotation: crate::Quat) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("setLocalJointRotation", &[entity_id.into(), joint_index.into(), rotation.into()])?))
@@ -3728,6 +3614,11 @@ impl Entities {
     /// `Entities.getJointNames(QUuid)`
     pub fn get_joint_names(entity_id: &str) -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("getJointNames", &[entity_id.into()])?))
+    }
+
+    /// `Entities.getModelExtras(QUuid)`
+    pub fn get_model_extras(entity_id: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getModelExtras", &[entity_id.into()])?))
     }
 
     /// `Entities.getChildrenIDs(QUuid)`
@@ -3825,7 +3716,7 @@ impl Entities {
         Ok(FromHost::from_host(Self::object()?.call("AABoxIntersectsCapsule", &[low.into(), dimensions.into(), start.into(), end.into(), radius.into()])?))
     }
 
-    /// `Entities.getMeshes(QUuid,QScriptValue)`
+    /// `Entities.getMeshes(QUuid,ScriptCallback)`
     pub fn get_meshes(entity_id: &str, callback: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("getMeshes", &[entity_id.into(), callback.into()])?))
     }
@@ -4211,24 +4102,95 @@ impl File {
     }
 
     /// `File.convertUrlToPath(QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn convert_url_to_path(url: &str) -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("convertUrlToPath", &[url.into()])?))
     }
 
     /// `File.runUnzip(QString,QUrl,bool,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn run_unzip(path: &str, url: &str, auto_add: bool, is_zip: bool, is_blocks: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("runUnzip", &[path.into(), url.into(), auto_add.into(), is_zip.into(), is_blocks.into()])?))
     }
 
     /// `File.getTempDir()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_temp_dir() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getTempDir", &[])?))
     }
 
     /// Runs `handler` each time `File.unzipResult` fires, with its arguments (zipFile, unzipFile, autoAdd, isZip, isBlocks).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_unzip_result(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("unzipResult", handler)
+    }
+}
+
+/// `Friends` (FriendsScriptingInterface).
+pub struct Friends;
+
+impl Friends {
+    /// The engine's object behind `Friends`.
+    pub fn object() -> Result<Object> {
+        object("Friends")
+    }
+
+    /// `Friends.setAvailability(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_availability(availability: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setAvailability", &[availability.into()])?))
+    }
+
+    /// `Friends.openDirectMessage(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn open_direct_message(username: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("openDirectMessage", &[username.into()])?))
+    }
+
+    /// `Friends.refresh()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn refresh() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("refresh", &[])?))
+    }
+
+    /// Reads `Friends.requestCount`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn request_count() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.get("requestCount")?))
+    }
+
+    /// Reads `Friends.availability`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn availability() -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.get("availability")?))
+    }
+
+    /// Reads `Friends.canMessage`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn can_message() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.get("canMessage")?))
+    }
+
+    /// Runs `handler` each time `Friends.requestCountChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_request_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("requestCountChanged", handler)
+    }
+
+    /// Runs `handler` each time `Friends.availabilityChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_availability_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("availabilityChanged", handler)
+    }
+
+    /// Runs `handler` each time `Friends.canMessageChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_can_message_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("canMessageChanged", handler)
     }
 }
 
@@ -4242,144 +4204,105 @@ impl GlobalServices {
     }
 
     /// `GlobalServices.getDownloadInfo()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_download_info() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getDownloadInfo", &[])?))
     }
 
     /// `GlobalServices.updateDownloadInfo()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn update_download_info() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("updateDownloadInfo", &[])?))
     }
 
     /// `GlobalServices.isLoggedIn()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_logged_in() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isLoggedIn", &[])?))
     }
 
     /// `GlobalServices.checkAndSignalForAccessToken()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn check_and_signal_for_access_token() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("checkAndSignalForAccessToken", &[])?))
     }
 
     /// `GlobalServices.logOut()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn log_out() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("logOut", &[])?))
     }
 
     /// Reads `GlobalServices.username`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn username() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("username")?))
     }
 
     /// Reads `GlobalServices.loggedIn`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn logged_in() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("loggedIn")?))
     }
 
     /// Reads `GlobalServices.findableBy`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn findable_by() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("findableBy")?))
     }
 
     /// Writes `GlobalServices.findableBy`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_findable_by(value: &str) -> Result<()> {
         Self::object()?.set("findableBy", value)
     }
 
     /// Reads `GlobalServices.metaverseServerURL`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn metaverse_server_url() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("metaverseServerURL")?))
     }
 
     /// Runs `handler` each time `GlobalServices.connected` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_connected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("connected", handler)
     }
 
     /// Runs `handler` each time `GlobalServices.disconnected` fires, with its arguments (reason).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_disconnected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("disconnected", handler)
     }
 
     /// Runs `handler` each time `GlobalServices.myUsernameChanged` fires, with its arguments (username).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_my_username_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("myUsernameChanged", handler)
     }
 
     /// Runs `handler` each time `GlobalServices.downloadInfoChanged` fires, with its arguments (info).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_download_info_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("downloadInfoChanged", handler)
     }
 
     /// Runs `handler` each time `GlobalServices.findableByChanged` fires, with its arguments (discoverabilityMode).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_findable_by_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("findableByChanged", handler)
     }
 
     /// Runs `handler` each time `GlobalServices.loggedInChanged` fires, with its arguments (loggedIn).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_logged_in_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("loggedInChanged", handler)
-    }
-}
-
-/// `GooglePoly` (GooglePolyScriptingInterface).
-pub struct GooglePoly;
-
-impl GooglePoly {
-    /// The engine's object behind `GooglePoly`.
-    pub fn object() -> Result<Object> {
-        object("GooglePoly")
-    }
-
-    /// `GooglePoly.setAPIKey(QString)`
-    pub fn set_api_key(key: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setAPIKey", &[key.into()])?))
-    }
-
-    /// `GooglePoly.getAssetList(QString,QString,QString)`
-    pub fn get_asset_list(keyword: &str, category: &str, format: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("getAssetList", &[keyword.into(), category.into(), format.into()])?))
-    }
-
-    /// `GooglePoly.getFBX(QString,QString)`
-    pub fn get_fbx(keyword: &str, category: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("getFBX", &[keyword.into(), category.into()])?))
-    }
-
-    /// `GooglePoly.getOBJ(QString,QString)`
-    pub fn get_obj(keyword: &str, category: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("getOBJ", &[keyword.into(), category.into()])?))
-    }
-
-    /// `GooglePoly.getBlocks(QString,QString)`
-    pub fn get_blocks(keyword: &str, category: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("getBlocks", &[keyword.into(), category.into()])?))
-    }
-
-    /// `GooglePoly.getGLTF(QString,QString)`
-    pub fn get_gltf(keyword: &str, category: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("getGLTF", &[keyword.into(), category.into()])?))
-    }
-
-    /// `GooglePoly.getGLTF2(QString,QString)`
-    pub fn get_gltf2(keyword: &str, category: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("getGLTF2", &[keyword.into(), category.into()])?))
-    }
-
-    /// `GooglePoly.getTilt(QString,QString)`
-    pub fn get_tilt(keyword: &str, category: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("getTilt", &[keyword.into(), category.into()])?))
-    }
-
-    /// `GooglePoly.getModelInfo(QString)`
-    pub fn get_model_info(input: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("getModelInfo", &[input.into()])?))
     }
 }
 
@@ -4468,16 +4391,19 @@ impl HMD {
     }
 
     /// `HMD.centerUI()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn center_ui() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("centerUI", &[])?))
     }
 
     /// `HMD.preferredAudioInput()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn preferred_audio_input() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("preferredAudioInput", &[])?))
     }
 
     /// `HMD.preferredAudioOutput()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn preferred_audio_output() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("preferredAudioOutput", &[])?))
     }
@@ -4518,11 +4444,13 @@ impl HMD {
     }
 
     /// `HMD.requestShowHandControllers()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn request_show_hand_controllers() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("requestShowHandControllers", &[])?))
     }
 
     /// `HMD.requestHideHandControllers()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn request_hide_hand_controllers() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("requestHideHandControllers", &[])?))
     }
@@ -4533,21 +4461,25 @@ impl HMD {
     }
 
     /// `HMD.activateHMDHandMouse()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn activate_hmd_hand_mouse() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("activateHMDHandMouse", &[])?))
     }
 
     /// `HMD.deactivateHMDHandMouse()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn deactivate_hmd_hand_mouse() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("deactivateHMDHandMouse", &[])?))
     }
 
     /// `HMD.suppressKeyboard()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn suppress_keyboard() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("suppressKeyboard", &[])?))
     }
 
     /// `HMD.unsuppressKeyboard()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn unsuppress_keyboard() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("unsuppressKeyboard", &[])?))
     }
@@ -4558,16 +4490,19 @@ impl HMD {
     }
 
     /// `HMD.closeTablet()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn close_tablet() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("closeTablet", &[])?))
     }
 
     /// `HMD.openTablet()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn open_tablet() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("openTablet", &[])?))
     }
 
     /// `HMD.openTablet(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn open_tablet_with_contextual_mode(contextual_mode: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("openTablet", &[contextual_mode.into()])?))
     }
@@ -4675,46 +4610,6 @@ impl HMD {
     /// Writes `HMD.homeButtonHighlightID`.
     pub fn set_home_button_highlight_id(value: &str) -> Result<()> {
         Self::object()?.set("homeButtonHighlightID", value)
-    }
-
-    /// Reads `HMD.miniTabletID`.
-    pub fn mini_tablet_id() -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.get("miniTabletID")?))
-    }
-
-    /// Writes `HMD.miniTabletID`.
-    pub fn set_mini_tablet_id(value: &str) -> Result<()> {
-        Self::object()?.set("miniTabletID", value)
-    }
-
-    /// Reads `HMD.miniTabletScreenID`.
-    pub fn mini_tablet_screen_id() -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.get("miniTabletScreenID")?))
-    }
-
-    /// Writes `HMD.miniTabletScreenID`.
-    pub fn set_mini_tablet_screen_id(value: &str) -> Result<()> {
-        Self::object()?.set("miniTabletScreenID", value)
-    }
-
-    /// Reads `HMD.miniTabletHand`.
-    pub fn mini_tablet_hand() -> Result<i32> {
-        Ok(FromHost::from_host(Self::object()?.get("miniTabletHand")?))
-    }
-
-    /// Writes `HMD.miniTabletHand`.
-    pub fn set_mini_tablet_hand(value: i32) -> Result<()> {
-        Self::object()?.set("miniTabletHand", value)
-    }
-
-    /// Reads `HMD.miniTabletEnabled`.
-    pub fn mini_tablet_enabled() -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.get("miniTabletEnabled")?))
-    }
-
-    /// Writes `HMD.miniTabletEnabled`.
-    pub fn set_mini_tablet_enabled(value: bool) -> Result<()> {
-        Self::object()?.set("miniTabletEnabled", value)
     }
 
     /// Reads `HMD.playArea`.
@@ -4857,16 +4752,111 @@ impl HMD {
         Self::object().ok()?.connect("showTabletChanged", handler)
     }
 
-    /// Runs `handler` each time `HMD.miniTabletEnabledChanged` fires, with its arguments (enabled).
-    /// None when this script has no such global or signal.
-    pub fn on_mini_tablet_enabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("miniTabletEnabledChanged", handler)
-    }
-
     /// Runs `handler` each time `HMD.awayStateWhenFocusLostInVRChanged` fires, with its arguments (enabled).
     /// None when this script has no such global or signal.
     pub fn on_away_state_when_focus_lost_in_vr_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("awayStateWhenFocusLostInVRChanged", handler)
+    }
+}
+
+/// `Impostors` (ImpostorBaker).
+pub struct Impostors;
+
+impl Impostors {
+    /// The engine's object behind `Impostors`.
+    pub fn object() -> Result<Object> {
+        object("Impostors")
+    }
+
+    /// `Impostors.bake(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn bake(entity_id: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("bake", &[entity_id.into()])?))
+    }
+
+    /// `Impostors.bake(QUuid,int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn bake_with_size(entity_id: &str, size: i32) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("bake", &[entity_id.into(), size.into()])?))
+    }
+
+    /// `Impostors.isBusy()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn is_busy() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("isBusy", &[])?))
+    }
+
+    /// `Impostors.folder()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn folder() -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("folder", &[])?))
+    }
+
+    /// `Impostors.bakeAll()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn bake_all() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("bakeAll", &[])?))
+    }
+
+    /// `Impostors.bakeAll(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn bake_all_with_size(size: i32) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("bakeAll", &[size.into()])?))
+    }
+
+    /// `Impostors.bakeAll(int,float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn bake_all_with_size_max_radius(size: i32, max_radius: f64) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("bakeAll", &[size.into(), max_radius.into()])?))
+    }
+
+    /// `Impostors.bakeAll(int,float,float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn bake_all_with_size_max_radius_min_radius(size: i32, max_radius: f64, min_radius: f64) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("bakeAll", &[size.into(), max_radius.into(), min_radius.into()])?))
+    }
+
+    /// `Impostors.bakeAll(int,float,float,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn bake_all_with_size_max_radius_min_radius_rebake(size: i32, max_radius: f64, min_radius: f64, rebake: bool) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("bakeAll", &[size.into(), max_radius.into(), min_radius.into(), rebake.into()])?))
+    }
+
+    /// `Impostors.listBakeAll()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn list_bake_all() -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.call("listBakeAll", &[])?))
+    }
+
+    /// `Impostors.listBakeAll(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn list_bake_all_with_max_radius(max_radius: f64) -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.call("listBakeAll", &[max_radius.into()])?))
+    }
+
+    /// `Impostors.listBakeAll(float,float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn list_bake_all_with_max_radius_min_radius(max_radius: f64, min_radius: f64) -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.call("listBakeAll", &[max_radius.into(), min_radius.into()])?))
+    }
+
+    /// `Impostors.listBakeAll(float,float,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn list_bake_all_with_max_radius_min_radius_rebake(max_radius: f64, min_radius: f64, rebake: bool) -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.call("listBakeAll", &[max_radius.into(), min_radius.into(), rebake.into()])?))
+    }
+
+    /// `Impostors.remove(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn remove(entity_id: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("remove", &[entity_id.into()])?))
+    }
+
+    /// Runs `handler` each time `Impostors.baked` fires, with its arguments (entityID, ok, message).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_baked(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("baked", handler)
     }
 }
 
@@ -4880,71 +4870,85 @@ impl Keyboard {
     }
 
     /// `Keyboard.loadKeyboardFile(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_keyboard_file(string: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("loadKeyboardFile", &[string.into()])?))
     }
 
     /// `Keyboard.enableLeftMallet()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn enable_left_mallet() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("enableLeftMallet", &[])?))
     }
 
     /// `Keyboard.enableRightMallet()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn enable_right_mallet() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("enableRightMallet", &[])?))
     }
 
     /// `Keyboard.disableLeftMallet()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn disable_left_mallet() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("disableLeftMallet", &[])?))
     }
 
     /// `Keyboard.disableRightMallet()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn disable_right_mallet() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("disableRightMallet", &[])?))
     }
 
     /// `Keyboard.setLeftHandLaser(uint)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_left_hand_laser(left_hand_laser: u32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setLeftHandLaser", &[left_hand_laser.into()])?))
     }
 
     /// `Keyboard.setRightHandLaser(uint)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_right_hand_laser(right_hand_laser: u32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setRightHandLaser", &[right_hand_laser.into()])?))
     }
 
     /// `Keyboard.containsID(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn contains_id(overlay_id: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("containsID", &[overlay_id.into()])?))
     }
 
     /// Reads `Keyboard.raised`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn raised() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("raised")?))
     }
 
     /// Writes `Keyboard.raised`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_raised(value: bool) -> Result<()> {
         Self::object()?.set("raised", value)
     }
 
     /// Reads `Keyboard.password`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn password() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("password")?))
     }
 
     /// Writes `Keyboard.password`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_password(value: bool) -> Result<()> {
         Self::object()?.set("password", value)
     }
 
     /// Reads `Keyboard.use3DKeyboard`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn use3_d_keyboard() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("use3DKeyboard")?))
     }
 
     /// Reads `Keyboard.preferMalletsOverLasers`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn prefer_mallets_over_lasers() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("preferMalletsOverLasers")?))
     }
@@ -5002,16 +5006,6 @@ impl LaserPointers {
     /// `LaserPointers.setLaserLength(uint,float)`
     pub fn set_laser_length(uid: u32, laser_length: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setLaserLength", &[uid.into(), laser_length.into()])?))
-    }
-
-    /// `LaserPointers.setIgnoreItems(uint,QScriptValue)`
-    pub fn set_ignore_items(uid: u32, ignore_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItems", &[uid.into(), ignore_entities.into()])?))
-    }
-
-    /// `LaserPointers.setIncludeItems(uint,QScriptValue)`
-    pub fn set_include_items(uid: u32, include_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIncludeItems", &[uid.into(), include_entities.into()])?))
     }
 
     /// `LaserPointers.setIgnoreItemsVector(uint,QVector<QUuid>)`
@@ -5075,31 +5069,37 @@ impl Location {
     }
 
     /// `location.goBack()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_back() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goBack", &[])?))
     }
 
     /// `location.goForward()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_forward() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goForward", &[])?))
     }
 
     /// `location.goToLocalSandbox()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_to_local_sandbox() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goToLocalSandbox", &[])?))
     }
 
     /// `location.goToLocalSandbox(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_to_local_sandbox_with_path(path: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goToLocalSandbox", &[path.into()])?))
     }
 
     /// `location.goToLocalSandbox(QString,LookupTrigger)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_to_local_sandbox_with_path_trigger(path: &str, trigger: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goToLocalSandbox", &[path.into(), trigger.into()])?))
     }
 
     /// `location.reconnect()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn reconnect() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("reconnect", &[])?))
     }
@@ -5125,36 +5125,49 @@ impl Location {
     }
 
     /// `location.goToLastAddress()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn go_to_last_address() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("goToLastAddress", &[])?))
     }
 
     /// `location.canGoBack()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn can_go_back() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("canGoBack", &[])?))
     }
 
+    /// `location.canGoForward()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn can_go_forward() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("canGoForward", &[])?))
+    }
+
     /// `location.refreshPreviousLookup()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn refresh_previous_lookup() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("refreshPreviousLookup", &[])?))
     }
 
     /// `location.storeCurrentAddress()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn store_current_address() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("storeCurrentAddress", &[])?))
     }
 
     /// `location.copyAddress()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn copy_address() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("copyAddress", &[])?))
     }
 
     /// `location.copyPath()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn copy_path() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("copyPath", &[])?))
     }
 
     /// `location.lookupShareableNameForDomainID(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn lookup_shareable_name_for_domain_id(domain_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("lookupShareableNameForDomainID", &[domain_id.into()])?))
     }
@@ -5215,16 +5228,25 @@ impl Location {
         Self::object().ok()?.connect("lookupResultsFinished", handler)
     }
 
-    /// Runs `handler` each time `location.lookupResultIsOffline` fires, with its arguments (none).
+    /// Runs `handler` each time `location.lookupResultIsOffline` fires, with its arguments (name, isUser).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_lookup_result_is_offline(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("lookupResultIsOffline", handler)
     }
 
-    /// Runs `handler` each time `location.lookupResultIsNotFound` fires, with its arguments (none).
+    /// Runs `handler` each time `location.lookupResultIsNotFound` fires, with its arguments (name, isUser).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_lookup_result_is_not_found(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("lookupResultIsNotFound", handler)
+    }
+
+    /// Runs `handler` each time `location.lookupResultIsRefused` fires, with its arguments (name, isUser).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_lookup_result_is_refused(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("lookupResultIsRefused", handler)
     }
 
     /// Runs `handler` each time `location.possibleDomainChangeRequired` fires, with its arguments (domainURL, domainID).
@@ -5280,26 +5302,31 @@ impl LocationBookmarks {
     }
 
     /// `LocationBookmarks.deleteBookmark()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn delete_bookmark() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("deleteBookmark", &[])?))
     }
 
     /// `LocationBookmarks.addBookmark()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_bookmark() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addBookmark", &[])?))
     }
 
     /// `LocationBookmarks.setHomeLocationToAddress(QVariant)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_home_location_to_address(address: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setHomeLocationToAddress", &[address.into()])?))
     }
 
     /// `LocationBookmarks.getHomeLocationAddress()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_home_location_address() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getHomeLocationAddress", &[])?))
     }
 
     /// `LocationBookmarks.getAddress(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_address(bookmark_name: &str) -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getAddress", &[bookmark_name.into()])?))
     }
@@ -5315,241 +5342,432 @@ impl LODManager {
     }
 
     /// `LODManager.setAutomaticLODAdjust(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_automatic_lod_adjust(value: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAutomaticLODAdjust", &[value.into()])?))
     }
 
     /// `LODManager.getAutomaticLODAdjust()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_automatic_lod_adjust() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getAutomaticLODAdjust", &[])?))
     }
 
     /// `LODManager.setDesktopLODTargetFPS(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_desktop_lod_target_fps(value: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setDesktopLODTargetFPS", &[value.into()])?))
     }
 
     /// `LODManager.getDesktopLODTargetFPS()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_desktop_lod_target_fps() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getDesktopLODTargetFPS", &[])?))
     }
 
     /// `LODManager.setHMDLODTargetFPS(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_hmdlod_target_fps(value: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setHMDLODTargetFPS", &[value.into()])?))
     }
 
     /// `LODManager.getHMDLODTargetFPS()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_hmdlod_target_fps() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getHMDLODTargetFPS", &[])?))
     }
 
     /// `LODManager.getLODFeedbackText()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_lod_feedback_text() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getLODFeedbackText", &[])?))
     }
 
     /// `LODManager.setOctreeSizeScale(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_octree_size_scale(size_scale: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setOctreeSizeScale", &[size_scale.into()])?))
     }
 
     /// `LODManager.getOctreeSizeScale()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_octree_size_scale() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getOctreeSizeScale", &[])?))
     }
 
     /// `LODManager.setBoundaryLevelAdjust(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_boundary_level_adjust(boundary_level_adjust: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setBoundaryLevelAdjust", &[boundary_level_adjust.into()])?))
     }
 
     /// `LODManager.getBoundaryLevelAdjust()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_boundary_level_adjust() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.call("getBoundaryLevelAdjust", &[])?))
     }
 
     /// `LODManager.getLODTargetFPS()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_lod_target_fps() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getLODTargetFPS", &[])?))
     }
 
+    /// `LODManager.describeEntity(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn describe_entity(entity_id: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("describeEntity", &[entity_id.into()])?))
+    }
+
     /// Reads `LODManager.worldDetailQuality`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn world_detail_quality() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("worldDetailQuality")?))
     }
 
     /// Writes `LODManager.worldDetailQuality`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_world_detail_quality(value: impl Into<Value>) -> Result<()> {
         Self::object()?.set("worldDetailQuality", value)
     }
 
+    /// Reads `LODManager.worldDetail`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn world_detail() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.get("worldDetail")?))
+    }
+
+    /// Writes `LODManager.worldDetail`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_world_detail(value: i32) -> Result<()> {
+        Self::object()?.set("worldDetail", value)
+    }
+
     /// Reads `LODManager.lodQualityLevel`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn lod_quality_level() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("lodQualityLevel")?))
     }
 
     /// Writes `LODManager.lodQualityLevel`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_lod_quality_level(value: f64) -> Result<()> {
         Self::object()?.set("lodQualityLevel", value)
     }
 
     /// Reads `LODManager.automaticLODAdjust`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn automatic_lod_adjust() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("automaticLODAdjust")?))
     }
 
     /// Reads `LODManager.presentTime`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn present_time() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("presentTime")?))
     }
 
     /// Reads `LODManager.engineRunTime`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn engine_run_time() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("engineRunTime")?))
     }
 
     /// Reads `LODManager.batchTime`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn batch_time() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("batchTime")?))
     }
 
     /// Reads `LODManager.gpuTime`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn gpu_time() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("gpuTime")?))
     }
 
     /// Reads `LODManager.nowRenderTime`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn now_render_time() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("nowRenderTime")?))
     }
 
     /// Reads `LODManager.nowRenderFPS`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn now_render_fps() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("nowRenderFPS")?))
     }
 
     /// Reads `LODManager.smoothScale`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn smooth_scale() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("smoothScale")?))
     }
 
     /// Writes `LODManager.smoothScale`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_smooth_scale(value: f64) -> Result<()> {
         Self::object()?.set("smoothScale", value)
     }
 
     /// Reads `LODManager.smoothRenderTime`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn smooth_render_time() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("smoothRenderTime")?))
     }
 
     /// Reads `LODManager.smoothRenderFPS`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn smooth_render_fps() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("smoothRenderFPS")?))
     }
 
     /// Reads `LODManager.lodTargetFPS`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn lod_target_fps() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("lodTargetFPS")?))
     }
 
     /// Reads `LODManager.lodAngleDeg`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn lod_angle_deg() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("lodAngleDeg")?))
     }
 
     /// Writes `LODManager.lodAngleDeg`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_lod_angle_deg(value: f64) -> Result<()> {
         Self::object()?.set("lodAngleDeg", value)
     }
 
+    /// Reads `LODManager.impostorAngleDeg`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn impostor_angle_deg() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.get("impostorAngleDeg")?))
+    }
+
+    /// Writes `LODManager.impostorAngleDeg`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_impostor_angle_deg(value: f64) -> Result<()> {
+        Self::object()?.set("impostorAngleDeg", value)
+    }
+
+    /// Reads `LODManager.impostorAngleInEffectDeg`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn impostor_angle_in_effect_deg() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.get("impostorAngleInEffectDeg")?))
+    }
+
+    /// Reads `LODManager.impostorDebug`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn impostor_debug() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.get("impostorDebug")?))
+    }
+
+    /// Writes `LODManager.impostorDebug`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_impostor_debug(value: i32) -> Result<()> {
+        Self::object()?.set("impostorDebug", value)
+    }
+
+    /// Reads `LODManager.impostorMarch`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn impostor_march() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.get("impostorMarch")?))
+    }
+
+    /// Writes `LODManager.impostorMarch`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_impostor_march(value: i32) -> Result<()> {
+        Self::object()?.set("impostorMarch", value)
+    }
+
+    /// Reads `LODManager.impostorMarchFootprints`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn impostor_march_footprints() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.get("impostorMarchFootprints")?))
+    }
+
+    /// Writes `LODManager.impostorMarchFootprints`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_impostor_march_footprints(value: f64) -> Result<()> {
+        Self::object()?.set("impostorMarchFootprints", value)
+    }
+
+    /// Reads `LODManager.impostorCrossfade`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn impostor_crossfade() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.get("impostorCrossfade")?))
+    }
+
+    /// Writes `LODManager.impostorCrossfade`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_impostor_crossfade(value: f64) -> Result<()> {
+        Self::object()?.set("impostorCrossfade", value)
+    }
+
+    /// Reads `LODManager.impostorsEnabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn impostors_enabled() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.get("impostorsEnabled")?))
+    }
+
+    /// Writes `LODManager.impostorsEnabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_impostors_enabled(value: bool) -> Result<()> {
+        Self::object()?.set("impostorsEnabled", value)
+    }
+
+    /// Reads `LODManager.meshLodsEnabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn mesh_lods_enabled() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.get("meshLodsEnabled")?))
+    }
+
+    /// Writes `LODManager.meshLodsEnabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_mesh_lods_enabled(value: bool) -> Result<()> {
+        Self::object()?.set("meshLodsEnabled", value)
+    }
+
+    /// Reads `LODManager.meshLodErrorPixels`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn mesh_lod_error_pixels() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.get("meshLodErrorPixels")?))
+    }
+
+    /// Writes `LODManager.meshLodErrorPixels`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_mesh_lod_error_pixels(value: f64) -> Result<()> {
+        Self::object()?.set("meshLodErrorPixels", value)
+    }
+
+    /// Reads `LODManager.meshLodForceLevel`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn mesh_lod_force_level() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.get("meshLodForceLevel")?))
+    }
+
+    /// Writes `LODManager.meshLodForceLevel`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_mesh_lod_force_level(value: i32) -> Result<()> {
+        Self::object()?.set("meshLodForceLevel", value)
+    }
+
+    /// Reads `LODManager.showImpostorsAndLods`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn show_impostors_and_lods() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.get("showImpostorsAndLods")?))
+    }
+
+    /// Writes `LODManager.showImpostorsAndLods`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_show_impostors_and_lods(value: bool) -> Result<()> {
+        Self::object()?.set("showImpostorsAndLods", value)
+    }
+
     /// Reads `LODManager.pidKp`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pid_kp() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pidKp")?))
     }
 
     /// Writes `LODManager.pidKp`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_pid_kp(value: f64) -> Result<()> {
         Self::object()?.set("pidKp", value)
     }
 
     /// Reads `LODManager.pidKi`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pid_ki() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pidKi")?))
     }
 
     /// Writes `LODManager.pidKi`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_pid_ki(value: f64) -> Result<()> {
         Self::object()?.set("pidKi", value)
     }
 
     /// Reads `LODManager.pidKd`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pid_kd() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pidKd")?))
     }
 
     /// Writes `LODManager.pidKd`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_pid_kd(value: f64) -> Result<()> {
         Self::object()?.set("pidKd", value)
     }
 
     /// Reads `LODManager.pidKv`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pid_kv() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pidKv")?))
     }
 
     /// Writes `LODManager.pidKv`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_pid_kv(value: f64) -> Result<()> {
         Self::object()?.set("pidKv", value)
     }
 
     /// Reads `LODManager.pidOp`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pid_op() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pidOp")?))
     }
 
     /// Reads `LODManager.pidOi`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pid_oi() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pidOi")?))
     }
 
     /// Reads `LODManager.pidOd`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pid_od() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pidOd")?))
     }
 
     /// Reads `LODManager.pidO`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pid_o() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pidO")?))
     }
 
     /// Runs `handler` each time `LODManager.LODIncreased` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_lod_increased(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("LODIncreased", handler)
     }
 
     /// Runs `handler` each time `LODManager.LODDecreased` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_lod_decreased(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("LODDecreased", handler)
     }
 
     /// Runs `handler` each time `LODManager.autoLODChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_auto_lod_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("autoLODChanged", handler)
     }
 
     /// Runs `handler` each time `LODManager.lodQualityLevelChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_lod_quality_level_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("lodQualityLevelChanged", handler)
     }
 
     /// Runs `handler` each time `LODManager.worldDetailQualityChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_world_detail_quality_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("worldDetailQualityChanged", handler)
     }
@@ -5726,87 +5944,104 @@ impl Menu {
     }
 
     /// `Menu.addMenu(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_menu(menu_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addMenu", &[menu_name.into()])?))
     }
 
     /// `Menu.addMenu(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_menu_with_grouping(menu_name: &str, grouping: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addMenu", &[menu_name.into(), grouping.into()])?))
     }
 
     /// `Menu.removeMenu(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn remove_menu(menu_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("removeMenu", &[menu_name.into()])?))
     }
 
     /// `Menu.menuExists(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn menu_exists(menu_name: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("menuExists", &[menu_name.into()])?))
     }
 
     /// `Menu.addSeparator(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_separator(menu_name: &str, separator_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addSeparator", &[menu_name.into(), separator_name.into()])?))
     }
 
     /// `Menu.removeSeparator(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn remove_separator(menu_name: &str, separator_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("removeSeparator", &[menu_name.into(), separator_name.into()])?))
     }
 
     /// `Menu.addMenuItem(MenuItemProperties)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_menu_item(properties: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addMenuItem", &[properties.into()])?))
     }
 
     /// `Menu.addMenuItem(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_menu_item_with_menu_name_menuitem(menu_name: &str, menuitem: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addMenuItem", &[menu_name.into(), menuitem.into()])?))
     }
 
     /// `Menu.addMenuItem(QString,QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_menu_item_with_menu_name_menuitem_shortcut_key(menu_name: &str, menuitem: &str, shortcut_key: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addMenuItem", &[menu_name.into(), menuitem.into(), shortcut_key.into()])?))
     }
 
     /// `Menu.removeMenuItem(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn remove_menu_item(menu_name: &str, menuitem: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("removeMenuItem", &[menu_name.into(), menuitem.into()])?))
     }
 
     /// `Menu.menuItemExists(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn menu_item_exists(menu_name: &str, menuitem: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("menuItemExists", &[menu_name.into(), menuitem.into()])?))
     }
 
     /// `Menu.isOptionChecked(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_option_checked(menu_option: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isOptionChecked", &[menu_option.into()])?))
     }
 
     /// `Menu.setIsOptionChecked(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_is_option_checked(menu_option: &str, is_checked: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIsOptionChecked", &[menu_option.into(), is_checked.into()])?))
     }
 
     /// `Menu.triggerOption(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn trigger_option(menu_option: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("triggerOption", &[menu_option.into()])?))
     }
 
     /// `Menu.isMenuEnabled(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_menu_enabled(menu_name: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isMenuEnabled", &[menu_name.into()])?))
     }
 
     /// `Menu.setMenuEnabled(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_menu_enabled(menu_name: &str, is_enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setMenuEnabled", &[menu_name.into(), is_enabled.into()])?))
     }
 
     /// Runs `handler` each time `Menu.menuItemEvent` fires, with its arguments (menuItem).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_menu_item_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("menuItemEvent", handler)
     }
@@ -5856,13 +6091,13 @@ impl Messages {
         Ok(FromHost::from_host(Self::object()?.call("unsubscribe", &[channel.into()])?))
     }
 
-    /// Runs `handler` each time `Messages.messageReceived` fires, with its arguments (channel, message, senderUUID, localOnly).
+    /// Runs `handler` each time `Messages.messageReceived` fires, with its arguments (channel, message, senderUUID, localOnly, fromOwnScripts).
     /// None when this script has no such global or signal.
     pub fn on_message_received(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("messageReceived", handler)
     }
 
-    /// Runs `handler` each time `Messages.dataReceived` fires, with its arguments (channel, data, senderUUID, localOnly).
+    /// Runs `handler` each time `Messages.dataReceived` fires, with its arguments (channel, data, senderUUID, localOnly, fromOwnScripts).
     /// None when this script has no such global or signal.
     pub fn on_data_received(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("dataReceived", handler)
@@ -5879,109 +6114,130 @@ impl Midi {
     }
 
     /// `Midi.sendRawDword(int,int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn send_raw_dword(device: i32, raw: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendRawDword", &[device.into(), raw.into()])?))
     }
 
     /// `Midi.sendMidiMessage(int,int,int,int,int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn send_midi_message(device: i32, channel: i32, type_: i32, note: i32, velocity: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("sendMidiMessage", &[device.into(), channel.into(), type_.into(), note.into(), velocity.into()])?))
     }
 
     /// `Midi.playMidiNote(int,int,int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn play_midi_note(status: i32, note: i32, velocity: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("playMidiNote", &[status.into(), note.into(), velocity.into()])?))
     }
 
     /// `Midi.allNotesOff()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn all_notes_off() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("allNotesOff", &[])?))
     }
 
     /// `Midi.resetDevices()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn reset_devices() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("resetDevices", &[])?))
     }
 
     /// `Midi.listMidiDevices(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn list_midi_devices(output: bool) -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("listMidiDevices", &[output.into()])?))
     }
 
     /// `Midi.blockMidiDevice(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn block_midi_device(name: &str, output: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("blockMidiDevice", &[name.into(), output.into()])?))
     }
 
     /// `Midi.unblockMidiDevice(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn unblock_midi_device(name: &str, output: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("unblockMidiDevice", &[name.into(), output.into()])?))
     }
 
     /// `Midi.thruModeEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn thru_mode_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("thruModeEnable", &[enable.into()])?))
     }
 
     /// `Midi.broadcastEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn broadcast_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("broadcastEnable", &[enable.into()])?))
     }
 
     /// `Midi.typeNoteOffEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn type_note_off_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("typeNoteOffEnable", &[enable.into()])?))
     }
 
     /// `Midi.typeNoteOnEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn type_note_on_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("typeNoteOnEnable", &[enable.into()])?))
     }
 
     /// `Midi.typePolyKeyPressureEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn type_poly_key_pressure_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("typePolyKeyPressureEnable", &[enable.into()])?))
     }
 
     /// `Midi.typeControlChangeEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn type_control_change_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("typeControlChangeEnable", &[enable.into()])?))
     }
 
     /// `Midi.typeProgramChangeEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn type_program_change_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("typeProgramChangeEnable", &[enable.into()])?))
     }
 
     /// `Midi.typeChanPressureEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn type_chan_pressure_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("typeChanPressureEnable", &[enable.into()])?))
     }
 
     /// `Midi.typePitchBendEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn type_pitch_bend_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("typePitchBendEnable", &[enable.into()])?))
     }
 
     /// `Midi.typeSystemMessageEnable(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn type_system_message_enable(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("typeSystemMessageEnable", &[enable.into()])?))
     }
 
     /// Runs `handler` each time `Midi.midiNote` fires, with its arguments (eventData).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_midi_note(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("midiNote", handler)
     }
 
     /// Runs `handler` each time `Midi.midiMessage` fires, with its arguments (eventData).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_midi_message(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("midiMessage", handler)
     }
 
     /// Runs `handler` each time `Midi.midiReset` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_midi_reset(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("midiReset", handler)
     }
@@ -6328,31 +6584,37 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.setAttachmentsVariant(QVariantList)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_attachments_variant(variant: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAttachmentsVariant", &[variant.into()])?))
     }
 
     /// `MyAvatar.updateAvatarEntity(QUuid,QByteArray)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn update_avatar_entity(entity_id: &str, entity_data: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("updateAvatarEntity", &[entity_id.into(), entity_data.into()])?))
     }
 
     /// `MyAvatar.clearAvatarEntity(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn clear_avatar_entity(entity_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into()])?))
     }
 
     /// `MyAvatar.clearAvatarEntity(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn clear_avatar_entity_with_q_uuid(entity_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into()])?))
     }
 
     /// `MyAvatar.clearAvatarEntity(QUuid,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn clear_avatar_entity_with_requires_removal_from_tree(entity_id: &str, requires_removal_from_tree: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into(), requires_removal_from_tree.into()])?))
     }
 
     /// `MyAvatar.clearAvatarEntity(QUuid,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn clear_avatar_entity_with_requires_removal_from_tree_2(entity_id: &str, requires_removal_from_tree: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("clearAvatarEntity", &[entity_id.into(), requires_removal_from_tree.into()])?))
     }
@@ -6362,12 +6624,24 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("setForceFaceTrackerConnected", &[connected.into()])?))
     }
 
+    /// `MyAvatar.setGazeStyle(QString)`
+    pub fn set_gaze_style(name: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setGazeStyle", &[name.into()])?))
+    }
+
+    /// `MyAvatar.getGazeStyles()`
+    pub fn get_gaze_styles() -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.call("getGazeStyles", &[])?))
+    }
+
     /// `MyAvatar.setSkeletonModelURL(QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_skeleton_model_url(skeleton_model_url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setSkeletonModelURL", &[skeleton_model_url.into()])?))
     }
 
     /// `MyAvatar.setSkeletonModelURL(QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_skeleton_model_url_with_q_url(skeleton_model_url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setSkeletonModelURL", &[skeleton_model_url.into()])?))
     }
@@ -6378,66 +6652,79 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.setAttachmentData(QVector<AttachmentData>)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_attachment_data(attachment_data: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAttachmentData", &[attachment_data.into()])?))
     }
 
     /// `MyAvatar.attach(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn attach(model_url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("attach", &[model_url.into()])?))
     }
 
     /// `MyAvatar.attach(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn attach_with_joint_name(model_url: &str, joint_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("attach", &[model_url.into(), joint_name.into()])?))
     }
 
     /// `MyAvatar.attach(QString,QString,glm::vec3)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn attach_with_joint_name_translation(model_url: &str, joint_name: &str, translation: crate::Vec3) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("attach", &[model_url.into(), joint_name.into(), translation.into()])?))
     }
 
     /// `MyAvatar.attach(QString,QString,glm::vec3,glm::quat)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn attach_with_joint_name_translation_rotation(model_url: &str, joint_name: &str, translation: crate::Vec3, rotation: crate::Quat) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("attach", &[model_url.into(), joint_name.into(), translation.into(), rotation.into()])?))
     }
 
     /// `MyAvatar.attach(QString,QString,glm::vec3,glm::quat,float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn attach_with_joint_name_translation_rotation_scale(model_url: &str, joint_name: &str, translation: crate::Vec3, rotation: crate::Quat, scale: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("attach", &[model_url.into(), joint_name.into(), translation.into(), rotation.into(), scale.into()])?))
     }
 
     /// `MyAvatar.attach(QString,QString,glm::vec3,glm::quat,float,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn attach_with_joint_name_translation_rotation_scale_is_soft(model_url: &str, joint_name: &str, translation: crate::Vec3, rotation: crate::Quat, scale: f64, is_soft: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("attach", &[model_url.into(), joint_name.into(), translation.into(), rotation.into(), scale.into(), is_soft.into()])?))
     }
 
     /// `MyAvatar.attach(QString,QString,glm::vec3,glm::quat,float,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn attach_with_joint_name_translation_rotation_scale_is_soft_allow_duplicates(model_url: &str, joint_name: &str, translation: crate::Vec3, rotation: crate::Quat, scale: f64, is_soft: bool, allow_duplicates: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("attach", &[model_url.into(), joint_name.into(), translation.into(), rotation.into(), scale.into(), is_soft.into(), allow_duplicates.into()])?))
     }
 
     /// `MyAvatar.attach(QString,QString,glm::vec3,glm::quat,float,bool,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn attach_with_joint_name_translation_rotation_scale_is_soft_allow_duplicates_use_saved(model_url: &str, joint_name: &str, translation: crate::Vec3, rotation: crate::Quat, scale: f64, is_soft: bool, allow_duplicates: bool, use_saved: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("attach", &[model_url.into(), joint_name.into(), translation.into(), rotation.into(), scale.into(), is_soft.into(), allow_duplicates.into(), use_saved.into()])?))
     }
 
     /// `MyAvatar.detachOne(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn detach_one(model_url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("detachOne", &[model_url.into()])?))
     }
 
     /// `MyAvatar.detachOne(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn detach_one_with_joint_name(model_url: &str, joint_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("detachOne", &[model_url.into(), joint_name.into()])?))
     }
 
     /// `MyAvatar.detachAll(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn detach_all(model_url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("detachAll", &[model_url.into()])?))
     }
 
     /// `MyAvatar.detachAll(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn detach_all_with_joint_name(model_url: &str, joint_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("detachAll", &[model_url.into(), joint_name.into()])?))
     }
@@ -6448,6 +6735,7 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.setAvatarEntityData(AvatarEntityMap)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_avatar_entity_data(avatar_entity_data: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAvatarEntityData", &[avatar_entity_data.into()])?))
     }
@@ -6893,6 +7181,7 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.setAnimGraphOverrideUrl(QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_anim_graph_override_url(value: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAnimGraphOverrideUrl", &[value.into()])?))
     }
@@ -6903,6 +7192,7 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.setAnimGraphUrl(QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_anim_graph_url(url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAnimGraphUrl", &[url.into()])?))
     }
@@ -6997,6 +7287,21 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("restoreHandAnimation", &[is_left.into()])?))
     }
 
+    /// `MyAvatar.getAvatarMenu()`
+    pub fn get_avatar_menu() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getAvatarMenu", &[])?))
+    }
+
+    /// `MyAvatar.setAvatarParameter(QString,float)`
+    pub fn set_avatar_parameter(name: &str, value: f64) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("setAvatarParameter", &[name.into(), value.into()])?))
+    }
+
+    /// `MyAvatar.getAvatarParameter(QString)`
+    pub fn get_avatar_parameter(name: &str) -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getAvatarParameter", &[name.into()])?))
+    }
+
     /// `MyAvatar.getAnimationRoles()`
     pub fn get_animation_roles() -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("getAnimationRoles", &[])?))
@@ -7010,16 +7315,6 @@ impl MyAvatar {
     /// `MyAvatar.restoreRoleAnimation(QString)`
     pub fn restore_role_animation(role: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("restoreRoleAnimation", &[role.into()])?))
-    }
-
-    /// `MyAvatar.addAnimationStateHandler(QScriptValue,QScriptValue)`
-    pub fn add_animation_state_handler(handler: impl Into<Value>, properties_list: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("addAnimationStateHandler", &[handler.into(), properties_list.into()])?))
-    }
-
-    /// `MyAvatar.removeAnimationStateHandler(QScriptValue)`
-    pub fn remove_animation_state_handler(handler: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("removeAnimationStateHandler", &[handler.into()])?))
     }
 
     /// `MyAvatar.addAnimationStateCallback(ScriptCallback,QVariant)`
@@ -7278,11 +7573,13 @@ impl MyAvatar {
     }
 
     /// `MyAvatar.useFullAvatarURL(QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn use_full_avatar_url(full_avatar_url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("useFullAvatarURL", &[full_avatar_url.into()])?))
     }
 
     /// `MyAvatar.useFullAvatarURL(QUrl,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn use_full_avatar_url_with_model_name(full_avatar_url: &str, model_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("useFullAvatarURL", &[full_avatar_url.into(), model_name.into()])?))
     }
@@ -7290,6 +7587,11 @@ impl MyAvatar {
     /// `MyAvatar.getFullAvatarURLFromPreferences()`
     pub fn get_full_avatar_url_from_preferences() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getFullAvatarURLFromPreferences", &[])?))
+    }
+
+    /// `MyAvatar.isSkeletonModelLoaded()`
+    pub fn is_skeleton_model_loaded() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("isSkeletonModelLoaded", &[])?))
     }
 
     /// `MyAvatar.getFullAvatarModelName()`
@@ -7532,6 +7834,11 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("getFlowData", &[])?))
     }
 
+    /// `MyAvatar.getSpringBoneData()`
+    pub fn get_spring_bone_data() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getSpringBoneData", &[])?))
+    }
+
     /// `MyAvatar.getCollidingFlowJoints()`
     pub fn get_colliding_flow_joints() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getCollidingFlowJoints", &[])?))
@@ -7702,6 +8009,36 @@ impl MyAvatar {
         Self::object()?.set("angularVelocity", value)
     }
 
+    /// Reads `MyAvatar.parentID`.
+    pub fn parent_id() -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.get("parentID")?))
+    }
+
+    /// Reads `MyAvatar.parentJointIndex`.
+    pub fn parent_joint_index() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.get("parentJointIndex")?))
+    }
+
+    /// Reads `MyAvatar.localPosition`.
+    pub fn local_position() -> Result<crate::Vec3> {
+        Ok(FromHost::from_host(Self::object()?.get("localPosition")?))
+    }
+
+    /// Writes `MyAvatar.localPosition`.
+    pub fn set_local_position(value: crate::Vec3) -> Result<()> {
+        Self::object()?.set("localPosition", value)
+    }
+
+    /// Reads `MyAvatar.localOrientation`.
+    pub fn local_orientation() -> Result<crate::Quat> {
+        Ok(FromHost::from_host(Self::object()?.get("localOrientation")?))
+    }
+
+    /// Writes `MyAvatar.localOrientation`.
+    pub fn set_local_orientation(value: crate::Quat) -> Result<()> {
+        Self::object()?.set("localOrientation", value)
+    }
+
     /// Reads `MyAvatar.audioLoudness`.
     pub fn audio_loudness() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("audioLoudness")?))
@@ -7750,6 +8087,11 @@ impl MyAvatar {
     /// Writes `MyAvatar.lookAtSnappingEnabled`.
     pub fn set_look_at_snapping_enabled(value: bool) -> Result<()> {
         Self::object()?.set("lookAtSnappingEnabled", value)
+    }
+
+    /// Reads `MyAvatar.gazeStyle`.
+    pub fn gaze_style() -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.get("gazeStyle")?))
     }
 
     /// Reads `MyAvatar.skeletonModelURL`.
@@ -7842,11 +8184,6 @@ impl MyAvatar {
         Self::object()?.set("hasAudioEnabledFaceMovement", value)
     }
 
-    /// Reads `MyAvatar.localPosition`.
-    pub fn local_position() -> Result<crate::Vec3> {
-        Ok(FromHost::from_host(Self::object()?.get("localPosition")?))
-    }
-
     /// Reads `MyAvatar.localRotation`.
     pub fn local_rotation() -> Result<crate::Quat> {
         Ok(FromHost::from_host(Self::object()?.get("localRotation")?))
@@ -7870,11 +8207,6 @@ impl MyAvatar {
     /// Reads `MyAvatar.skeletonOffset`.
     pub fn skeleton_offset() -> Result<crate::Vec3> {
         Ok(FromHost::from_host(Self::object()?.get("skeletonOffset")?))
-    }
-
-    /// Writes `MyAvatar.localPosition`.
-    pub fn set_local_position(value: crate::Vec3) -> Result<()> {
-        Self::object()?.set("localPosition", value)
     }
 
     /// Writes `MyAvatar.localRotation`.
@@ -7905,16 +8237,6 @@ impl MyAvatar {
     /// Writes `MyAvatar.sensorToParentMatrix`.
     pub fn set_sensor_to_parent_matrix(value: impl Into<Value>) -> Result<()> {
         Self::object()?.set("sensorToParentMatrix", value)
-    }
-
-    /// Reads `MyAvatar.parentID`.
-    pub fn parent_id() -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.get("parentID")?))
-    }
-
-    /// Reads `MyAvatar.parentJointIndex`.
-    pub fn parent_joint_index() -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.get("parentJointIndex")?))
     }
 
     /// Reads `MyAvatar.qmlPosition`.
@@ -8361,10 +8683,22 @@ impl MyAvatar {
         Self::object().ok()?.connect("lookAtSnappingChanged", handler)
     }
 
+    /// Runs `handler` each time `MyAvatar.gazeStyleChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_gaze_style_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("gazeStyleChanged", handler)
+    }
+
     /// Runs `handler` each time `MyAvatar.sessionUUIDChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
     pub fn on_session_uuid_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("sessionUUIDChanged", handler)
+    }
+
+    /// Runs `handler` each time `MyAvatar.avatarMenuChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_avatar_menu_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("avatarMenuChanged", handler)
     }
 
     /// Runs `handler` each time `MyAvatar.targetScaleChanged` fires, with its arguments (targetScale).
@@ -8546,33 +8880,39 @@ impl OffscreenFlags {
     }
 
     /// Reads `OffscreenFlags.navigationFocused`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn navigation_focused() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("navigationFocused")?))
     }
 
     /// Writes `OffscreenFlags.navigationFocused`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_navigation_focused(value: bool) -> Result<()> {
         Self::object()?.set("navigationFocused", value)
     }
 
     /// Reads `OffscreenFlags.navigationFocusDisabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn navigation_focus_disabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("navigationFocusDisabled")?))
     }
 
     /// Writes `OffscreenFlags.navigationFocusDisabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_navigation_focus_disabled(value: bool) -> Result<()> {
         Self::object()?.set("navigationFocusDisabled", value)
     }
 
     /// Runs `handler` each time `OffscreenFlags.navigationFocusedChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_navigation_focused_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("navigationFocusedChanged", handler)
     }
 
     /// Runs `handler` each time `OffscreenFlags.navigationFocusDisabledChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_navigation_focus_disabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("navigationFocusDisabledChanged", handler)
     }
@@ -8640,36 +8980,6 @@ impl Overlays {
     /// `Overlays.getOverlaysProperties(QVariant)`
     pub fn get_overlays_properties(overlays_properties: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getOverlaysProperties", &[overlays_properties.into()])?))
-    }
-
-    /// `Overlays.findRayIntersection(PickRay)`
-    pub fn find_ray_intersection(ray: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into()])?))
-    }
-
-    /// `Overlays.findRayIntersection(PickRay,bool)`
-    pub fn find_ray_intersection_with_precision_picking(ray: impl Into<Value>, precision_picking: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into()])?))
-    }
-
-    /// `Overlays.findRayIntersection(PickRay,bool,QScriptValue)`
-    pub fn find_ray_intersection_with_precision_picking_include(ray: impl Into<Value>, precision_picking: bool, include: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into(), include.into()])?))
-    }
-
-    /// `Overlays.findRayIntersection(PickRay,bool,QScriptValue,QScriptValue)`
-    pub fn find_ray_intersection_with_precision_picking_include_discard(ray: impl Into<Value>, precision_picking: bool, include: impl Into<Value>, discard: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into(), include.into(), discard.into()])?))
-    }
-
-    /// `Overlays.findRayIntersection(PickRay,bool,QScriptValue,QScriptValue,bool)`
-    pub fn find_ray_intersection_with_precision_picking_include_discard_visible_only(ray: impl Into<Value>, precision_picking: bool, include: impl Into<Value>, discard: impl Into<Value>, visible_only: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into(), include.into(), discard.into(), visible_only.into()])?))
-    }
-
-    /// `Overlays.findRayIntersection(PickRay,bool,QScriptValue,QScriptValue,bool,bool)`
-    pub fn find_ray_intersection_with_precision_picking_include_discard_visible_only_collidable_only(ray: impl Into<Value>, precision_picking: bool, include: impl Into<Value>, discard: impl Into<Value>, visible_only: bool, collidable_only: bool) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("findRayIntersection", &[ray.into(), precision_picking.into(), include.into(), discard.into(), visible_only.into(), collidable_only.into()])?))
     }
 
     /// `Overlays.findOverlays(glm::vec3,float)`
@@ -8823,6 +9133,135 @@ impl Overlays {
     }
 }
 
+/// `Panels` (Panels).
+pub struct Panels;
+
+impl Panels {
+    /// The engine's object behind `Panels`.
+    pub fn object() -> Result<Object> {
+        object("Panels")
+    }
+
+    /// `Panels.names()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn names() -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.call("names", &[])?))
+    }
+
+    /// `Panels.isOpen(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn is_open(name: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("isOpen", &[name.into()])?))
+    }
+
+    /// `Panels.open(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn open(name: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("open", &[name.into()])?))
+    }
+
+    /// `Panels.close(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn close(name: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("close", &[name.into()])?))
+    }
+
+    /// `Panels.toggle(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn toggle(name: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("toggle", &[name.into()])?))
+    }
+
+    /// `Panels.showProfile(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn show_profile(username: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("showProfile", &[username.into()])?))
+    }
+
+    /// `Panels.testClosePage(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn test_close_page(name: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("testClosePage", &[name.into()])?))
+    }
+
+    /// `Panels.screenSlotReady(QString,QQuickItem*)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn screen_slot_ready(slot: &str, host: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("screenSlotReady", &[slot.into(), host.into()])?))
+    }
+
+    /// `Panels.screenSlotSize(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn screen_slot_size(slot: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("screenSlotSize", &[slot.into()])?))
+    }
+
+    /// `Panels.isScreenUp()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn is_screen_up() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("isScreenUp", &[])?))
+    }
+
+    /// `Panels.testHideScreenSlots()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn test_hide_screen_slots() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("testHideScreenSlots", &[])?))
+    }
+
+    /// `Panels.testReleaseScreenSlots()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn test_release_screen_slots() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("testReleaseScreenSlots", &[])?))
+    }
+
+    /// `Panels.testSetScreenState(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn test_set_screen_state(state: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("testSetScreenState", &[state.into()])?))
+    }
+
+    /// `Panels.testScreenDialog(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn test_screen_dialog(action: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("testScreenDialog", &[action.into()])?))
+    }
+
+    /// Runs `handler` each time `Panels.openChanged` fires, with its arguments (name, open).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_open_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("openChanged", handler)
+    }
+
+    /// Runs `handler` each time `Panels.restored` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_restored(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("restored", handler)
+    }
+
+    /// Runs `handler` each time `Panels.screenSlotSizeChanged` fires, with its arguments (slot).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_screen_slot_size_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("screenSlotSizeChanged", handler)
+    }
+
+    /// Runs `handler` each time `Panels.screenStateChanged` fires, with its arguments (state).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_screen_state_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("screenStateChanged", handler)
+    }
+
+    /// Runs `handler` each time `Panels.screenSlotFilled` fires, with its arguments (slot).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_screen_slot_filled(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("screenSlotFilled", handler)
+    }
+}
+
 /// `Paths` (PathUtils).
 pub struct Paths;
 
@@ -8833,11 +9272,13 @@ impl Paths {
     }
 
     /// Reads `Paths.resources`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn resources() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("resources")?))
     }
 
     /// Reads `Paths.defaultScripts`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn default_scripts() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("defaultScripts")?))
     }
@@ -8853,62 +9294,74 @@ impl Performance {
     }
 
     /// `Performance.setPerformancePreset(PerformancePreset)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_performance_preset(performance_preset: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPerformancePreset", &[performance_preset.into()])?))
     }
 
     /// `Performance.getPerformancePreset()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_performance_preset() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getPerformancePreset", &[])?))
     }
 
     /// `Performance.getPerformancePresetNames()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_performance_preset_names() -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("getPerformancePresetNames", &[])?))
     }
 
     /// `Performance.setRefreshRateProfile(RefreshRateProfile)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_refresh_rate_profile(refresh_rate_profile: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setRefreshRateProfile", &[refresh_rate_profile.into()])?))
     }
 
     /// `Performance.getRefreshRateProfile()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_refresh_rate_profile() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getRefreshRateProfile", &[])?))
     }
 
     /// `Performance.getRefreshRateProfileNames()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_refresh_rate_profile_names() -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("getRefreshRateProfileNames", &[])?))
     }
 
     /// `Performance.getActiveRefreshRate()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_active_refresh_rate() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.call("getActiveRefreshRate", &[])?))
     }
 
     /// `Performance.getUXMode()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_ux_mode() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getUXMode", &[])?))
     }
 
     /// `Performance.getRefreshRateRegime()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_refresh_rate_regime() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getRefreshRateRegime", &[])?))
     }
 
     /// Reads `Performance.performancePreset`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn performance_preset() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("performancePreset")?))
     }
 
     /// Reads `Performance.refreshRateProfile`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn refresh_rate_profile() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("refreshRateProfile")?))
     }
 
     /// Runs `handler` each time `Performance.settingsChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_settings_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("settingsChanged", handler)
     }
@@ -9071,16 +9524,6 @@ impl Picks {
     /// `Picks.setPrecisionPicking(uint,bool)`
     pub fn set_precision_picking(uid: u32, precision_picking: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPrecisionPicking", &[uid.into(), precision_picking.into()])?))
-    }
-
-    /// `Picks.setIgnoreItems(uint,QScriptValue)`
-    pub fn set_ignore_items(uid: u32, ignore_items: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItems", &[uid.into(), ignore_items.into()])?))
-    }
-
-    /// `Picks.setIncludeItems(uint,QScriptValue)`
-    pub fn set_include_items(uid: u32, include_items: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIncludeItems", &[uid.into(), include_items.into()])?))
     }
 
     /// `Picks.setIgnoreItemsVector(uint,QVector<QUuid>)`
@@ -9326,16 +9769,6 @@ impl Pointers {
     /// `Pointers.setLength(uint,float)`
     pub fn set_length(uid: u32, length: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setLength", &[uid.into(), length.into()])?))
-    }
-
-    /// `Pointers.setIgnoreItems(uint,QScriptValue)`
-    pub fn set_ignore_items(uid: u32, ignore_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItems", &[uid.into(), ignore_entities.into()])?))
-    }
-
-    /// `Pointers.setIncludeItems(uint,QScriptValue)`
-    pub fn set_include_items(uid: u32, include_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIncludeItems", &[uid.into(), include_entities.into()])?))
     }
 
     /// `Pointers.setIgnoreItemsVector(uint,QVector<QUuid>)`
@@ -9678,16 +10111,6 @@ impl RayPick {
         Ok(FromHost::from_host(Self::object()?.call("setPrecisionPicking", &[uid.into(), precision_picking.into()])?))
     }
 
-    /// `RayPick.setIgnoreItems(uint,QScriptValue)`
-    pub fn set_ignore_items(uid: u32, ignore_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIgnoreItems", &[uid.into(), ignore_entities.into()])?))
-    }
-
-    /// `RayPick.setIncludeItems(uint,QScriptValue)`
-    pub fn set_include_items(uid: u32, include_entities: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setIncludeItems", &[uid.into(), include_entities.into()])?))
-    }
-
     /// `RayPick.setIgnoreItemsVector(uint,QVector<QUuid>)`
     pub fn set_ignore_items_vector(uid: u32, ignore_entities: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), ignore_entities.into()])?))
@@ -9723,167 +10146,182 @@ impl Recording {
         object("Recording")
     }
 
-    /// `Recording.loadRecording(QString)`
-    pub fn load_recording(url: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("loadRecording", &[url.into()])?))
-    }
-
-    /// `Recording.loadRecording(QString,QScriptValue)`
-    pub fn load_recording_with_callback(url: &str, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("loadRecording", &[url.into(), callback.into()])?))
-    }
-
     /// `Recording.loadRecording(QString,ScriptCallback)`
-    pub fn load_recording_with_callback_2(url: &str, callback: impl Into<Value>) -> Result<()> {
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn load_recording(url: &str, callback: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("loadRecording", &[url.into(), callback.into()])?))
     }
 
     /// `Recording.startPlaying()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn start_playing() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("startPlaying", &[])?))
     }
 
     /// `Recording.pausePlayer()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pause_player() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("pausePlayer", &[])?))
     }
 
     /// `Recording.stopPlaying()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_playing() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("stopPlaying", &[])?))
     }
 
     /// `Recording.isPlaying()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_playing() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isPlaying", &[])?))
     }
 
     /// `Recording.isPaused()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_paused() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isPaused", &[])?))
     }
 
     /// `Recording.playerElapsed()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn player_elapsed() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("playerElapsed", &[])?))
     }
 
     /// `Recording.playerLength()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn player_length() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("playerLength", &[])?))
     }
 
     /// `Recording.setPlayerVolume(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_player_volume(volume: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPlayerVolume", &[volume.into()])?))
     }
 
     /// `Recording.setPlayerAudioOffset(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_player_audio_offset(audio_offset: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPlayerAudioOffset", &[audio_offset.into()])?))
     }
 
     /// `Recording.setPlayerTime(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_player_time(time: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPlayerTime", &[time.into()])?))
     }
 
     /// `Recording.setPlayerLoop(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_player_loop(loop_: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPlayerLoop", &[loop_.into()])?))
     }
 
     /// `Recording.setPlayerUseDisplayName(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_player_use_display_name(use_display_name: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPlayerUseDisplayName", &[use_display_name.into()])?))
     }
 
     /// `Recording.setPlayerUseAttachments(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_player_use_attachments(use_attachments: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPlayerUseAttachments", &[use_attachments.into()])?))
     }
 
     /// `Recording.setPlayerUseHeadModel(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_player_use_head_model(use_head_model: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPlayerUseHeadModel", &[use_head_model.into()])?))
     }
 
     /// `Recording.setPlayerUseSkeletonModel(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_player_use_skeleton_model(use_skeleton_model: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPlayerUseSkeletonModel", &[use_skeleton_model.into()])?))
     }
 
     /// `Recording.setPlayFromCurrentLocation(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_play_from_current_location(play_from_current_location: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPlayFromCurrentLocation", &[play_from_current_location.into()])?))
     }
 
     /// `Recording.getPlayerUseDisplayName()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_player_use_display_name() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getPlayerUseDisplayName", &[])?))
     }
 
     /// `Recording.getPlayerUseAttachments()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_player_use_attachments() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getPlayerUseAttachments", &[])?))
     }
 
     /// `Recording.getPlayerUseHeadModel()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_player_use_head_model() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getPlayerUseHeadModel", &[])?))
     }
 
     /// `Recording.getPlayerUseSkeletonModel()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_player_use_skeleton_model() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getPlayerUseSkeletonModel", &[])?))
     }
 
     /// `Recording.getPlayFromCurrentLocation()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_play_from_current_location() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getPlayFromCurrentLocation", &[])?))
     }
 
     /// `Recording.startRecording()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn start_recording() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("startRecording", &[])?))
     }
 
     /// `Recording.stopRecording()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_recording() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("stopRecording", &[])?))
     }
 
     /// `Recording.isRecording()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_recording() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isRecording", &[])?))
     }
 
     /// `Recording.recorderElapsed()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn recorder_elapsed() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("recorderElapsed", &[])?))
     }
 
     /// `Recording.getDefaultRecordingSaveDirectory()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_default_recording_save_directory() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getDefaultRecordingSaveDirectory", &[])?))
     }
 
     /// `Recording.saveRecording(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_recording(filename: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("saveRecording", &[filename.into()])?))
     }
 
-    /// `Recording.saveRecordingToAsset(QScriptValue)`
+    /// `Recording.saveRecordingToAsset(ScriptCallback)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_recording_to_asset(get_clip_atp_url: impl Into<Value>) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("saveRecordingToAsset", &[get_clip_atp_url.into()])?))
     }
 
-    /// `Recording.saveRecordingToAsset(ScriptCallback)`
-    pub fn save_recording_to_asset_with_script_callback(get_clip_atp_url: impl Into<Value>) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("saveRecordingToAsset", &[get_clip_atp_url.into()])?))
-    }
-
     /// `Recording.loadLastRecording()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_last_recording() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("loadLastRecording", &[])?))
     }
@@ -9899,174 +10337,277 @@ impl Render {
     }
 
     /// `Render.getConfig(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_config(name: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getConfig", &[name.into()])?))
     }
 
     /// `Render.getRenderMethod()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_render_method() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getRenderMethod", &[])?))
     }
 
     /// `Render.setRenderMethod(RenderMethod)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_render_method(render_method: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setRenderMethod", &[render_method.into()])?))
     }
 
     /// `Render.getRenderMethodNames()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_render_method_names() -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("getRenderMethodNames", &[])?))
     }
 
     /// `Render.getShadowsEnabled()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_shadows_enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getShadowsEnabled", &[])?))
     }
 
     /// `Render.setShadowsEnabled(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_shadows_enabled(enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setShadowsEnabled", &[enabled.into()])?))
     }
 
+    /// `Render.getVsyncEnabled()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_vsync_enabled() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("getVsyncEnabled", &[])?))
+    }
+
+    /// `Render.setVsyncEnabled(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_vsync_enabled(enabled: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setVsyncEnabled", &[enabled.into()])?))
+    }
+
     /// `Render.getAmbientOcclusionEnabled()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_ambient_occlusion_enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getAmbientOcclusionEnabled", &[])?))
     }
 
     /// `Render.setAmbientOcclusionEnabled(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_ambient_occlusion_enabled(enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAmbientOcclusionEnabled", &[enabled.into()])?))
     }
 
     /// `Render.getAntialiasingMethod()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_antialiasing_method() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getAntialiasingMethod", &[])?))
     }
 
     /// `Render.setAntialiasingMethod(AntialiasingMethod)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_antialiasing_method(antialiasing_method: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAntialiasingMethod", &[antialiasing_method.into()])?))
     }
 
     /// `Render.getAntialiasingMethodNames()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_antialiasing_method_names() -> Result<Vec<String>> {
         Ok(FromHost::from_host(Self::object()?.call("getAntialiasingMethodNames", &[])?))
     }
 
+    /// `Render.getMsaaSamples()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_msaa_samples() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("getMsaaSamples", &[])?))
+    }
+
+    /// `Render.setMsaaSamples(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_msaa_samples(samples: i32) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setMsaaSamples", &[samples.into()])?))
+    }
+
     /// `Render.getViewportResolutionScale()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_viewport_resolution_scale() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getViewportResolutionScale", &[])?))
     }
 
     /// `Render.setViewportResolutionScale(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_viewport_resolution_scale(resolution_scale: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setViewportResolutionScale", &[resolution_scale.into()])?))
     }
 
     /// `Render.getNametagsEnabled()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_nametags_enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getNametagsEnabled", &[])?))
     }
 
     /// `Render.setNametagsEnabled(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_nametags_enabled(enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setNametagsEnabled", &[enabled.into()])?))
     }
 
     /// `Render.getNametagsShowSelf()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_nametags_show_self() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getNametagsShowSelf", &[])?))
     }
 
     /// `Render.setNametagsShowSelf(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_nametags_show_self(enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setNametagsShowSelf", &[enabled.into()])?))
     }
 
     /// `Render.getMaximumTextureMemory()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_maximum_texture_memory() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.call("getMaximumTextureMemory", &[])?))
     }
 
     /// `Render.setMaximumTextureMemory(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_maximum_texture_memory(maximum_texture_memory: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setMaximumTextureMemory", &[maximum_texture_memory.into()])?))
     }
 
     /// `Render.getFieldOfView()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_field_of_view() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getFieldOfView", &[])?))
     }
 
     /// `Render.setFieldOfView(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_field_of_view(field_of_view: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setFieldOfView", &[field_of_view.into()])?))
     }
 
     /// `Render.getFarClip()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_far_clip() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getFarClip", &[])?))
     }
 
     /// `Render.setFarClip(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_far_clip(far_clip: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setFarClip", &[far_clip.into()])?))
     }
 
+    /// `Render.getNearClip()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_near_clip() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getNearClip", &[])?))
+    }
+
+    /// `Render.setNearClip(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_near_clip(near_clip: f64) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setNearClip", &[near_clip.into()])?))
+    }
+
     /// Reads `Render.renderMethod`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn render_method() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("renderMethod")?))
     }
 
     /// Reads `Render.shadowsEnabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn shadows_enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("shadowsEnabled")?))
     }
 
+    /// Reads `Render.vsyncEnabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn vsync_enabled() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.get("vsyncEnabled")?))
+    }
+
     /// Reads `Render.ambientOcclusionEnabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn ambient_occlusion_enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("ambientOcclusionEnabled")?))
     }
 
     /// Reads `Render.antialiasingMethod`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn antialiasing_method() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("antialiasingMethod")?))
     }
 
+    /// Reads `Render.msaaSamples`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn msaa_samples() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.get("msaaSamples")?))
+    }
+
     /// Reads `Render.viewportResolutionScale`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn viewport_resolution_scale() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("viewportResolutionScale")?))
     }
 
     /// Reads `Render.nametagsEnabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn nametags_enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("nametagsEnabled")?))
     }
 
     /// Reads `Render.nametagsShowSelf`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn nametags_show_self() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("nametagsShowSelf")?))
     }
 
     /// Reads `Render.maximumTextureMemory`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn maximum_texture_memory() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("maximumTextureMemory")?))
     }
 
     /// Reads `Render.fieldOfView`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn field_of_view() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("fieldOfView")?))
     }
 
     /// Reads `Render.farClip`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn far_clip() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("farClip")?))
     }
 
+    /// Reads `Render.nearClip`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn near_clip() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.get("nearClip")?))
+    }
+
     /// Runs `handler` each time `Render.settingsChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_settings_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("settingsChanged", handler)
+    }
+}
+
+/// `Resource` (ResourceStates).
+pub struct Resource;
+
+impl Resource {
+    /// The engine's object behind `Resource`.
+    pub fn object() -> Result<Object> {
+        object("Resource")
+    }
+
+    /// Reads `Resource.State`.
+    pub fn state() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.get("State")?))
     }
 }
 
@@ -10081,6 +10622,7 @@ impl ResourceRequestObserver {
 
     /// Runs `handler` each time `ResourceRequestObserver.resourceRequestEvent` fires, with its arguments (result).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_resource_request_event(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("resourceRequestEvent", handler)
     }
@@ -10096,13 +10638,34 @@ impl Resources {
     }
 
     /// `Resources.overrideUrlPrefix(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn override_url_prefix(prefix: &str, replacement: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("overrideUrlPrefix", &[prefix.into(), replacement.into()])?))
     }
 
     /// `Resources.restoreUrlPrefix(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn restore_url_prefix(prefix: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("restoreUrlPrefix", &[prefix.into()])?))
+    }
+
+    /// `Resources.getFailures()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_failures() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getFailures", &[])?))
+    }
+
+    /// `Resources.clearFailures()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn clear_failures() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("clearFailures", &[])?))
+    }
+
+    /// Runs `handler` each time `Resources.resourceFailed` fires, with its arguments (url, type, reason).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_resource_failed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("resourceFailed", handler)
     }
 }
 
@@ -10116,121 +10679,145 @@ impl Reticle {
     }
 
     /// `Reticle.getEnabled()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getEnabled", &[])?))
     }
 
     /// `Reticle.setEnabled(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_enabled(enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setEnabled", &[enabled.into()])?))
     }
 
     /// `Reticle.isMouseCaptured()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_mouse_captured() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isMouseCaptured", &[])?))
     }
 
     /// `Reticle.getAllowMouseCapture()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_allow_mouse_capture() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getAllowMouseCapture", &[])?))
     }
 
     /// `Reticle.setAllowMouseCapture(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_allow_mouse_capture(value: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAllowMouseCapture", &[value.into()])?))
     }
 
     /// `Reticle.isPointingAtSystemOverlay()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_pointing_at_system_overlay() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isPointingAtSystemOverlay", &[])?))
     }
 
     /// `Reticle.getVisible()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_visible() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getVisible", &[])?))
     }
 
     /// `Reticle.setVisible(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_visible(visible: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setVisible", &[visible.into()])?))
     }
 
     /// `Reticle.getDepth()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_depth() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getDepth", &[])?))
     }
 
     /// `Reticle.setDepth(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_depth(depth: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setDepth", &[depth.into()])?))
     }
 
     /// `Reticle.getScale()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_scale() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getScale", &[])?))
     }
 
     /// `Reticle.setScale(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_scale(scale: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setScale", &[scale.into()])?))
     }
 
     /// `Reticle.getPosition()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_position() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getPosition", &[])?))
     }
 
     /// `Reticle.setPosition(QVariant)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_position(position: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPosition", &[position.into()])?))
     }
 
     /// `Reticle.getMaximumPosition()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_maximum_position() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getMaximumPosition", &[])?))
     }
 
     /// Reads `Reticle.enabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("enabled")?))
     }
 
     /// Reads `Reticle.position`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn position() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("position")?))
     }
 
     /// Reads `Reticle.visible`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn visible() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("visible")?))
     }
 
     /// Reads `Reticle.depth`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn depth() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("depth")?))
     }
 
     /// Reads `Reticle.scale`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn scale() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("scale")?))
     }
 
     /// Reads `Reticle.maximumPosition`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn maximum_position() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("maximumPosition")?))
     }
 
     /// Reads `Reticle.mouseCaptured`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn mouse_captured() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("mouseCaptured")?))
     }
 
     /// Reads `Reticle.allowMouseCapture`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn allow_mouse_capture() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("allowMouseCapture")?))
     }
 
     /// Reads `Reticle.pointingAtSystemOverlay`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pointing_at_system_overlay() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("pointingAtSystemOverlay")?))
     }
@@ -10246,85 +10833,51 @@ impl Scene {
     }
 
     /// Reads `Scene.shouldRenderAvatars`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn should_render_avatars() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("shouldRenderAvatars")?))
     }
 
     /// Writes `Scene.shouldRenderAvatars`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_should_render_avatars(value: bool) -> Result<()> {
         Self::object()?.set("shouldRenderAvatars", value)
     }
 
     /// Reads `Scene.shouldRenderEntities`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn should_render_entities() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("shouldRenderEntities")?))
     }
 
     /// Writes `Scene.shouldRenderEntities`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_should_render_entities(value: bool) -> Result<()> {
         Self::object()?.set("shouldRenderEntities", value)
     }
 
     /// Runs `handler` each time `Scene.shouldRenderAvatarsChanged` fires, with its arguments (shouldRenderAvatars).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_should_render_avatars_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("shouldRenderAvatarsChanged", handler)
     }
 
     /// Runs `handler` each time `Scene.shouldRenderEntitiesChanged` fires, with its arguments (shouldRenderEntities).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_should_render_entities_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("shouldRenderEntitiesChanged", handler)
     }
 }
 
-/// `Script` (ScriptEngine).
+/// `Script` (WasmScriptEngine).
 pub struct Script;
 
 impl Script {
     /// The engine's object behind `Script`.
     pub fn object() -> Result<Object> {
         object("Script")
-    }
-
-    /// `Script.lintScript(QString,QString)`
-    pub fn lint_script(source_code: &str, file_name: &str) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("lintScript", &[source_code.into(), file_name.into()])?))
-    }
-
-    /// `Script.lintScript(QString,QString,int)`
-    pub fn lint_script_with_line_number(source_code: &str, file_name: &str, line_number: i32) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("lintScript", &[source_code.into(), file_name.into(), line_number.into()])?))
-    }
-
-    /// `Script.makeError()`
-    pub fn make_error() -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("makeError", &[])?))
-    }
-
-    /// `Script.makeError(QScriptValue)`
-    pub fn make_error_with_other(other: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("makeError", &[other.into()])?))
-    }
-
-    /// `Script.makeError(QScriptValue,QString)`
-    pub fn make_error_with_other_type(other: impl Into<Value>, type_: &str) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("makeError", &[other.into(), type_.into()])?))
-    }
-
-    /// `Script.formatException(QScriptValue,bool)`
-    pub fn format_exception(exception: impl Into<Value>, include_extended_details: bool) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("formatException", &[exception.into(), include_extended_details.into()])?))
-    }
-
-    /// `Script.callAnimationStateHandler(QScriptValue,AnimVariantMap,QStringList,bool,AnimVariantResultHandler)`
-    pub fn call_animation_state_handler(callback: impl Into<Value>, parameters: impl Into<Value>, names: impl Into<Value>, use_names: bool, result_handler: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("callAnimationStateHandler", &[callback.into(), parameters.into(), names.into(), use_names.into(), result_handler.into()])?))
-    }
-
-    /// `Script.updateMemoryCost(qlonglong)`
-    pub fn update_memory_cost(arg1: i64) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("updateMemoryCost", &[arg1.into()])?))
     }
 
     /// `Script.stop()`
@@ -10335,61 +10888,6 @@ impl Script {
     /// `Script.stop(bool)`
     pub fn stop_with_marshal(marshal: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("stop", &[marshal.into()])?))
-    }
-
-    /// `Script.registerGlobalObject(QString,QObject*)`
-    pub fn register_global_object(name: &str, object: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("registerGlobalObject", &[name.into(), object.into()])?))
-    }
-
-    /// `Script.registerGetterSetter(QString,QScriptEngine::FunctionSignature,QScriptEngine::FunctionSignature)`
-    pub fn register_getter_setter(name: &str, getter: impl Into<Value>, setter: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("registerGetterSetter", &[name.into(), getter.into(), setter.into()])?))
-    }
-
-    /// `Script.registerGetterSetter(QString,QScriptEngine::FunctionSignature,QScriptEngine::FunctionSignature,QString)`
-    pub fn register_getter_setter_with_parent(name: &str, getter: impl Into<Value>, setter: impl Into<Value>, parent: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("registerGetterSetter", &[name.into(), getter.into(), setter.into(), parent.into()])?))
-    }
-
-    /// `Script.registerFunction(QString,QScriptEngine::FunctionSignature)`
-    pub fn register_function(name: &str, fun: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("registerFunction", &[name.into(), fun.into()])?))
-    }
-
-    /// `Script.registerFunction(QString,QScriptEngine::FunctionSignature,int)`
-    pub fn register_function_with_num_arguments(name: &str, fun: impl Into<Value>, num_arguments: i32) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("registerFunction", &[name.into(), fun.into(), num_arguments.into()])?))
-    }
-
-    /// `Script.registerFunction(QString,QString,QScriptEngine::FunctionSignature)`
-    pub fn register_function_with_parent(parent: &str, name: &str, fun: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("registerFunction", &[parent.into(), name.into(), fun.into()])?))
-    }
-
-    /// `Script.registerFunction(QString,QString,QScriptEngine::FunctionSignature,int)`
-    pub fn register_function_with_parent_num_arguments(parent: &str, name: &str, fun: impl Into<Value>, num_arguments: i32) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("registerFunction", &[parent.into(), name.into(), fun.into(), num_arguments.into()])?))
-    }
-
-    /// `Script.registerValue(QString,QScriptValue)`
-    pub fn register_value(value_name: &str, value: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("registerValue", &[value_name.into(), value.into()])?))
-    }
-
-    /// `Script.evaluate(QString,QString)`
-    pub fn evaluate(program: &str, file_name: &str) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("evaluate", &[program.into(), file_name.into()])?))
-    }
-
-    /// `Script.evaluate(QString,QString,int)`
-    pub fn evaluate_with_line_number(program: &str, file_name: &str, line_number: i32) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("evaluate", &[program.into(), file_name.into(), line_number.into()])?))
-    }
-
-    /// `Script.evaluateInClosure(QScriptValue,QScriptProgram)`
-    pub fn evaluate_in_closure(locals: impl Into<Value>, program: impl Into<Value>) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("evaluateInClosure", &[locals.into(), program.into()])?))
     }
 
     /// `Script.getContext()`
@@ -10422,74 +10920,10 @@ impl Script {
         Ok(FromHost::from_host(Self::object()?.call("isAgentScript", &[])?))
     }
 
-    /// `Script.addEventHandler(EntityItemID,QString,QScriptValue)`
-    pub fn add_event_handler(entity_id: &str, event_name: &str, handler: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("addEventHandler", &[entity_id.into(), event_name.into(), handler.into()])?))
-    }
-
-    /// `Script.removeEventHandler(EntityItemID,QString,QScriptValue)`
-    pub fn remove_event_handler(entity_id: &str, event_name: &str, handler: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("removeEventHandler", &[entity_id.into(), event_name.into(), handler.into()])?))
-    }
-
     /// `Script.load(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load(loadfile: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("load", &[loadfile.into()])?))
-    }
-
-    /// `Script.include(QStringList)`
-    pub fn include(include_files: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("include", &[include_files.into()])?))
-    }
-
-    /// `Script.include(QString)`
-    pub fn include_with_include_file(include_file: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("include", &[include_file.into()])?))
-    }
-
-    /// `Script.include(QStringList,QScriptValue)`
-    pub fn include_with_callback(include_files: impl Into<Value>, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("include", &[include_files.into(), callback.into()])?))
-    }
-
-    /// `Script.include(QString,QScriptValue)`
-    pub fn include_with_include_file_callback(include_file: &str, callback: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("include", &[include_file.into(), callback.into()])?))
-    }
-
-    /// `Script.require(QString)`
-    pub fn require(module_id: &str) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("require", &[module_id.into()])?))
-    }
-
-    /// `Script.resetModuleCache()`
-    pub fn reset_module_cache() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("resetModuleCache", &[])?))
-    }
-
-    /// `Script.resetModuleCache(bool)`
-    pub fn reset_module_cache_with_delete_script_cache(delete_script_cache: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("resetModuleCache", &[delete_script_cache.into()])?))
-    }
-
-    /// `Script.setInterval(QScriptValue,int)`
-    pub fn set_interval(function: impl Into<Value>, interval_ms: i32) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("setInterval", &[function.into(), interval_ms.into()])?))
-    }
-
-    /// `Script.setTimeout(QScriptValue,int)`
-    pub fn set_timeout(function: impl Into<Value>, timeout_ms: i32) -> Result<Value> {
-        Ok(FromHost::from_host(Self::object()?.call("setTimeout", &[function.into(), timeout_ms.into()])?))
-    }
-
-    /// `Script.clearInterval(QObject*)`
-    pub fn clear_interval(timer: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("clearInterval", &[timer.into()])?))
-    }
-
-    /// `Script.clearTimeout(QObject*)`
-    pub fn clear_timeout(timer: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("clearTimeout", &[timer.into()])?))
     }
 
     /// `Script.print(QString)`
@@ -10582,11 +11016,6 @@ impl Script {
         Ok(FromHost::from_host(Self::object()?.call("generateUUID", &[])?))
     }
 
-    /// `Script.dumpApi(QString)`
-    pub fn dump_api(path: &str) -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.call("dumpApi", &[path.into()])?))
-    }
-
     /// `Script.executeOnScriptThread(std::function<void()>)`
     pub fn execute_on_script_thread(function: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("executeOnScriptThread", &[function.into()])?))
@@ -10597,19 +11026,89 @@ impl Script {
         Ok(FromHost::from_host(Self::object()?.call("executeOnScriptThread", &[function.into(), type_.into()])?))
     }
 
-    /// `Script._requireResolve(QString)`
-    pub fn require_resolve(module_id: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("_requireResolve", &[module_id.into()])?))
+    /// `Script.addEventHandler(EntityItemID,QString,ScriptCallback)`
+    pub fn add_event_handler(entity_id: &str, event_name: &str, handler: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("addEventHandler", &[entity_id.into(), event_name.into(), handler.into()])?))
     }
 
-    /// `Script._requireResolve(QString,QString)`
-    pub fn require_resolve_with_relative_to(module_id: &str, relative_to: &str) -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.call("_requireResolve", &[module_id.into(), relative_to.into()])?))
+    /// `Script.removeEventHandler(EntityItemID,QString,ScriptCallback)`
+    pub fn remove_event_handler(entity_id: &str, event_name: &str, handler: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("removeEventHandler", &[entity_id.into(), event_name.into(), handler.into()])?))
     }
 
-    /// `Script.entityScriptContentAvailable(EntityItemID,QString,QString,bool,bool,QString)`
-    pub fn entity_script_content_available(entity_id: &str, script_or_url: &str, contents: &str, is_url: bool, success: bool, status: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("entityScriptContentAvailable", &[entity_id.into(), script_or_url.into(), contents.into(), is_url.into(), success.into(), status.into()])?))
+    /// `Script.setTimeout(ScriptCallback,int)`
+    pub fn set_timeout(callback: impl Into<Value>, timeout_ms: i32) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("setTimeout", &[callback.into(), timeout_ms.into()])?))
+    }
+
+    /// `Script.setInterval(ScriptCallback,int)`
+    pub fn set_interval(callback: impl Into<Value>, interval_ms: i32) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("setInterval", &[callback.into(), interval_ms.into()])?))
+    }
+
+    /// `Script.clearTimeout(int)`
+    pub fn clear_timeout(timer: i32) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("clearTimeout", &[timer.into()])?))
+    }
+
+    /// `Script.clearInterval(int)`
+    pub fn clear_interval(timer: i32) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("clearInterval", &[timer.into()])?))
+    }
+
+    /// `Script.scriptSource()`
+    pub fn script_source() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("scriptSource", &[])?))
+    }
+
+    /// `Script.scriptGlobalValues()`
+    pub fn script_global_values() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("scriptGlobalValues", &[])?))
+    }
+
+    /// `Script.resolvePathFrom(QString,QString)`
+    pub fn resolve_path_from(path: &str, parent_url: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("resolvePathFrom", &[path.into(), parent_url.into()])?))
+    }
+
+    /// `Script.resolveInclude(QString,QString)`
+    pub fn resolve_include(file: &str, parent_url: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("resolveInclude", &[file.into(), parent_url.into()])?))
+    }
+
+    /// `Script.resolveInclude(QString,QString,QString)`
+    pub fn resolve_include_with_sandbox_url(file: &str, parent_url: &str, sandbox_url: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("resolveInclude", &[file.into(), parent_url.into(), sandbox_url.into()])?))
+    }
+
+    /// `Script.resolveModule(QString,QString,QString)`
+    pub fn resolve_module(module_id: &str, relative_to: &str, parent_url: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("resolveModule", &[module_id.into(), relative_to.into(), parent_url.into()])?))
+    }
+
+    /// `Script.resolveModule(QString,QString,QString,QString)`
+    pub fn resolve_module_with_sandbox_url(module_id: &str, relative_to: &str, parent_url: &str, sandbox_url: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("resolveModule", &[module_id.into(), relative_to.into(), parent_url.into(), sandbox_url.into()])?))
+    }
+
+    /// `Script.fetchScript(QString,bool)`
+    pub fn fetch_script(url: &str, force_download: bool) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("fetchScript", &[url.into(), force_download.into()])?))
+    }
+
+    /// `Script.fetchScript(QString,bool,QString)`
+    pub fn fetch_script_with_sandbox_url(url: &str, force_download: bool, sandbox_url: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("fetchScript", &[url.into(), force_download.into(), sandbox_url.into()])?))
+    }
+
+    /// `Script.dumpApi(QString,QVariantMap)`
+    pub fn dump_api(path: &str, globals: impl Into<Value>) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("dumpApi", &[path.into(), globals.into()])?))
+    }
+
+    /// `Script.statistics()`
+    pub fn statistics() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("statistics", &[])?))
     }
 
     /// Reads `Script.context`.
@@ -10625,18 +11124,6 @@ impl Script {
     /// Reads `Script.fileName`.
     pub fn file_name() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("fileName")?))
-    }
-
-    /// Runs `handler` each time `Script.signalHandlerException` fires, with its arguments (exception).
-    /// None when this script has no such global or signal.
-    pub fn on_signal_handler_exception(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("signalHandlerException", handler)
-    }
-
-    /// Runs `handler` each time `Script.unhandledException` fires, with its arguments (exception).
-    /// None when this script has no such global or signal.
-    pub fn on_unhandled_exception(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("unhandledException", handler)
     }
 
     /// Runs `handler` each time `Script.scriptLoaded` fires, with its arguments (scriptFilename).
@@ -10752,200 +11239,239 @@ impl ScriptDiscoveryService {
     }
 
     /// `ScriptDiscoveryService.onPrintedMessage(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_printed_message(message: &str, script_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onPrintedMessage", &[message.into(), script_name.into()])?))
     }
 
     /// `ScriptDiscoveryService.onErrorMessage(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_error_message(message: &str, script_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onErrorMessage", &[message.into(), script_name.into()])?))
     }
 
     /// `ScriptDiscoveryService.onWarningMessage(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_warning_message(message: &str, script_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onWarningMessage", &[message.into(), script_name.into()])?))
     }
 
     /// `ScriptDiscoveryService.onInfoMessage(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_info_message(message: &str, script_name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onInfoMessage", &[message.into(), script_name.into()])?))
     }
 
     /// `ScriptDiscoveryService.onErrorLoadingScript(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_error_loading_script(url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onErrorLoadingScript", &[url.into()])?))
     }
 
     /// `ScriptDiscoveryService.onClearDebugWindow()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_clear_debug_window() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onClearDebugWindow", &[])?))
     }
 
     /// `ScriptDiscoveryService.onScriptFinished(QString,ScriptEnginePointer)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_script_finished(file_name_string: &str, engine: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onScriptFinished", &[file_name_string.into(), engine.into()])?))
     }
 
     /// `ScriptDiscoveryService.loadOneScript(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_one_script(script_filename: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("loadOneScript", &[script_filename.into()])?))
     }
 
     /// `ScriptDiscoveryService.loadScript()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_script() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("loadScript", &[])?))
     }
 
     /// `ScriptDiscoveryService.loadScript(QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_script_with_script_filename(script_filename: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("loadScript", &[script_filename.into()])?))
     }
 
     /// `ScriptDiscoveryService.loadScript(QUrl,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_script_with_script_filename_is_user_loaded(script_filename: &str, is_user_loaded: bool) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("loadScript", &[script_filename.into(), is_user_loaded.into()])?))
     }
 
     /// `ScriptDiscoveryService.loadScript(QUrl,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_script_with_script_filename_is_user_loaded_load_script_from_editor(script_filename: &str, is_user_loaded: bool, load_script_from_editor: bool) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("loadScript", &[script_filename.into(), is_user_loaded.into(), load_script_from_editor.into()])?))
     }
 
     /// `ScriptDiscoveryService.loadScript(QUrl,bool,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_script_with_script_filename_is_user_loaded_load_script_from_editor_activate_main_window(script_filename: &str, is_user_loaded: bool, load_script_from_editor: bool, activate_main_window: bool) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("loadScript", &[script_filename.into(), is_user_loaded.into(), load_script_from_editor.into(), activate_main_window.into()])?))
     }
 
     /// `ScriptDiscoveryService.loadScript(QUrl,bool,bool,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_script_with_script_filename_is_user_loaded_load_script_from_editor_activate_main_window_reload(script_filename: &str, is_user_loaded: bool, load_script_from_editor: bool, activate_main_window: bool, reload: bool) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("loadScript", &[script_filename.into(), is_user_loaded.into(), load_script_from_editor.into(), activate_main_window.into(), reload.into()])?))
     }
 
     /// `ScriptDiscoveryService.loadScript(QUrl,bool,bool,bool,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_script_with_script_filename_is_user_loaded_load_script_from_editor_activate_main_window_reload_quit_when_finished(script_filename: &str, is_user_loaded: bool, load_script_from_editor: bool, activate_main_window: bool, reload: bool, quit_when_finished: bool) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("loadScript", &[script_filename.into(), is_user_loaded.into(), load_script_from_editor.into(), activate_main_window.into(), reload.into(), quit_when_finished.into()])?))
     }
 
     /// `ScriptDiscoveryService.stopScript(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_script(script_hash: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("stopScript", &[script_hash.into()])?))
     }
 
     /// `ScriptDiscoveryService.stopScript(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_script_with_restart(script_hash: &str, restart: bool) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("stopScript", &[script_hash.into(), restart.into()])?))
     }
 
-    /// `ScriptDiscoveryService.setRunOnWebAssembly(QString,bool)`
-    pub fn set_run_on_web_assembly(script_url: &str, on_web_assembly: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setRunOnWebAssembly", &[script_url.into(), on_web_assembly.into()])?))
-    }
-
     /// `ScriptDiscoveryService.reloadAllScripts()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn reload_all_scripts() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("reloadAllScripts", &[])?))
     }
 
     /// `ScriptDiscoveryService.stopAllScripts()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_all_scripts() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("stopAllScripts", &[])?))
     }
 
     /// `ScriptDiscoveryService.stopAllScripts(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_all_scripts_with_restart(restart: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("stopAllScripts", &[restart.into()])?))
     }
 
     /// `ScriptDiscoveryService.getRunning()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_running() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getRunning", &[])?))
     }
 
     /// `ScriptDiscoveryService.getPublic()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_public() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getPublic", &[])?))
     }
 
     /// `ScriptDiscoveryService.getLocal()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_local() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getLocal", &[])?))
     }
 
     /// Reads `ScriptDiscoveryService.scriptsModel`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn scripts_model() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("scriptsModel")?))
     }
 
     /// Reads `ScriptDiscoveryService.scriptsModelFilter`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn scripts_model_filter() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.get("scriptsModelFilter")?))
     }
 
     /// Reads `ScriptDiscoveryService.debugScriptUrl`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn debug_script_url() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("debugScriptUrl")?))
     }
 
     /// Writes `ScriptDiscoveryService.debugScriptUrl`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_debug_script_url(value: &str) -> Result<()> {
         Self::object()?.set("debugScriptUrl", value)
     }
 
     /// Reads `ScriptDiscoveryService.defaultScriptsPath`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn default_scripts_path() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("defaultScriptsPath")?))
     }
 
+    /// Runs `handler` each time `ScriptDiscoveryService.savedScriptsNeedReview` fires, with its arguments (scripts).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_saved_scripts_need_review(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("savedScriptsNeedReview", handler)
+    }
+
     /// Runs `handler` each time `ScriptDiscoveryService.scriptCountChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_script_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("scriptCountChanged", handler)
     }
 
     /// Runs `handler` each time `ScriptDiscoveryService.scriptsReloading` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_scripts_reloading(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("scriptsReloading", handler)
     }
 
     /// Runs `handler` each time `ScriptDiscoveryService.scriptLoadError` fires, with its arguments (filename, error).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_script_load_error(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("scriptLoadError", handler)
     }
 
     /// Runs `handler` each time `ScriptDiscoveryService.printedMessage` fires, with its arguments (message, engineName).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_printed_message_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("printedMessage", handler)
     }
 
     /// Runs `handler` each time `ScriptDiscoveryService.errorMessage` fires, with its arguments (message, engineName).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_error_message_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("errorMessage", handler)
     }
 
     /// Runs `handler` each time `ScriptDiscoveryService.warningMessage` fires, with its arguments (message, engineName).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_warning_message_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("warningMessage", handler)
     }
 
     /// Runs `handler` each time `ScriptDiscoveryService.infoMessage` fires, with its arguments (message, engineName).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_info_message_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("infoMessage", handler)
     }
 
     /// Runs `handler` each time `ScriptDiscoveryService.errorLoadingScript` fires, with its arguments (url).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_error_loading_script_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("errorLoadingScript", handler)
     }
 
     /// Runs `handler` each time `ScriptDiscoveryService.clearDebugWindow` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_clear_debug_window_2(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("clearDebugWindow", handler)
     }
@@ -11032,7 +11558,7 @@ impl Selection {
     }
 }
 
-/// `Settings` (SettingsScriptingInterface).
+/// `Settings` (ScriptSettingsInterface).
 pub struct Settings;
 
 impl Settings {
@@ -11073,19 +11599,54 @@ impl Snapshot {
     }
 
     /// `Snapshot.getSnapshotsLocation()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_snapshots_location() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("getSnapshotsLocation", &[])?))
     }
 
     /// `Snapshot.setSnapshotsLocation(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_snapshots_location(location: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setSnapshotsLocation", &[location.into()])?))
     }
 
+    /// `Snapshot.getAnimatedSnapshotDuration()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_animated_snapshot_duration() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getAnimatedSnapshotDuration", &[])?))
+    }
+
+    /// `Snapshot.setAnimatedSnapshotDuration(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_animated_snapshot_duration(seconds: f64) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setAnimatedSnapshotDuration", &[seconds.into()])?))
+    }
+
+    /// `Snapshot.deleteFromUserFiles(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn delete_from_user_files(url: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("deleteFromUserFiles", &[url.into()])?))
+    }
+
     /// Runs `handler` each time `Snapshot.snapshotLocationSet` fires, with its arguments (value).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_snapshot_location_set(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("snapshotLocationSet", handler)
+    }
+
+    /// Runs `handler` each time `Snapshot.snapshotStored` fires, with its arguments (takenPath, location, inUserFiles, uploadError).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_snapshot_stored(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("snapshotStored", handler)
+    }
+
+    /// Runs `handler` each time `Snapshot.snapshotDeleted` fires, with its arguments (url, error).
+    /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn on_snapshot_deleted(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("snapshotDeleted", handler)
     }
 }
 
@@ -11160,43 +11721,6 @@ impl SoundCache {
     }
 }
 
-/// `SpeechRecognizer` (SpeechRecognizer).
-pub struct SpeechRecognizer;
-
-impl SpeechRecognizer {
-    /// The engine's object behind `SpeechRecognizer`.
-    pub fn object() -> Result<Object> {
-        object("SpeechRecognizer")
-    }
-
-    /// `SpeechRecognizer.setEnabled(bool)`
-    pub fn set_enabled(enabled: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("setEnabled", &[enabled.into()])?))
-    }
-
-    /// `SpeechRecognizer.addCommand(QString)`
-    pub fn add_command(command: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("addCommand", &[command.into()])?))
-    }
-
-    /// `SpeechRecognizer.removeCommand(QString)`
-    pub fn remove_command(command: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("removeCommand", &[command.into()])?))
-    }
-
-    /// Runs `handler` each time `SpeechRecognizer.commandRecognized` fires, with its arguments (command).
-    /// None when this script has no such global or signal.
-    pub fn on_command_recognized(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("commandRecognized", handler)
-    }
-
-    /// Runs `handler` each time `SpeechRecognizer.enabledUpdated` fires, with its arguments (enabled).
-    /// None when this script has no such global or signal.
-    pub fn on_enabled_updated(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("enabledUpdated", handler)
-    }
-}
-
 /// `StackTest` (StackTestScriptingInterface).
 pub struct StackTest;
 
@@ -11207,37 +11731,43 @@ impl StackTest {
     }
 
     /// `StackTest.pass()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pass() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("pass", &[])?))
     }
 
     /// `StackTest.pass(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn pass_with_message(message: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("pass", &[message.into()])?))
     }
 
     /// `StackTest.fail()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn fail() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("fail", &[])?))
     }
 
     /// `StackTest.fail(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn fail_with_message(message: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("fail", &[message.into()])?))
     }
 
     /// `StackTest.exit()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn exit() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("exit", &[])?))
     }
 
     /// `StackTest.exit(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn exit_with_message(message: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("exit", &[message.into()])?))
     }
 }
 
-/// `Stats` (Stats_QML_268).
+/// `Stats` (Stats_QML_173).
 pub struct Stats;
 
 impl Stats {
@@ -11736,6 +12266,11 @@ impl Stats {
         Ok(FromHost::from_host(Self::object()?.get("uxMode")?))
     }
 
+    /// Reads `Stats.frameTraceLines`.
+    pub fn frame_trace_lines() -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.get("frameTraceLines")?))
+    }
+
     /// Reads `Stats.heroAvatarCount`.
     pub fn hero_avatar_count() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("heroAvatarCount")?))
@@ -11744,6 +12279,21 @@ impl Stats {
     /// Reads `Stats.physicsObjectCount`.
     pub fn physics_object_count() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("physicsObjectCount")?))
+    }
+
+    /// Reads `Stats.cameraRideStepMaxMm`.
+    pub fn camera_ride_step_max_mm() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.get("cameraRideStepMaxMm")?))
+    }
+
+    /// Reads `Stats.cameraStepMinMm`.
+    pub fn camera_step_min_mm() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.get("cameraStepMinMm")?))
+    }
+
+    /// Reads `Stats.cameraStepMaxMm`.
+    pub fn camera_step_max_mm() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.get("cameraStepMaxMm")?))
     }
 
     /// Reads `Stats.updatedAvatarCount`.
@@ -11976,6 +12526,21 @@ impl Stats {
         Ok(FromHost::from_host(Self::object()?.get("drawcalls")?))
     }
 
+    /// Reads `Stats.apiDrawcalls`.
+    pub fn api_drawcalls() -> Result<u32> {
+        Ok(FromHost::from_host(Self::object()?.get("apiDrawcalls")?))
+    }
+
+    /// Reads `Stats.instancedDrawcalls`.
+    pub fn instanced_drawcalls() -> Result<u32> {
+        Ok(FromHost::from_host(Self::object()?.get("instancedDrawcalls")?))
+    }
+
+    /// Reads `Stats.instances`.
+    pub fn instances() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.get("instances")?))
+    }
+
     /// Reads `Stats.materialSwitches`.
     pub fn material_switches() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("materialSwitches")?))
@@ -12034,6 +12599,16 @@ impl Stats {
     /// Reads `Stats.localShadowStaticMapsDrawn`.
     pub fn local_shadow_static_maps_drawn() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("localShadowStaticMapsDrawn")?))
+    }
+
+    /// Reads `Stats.mirrorsDrawn`.
+    pub fn mirrors_drawn() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.get("mirrorsDrawn")?))
+    }
+
+    /// Reads `Stats.mirrorPixels`.
+    pub fn mirror_pixels() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.get("mirrorPixels")?))
     }
 
     /// Reads `Stats.sendingMode`.
@@ -12562,6 +13137,12 @@ impl Stats {
         Self::object().ok()?.connect("uxModeChanged", handler)
     }
 
+    /// Runs `handler` each time `Stats.frameTraceLinesChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_frame_trace_lines_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("frameTraceLinesChanged", handler)
+    }
+
     /// Runs `handler` each time `Stats.heroAvatarCountChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
     pub fn on_hero_avatar_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
@@ -12572,6 +13153,24 @@ impl Stats {
     /// None when this script has no such global or signal.
     pub fn on_physics_object_count_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("physicsObjectCountChanged", handler)
+    }
+
+    /// Runs `handler` each time `Stats.cameraRideStepMaxMmChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_camera_ride_step_max_mm_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("cameraRideStepMaxMmChanged", handler)
+    }
+
+    /// Runs `handler` each time `Stats.cameraStepMinMmChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_camera_step_min_mm_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("cameraStepMinMmChanged", handler)
+    }
+
+    /// Runs `handler` each time `Stats.cameraStepMaxMmChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_camera_step_max_mm_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("cameraStepMaxMmChanged", handler)
     }
 
     /// Runs `handler` each time `Stats.updatedAvatarCountChanged` fires, with its arguments (none).
@@ -12850,6 +13449,24 @@ impl Stats {
         Self::object().ok()?.connect("drawcallsChanged", handler)
     }
 
+    /// Runs `handler` each time `Stats.apiDrawcallsChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_api_drawcalls_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("apiDrawcallsChanged", handler)
+    }
+
+    /// Runs `handler` each time `Stats.instancedDrawcallsChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_instanced_drawcalls_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("instancedDrawcallsChanged", handler)
+    }
+
+    /// Runs `handler` each time `Stats.instancesChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_instances_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("instancesChanged", handler)
+    }
+
     /// Runs `handler` each time `Stats.materialSwitchesChanged` fires, with its arguments (none).
     /// None when this script has no such global or signal.
     pub fn on_material_switches_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
@@ -12920,6 +13537,18 @@ impl Stats {
     /// None when this script has no such global or signal.
     pub fn on_local_shadow_static_maps_drawn_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("localShadowStaticMapsDrawnChanged", handler)
+    }
+
+    /// Runs `handler` each time `Stats.mirrorsDrawnChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_mirrors_drawn_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mirrorsDrawnChanged", handler)
+    }
+
+    /// Runs `handler` each time `Stats.mirrorPixelsChanged` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_mirror_pixels_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("mirrorPixelsChanged", handler)
     }
 
     /// Runs `handler` each time `Stats.sendingModeChanged` fires, with its arguments (none).
@@ -13242,6 +13871,18 @@ impl Tablet {
         Ok(FromHost::from_host(Self::object()?.call("playSound", &[a_event.into()])?))
     }
 
+    /// `Tablet.setToolbarMode(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_toolbar_mode(toolbar_mode: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setToolbarMode", &[toolbar_mode.into()])?))
+    }
+
+    /// `Tablet.setQmlTabletRoot(QString,OffscreenQmlSurface*)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_qml_tablet_root(tablet_id: &str, offscreen_qml_surface: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setQmlTabletRoot", &[tablet_id.into(), offscreen_qml_surface.into()])?))
+    }
+
     /// Runs `handler` each time `Tablet.tabletNotification` fires, with its arguments (none).
     /// None when this script has no such global or signal.
     pub fn on_tablet_notification(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
@@ -13268,6 +13909,18 @@ impl TabletInterface {
         Ok(FromHost::from_host(Self::object()?.call("playSound", &[a_event.into()])?))
     }
 
+    /// `tabletInterface.setToolbarMode(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_toolbar_mode(toolbar_mode: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setToolbarMode", &[toolbar_mode.into()])?))
+    }
+
+    /// `tabletInterface.setQmlTabletRoot(QString,OffscreenQmlSurface*)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_qml_tablet_root(tablet_id: &str, offscreen_qml_surface: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setQmlTabletRoot", &[tablet_id.into(), offscreen_qml_surface.into()])?))
+    }
+
     /// Runs `handler` each time `tabletInterface.tabletNotification` fires, with its arguments (none).
     /// None when this script has no such global or signal.
     pub fn on_tablet_notification(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
@@ -13285,128 +13938,849 @@ impl Test {
     }
 
     /// `Test.getInstance()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_instance() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getInstance", &[])?))
     }
 
     /// `Test.quit()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn quit() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("quit", &[])?))
     }
 
     /// `Test.waitForTextureIdle()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn wait_for_texture_idle() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("waitForTextureIdle", &[])?))
     }
 
     /// `Test.waitForDownloadIdle()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn wait_for_download_idle() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("waitForDownloadIdle", &[])?))
     }
 
     /// `Test.waitForProcessingIdle()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn wait_for_processing_idle() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("waitForProcessingIdle", &[])?))
     }
 
     /// `Test.waitIdle()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn wait_idle() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("waitIdle", &[])?))
     }
 
     /// `Test.waitForConnection()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn wait_for_connection() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("waitForConnection", &[])?))
     }
 
     /// `Test.waitForConnection(qlonglong)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn wait_for_connection_with_max_wait_ms(max_wait_ms: i64) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("waitForConnection", &[max_wait_ms.into()])?))
     }
 
     /// `Test.wait(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn wait(milliseconds: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("wait", &[milliseconds.into()])?))
     }
 
     /// `Test.loadTestScene(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_test_scene(scene_file: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("loadTestScene", &[scene_file.into()])?))
     }
 
     /// `Test.clear()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn clear() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("clear", &[])?))
     }
 
     /// `Test.startTracing()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn start_tracing() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("startTracing", &[])?))
     }
 
     /// `Test.startTracing(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn start_tracing_with_logrules(logrules: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("startTracing", &[logrules.into()])?))
     }
 
     /// `Test.stopTracing(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn stop_tracing(filename: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("stopTracing", &[filename.into()])?))
     }
 
     /// `Test.startTraceEvent(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn start_trace_event(name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("startTraceEvent", &[name.into()])?))
     }
 
     /// `Test.endTraceEvent(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn end_trace_event(name: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("endTraceEvent", &[name.into()])?))
     }
 
     /// `Test.savePhysicsSimulationStats(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_physics_simulation_stats(filename: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("savePhysicsSimulationStats", &[filename.into()])?))
     }
 
-    /// `Test.profileRange(QString,QScriptValue)`
-    pub fn profile_range(name: &str, function: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("profileRange", &[name.into(), function.into()])?))
-    }
-
     /// `Test.clearCaches()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn clear_caches() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("clearCaches", &[])?))
     }
 
     /// `Test.saveObject(QVariant,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_object(v: impl Into<Value>, filename: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("saveObject", &[v.into(), filename.into()])?))
     }
 
     /// `Test.showMaximized()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn show_maximized() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("showMaximized", &[])?))
     }
 
     /// `Test.setOtherAvatarsReplicaCount(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_other_avatars_replica_count(count: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setOtherAvatarsReplicaCount", &[count.into()])?))
     }
 
     /// `Test.getOtherAvatarsReplicaCount()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_other_avatars_replica_count() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.call("getOtherAvatarsReplicaCount", &[])?))
     }
 
     /// `Test.setMinimumGPUTextureMemStabilityCount(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_minimum_gpu_texture_mem_stability_count(count: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setMinimumGPUTextureMemStabilityCount", &[count.into()])?))
     }
 
     /// `Test.isTextureLoadingComplete()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_texture_loading_complete() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isTextureLoadingComplete", &[])?))
+    }
+
+    /// `Test.getGameLoopRate()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_game_loop_rate() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getGameLoopRate", &[])?))
+    }
+
+    /// `Test.getRenderLoopRate()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_render_loop_rate() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getRenderLoopRate", &[])?))
+    }
+
+    /// `Test.setSpringBoneLockstep(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_spring_bone_lockstep(on: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setSpringBoneLockstep", &[on.into()])?))
+    }
+
+    /// `Test.advanceSpringBones(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn advance_spring_bones(seconds: f64) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("advanceSpringBones", &[seconds.into()])?))
+    }
+
+    /// `Test.advanceSpringBones(float,glm::vec3)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn advance_spring_bones_with_avatar_move(seconds: f64, avatar_move: crate::Vec3) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("advanceSpringBones", &[seconds.into(), avatar_move.into()])?))
+    }
+
+    /// `Test.getSpringBoneSteps()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_spring_bone_steps() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("getSpringBoneSteps", &[])?))
+    }
+
+    /// `Test.getSpringBonePendingTime()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_spring_bone_pending_time() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getSpringBonePendingTime", &[])?))
+    }
+
+    /// `Test.getSpringBoneConsumed()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_spring_bone_consumed() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("getSpringBoneConsumed", &[])?))
+    }
+
+    /// `Test.getSpringBoneAlpha()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_spring_bone_alpha() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getSpringBoneAlpha", &[])?))
+    }
+
+    /// `Test.getSpringBoneUpdates()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_spring_bone_updates() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("getSpringBoneUpdates", &[])?))
+    }
+
+    /// `Test.selectInEditor(QStringList)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn select_in_editor(ids: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("selectInEditor", &[ids.into()])?))
+    }
+
+    /// `Test.frameEditorSelection()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn frame_editor_selection() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("frameEditorSelection", &[])?))
+    }
+
+    /// `Test.editorScriptStatus(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_script_status(key: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("editorScriptStatus", &[key.into()])?))
+    }
+
+    /// `Test.reloadEditorScript(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn reload_editor_script(key: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("reloadEditorScript", &[key.into()])?))
+    }
+
+    /// `Test.inspectorScriptButton(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn inspector_script_button(key: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("inspectorScriptButton", &[key.into()])?))
+    }
+
+    /// `Test.inspectorScriptButton(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn inspector_script_button_with_click(key: &str, click: bool) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("inspectorScriptButton", &[key.into(), click.into()])?))
+    }
+
+    /// `Test.inspectorField(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn inspector_field(key: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("inspectorField", &[key.into()])?))
+    }
+
+    /// `Test.inspectorToggle(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn inspector_toggle(name: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("inspectorToggle", &[name.into()])?))
+    }
+
+    /// `Test.inspectorToggle(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn inspector_toggle_with_click(name: &str, click: bool) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("inspectorToggle", &[name.into(), click.into()])?))
+    }
+
+    /// `Test.saveInspectorPicture(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn save_inspector_picture(path: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("saveInspectorPicture", &[path.into()])?))
+    }
+
+    /// `Test.saveWindowPicture(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn save_window_picture(path: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("saveWindowPicture", &[path.into()])?))
+    }
+
+    /// `Test.windowLayout()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn window_layout() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("windowLayout", &[])?))
+    }
+
+    /// `Test.dockAction(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn dock_action(object_name: &str, action: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("dockAction", &[object_name.into(), action.into()])?))
+    }
+
+    /// `Test.consoleRun(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn console_run(command: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("consoleRun", &[command.into()])?))
+    }
+
+    /// `Test.windowLayoutAction(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn window_layout_action(action: &str) -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.call("windowLayoutAction", &[action.into()])?))
+    }
+
+    /// `Test.windowLayoutAction(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn window_layout_action_with_name(action: &str, name: &str) -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.call("windowLayoutAction", &[action.into(), name.into()])?))
+    }
+
+    /// `Test.barButton(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn bar_button(text: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("barButton", &[text.into()])?))
+    }
+
+    /// `Test.barButton(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn bar_button_with_click(text: &str, click: bool) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("barButton", &[text.into(), click.into()])?))
+    }
+
+    /// `Test.panelTexts(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn panel_texts(name: &str) -> Result<Vec<String>> {
+        Ok(FromHost::from_host(Self::object()?.call("panelTexts", &[name.into()])?))
+    }
+
+    /// `Test.saveDockPicture(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn save_dock_picture(object_name: &str, path: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("saveDockPicture", &[object_name.into(), path.into()])?))
+    }
+
+    /// `Test.openInCode(QUuid,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn open_in_code(id: &str, which: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("openInCode", &[id.into(), which.into()])?))
+    }
+
+    /// `Test.codePanel()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_panel() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("codePanel", &[])?))
+    }
+
+    /// `Test.codePageRun(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_page_run(source: &str) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("codePageRun", &[source.into()])?))
+    }
+
+    /// `Test.codePageAnswer(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_page_answer(run: i32) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("codePageAnswer", &[run.into()])?))
+    }
+
+    /// `Test.codeSave()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_save() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("codeSave", &[])?))
+    }
+
+    /// `Test.codeNewScript()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_new_script() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("codeNewScript", &[])?))
+    }
+
+    /// `Test.codeShowNearby()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_show_nearby() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("codeShowNearby", &[])?))
+    }
+
+    /// `Test.codeOpenRow(QUuid,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_open_row(id: &str, which: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("codeOpenRow", &[id.into(), which.into()])?))
+    }
+
+    /// `Test.codeShowList(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_show_list(shown: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("codeShowList", &[shown.into()])?))
+    }
+
+    /// `Test.codeSetWorld(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_set_world(name: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("codeSetWorld", &[name.into()])?))
+    }
+
+    /// `Test.codeOpenMyFile(QString,QString,QString,double)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn code_open_my_file(path: &str, link: &str, name: &str, size: f64) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("codeOpenMyFile", &[path.into(), link.into(), name.into(), size.into()])?))
+    }
+
+    /// `Test.makeSetFilesPlace(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_set_files_place(place: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("makeSetFilesPlace", &[place.into()])?))
+    }
+
+    /// `Test.makeDock()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDock", &[])?))
+    }
+
+    /// `Test.makeDockTry(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_try(call: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockTry", &[call.into()])?))
+    }
+
+    /// `Test.makeDockCard(int,QVariantMap)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_card(request: i32, card: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockCard", &[request.into(), card.into()])?))
+    }
+
+    /// `Test.makeDockOpenCard(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_open_card(card_id: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockOpenCard", &[card_id.into()])?))
+    }
+
+    /// `Test.makeDockServed(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_served(what: &str, id: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockServed", &[what.into(), id.into()])?))
+    }
+
+    /// `Test.makeDockConnect(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_connect(route: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockConnect", &[route.into()])?))
+    }
+
+    /// `Test.makeDockSend(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_send(text: &str) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockSend", &[text.into()])?))
+    }
+
+    /// `Test.makeDockUndo(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_undo(request: i32) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockUndo", &[request.into()])?))
+    }
+
+    /// `Test.makeDockItem(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_item(name: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockItem", &[name.into()])?))
+    }
+
+    /// `Test.makeDockMouse(QString,double,double,double,double)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_mouse(name: &str, from_x: f64, from_y: f64, to_x: f64, to_y: f64) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockMouse", &[name.into(), from_x.into(), from_y.into(), to_x.into(), to_y.into()])?))
+    }
+
+    /// `Test.makeBadge(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_badge(state: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("makeBadge", &[state.into()])?))
+    }
+
+    /// `Test.makeBadgeItem()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_badge_item() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("makeBadgeItem", &[])?))
+    }
+
+    /// `Test.makeDockCopy(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_copy(which: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockCopy", &[which.into()])?))
+    }
+
+    /// `Test.saveCodeMenuPicture(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn save_code_menu_picture(which: &str, path: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("saveCodeMenuPicture", &[which.into(), path.into()])?))
+    }
+
+    /// `Test.setChatBadge(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_chat_badge(count: i32) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("setChatBadge", &[count.into()])?))
+    }
+
+    /// `Test.worldChat()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn world_chat() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("worldChat", &[])?))
+    }
+
+    /// `Test.typeKeys(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn type_keys(text: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("typeKeys", &[text.into()])?))
+    }
+
+    /// `Test.typeKeys(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn type_keys_with_to_view(text: &str, to_view: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("typeKeys", &[text.into(), to_view.into()])?))
+    }
+
+    /// `Test.typeKeys(QString,bool,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn type_keys_with_to_view_modifiers(text: &str, to_view: bool, modifiers: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("typeKeys", &[text.into(), to_view.into(), modifiers.into()])?))
+    }
+
+    /// `Test.answerNextAlert(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn answer_next_alert(button: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("answerNextAlert", &[button.into()])?))
+    }
+
+    /// `Test.answerNextAlert(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn answer_next_alert_with_field_text(button: &str, field_text: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("answerNextAlert", &[button.into(), field_text.into()])?))
+    }
+
+    /// `Test.answerNextAlert(QString,QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn answer_next_alert_with_field_text_picture_path(button: &str, field_text: &str, picture_path: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("answerNextAlert", &[button.into(), field_text.into(), picture_path.into()])?))
+    }
+
+    /// `Test.answerNextPrompt(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn answer_next_prompt(text: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("answerNextPrompt", &[text.into()])?))
+    }
+
+    /// `Test.showAlert(QString,QString,QString,QVariantList)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn show_alert(title: &str, text: &str, details: &str, buttons: impl Into<Value>) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("showAlert", &[title.into(), text.into(), details.into(), buttons.into()])?))
+    }
+
+    /// `Test.showAlert(QString,QString,QString,QVariantList,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn show_alert_with_field_placeholder(title: &str, text: &str, details: &str, buttons: impl Into<Value>, field_placeholder: &str) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("showAlert", &[title.into(), text.into(), details.into(), buttons.into(), field_placeholder.into()])?))
+    }
+
+    /// `Test.chooseTrackPoint(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn choose_track_point(index: i32) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("chooseTrackPoint", &[index.into()])?))
+    }
+
+    /// `Test.chosenTrackPoint()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn chosen_track_point() -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("chosenTrackPoint", &[])?))
+    }
+
+    /// `Test.insertTrackPoint(float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn insert_track_point(arc_length: f64) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("insertTrackPoint", &[arc_length.into()])?))
+    }
+
+    /// `Test.deleteTrackPoint()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn delete_track_point() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("deleteTrackPoint", &[])?))
+    }
+
+    /// `Test.editorUndo()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_undo() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("editorUndo", &[])?))
+    }
+
+    /// `Test.editorRedo()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_redo() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("editorRedo", &[])?))
+    }
+
+    /// `Test.setSkin(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_skin(id: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("setSkin", &[id.into()])?))
+    }
+
+    /// `Test.hierarchyRowColor(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn hierarchy_row_color(id: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("hierarchyRowColor", &[id.into()])?))
+    }
+
+    /// `Test.editorImportEntities(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_import_entities(url: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("editorImportEntities", &[url.into()])?))
+    }
+
+    /// `Test.editorExportSelection(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_export_selection(path: &str) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("editorExportSelection", &[path.into()])?))
+    }
+
+    /// `Test.editorLoadProblem(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_load_problem(id: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("editorLoadProblem", &[id.into()])?))
+    }
+
+    /// `Test.showSignInScreen()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn show_sign_in_screen() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("showSignInScreen", &[])?))
+    }
+
+    /// `Test.setPanelText(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_panel_text(object_name: &str, text: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("setPanelText", &[object_name.into(), text.into()])?))
+    }
+
+    /// `Test.acceptPanelText(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn accept_panel_text(object_name: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("acceptPanelText", &[object_name.into()])?))
+    }
+
+    /// `Test.editorCreate(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_create(key: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("editorCreate", &[key.into()])?))
+    }
+
+    /// `Test.terrainRandomAngle(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn terrain_random_angle(on: bool) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("terrainRandomAngle", &[on.into()])?))
+    }
+
+    /// `Test.terrainStroke(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn terrain_stroke(id: &str) -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("terrainStroke", &[id.into()])?))
+    }
+
+    /// `Test.terrainNextAngle()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn terrain_next_angle() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("terrainNextAngle", &[])?))
+    }
+
+    /// `Test.editorUploadFiles(QStringList)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_upload_files(paths: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("editorUploadFiles", &[paths.into()])?))
+    }
+
+    /// `Test.editorStatus()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_status() -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("editorStatus", &[])?))
+    }
+
+    /// `Test.importAvatar(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn import_avatar(path: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("importAvatar", &[path.into()])?))
+    }
+
+    /// `Test.setBuildMode(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_build_mode(on: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setBuildMode", &[on.into()])?))
+    }
+
+    /// `Test.getHierarchyCounts()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_hierarchy_counts() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getHierarchyCounts", &[])?))
+    }
+
+    /// `Test.clickHierarchyRow(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn click_hierarchy_row(id: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("clickHierarchyRow", &[id.into()])?))
+    }
+
+    /// `Test.hierarchyToggle(QUuid,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn hierarchy_toggle(id: &str, which: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("hierarchyToggle", &[id.into(), which.into()])?))
+    }
+
+    /// `Test.hierarchyToggle(QUuid,QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn hierarchy_toggle_with_only_this(id: &str, which: &str, only_this: bool) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("hierarchyToggle", &[id.into(), which.into(), only_this.into()])?))
+    }
+
+    /// `Test.hierarchyToggles(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn hierarchy_toggles(id: &str) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("hierarchyToggles", &[id.into()])?))
+    }
+
+    /// `Test.hierarchyStroke(QString,QVariantList)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn hierarchy_stroke(which: &str, ids: impl Into<Value>) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("hierarchyStroke", &[which.into(), ids.into()])?))
+    }
+
+    /// `Test.hierarchyStroke(QString,QVariantList,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn hierarchy_stroke_with_only_this(which: &str, ids: impl Into<Value>, only_this: bool) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("hierarchyStroke", &[which.into(), ids.into(), only_this.into()])?))
+    }
+
+    /// `Test.hierarchyShowAll()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn hierarchy_show_all() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("hierarchyShowAll", &[])?))
+    }
+
+    /// `Test.editorPickAt(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_pick_at(id: &str) -> Result<String> {
+        Ok(FromHost::from_host(Self::object()?.call("editorPickAt", &[id.into()])?))
+    }
+
+    /// `Test.editorMarqueeIds()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_marquee_ids() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("editorMarqueeIds", &[])?))
+    }
+
+    /// `Test.commitInspectorEdit(QString,QVariant)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn commit_inspector_edit(key: &str, value: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("commitInspectorEdit", &[key.into(), value.into()])?))
+    }
+
+    /// `Test.traceRenderedEntity(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn trace_rendered_entity(entity_id: &str) -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("traceRenderedEntity", &[entity_id.into()])?))
+    }
+
+    /// `Test.dumpDraws(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn dump_draws(frames: i32) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("dumpDraws", &[frames.into()])?))
+    }
+
+    /// `Test.takeRenderTrace()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn take_render_trace() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("takeRenderTrace", &[])?))
+    }
+
+    /// `Test.tracePresents(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn trace_presents(on: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("tracePresents", &[on.into()])?))
+    }
+
+    /// `Test.takePresentTrace()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn take_present_trace() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("takePresentTrace", &[])?))
+    }
+
+    /// `Test.frameTrace(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn frame_trace(on: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("frameTrace", &[on.into()])?))
+    }
+
+    /// `Test.dumpFrameTrace(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn dump_frame_trace(path: &str) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("dumpFrameTrace", &[path.into()])?))
+    }
+
+    /// `Test.takeFrameTrace()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn take_frame_trace() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("takeFrameTrace", &[])?))
+    }
+
+    /// `Test.traceRefreshes(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn trace_refreshes(on: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("traceRefreshes", &[on.into()])?))
+    }
+
+    /// `Test.takeRefreshTrace()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn take_refresh_trace() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("takeRefreshTrace", &[])?))
+    }
+
+    /// `Test.getDisplayRefreshRate()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_display_refresh_rate() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getDisplayRefreshRate", &[])?))
+    }
+
+    /// `Test.isVsyncEnabled()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn is_vsync_enabled() -> Result<bool> {
+        Ok(FromHost::from_host(Self::object()?.call("isVsyncEnabled", &[])?))
+    }
+
+    /// `Test.setPresentLoad(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_present_load(microseconds: i32) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setPresentLoad", &[microseconds.into()])?))
+    }
+
+    /// `Test.getPresentPeriod()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn get_present_period() -> Result<f64> {
+        Ok(FromHost::from_host(Self::object()?.call("getPresentPeriod", &[])?))
+    }
+
+    /// `Test.holdPresents(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn hold_presents(milliseconds: i32) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("holdPresents", &[milliseconds.into()])?))
+    }
+
+    /// `Test.editorDrag(glm::vec3,float,float,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_drag(delta: crate::Vec3, yaw_degrees: f64, roll_degrees: f64, begin: bool, final_: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("editorDrag", &[delta.into(), yaw_degrees.into(), roll_degrees.into(), begin.into(), final_.into()])?))
+    }
+
+    /// `Test.editorScaleDrag(glm::vec3,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn editor_scale_drag(scale: crate::Vec3, begin: bool, final_: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("editorScaleDrag", &[scale.into(), begin.into(), final_.into()])?))
     }
 }
 
@@ -13522,149 +14896,16 @@ impl Toolbars {
     }
 
     /// `Toolbars.getToolbar(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_toolbar(toolbar_id: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getToolbar", &[toolbar_id.into()])?))
     }
 
     /// Runs `handler` each time `Toolbars.toolbarVisibleChanged` fires, with its arguments (isVisible, toolbarName).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_toolbar_visible_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("toolbarVisibleChanged", handler)
-    }
-}
-
-/// `UserActivityLogger` (UserActivityLoggerScriptingInterface).
-pub struct UserActivityLogger;
-
-impl UserActivityLogger {
-    /// The engine's object behind `UserActivityLogger`.
-    pub fn object() -> Result<Object> {
-        object("UserActivityLogger")
-    }
-
-    /// `UserActivityLogger.enabledEdit()`
-    pub fn enabled_edit() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("enabledEdit", &[])?))
-    }
-
-    /// `UserActivityLogger.openedTablet(bool)`
-    pub fn opened_tablet(visible_to_others: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("openedTablet", &[visible_to_others.into()])?))
-    }
-
-    /// `UserActivityLogger.closedTablet()`
-    pub fn closed_tablet() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("closedTablet", &[])?))
-    }
-
-    /// `UserActivityLogger.openedMarketplace()`
-    pub fn opened_marketplace() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("openedMarketplace", &[])?))
-    }
-
-    /// `UserActivityLogger.toggledAway(bool)`
-    pub fn toggled_away(is_away: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("toggledAway", &[is_away.into()])?))
-    }
-
-    /// `UserActivityLogger.tutorialProgress(QString,int,float,float)`
-    pub fn tutorial_progress(step_name: &str, step_number: i32, seconds_to_complete: f64, tutorial_elapsed_time: f64) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("tutorialProgress", &[step_name.into(), step_number.into(), seconds_to_complete.into(), tutorial_elapsed_time.into()])?))
-    }
-
-    /// `UserActivityLogger.tutorialProgress(QString,int,float,float,QString)`
-    pub fn tutorial_progress_with_tutorial_run_id(step_name: &str, step_number: i32, seconds_to_complete: f64, tutorial_elapsed_time: f64, tutorial_run_id: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("tutorialProgress", &[step_name.into(), step_number.into(), seconds_to_complete.into(), tutorial_elapsed_time.into(), tutorial_run_id.into()])?))
-    }
-
-    /// `UserActivityLogger.tutorialProgress(QString,int,float,float,QString,int)`
-    pub fn tutorial_progress_with_tutorial_run_id_tutorial_version(step_name: &str, step_number: i32, seconds_to_complete: f64, tutorial_elapsed_time: f64, tutorial_run_id: &str, tutorial_version: i32) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("tutorialProgress", &[step_name.into(), step_number.into(), seconds_to_complete.into(), tutorial_elapsed_time.into(), tutorial_run_id.into(), tutorial_version.into()])?))
-    }
-
-    /// `UserActivityLogger.tutorialProgress(QString,int,float,float,QString,int,QString)`
-    pub fn tutorial_progress_with_tutorial_run_id_tutorial_version_controller_type(step_name: &str, step_number: i32, seconds_to_complete: f64, tutorial_elapsed_time: f64, tutorial_run_id: &str, tutorial_version: i32, controller_type: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("tutorialProgress", &[step_name.into(), step_number.into(), seconds_to_complete.into(), tutorial_elapsed_time.into(), tutorial_run_id.into(), tutorial_version.into(), controller_type.into()])?))
-    }
-
-    /// `UserActivityLogger.palAction(QString,QString)`
-    pub fn pal_action(action: &str, target: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("palAction", &[action.into(), target.into()])?))
-    }
-
-    /// `UserActivityLogger.palOpened(float)`
-    pub fn pal_opened(seconds_open: f64) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("palOpened", &[seconds_open.into()])?))
-    }
-
-    /// `UserActivityLogger.makeUserConnection(QString,bool)`
-    pub fn make_user_connection(other_user: &str, success: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("makeUserConnection", &[other_user.into(), success.into()])?))
-    }
-
-    /// `UserActivityLogger.makeUserConnection(QString,bool,QString)`
-    pub fn make_user_connection_with_details(other_user: &str, success: bool, details: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("makeUserConnection", &[other_user.into(), success.into(), details.into()])?))
-    }
-
-    /// `UserActivityLogger.privacyShieldToggled(bool)`
-    pub fn privacy_shield_toggled(new_value: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("privacyShieldToggled", &[new_value.into()])?))
-    }
-
-    /// `UserActivityLogger.privacyShieldActivated()`
-    pub fn privacy_shield_activated() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("privacyShieldActivated", &[])?))
-    }
-
-    /// `UserActivityLogger.logAction(QString)`
-    pub fn log_action(action: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("logAction", &[action.into()])?))
-    }
-
-    /// `UserActivityLogger.logAction(QString,QVariantMap)`
-    pub fn log_action_with_details(action: &str, details: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("logAction", &[action.into(), details.into()])?))
-    }
-
-    /// `UserActivityLogger.commercePurchaseSuccess(QString,QString,int,bool)`
-    pub fn commerce_purchase_success(marketplace_id: &str, content_creator: &str, cost: i32, first_purchase_of_this_item: bool) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("commercePurchaseSuccess", &[marketplace_id.into(), content_creator.into(), cost.into(), first_purchase_of_this_item.into()])?))
-    }
-
-    /// `UserActivityLogger.commercePurchaseFailure(QString,QString,int,bool,QString)`
-    pub fn commerce_purchase_failure(marketplace_id: &str, content_creator: &str, cost: i32, first_purchase_of_this_item: bool, error_details: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("commercePurchaseFailure", &[marketplace_id.into(), content_creator.into(), cost.into(), first_purchase_of_this_item.into(), error_details.into()])?))
-    }
-
-    /// `UserActivityLogger.commerceEntityRezzed(QString,QString,QString)`
-    pub fn commerce_entity_rezzed(marketplace_id: &str, source: &str, type_: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("commerceEntityRezzed", &[marketplace_id.into(), source.into(), type_.into()])?))
-    }
-
-    /// `UserActivityLogger.commerceWalletSetupStarted(int,QString,int,QString,QString)`
-    pub fn commerce_wallet_setup_started(timestamp: i32, setup_attempt_id: &str, setup_flow_version: i32, referrer: &str, current_domain: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("commerceWalletSetupStarted", &[timestamp.into(), setup_attempt_id.into(), setup_flow_version.into(), referrer.into(), current_domain.into()])?))
-    }
-
-    /// `UserActivityLogger.commerceWalletSetupProgress(int,QString,int,int,QString)`
-    pub fn commerce_wallet_setup_progress(timestamp: i32, setup_attempt_id: &str, seconds_elapsed: i32, current_step_number: i32, current_step_name: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("commerceWalletSetupProgress", &[timestamp.into(), setup_attempt_id.into(), seconds_elapsed.into(), current_step_number.into(), current_step_name.into()])?))
-    }
-
-    /// `UserActivityLogger.commerceWalletSetupFinished(int,QString,int)`
-    pub fn commerce_wallet_setup_finished(timestamp: i32, setup_attempt_id: &str, seconds_to_complete: i32) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("commerceWalletSetupFinished", &[timestamp.into(), setup_attempt_id.into(), seconds_to_complete.into()])?))
-    }
-
-    /// `UserActivityLogger.commercePassphraseEntry(QString)`
-    pub fn commerce_passphrase_entry(source: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("commercePassphraseEntry", &[source.into()])?))
-    }
-
-    /// `UserActivityLogger.commercePassphraseAuthenticationStatus(QString)`
-    pub fn commerce_passphrase_authentication_status(status: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("commercePassphraseAuthenticationStatus", &[status.into()])?))
     }
 }
 
@@ -13678,126 +14919,150 @@ impl Users {
     }
 
     /// `Users.ignore(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn ignore(node_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("ignore", &[node_id.into()])?))
     }
 
     /// `Users.ignore(QUuid,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn ignore_with_ignore_enabled(node_id: &str, ignore_enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("ignore", &[node_id.into(), ignore_enabled.into()])?))
     }
 
     /// `Users.getIgnoreStatus(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_ignore_status(node_id: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getIgnoreStatus", &[node_id.into()])?))
     }
 
     /// `Users.personalMute(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn personal_mute(node_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("personalMute", &[node_id.into()])?))
     }
 
     /// `Users.personalMute(QUuid,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn personal_mute_with_mute_enabled(node_id: &str, mute_enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("personalMute", &[node_id.into(), mute_enabled.into()])?))
     }
 
     /// `Users.getPersonalMuteStatus(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_personal_mute_status(node_id: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getPersonalMuteStatus", &[node_id.into()])?))
     }
 
     /// `Users.setAvatarGain(QUuid,float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_avatar_gain(node_id: &str, gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAvatarGain", &[node_id.into(), gain.into()])?))
     }
 
     /// `Users.getAvatarGain(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_avatar_gain(node_id: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarGain", &[node_id.into()])?))
     }
 
     /// `Users.kick(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn kick(node_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("kick", &[node_id.into()])?))
     }
 
     /// `Users.mute(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn mute(node_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("mute", &[node_id.into()])?))
     }
 
     /// `Users.requestUsernameFromID(QUuid)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn request_username_from_id(node_id: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("requestUsernameFromID", &[node_id.into()])?))
     }
 
     /// `Users.getCanKick()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_can_kick() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getCanKick", &[])?))
     }
 
     /// `Users.toggleIgnoreRadius()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn toggle_ignore_radius() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("toggleIgnoreRadius", &[])?))
     }
 
     /// `Users.enableIgnoreRadius()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn enable_ignore_radius() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("enableIgnoreRadius", &[])?))
     }
 
     /// `Users.disableIgnoreRadius()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn disable_ignore_radius() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("disableIgnoreRadius", &[])?))
     }
 
     /// `Users.getIgnoreRadiusEnabled()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_ignore_radius_enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getIgnoreRadiusEnabled", &[])?))
     }
 
     /// Reads `Users.canKick`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn can_kick() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("canKick")?))
     }
 
     /// Reads `Users.requestsDomainListData`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn requests_domain_list_data() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("requestsDomainListData")?))
     }
 
     /// Writes `Users.requestsDomainListData`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_requests_domain_list_data(value: bool) -> Result<()> {
         Self::object()?.set("requestsDomainListData", value)
     }
 
     /// Runs `handler` each time `Users.canKickChanged` fires, with its arguments (canKick).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_can_kick_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("canKickChanged", handler)
     }
 
     /// Runs `handler` each time `Users.ignoreRadiusEnabledChanged` fires, with its arguments (isEnabled).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_ignore_radius_enabled_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("ignoreRadiusEnabledChanged", handler)
     }
 
     /// Runs `handler` each time `Users.enteredIgnoreRadius` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_entered_ignore_radius(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("enteredIgnoreRadius", handler)
     }
 
     /// Runs `handler` each time `Users.usernameFromIDReply` fires, with its arguments (nodeID, username, machineFingerprint, isAdmin).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_username_from_id_reply(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("usernameFromIDReply", handler)
     }
 
     /// Runs `handler` each time `Users.avatarDisconnected` fires, with its arguments (nodeID).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_avatar_disconnected(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("avatarDisconnected", handler)
     }
@@ -13842,9 +15107,9 @@ impl Uuid {
         Ok(FromHost::from_host(Self::object()?.call("print", &[label.into(), id.into()])?))
     }
 
-    /// Reads `Uuid.__null`.
+    /// Reads `Uuid.NULL`.
     pub fn null() -> Result<String> {
-        Ok(FromHost::from_host(Self::object()?.get("__null")?))
+        Ok(FromHost::from_host(Self::object()?.get("NULL")?))
     }
 }
 
@@ -14058,81 +15323,6 @@ impl Vec3 {
     }
 }
 
-/// `WalletScriptingInterface` (WalletScriptingInterface).
-pub struct WalletScriptingInterface;
-
-impl WalletScriptingInterface {
-    /// The engine's object behind `WalletScriptingInterface`.
-    pub fn object() -> Result<Object> {
-        object("WalletScriptingInterface")
-    }
-
-    /// `WalletScriptingInterface.refreshWalletStatus()`
-    pub fn refresh_wallet_status() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("refreshWalletStatus", &[])?))
-    }
-
-    /// `WalletScriptingInterface.getWalletStatus()`
-    pub fn get_wallet_status() -> Result<u32> {
-        Ok(FromHost::from_host(Self::object()?.call("getWalletStatus", &[])?))
-    }
-
-    /// `WalletScriptingInterface.proveAvatarEntityOwnershipVerification(QUuid)`
-    pub fn prove_avatar_entity_ownership_verification(entity_id: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("proveAvatarEntityOwnershipVerification", &[entity_id.into()])?))
-    }
-
-    /// Reads `WalletScriptingInterface.walletStatus`.
-    pub fn wallet_status() -> Result<u32> {
-        Ok(FromHost::from_host(Self::object()?.get("walletStatus")?))
-    }
-
-    /// Writes `WalletScriptingInterface.walletStatus`.
-    pub fn set_wallet_status(value: u32) -> Result<()> {
-        Self::object()?.set("walletStatus", value)
-    }
-
-    /// Reads `WalletScriptingInterface.limitedCommerce`.
-    pub fn limited_commerce() -> Result<bool> {
-        Ok(FromHost::from_host(Self::object()?.get("limitedCommerce")?))
-    }
-
-    /// Writes `WalletScriptingInterface.limitedCommerce`.
-    pub fn set_limited_commerce(value: bool) -> Result<()> {
-        Self::object()?.set("limitedCommerce", value)
-    }
-
-    /// Runs `handler` each time `WalletScriptingInterface.walletStatusChanged` fires, with its arguments (none).
-    /// None when this script has no such global or signal.
-    pub fn on_wallet_status_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("walletStatusChanged", handler)
-    }
-
-    /// Runs `handler` each time `WalletScriptingInterface.limitedCommerceChanged` fires, with its arguments (none).
-    /// None when this script has no such global or signal.
-    pub fn on_limited_commerce_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("limitedCommerceChanged", handler)
-    }
-
-    /// Runs `handler` each time `WalletScriptingInterface.walletNotSetup` fires, with its arguments (none).
-    /// None when this script has no such global or signal.
-    pub fn on_wallet_not_setup(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("walletNotSetup", handler)
-    }
-
-    /// Runs `handler` each time `WalletScriptingInterface.ownershipVerificationSuccess` fires, with its arguments (entityID).
-    /// None when this script has no such global or signal.
-    pub fn on_ownership_verification_success(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("ownershipVerificationSuccess", handler)
-    }
-
-    /// Runs `handler` each time `WalletScriptingInterface.ownershipVerificationFailed` fires, with its arguments (entityID).
-    /// None when this script has no such global or signal.
-    pub fn on_ownership_verification_failed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("ownershipVerificationFailed", handler)
-    }
-}
-
 /// `Window` (WindowScriptingInterface).
 pub struct Window;
 
@@ -14148,11 +15338,13 @@ impl Window {
     }
 
     /// `Window.setFocus()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_focus() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setFocus", &[])?))
     }
 
     /// `Window.raise()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn raise() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("raise", &[])?))
     }
@@ -14182,6 +15374,11 @@ impl Window {
         Ok(FromHost::from_host(Self::object()?.call("prompt", &[message.into(), default_text.into()])?))
     }
 
+    /// `Window.prompt(QString,QString,QVariantMap)`
+    pub fn prompt_with_options(message: &str, default_text: &str, options: impl Into<Value>) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("prompt", &[message.into(), default_text.into(), options.into()])?))
+    }
+
     /// `Window.promptAsync()`
     pub fn prompt_async() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("promptAsync", &[])?))
@@ -14197,257 +15394,313 @@ impl Window {
         Ok(FromHost::from_host(Self::object()?.call("promptAsync", &[message.into(), default_text.into()])?))
     }
 
+    /// `Window.promptAsync(QString,QString,QVariantMap)`
+    pub fn prompt_async_with_message_default_text_options(message: &str, default_text: &str, options: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("promptAsync", &[message.into(), default_text.into(), options.into()])?))
+    }
+
     /// `Window.browseDir()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_dir() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browseDir", &[])?))
     }
 
     /// `Window.browseDir(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_dir_with_title(title: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browseDir", &[title.into()])?))
     }
 
     /// `Window.browseDir(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_dir_with_title_directory(title: &str, directory: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browseDir", &[title.into(), directory.into()])?))
     }
 
     /// `Window.browseDirAsync()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_dir_async() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseDirAsync", &[])?))
     }
 
     /// `Window.browseDirAsync(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_dir_async_with_title(title: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseDirAsync", &[title.into()])?))
     }
 
     /// `Window.browseDirAsync(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_dir_async_with_title_directory(title: &str, directory: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseDirAsync", &[title.into(), directory.into()])?))
     }
 
     /// `Window.browse()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browse", &[])?))
     }
 
     /// `Window.browse(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_with_title(title: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browse", &[title.into()])?))
     }
 
     /// `Window.browse(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_with_title_directory(title: &str, directory: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browse", &[title.into(), directory.into()])?))
     }
 
     /// `Window.browse(QString,QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_with_title_directory_name_filter(title: &str, directory: &str, name_filter: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browse", &[title.into(), directory.into(), name_filter.into()])?))
     }
 
     /// `Window.browseAsync()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_async() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseAsync", &[])?))
     }
 
     /// `Window.browseAsync(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_async_with_title(title: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseAsync", &[title.into()])?))
     }
 
     /// `Window.browseAsync(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_async_with_title_directory(title: &str, directory: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseAsync", &[title.into(), directory.into()])?))
     }
 
     /// `Window.browseAsync(QString,QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_async_with_title_directory_name_filter(title: &str, directory: &str, name_filter: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseAsync", &[title.into(), directory.into(), name_filter.into()])?))
     }
 
     /// `Window.save()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("save", &[])?))
     }
 
     /// `Window.save(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_with_title(title: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("save", &[title.into()])?))
     }
 
     /// `Window.save(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_with_title_directory(title: &str, directory: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("save", &[title.into(), directory.into()])?))
     }
 
     /// `Window.save(QString,QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_with_title_directory_name_filter(title: &str, directory: &str, name_filter: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("save", &[title.into(), directory.into(), name_filter.into()])?))
     }
 
     /// `Window.saveAsync()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_async() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("saveAsync", &[])?))
     }
 
     /// `Window.saveAsync(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_async_with_title(title: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("saveAsync", &[title.into()])?))
     }
 
     /// `Window.saveAsync(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_async_with_title_directory(title: &str, directory: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("saveAsync", &[title.into(), directory.into()])?))
     }
 
     /// `Window.saveAsync(QString,QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn save_async_with_title_directory_name_filter(title: &str, directory: &str, name_filter: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("saveAsync", &[title.into(), directory.into(), name_filter.into()])?))
     }
 
     /// `Window.browseAssets()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_assets() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browseAssets", &[])?))
     }
 
     /// `Window.browseAssets(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_assets_with_title(title: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browseAssets", &[title.into()])?))
     }
 
     /// `Window.browseAssets(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_assets_with_title_directory(title: &str, directory: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browseAssets", &[title.into(), directory.into()])?))
     }
 
     /// `Window.browseAssets(QString,QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_assets_with_title_directory_name_filter(title: &str, directory: &str, name_filter: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("browseAssets", &[title.into(), directory.into(), name_filter.into()])?))
     }
 
     /// `Window.browseAssetsAsync()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_assets_async() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseAssetsAsync", &[])?))
     }
 
     /// `Window.browseAssetsAsync(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_assets_async_with_title(title: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseAssetsAsync", &[title.into()])?))
     }
 
     /// `Window.browseAssetsAsync(QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_assets_async_with_title_directory(title: &str, directory: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseAssetsAsync", &[title.into(), directory.into()])?))
     }
 
     /// `Window.browseAssetsAsync(QString,QString,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn browse_assets_async_with_title_directory_name_filter(title: &str, directory: &str, name_filter: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("browseAssetsAsync", &[title.into(), directory.into(), name_filter.into()])?))
     }
 
     /// `Window.showAssetServer()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn show_asset_server() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("showAssetServer", &[])?))
     }
 
     /// `Window.showAssetServer(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn show_asset_server_with_upload(upload: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("showAssetServer", &[upload.into()])?))
     }
 
     /// `Window.checkVersion()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn check_version() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("checkVersion", &[])?))
     }
 
     /// `Window.protocolSignature()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn protocol_signature() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("protocolSignature", &[])?))
     }
 
     /// `Window.copyToClipboard(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn copy_to_clipboard(text: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("copyToClipboard", &[text.into()])?))
     }
 
     /// `Window.takeSnapshot()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_snapshot() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSnapshot", &[])?))
     }
 
     /// `Window.takeSnapshot(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_snapshot_with_notify(notify: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSnapshot", &[notify.into()])?))
     }
 
     /// `Window.takeSnapshot(bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_snapshot_with_notify_include_animated(notify: bool, include_animated: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSnapshot", &[notify.into(), include_animated.into()])?))
     }
 
     /// `Window.takeSnapshot(bool,bool,float)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_snapshot_with_notify_include_animated_aspect_ratio(notify: bool, include_animated: bool, aspect_ratio: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSnapshot", &[notify.into(), include_animated.into(), aspect_ratio.into()])?))
     }
 
     /// `Window.takeSnapshot(bool,bool,float,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_snapshot_with_notify_include_animated_aspect_ratio_filename(notify: bool, include_animated: bool, aspect_ratio: f64, filename: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSnapshot", &[notify.into(), include_animated.into(), aspect_ratio.into(), filename.into()])?))
     }
 
     /// `Window.takeSecondaryCameraSnapshot()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_secondary_camera_snapshot() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSecondaryCameraSnapshot", &[])?))
     }
 
     /// `Window.takeSecondaryCameraSnapshot(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_secondary_camera_snapshot_with_notify(notify: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSecondaryCameraSnapshot", &[notify.into()])?))
     }
 
     /// `Window.takeSecondaryCameraSnapshot(bool,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_secondary_camera_snapshot_with_notify_filename(notify: bool, filename: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSecondaryCameraSnapshot", &[notify.into(), filename.into()])?))
     }
 
     /// `Window.takeSecondaryCamera360Snapshot(glm::vec3)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_secondary_camera360_snapshot(camera_position: crate::Vec3) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSecondaryCamera360Snapshot", &[camera_position.into()])?))
     }
 
     /// `Window.takeSecondaryCamera360Snapshot(glm::vec3,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_secondary_camera360_snapshot_with_cubemap_output_format(camera_position: crate::Vec3, cubemap_output_format: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSecondaryCamera360Snapshot", &[camera_position.into(), cubemap_output_format.into()])?))
     }
 
     /// `Window.takeSecondaryCamera360Snapshot(glm::vec3,bool,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_secondary_camera360_snapshot_with_cubemap_output_format_notify(camera_position: crate::Vec3, cubemap_output_format: bool, notify: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSecondaryCamera360Snapshot", &[camera_position.into(), cubemap_output_format.into(), notify.into()])?))
     }
 
     /// `Window.takeSecondaryCamera360Snapshot(glm::vec3,bool,bool,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn take_secondary_camera360_snapshot_with_cubemap_output_format_notify_filename(camera_position: crate::Vec3, cubemap_output_format: bool, notify: bool, filename: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("takeSecondaryCamera360Snapshot", &[camera_position.into(), cubemap_output_format.into(), notify.into(), filename.into()])?))
     }
 
     /// `Window.makeConnection(bool,QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn make_connection(success: bool, user_name_or_error: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("makeConnection", &[success.into(), user_name_or_error.into()])?))
     }
 
     /// `Window.displayAnnouncement(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn display_announcement(message: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("displayAnnouncement", &[message.into()])?))
     }
 
     /// `Window.shareSnapshot(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn share_snapshot(path: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("shareSnapshot", &[path.into()])?))
     }
 
     /// `Window.shareSnapshot(QString,QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn share_snapshot_with_href(path: &str, href: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("shareSnapshot", &[path.into(), href.into()])?))
     }
@@ -14457,7 +15710,14 @@ impl Window {
         Ok(FromHost::from_host(Self::object()?.call("isPhysicsEnabled", &[])?))
     }
 
+    /// `Window.setArrivalWaitsForNearby(bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_arrival_waits_for_nearby(wait: bool) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setArrivalWaitsForNearby", &[wait.into()])?))
+    }
+
     /// `Window.setDisplayTexture(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_display_texture(name: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("setDisplayTexture", &[name.into()])?))
     }
@@ -14478,26 +15738,31 @@ impl Window {
     }
 
     /// `Window.openMessageBox(QString,QString,int,int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn open_message_box(title: &str, text: &str, buttons: i32, default_button: i32) -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.call("openMessageBox", &[title.into(), text.into(), buttons.into(), default_button.into()])?))
     }
 
     /// `Window.openUrl(QUrl)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn open_url(url: &str) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("openUrl", &[url.into()])?))
     }
 
     /// `Window.openAndroidActivity(QString,bool)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn open_android_activity(activity_name: &str, back_to_scene: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("openAndroidActivity", &[activity_name.into(), back_to_scene.into()])?))
     }
 
     /// `Window.updateMessageBox(int,QString,QString,int,int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn update_message_box(id: i32, title: &str, text: &str, buttons: i32, default_button: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("updateMessageBox", &[id.into(), title.into(), text.into(), buttons.into(), default_button.into()])?))
     }
 
     /// `Window.closeMessageBox(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn close_message_box(id: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("closeMessageBox", &[id.into()])?))
     }
@@ -14505,6 +15770,17 @@ impl Window {
     /// `Window.domainLoadingProgress()`
     pub fn domain_loading_progress() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("domainLoadingProgress", &[])?))
+    }
+
+    /// `Window.getWorldLoading()`
+    pub fn get_world_loading() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("getWorldLoading", &[])?))
+    }
+
+    /// `Window.showWorldNow()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn show_world_now() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("showWorldNow", &[])?))
     }
 
     /// `Window.getDisplayPluginCount()`
@@ -14528,13 +15804,27 @@ impl Window {
     }
 
     /// `Window.setActiveDisplayPlugin(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_active_display_plugin(index: i32) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setActiveDisplayPlugin", &[index.into()])?))
     }
 
     /// `Window.openWebBrowser()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn open_web_browser() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("openWebBrowser", &[])?))
+    }
+
+    /// `Window.setLoadingScreen(QVariantMap)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn set_loading_screen(state: impl Into<Value>) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("setLoadingScreen", &[state.into()])?))
+    }
+
+    /// `Window.pressLoadingScreenButton(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn press_loading_screen_button(button: &str) -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("pressLoadingScreenButton", &[button.into()])?))
     }
 
     /// Reads `Window.innerWidth`.
@@ -14573,6 +15863,18 @@ impl Window {
         Self::object().ok()?.connect("domainChanged", handler)
     }
 
+    /// Runs `handler` each time `Window.loadingScreenChanged` fires, with its arguments (state).
+    /// None when this script has no such global or signal.
+    pub fn on_loading_screen_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("loadingScreenChanged", handler)
+    }
+
+    /// Runs `handler` each time `Window.loadingScreenButtonPressed` fires, with its arguments (button).
+    /// None when this script has no such global or signal.
+    pub fn on_loading_screen_button_pressed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("loadingScreenButtonPressed", handler)
+    }
+
     /// Runs `handler` each time `Window.svoImportRequested` fires, with its arguments (url).
     /// None when this script has no such global or signal.
     pub fn on_svo_import_requested(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
@@ -14583,6 +15885,18 @@ impl Window {
     /// None when this script has no such global or signal.
     pub fn on_domain_connection_refused(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("domainConnectionRefused", handler)
+    }
+
+    /// Runs `handler` each time `Window.domainConnectionTimedOut` fires, with its arguments (none).
+    /// None when this script has no such global or signal.
+    pub fn on_domain_connection_timed_out(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("domainConnectionTimedOut", handler)
+    }
+
+    /// Runs `handler` each time `Window.startUpWorldUnreachable` fires, with its arguments (from).
+    /// None when this script has no such global or signal.
+    pub fn on_start_up_world_unreachable(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("startUpWorldUnreachable", handler)
     }
 
     /// Runs `handler` each time `Window.redirectErrorStateChanged` fires, with its arguments (isInErrorState).
@@ -14597,32 +15911,43 @@ impl Window {
         Self::object().ok()?.connect("interstitialModeChanged", handler)
     }
 
+    /// Runs `handler` each time `Window.worldLoadingChanged` fires, with its arguments (loading).
+    /// None when this script has no such global or signal.
+    pub fn on_world_loading_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("worldLoadingChanged", handler)
+    }
+
     /// Runs `handler` each time `Window.stillSnapshotTaken` fires, with its arguments (pathStillSnapshot, notify).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_still_snapshot_taken(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("stillSnapshotTaken", handler)
     }
 
     /// Runs `handler` each time `Window.snapshot360Taken` fires, with its arguments (path360Snapshot, notify).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_snapshot360_taken(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("snapshot360Taken", handler)
     }
 
     /// Runs `handler` each time `Window.snapshotShared` fires, with its arguments (isError, reply).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_snapshot_shared(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("snapshotShared", handler)
     }
 
     /// Runs `handler` each time `Window.processingGifStarted` fires, with its arguments (pathStillSnapshot).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_processing_gif_started(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("processingGifStarted", handler)
     }
 
     /// Runs `handler` each time `Window.processingGifCompleted` fires, with its arguments (pathAnimatedSnapshot).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_processing_gif_completed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("processingGifCompleted", handler)
     }
@@ -14653,30 +15978,35 @@ impl Window {
 
     /// Runs `handler` each time `Window.browseDirChanged` fires, with its arguments (browseDir).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_browse_dir_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("browseDirChanged", handler)
     }
 
     /// Runs `handler` each time `Window.assetsDirChanged` fires, with its arguments (assetsDir).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_assets_dir_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("assetsDirChanged", handler)
     }
 
     /// Runs `handler` each time `Window.saveFileChanged` fires, with its arguments (filename).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_save_file_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("saveFileChanged", handler)
     }
 
     /// Runs `handler` each time `Window.browseChanged` fires, with its arguments (filename).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_browse_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("browseChanged", handler)
     }
 
     /// Runs `handler` each time `Window.promptTextChanged` fires, with its arguments (text).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_prompt_text_changed(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("promptTextChanged", handler)
     }
@@ -14704,94 +16034,112 @@ impl Workload {
     }
 
     /// `Workload.load(QJsonObject)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load(val: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("load", &[val.into()])?))
     }
 
     /// `Workload.load(QVariantMap)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn load_with_map(map: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("load", &[map.into()])?))
     }
 
     /// `Workload.refresh()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn refresh() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("refresh", &[])?))
     }
 
     /// `Workload.toJSON()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn to_json() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.call("toJSON", &[])?))
     }
 
     /// `Workload.getConfig(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_config(name: &str) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getConfig", &[name.into()])?))
     }
 
     /// `Workload.isTask()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_task() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isTask", &[])?))
     }
 
     /// `Workload.isSwitch()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn is_switch() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("isSwitch", &[])?))
     }
 
     /// `Workload.getSubConfigs()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_sub_configs() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getSubConfigs", &[])?))
     }
 
     /// `Workload.getNumSubs()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_num_subs() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.call("getNumSubs", &[])?))
     }
 
     /// `Workload.getSubConfig(int)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn get_sub_config(i: i32) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getSubConfig", &[i.into()])?))
     }
 
     /// Reads `Workload.cpuRunTime`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn cpu_run_time() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("cpuRunTime")?))
     }
 
     /// Reads `Workload.enabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn enabled() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("enabled")?))
     }
 
     /// Writes `Workload.enabled`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_enabled(value: bool) -> Result<()> {
         Self::object()?.set("enabled", value)
     }
 
     /// Reads `Workload.branch`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn branch() -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.get("branch")?))
     }
 
     /// Writes `Workload.branch`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_branch(value: i32) -> Result<()> {
         Self::object()?.set("branch", value)
     }
 
     /// Runs `handler` each time `Workload.loaded` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_loaded(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("loaded", handler)
     }
 
     /// Runs `handler` each time `Workload.newStats` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_new_stats(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("newStats", handler)
     }
 
     /// Runs `handler` each time `Workload.dirtyEnabled` fires, with its arguments (none).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_dirty_enabled(handler: impl FnMut(&[Value]) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("dirtyEnabled", handler)
     }
