@@ -129,6 +129,8 @@ public:
         std::function<QString(const QString&, const QString&)> refusalLine;
         // what a script of a world that was left (ScriptCaller::isRetired) may still use; unset: nothing
         std::function<bool(const QMetaObject*, const QByteArray&)> allowsAfterWorldLeft;
+        // a signal a script of a world that was left still hears; unset: none
+        std::function<bool(const QMetaObject*, const QByteArray&)> keepsDeliveryAfterWorldLeft;
     };
     void setMemberGate(MemberGate gate) { _gate = std::move(gate); }
     bool hasMemberGate() const { return bool(_gate.allowsClass); }

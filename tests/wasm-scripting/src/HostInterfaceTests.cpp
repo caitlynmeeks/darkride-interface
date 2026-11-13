@@ -8,6 +8,8 @@
 
 #include "HostInterfaceTests.h"
 
+#include <QtCore/QElapsedTimer>
+
 
 #include <QtCore/QCborValue>
 
@@ -667,4 +669,78 @@ void HostInterfaceTests::testWorldLeft() {
         QVERIFY(f.connect(probe, "countChanged") != 0);
     }
     Q_UNUSED(self);
+}
+
+void HostInterfaceTests::testDeliveryCost() {
+    // not a check: prints how many signal deliveries a second a gated host makes to a live world's module
+    const int WORLD = 9221;
+    // the test module's allocator only grows (two pages): few enough deliveries in all to stay inside it
+    const int DELIVERIES = 1200;
+    Fixture f;
+    QString error;
+    QVERIFY2(f.start(error), qPrintable(error));
+    HostInterface::MemberGate gate;
+    gate.allowsClass = [](const QMetaObject* meta) { return QByteArray(meta->className()) == "Probe"; };
+    gate.deniesMethod = [](const QMetaObject*, const QByteArray&) { return false; };
+    gate.deniesPropertyWrite = [](const QMetaObject*, const QByteArray&) { return false; };
+    gate.deniesPropertyRead = [](const QMetaObject*, const QByteArray&) { return false; };
+    f.host->setMemberGate(gate);
+    ScriptCaller::WorldScope world(WORLD);
+    QVERIFY(f.connect(f.probeHandle(), "countChanged") > 0);
+    for (int round = 0; round < 5; round++) {
+        const int before = f.i32("events");
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < DELIVERIES; i++) {
+            f.probe.setCount(i + 1 + round * DELIVERIES);
+        }
+        const qint64 ns = timer.nsecsElapsed();
+        QCOMPARE(f.i32("events") - before, DELIVERIES);
+        qInfo().noquote() << QString("DELIVERY-COST round %1: %2 ns a delivery, %3 a second")
+                                 .arg(round).arg(ns / DELIVERIES).arg(qint64(DELIVERIES * 1e9 / ns));
+    }
+}
+
+void HostInterfaceTests::testDeliveriesAfterWorldLeft() {
+    // a signal connected while the world was live stops arriving once the world is left, but for the signals the gate
+    // keeps; a live world's deliveries and an ungated host's are as before
+    const int LEFT = 9211;
+    Fixture f;
+    QString error;
+    QVERIFY2(f.start(error), qPrintable(error));
+    HostInterface::MemberGate gate;
+    gate.allowsClass = [](const QMetaObject* meta) { return QByteArray(meta->className()) == "Probe"; };
+    gate.deniesMethod = [](const QMetaObject*, const QByteArray&) { return false; };
+    gate.deniesPropertyWrite = [](const QMetaObject*, const QByteArray&) { return false; };
+    gate.deniesPropertyRead = [](const QMetaObject*, const QByteArray&) { return false; };
+    gate.keepsDeliveryAfterWorldLeft = [](const QMetaObject*, const QByteArray& name) { return name == "positionChanged"; };
+    f.host->setMemberGate(gate);
+    const int32_t probe = f.probeHandle();
+    int32_t counted = 0;
+    int32_t moved = 0;
+    {
+        ScriptCaller::WorldScope world(LEFT);
+        counted = f.connect(probe, "countChanged");
+        moved = f.connect(probe, "positionChanged(glm::vec3)");
+        QVERIFY(counted > 0 && moved > 0);
+        // the world is live: both arrive
+        f.probe.setCount(4);
+        QCOMPARE(f.i32("events"), 1);
+        f.probe.setPosition(glm::vec3(1.0f));
+        QCOMPARE(f.i32("events"), 2);
+        ScriptCaller::retireWorld(LEFT);
+        // left: the signal with no entry is not delivered, the kept one is
+        f.probe.setCount(5);
+        QCOMPARE(f.i32("events"), 2);
+        f.probe.setPosition(glm::vec3(2.0f));
+        QCOMPARE(f.i32("events"), 3);
+        QCOMPARE(f.i32("last_id"), moved);
+    }
+    {
+        // the same connections on a thread that is another, live world's: delivered (the read is the caller's world's)
+        ScriptCaller::WorldScope world(LEFT + 1);
+        f.probe.setCount(6);
+        QCOMPARE(f.i32("events"), 4);
+        QCOMPARE(f.i32("last_id"), counted);
+    }
 }

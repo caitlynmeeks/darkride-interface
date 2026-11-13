@@ -159,6 +159,15 @@ const QHash<QByteArray, QSet<QByteArray>> ALLOWED_AFTER_WORLD_LEFT {
     { "ConsoleScriptingInterface", {} }
 };
 
+// The signals a script of a world that was left still hears; every other signal of every class stops reaching it the
+// moment its world is left. Add an entry only with its reason.
+const QHash<QByteArray, QSet<QByteArray>> KEPT_DELIVERIES_AFTER_WORLD_LEFT {
+    // the engine tells the script that it ends: where its ending code runs
+    { "ScriptEngine", { "scriptEnding" } },
+    // its own sound ended (a world holds only the injectors Audio.playSound handed it back)
+    { "ScriptAudioInjector", { "finished" } }
+};
+
 // Properties a world's script may not write on a deny-listed class.
 const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_WRITES {
     { "MyAvatar", { "skeletonModelURL", "attachmentData", "collisionSoundURL", "displayName" } }
@@ -349,6 +358,10 @@ bool ScriptApiPolicy::allowsAfterWorldLeft(const QMetaObject* meta, const QByteA
         }
     }
     return false;
+}
+
+bool ScriptApiPolicy::keepsDeliveryAfterWorldLeft(const QMetaObject* meta, const QByteArray& name) {
+    return listed(KEPT_DELIVERIES_AFTER_WORLD_LEFT, meta, name);
 }
 
 QString ScriptApiPolicy::refusalLine(const QString& object, const QString& member) {

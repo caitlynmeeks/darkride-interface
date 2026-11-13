@@ -192,6 +192,43 @@ void ScriptStopTests::testALeftWorldRunsNoHandlers() {
     QVERIFY2(!script.hasLine("handler ran"), qPrintable(script.report()));
 }
 
+// A world that was left hears no more signals: the check runs on the engine's own thread, which carries its world's
+// mark, so it reads this script's world. The handler prints, and a left world's print lines still arrive, so a
+// delivery after the leave would be seen.
+void ScriptStopTests::testALeftWorldHearsNoSignals() {
+    RunningScript script(R"(
+        Script.update.connect(function () { print("heard"); });
+        Script.setTimeout(function () { print("leave here"); }, 300);
+    )");
+    const int world = ScriptCaller::newWorld();
+    script.engine->setWorldId(world);
+    QElapsedTimer clock;
+    clock.start();
+    std::atomic<qint64> leftAt { -1 };
+    std::atomic<qint64> lastHeardAt { -1 };
+    std::atomic<int> heardBefore { 0 };
+    script.onLine = [&](const QString& line) {
+        if (line == "leave here") {
+            ScriptCaller::retireWorld(world);
+            leftAt = clock.elapsed();
+        } else if (line == "heard") {
+            lastHeardAt = clock.elapsed();
+            if (leftAt < 0) {
+                heardBefore++;
+            }
+        }
+    };
+    script.engine->runInThread();
+    QTRY_VERIFY2_WITH_TIMEOUT(leftAt >= 0, qPrintable(script.report()), SCRIPT_WAIT_MS);
+    QTest::qWait(800);
+    stopFromAnotherThread(script.engine.data());
+    QTRY_VERIFY2_WITH_TIMEOUT(script.isDone(), qPrintable(script.report()), SCRIPT_WAIT_MS);
+    script.engine->waitTillDoneRunning();
+    QVERIFY2(heardBefore > 0, "the live world heard nothing: the test proves nothing");
+    // a line already on its way when the world was left may arrive just after; none later
+    QVERIFY2(lastHeardAt - leftAt < 100, qPrintable(QString("heard %1 ms after the world was left").arg(lastHeardAt - leftAt)));
+}
+
 // A handler that never ends has until the deadline at a quit, and no longer: the script then ends by itself, without
 // its thread being terminated.
 void ScriptStopTests::testAnEndlessHandlerEndsAtTheDeadline() {

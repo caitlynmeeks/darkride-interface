@@ -25,6 +25,7 @@ private slots:
     void testAStopLeavesRunningHandlersAlone();
     void testHandlersRunAfterAStopEndedACall();
     void testALeftWorldRunsNoHandlers();
+    void testALeftWorldHearsNoSignals();
     void testAnEndlessHandlerEndsAtTheDeadline();
     void testStuckHandlersShareOneDeadline();
     void testAnInterruptEndsALeftWorldsHandler();
