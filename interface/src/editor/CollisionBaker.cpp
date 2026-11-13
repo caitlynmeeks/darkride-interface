@@ -333,13 +333,13 @@ collisionrules::Where CollisionBaker::where(const QUuid& entityID) const {
         : NetworkingConstants::isOurContentHost(address) ? collisionrules::Where::MyFiles : collisionrules::Where::Unknown;
 }
 
-void CollisionBaker::bake(const QUuid& entityID, bool toWorldFiles) {
+void CollisionBaker::bake(const QUuid& entityID, const QString& modelAddress, const QString& collisionModelAddress,
+                          bool toWorldFiles) {
     if ((_job && _job->id == entityID) || isQueued(entityID)) {
         return;
     }
-    if (toWorldFiles && canWriteWorldFiles()) {
-        _toWorldFiles.insert(entityID);
-    }
+    // asked for the world's own files, it goes there or nowhere: the right lost meanwhile, the save fails
+    _asked.insert(entityID, Asked { modelAddress, collisionModelAddress, toWorldFiles });
     if (_job) {
         _pending.push_back(entityID);
         emit changed(entityID);
@@ -351,7 +351,8 @@ void CollisionBaker::bake(const QUuid& entityID, bool toWorldFiles) {
 void CollisionBaker::start(const QUuid& entityID) {
     _job = std::make_unique<Job>();
     _job->id = entityID;
-    _job->toWorldFiles = _toWorldFiles.remove(entityID);
+    _job->asked = _asked.take(entityID);
+    _job->toWorldFiles = _job->asked.toWorldFiles;
     _job->clock.start();
     emit changed(entityID);
     begin();
@@ -365,6 +366,15 @@ void CollisionBaker::begin() {
         return;
     }
     _job->modelURL = std::dynamic_pointer_cast<ModelEntityItem>(findEntity(entityID))->getModelURL();
+    // only the two sources the builder's press was judged for (also on every wait for a model to load)
+    if (_job->modelURL != _job->asked.modelAddress) {
+        finish(false, "Its model changed while its shape was being made. Try again.");
+        return;
+    }
+    if (collisionModelAddress(entityID) != _job->asked.collisionModelAddress) {
+        finish(false, "Its Collision Model changed while its shape was being made. Try again.");
+        return;
+    }
     HFMModel::ConstPointer model = loadedModel(entityID, _job->modelURL);
     if (!model) {
         waitForModel("Its model hasn't loaded yet.");
@@ -583,7 +593,7 @@ void CollisionBaker::record(const QString& url, const QString& saved) {
         return;
     }
     if (model->getModelURL() != _job->modelURL) {
-        finish(false, "Its model changed while this was made.");
+        finish(false, "Its model changed while its shape was being made. Try again.");
         return;
     }
     if (collisionrules::collisionModelOf(model->getUserData()) != _job->collisionModelURL) {

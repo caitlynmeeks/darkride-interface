@@ -78,7 +78,11 @@ public:
     // Bakes the entity's collision file, behind a bake under way. The builder's own action only (see above).
     // toWorldFiles: saved to the world's own files also when the builder is signed in (a model the builder keeps
     // private, whose shape then never becomes a public file); it needs the right to write them (canWriteWorldFiles).
-    void bake(const QUuid& entityID, bool toWorldFiles = false);
+    // modelAddress, collisionModelAddress: the entity's two sources as the caller judged them (CollisionSource.h:
+    // whether their shape may be saved without a question). The bake is made from these and no other: it ends, saving
+    // nothing, when the entity names another by the time it starts or records.
+    void bake(const QUuid& entityID, const QString& modelAddress, const QString& collisionModelAddress,
+              bool toWorldFiles = false);
     static bool canWriteWorldFiles();
     // where the entity's recorded collision file is
     collisionrules::Where where(const QUuid& entityID) const;
@@ -99,6 +103,11 @@ signals:
     void finished(const QUuid& entityID, bool ok, const QString& words);
 
 private:
+    // what bake() was asked
+    struct Asked {
+        QString modelAddress, collisionModelAddress;
+        bool toWorldFiles { false };
+    };
     struct Job {
         QUuid id;
         QString modelURL;       // the model the file is made from: a change under the bake drops it
@@ -107,6 +116,7 @@ private:
         int percent { 0 };
         int waits { 0 };        // how often it has waited for the model to load already
         bool toWorldFiles { false };
+        Asked asked;
         QElapsedTimer clock;
     };
     // what the worker hands back
@@ -137,7 +147,7 @@ private:
 
     std::unique_ptr<Job> _job;
     std::vector<QUuid> _pending;
-    QSet<QUuid> _toWorldFiles;     // of the bake under way and those waiting: asked for the world's own files
+    QHash<QUuid, Asked> _asked;     // of the bake under way and those waiting
 
     // what a recorded file was made from, by its address
     QHash<QString, hfm::collisionfile::Header> _headers;

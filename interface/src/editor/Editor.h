@@ -260,6 +260,8 @@ public slots:
 public:
     // Starts the bakes of these Models' collision files, with their progress on the status bar. The builder's own
     // action only: the Build menu's two items, the Inspector's button and the Inspector's own edit call it.
+    // Where each Model's sources are is judged first (CollisionSource.h), so the bakes and any question come a
+    // moment after the call.
     void startDriveableBakes(const QList<QUuid>& ids);
     // true when the address is a private file of the builder's own My Files
     bool isPrivateFileOfMine(const QString& address) const;
@@ -567,6 +569,10 @@ private:
     int _driveableDone { 0 };
     int _driveableFailed { 0 };
     bool _collisionBakerConnected { false };
+    // a Model's two sources as judged (collisionsource::Kind), and the Models being judged now
+    struct DriveableSources;    // Editor.cpp
+    QSet<QUuid> _driveableJudging;
+    void continueDriveableBakes(const QList<QUuid>& ids, const QHash<QUuid, DriveableSources>& sources);
     QStatusBar* _statusBar { nullptr };   // the bottom of the window, in build mode: notes go there
     QLabel* _statusLabel { nullptr };
     EntityTreeModel* _treeModel { nullptr };

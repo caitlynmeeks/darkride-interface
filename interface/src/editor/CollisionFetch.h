@@ -10,7 +10,10 @@
 //    sign-in. A file only its owner can read would be a road nobody can drive on, so the baker records an address
 //    only when this gives back the file the address names.
 //
-//  Both go only to addresses the caller allows, the first and every one a redirect names (a files host may answer
+//  A third reads the first bytes of a bake's SOURCE (a model on Darkride's own hosts) the same signed-out way, fresh
+//  from the host, only to learn whether everyone can read it (isPublic).
+//
+//  All go only to addresses the caller allows, the first and every one a redirect names (a files host may answer
 //  with the address of its storage), and neither keeps more bytes than it asked for, whatever the host sends.
 //
 //  Copyright 2026 Darkride.
@@ -85,11 +88,23 @@ inline QNetworkRequest signedOutRequest(const QUrl& address) {
     return request;
 }
 
-// One address, then the addresses its redirects name, each asked of allowed first. headerOnly: the first
-// HEADER_BYTES are kept and the fetch stops there (a host that ignores the range sends the whole file); otherwise
+// the first bytes, not from the cache and not into it: what the host says now
+inline QNetworkRequest freshHeaderRequest(const QUrl& address) {
+    QNetworkRequest request = headerRequest(address);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+    request.setTransferTimeout(SIGNED_OUT_TIMEOUT_MSECS);
+    return request;
+}
+
+enum class What { Header, WholeFile, FreshHeader };
+
+// One address, then the addresses its redirects name, each asked of allowed first. Header and FreshHeader: the first
+// HEADER_BYTES are kept and the fetch stops there (a host that ignores the range sends the whole file); WholeFile:
 // the whole file, stopped once it is longer than a collision file may be. What arrives is read once.
-inline void fetch(QNetworkAccessManager& manager, const QUrl& address, const Allowed& allowed, bool headerOnly,
+inline void fetch(QNetworkAccessManager& manager, const QUrl& address, const Allowed& allowed, What what,
                   int hopsLeft, QObject* context, std::function<void(const Fetched&)> done) {
+    const bool headerOnly = what != What::WholeFile;
     if (hopsLeft <= 0 || !address.isValid() || !allowed(address)) {
         Fetched result;
         result.refused = true;
@@ -99,7 +114,8 @@ inline void fetch(QNetworkAccessManager& manager, const QUrl& address, const All
         return;
     }
     const qint64 wanted = (qint64)hfm::collisionfile::HEADER_BYTES;
-    QNetworkReply* reply = manager.get(headerOnly ? headerRequest(address) : signedOutRequest(address));
+    QNetworkReply* reply = manager.get(what == What::Header ? headerRequest(address)
+        : what == What::FreshHeader ? freshHeaderRequest(address) : signedOutRequest(address));
     QObject::connect(reply, &QNetworkReply::readyRead, context, [reply, headerOnly, wanted] {
         if (reply->property("stopped").toBool()) {
             return;
@@ -115,13 +131,13 @@ inline void fetch(QNetworkAccessManager& manager, const QUrl& address, const All
         }
     });
     QObject::connect(reply, &QNetworkReply::finished, context,
-            [reply, &manager, address, allowed, headerOnly, hopsLeft, context, done, wanted] {
+            [reply, &manager, address, allowed, what, headerOnly, hopsLeft, context, done, wanted] {
         reply->deleteLater();
         Fetched result;
         result.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QUrl next = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
         if (result.httpStatus >= 300 && result.httpStatus < 400 && !next.isEmpty()) {
-            fetch(manager, address.resolved(next), allowed, headerOnly, hopsLeft - 1, context, done);
+            fetch(manager, address.resolved(next), allowed, what, hopsLeft - 1, context, done);
             return;
         }
         const bool stopped = reply->property("stopped").toBool();
@@ -139,13 +155,24 @@ inline void fetch(QNetworkAccessManager& manager, const QUrl& address, const All
 // The file's first HEADER_BYTES in bytes, or fewer (none) when the address didn't give them.
 inline void header(QNetworkAccessManager& manager, const QUrl& address, const Allowed& allowed, QObject* context,
                    std::function<void(const Fetched&)> done) {
-    fetch(manager, address, allowed, true, MAX_HOPS, context, done);
+    fetch(manager, address, allowed, What::Header, MAX_HOPS, context, done);
 }
 
 // The whole file, read as the world's server reads it.
 inline void signedOut(QNetworkAccessManager& manager, const QUrl& address, const Allowed& allowed, QObject* context,
                       std::function<void(const Fetched&)> done) {
-    fetch(manager, address, allowed, false, MAX_HOPS, context, done);
+    fetch(manager, address, allowed, What::WholeFile, MAX_HOPS, context, done);
+}
+
+// Whether everyone can read the file at the address: one signed-out read of its first bytes, fresh from the host.
+// Only the host's own "here it is" says yes; no answer, a refusal, an address not allowed or a host in trouble all
+// say no, so a file is never taken for public by mistake.
+inline void isPublic(QNetworkAccessManager& manager, const QUrl& address, const Allowed& allowed, QObject* context,
+                     std::function<void(bool)> done) {
+    fetch(manager, address, allowed, What::FreshHeader, MAX_HOPS, context, [done](const Fetched& fetched) {
+        done((fetched.httpStatus == 200 || fetched.httpStatus == 206) && !fetched.networkError && !fetched.refused
+             && !fetched.tooLong);
+    });
 }
 
 // true when the signed-out fetch brought a file whose bytes are worth holding against its name

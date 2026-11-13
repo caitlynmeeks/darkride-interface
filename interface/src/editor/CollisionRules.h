@@ -105,6 +105,23 @@ struct One {
     bool collisionModelWaits { false };// Changed: a Collision Model is named, but the file was made from the model shown
 };
 
+// A model (or Collision Model) loaded from the builder's own computer or home network: other visitors can't load it,
+// and its shape would be saved where they can read it. Asked every time; count = how many such models.
+inline QString localSourceQuestion(int count) {
+    return count == 1 ? QStringLiteral("Save this model's collision file where visitors can read it?")
+                      : QStringLiteral("Save the collision files of %1 models where visitors can read them?").arg(count);
+}
+inline QString localSourceExplanation(int count) {
+    return count == 1
+        ? QStringLiteral("This model, or its Collision Model, is on this computer or your home network. Its shape is "
+                         "saved where anyone who visits this world can read it.")
+        : QStringLiteral("These models, or their Collision Models, are on this computer or your home network. Their "
+                         "shapes are saved where anyone who visits this world can read them.");
+}
+inline QString localSourceButton() {
+    return QStringLiteral("Save");
+}
+
 // A collision file made from a Collision Model the entity no longer names (its user data entry was lost): a bake now
 // would be made from the model shown and take the hand-made shape's place. Asked before; count = how many.
 inline QString replaceCustomQuestion(int count) {

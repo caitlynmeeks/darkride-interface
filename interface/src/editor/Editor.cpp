@@ -11,6 +11,7 @@
 #include <hfm/CollisionFile.h>
 
 #include "CollisionBaker.h"
+#include "CollisionSource.h"
 #include "ImpostorBaker.h"
 
 #include <algorithm>
@@ -96,6 +97,7 @@
 #include "InterfaceLogging.h"
 #include "Menu.h"
 #include "scripting/RenderScriptingInterface.h"
+#include <ScriptNetworkPolicy.h>
 #include "PropertySpec.h"
 #include "ui/AssetsPanel.h"
 #include "../ui/RightsLine.h"
@@ -5082,6 +5084,13 @@ void Editor::makeAllDriveable() {
     startDriveableBakes(wanting);
 }
 
+// a Model's two sources as judged (CollisionSource.h), with the addresses that were judged
+struct Editor::DriveableSources {
+    QString modelAddress, collisionModelAddress;
+    collisionsource::Kind model { collisionsource::Kind::None };
+    collisionsource::Kind collisionModel { collisionsource::Kind::None };
+};
+
 // the builder's own action (the Build menu): with the Inspector's button and its own edits, the only start of a bake
 bool Editor::isPrivateFileOfMine(const QString& address) const {
     if (QUrl(address).scheme() == URL_SCHEME_TEA) {
@@ -5132,10 +5141,13 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
     // A model the builder keeps private: its shape goes to the world's own files where the builder may write them,
     // so only this world serves it. Where not, the shape would be a public file in My Files: asked once, for all of
     // them.
-    // Before that: a Model driven on a shape made from a Collision Model it no longer names would get the shape of
-    // the model itself in its place. Asked once for all of them; refused, they stay as they are.
+    // A Model driven on a shape made from a Collision Model it no longer names would get the shape of the model
+    // itself in its place. Asked once for all of them; refused, they stay as they are.
     QList<QUuid> wanted, custom;
     for (const QUuid& id : ids) {
+        if (_driveableJudging.contains(id)) {
+            continue;   // pressed again while its sources are looked at
+        }
         (baker->replacesCustomShape(id) ? custom : wanted) << id;
     }
     if (!custom.isEmpty()) {
@@ -5148,23 +5160,90 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
             wanted << custom;
         }
     }
-    QList<QUuid> open, toWorld, toAsk;
-    const bool canWriteWorld = CollisionBaker::canWriteWorldFiles();
-    bool askedOfModels = false, askedOfCollisionModels = false;   // which private files the question is about
+    if (wanted.isEmpty()) {
+        return;
+    }
+    // Where each Model's file and its Collision Model's are (CollisionSource.h): the answers come later, so the
+    // questions that follow are asked outside the edit or the press that led here.
+    collisionsource::Rules rules;
+    rules.isOurContentHost = NetworkingConstants::isOurContentHost;
+    rules.isPrivateAddress = ScriptNetworkPolicy::isPrivateAddress;
+    rules.isLocalHostName = ScriptNetworkPolicy::isLocalHostName;
+    struct Judging {
+        QList<QUuid> ids;
+        QHash<QUuid, DriveableSources> sources;
+        int waiting { 0 };
+    };
+    auto judging = std::make_shared<Judging>();
+    judging->ids = wanted;
+    judging->waiting = wanted.size() * 2;
+    setStatus("Make Drivable: looking at where the models are…");
     for (const QUuid& id : wanted) {
-        // the shape of a private Collision Model is as private as the model's own
-        const bool modelIsPrivate = isPrivateFileOfMine(baker->modelAddress(id));
-        const bool collisionModelIsPrivate = isPrivateFileOfMine(baker->collisionModelAddress(id));
-        const bool isPrivate = modelIsPrivate || collisionModelIsPrivate;
-        (!isPrivate ? open : canWriteWorld ? toWorld : toAsk) << id;
-        if (isPrivate && !canWriteWorld) {
-            askedOfModels = askedOfModels || modelIsPrivate;
-            askedOfCollisionModels = askedOfCollisionModels || collisionModelIsPrivate;
+        _driveableJudging.insert(id);
+        const QString addresses[2] = { baker->modelAddress(id), baker->collisionModelAddress(id) };
+        for (int which = 0; which < 2; ++which) {
+            const QString address = addresses[which];
+            collisionsource::judge(NetworkAccessManager::getInstance(), address, rules, this,
+                    [this, judging, id, which, address](collisionsource::Kind kind) {
+                // a file the My Files listing calls private is private, whatever else was learnt
+                if (kind == collisionsource::Kind::Public && isPrivateFileOfMine(address)) {
+                    kind = collisionsource::Kind::Private;
+                }
+                DriveableSources& at = judging->sources[id];
+                (which == 0 ? at.model : at.collisionModel) = kind;
+                (which == 0 ? at.modelAddress : at.collisionModelAddress) = address;
+                if (--judging->waiting == 0) {
+                    for (const QUuid& judged : judging->ids) {
+                        _driveableJudging.remove(judged);
+                    }
+                    continueDriveableBakes(judging->ids, judging->sources);
+                }
+            });
         }
     }
-    if (!toAsk.isEmpty()) {
-        popup::Alert alert(popup::appIcon(), collisionrules::publicShapeQuestion(toAsk.size()),
-                           collisionrules::publicShapeExplanation(toAsk.size(),
+}
+
+// The second half of startDriveableBakes, once every source is judged. Nothing is saved for a source that isn't shown
+// to be readable by everyone already, unless the builder says so here (or the shape stays in the world's own files).
+void Editor::continueDriveableBakes(const QList<QUuid>& ids, const QHash<QUuid, DriveableSources>& sources) {
+    auto baker = DependencyManager::get<CollisionBaker>();
+    using collisionsource::Kind;
+    using collisionsource::Plan;
+    QList<QUuid> open, toWorld, askPublic, askLocal;
+    const bool canWriteWorld = CollisionBaker::canWriteWorldFiles();
+    bool askedOfModels = false, askedOfCollisionModels = false;   // which private files the question is about
+    for (const QUuid& id : ids) {
+        const DriveableSources at = sources.value(id);
+        // judged a moment ago: an address changed since is not what was judged
+        if (at.model == Kind::None || !baker->refusal(id).isEmpty()) {
+            open << id;     // no model, or refused: the bake itself says why
+            continue;
+        }
+        switch (collisionsource::plan(at.model, at.collisionModel, canWriteWorld)) {
+            case Plan::Save: open << id; break;
+            case Plan::ToWorldFiles: toWorld << id; break;
+            case Plan::AskLocal: askLocal << id; break;
+            case Plan::AskPublic:
+                askPublic << id;
+                askedOfModels = askedOfModels || at.model == Kind::Private;
+                askedOfCollisionModels = askedOfCollisionModels || at.collisionModel == Kind::Private;
+                break;
+        }
+    }
+    if (!askLocal.isEmpty()) {
+        popup::Alert alert(popup::appIcon(), collisionrules::localSourceQuestion(askLocal.size()),
+                           collisionrules::localSourceExplanation(askLocal.size()), QString(),
+                           { { "Cancel", popup::Role::CancelDefault }, { collisionrules::localSourceButton(), popup::Role::Plain } },
+                           qApp->getWindow());
+        alert.addRightsLine();
+        alert.exec();
+        if (alert.answer() == 1) {
+            open << askLocal;
+        }
+    }
+    if (!askPublic.isEmpty()) {
+        popup::Alert alert(popup::appIcon(), collisionrules::publicShapeQuestion(askPublic.size()),
+                           collisionrules::publicShapeExplanation(askPublic.size(),
                                !askedOfCollisionModels ? collisionrules::PrivateFile::Model
                                : !askedOfModels ? collisionrules::PrivateFile::CollisionModel
                                : collisionrules::PrivateFile::Both), QString(),
@@ -5174,20 +5253,24 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
         alert.addRightsLine();
         alert.exec();
         if (alert.answer() == 1) {
-            open << toAsk;
+            open << askPublic;
         }
     }
     if (open.isEmpty() && toWorld.isEmpty()) {
+        if (_driveableQueued == 0) {
+            setStatus(QString(), 0);
+        }
         return;
     }
+    // the bake is held to the addresses that were judged: it ends, saving nothing, if either is another by then
     _driveableQueued += open.size() + toWorld.size();
     // a file is saved and shared: the rights line all the while, as at every upload
     setStatus(QString("Making drivable: %1 of %2… · %3").arg(_driveableDone).arg(_driveableQueued).arg(rights::sentence()));
     for (const QUuid& id : open) {
-        baker->bake(id);
+        baker->bake(id, sources.value(id).modelAddress, sources.value(id).collisionModelAddress);
     }
     for (const QUuid& id : toWorld) {
-        baker->bake(id, true);
+        baker->bake(id, sources.value(id).modelAddress, sources.value(id).collisionModelAddress, true);
     }
 }
 
