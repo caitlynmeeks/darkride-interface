@@ -95,6 +95,9 @@ private:
     quint64 _lastStatsTime { 0 };
     quint64 _lastLogTime { 0 };
     quint64 _stepsAtLastLog { 0 };
+    // the step's own time since the last log line (read and reset on the step's thread, where the line is written)
+    quint64 _stepWorstUsec { 0 };
+    quint64 _stepsOverMsec { 0 };
     quint64 _stepsAtLastStats { 0 };
     float _stepsPerSecond { 0.0f };
 };
