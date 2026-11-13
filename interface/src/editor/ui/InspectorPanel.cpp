@@ -427,6 +427,11 @@ QWidget* InspectorPanel::buildSection(const QString& sectionId, QWidget* parent)
             bool tall = spec->kind == PropertyKind::Json || spec->kind == PropertyKind::UserData
                 || spec->kind == PropertyKind::CollisionMask || spec->kind == PropertyKind::TerrainLayers
                 || spec->kind == PropertyKind::Impostor || parts || ScriptEditor::isFor(*spec);
+            if (ScriptEditor::isFor(*spec)) {
+                // a tall row's label sits at the top; this row's first line is a 24 px field, so the label's 15 px of
+                // text comes down to that line's centre, where Link's label sits beside its field
+                label->setContentsMargins(0, 4, 0, 0);
+            }
             grid->addWidget(label, rowIndex, 0, Qt::AlignLeft | (tall ? Qt::AlignTop : Qt::AlignVCenter));
             if (spec->kind == PropertyKind::UserData || spec->kind == PropertyKind::TerrainLayers || spec->kind == PropertyKind::Impostor
                 || spec->kind == PropertyKind::Driveable || parts) {

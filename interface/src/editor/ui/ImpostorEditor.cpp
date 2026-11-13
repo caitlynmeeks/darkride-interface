@@ -77,6 +77,7 @@ ImpostorEditor::ImpostorEditor(const PropertySpec& spec, QWidget* parent) : Prop
         _size->addItem(QString("%1 px").arg(size), size);
     }
     _size->setCurrentIndex(DEFAULT_SIZE_INDEX);
+    _size->setAttribute(Qt::WA_LayoutUsesWidgetRect);     // a combo box has the Mac's layout margins too (ScriptEditor.cpp)
     _size->setToolTip("A frame's side in texels: the card's detail (256 does for a prop; 512 for a big one)");
     _bake = new QPushButton("Bake", this);
     _bake->setAttribute(Qt::WA_LayoutUsesWidgetRect);     // laid out by its real size under a skin too (ScriptEditor.cpp)

@@ -98,9 +98,9 @@ ScriptEditor::ScriptEditor(const PropertySpec& spec, QWidget* parent) : Property
     linkRow->setSpacing(6);
     linkRow->addWidget(_url, 1);
     _edit = new QPushButton("Edit", this);
-    // the Mac style keeps a push button's layout rect 12 px shorter than the widget, for the system's own button;
-    // editor.qss draws these, and with a skin's application style sheet that margin stayed and made the row 12 px
-    // taller, the field lower than its button. The button is laid out by its real size.
+    // the Mac style keeps a push button's layout rect 12 px shorter than the widget (a combo box's 5 px), for the
+    // system's own. editor.qss draws these, and with a skin's application style sheet that margin stayed and made
+    // the row 12 px taller, the field lower than its button. The button is laid out by its real size.
     _edit->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     _edit->setVisible(false);
     linkRow->addWidget(_edit, 0, Qt::AlignTop);
