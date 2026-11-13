@@ -1133,7 +1133,9 @@ void VerifiedSandboxTests::testReadsNotForWorlds() {
         for (int i = assets->methodOffset(); i < assets->methodCount(); i++) {
             declared = declared || assets->method(i).name() == member;
         }
-        QVERIFY2(declared, member);
+        // sendFakedHandshake is declared only in development builds (AssetScriptingInterface.h); wherever it is
+        // declared, it is not for worlds
+        QVERIFY2(declared || qstrcmp(member, "sendFakedHandshake") == 0, member);
         QVERIFY2(ScriptApiPolicy::deniesMethod(assets, member), member);
     }
     for (const char* member : { "getAsset", "putAsset", "getMapping", "setMapping", "downloadData", "uploadData",
