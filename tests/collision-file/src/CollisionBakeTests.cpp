@@ -11,6 +11,7 @@
 #include "CollisionBakeTests.h"
 
 #include <cmath>
+#include <limits>
 
 #include <cstdio>
 
@@ -110,7 +111,7 @@ namespace {
             return false;
         }
         collisionbake::prepare(*model);
-        return collisionbake::bake(*model, mesh, error);
+        return collisionbake::bake(*model, mesh, error, collisionbake::MAX_SIMPLIFY_ERROR);
     }
 
     int bakeTool(const QString& input, const QString& folder) {
@@ -204,7 +205,7 @@ void CollisionBakeTests::sourceExtentsAreTheCornersTheBakeWrites() {
     collisionbake::prepare(*model);
     CollisionMesh mesh;
     QString error;
-    QVERIFY(collisionbake::bake(*model, mesh, error));
+    QVERIFY(collisionbake::bake(*model, mesh, error, 0.0f));
     glm::vec3 minimum, maximum;
     QVERIFY(collisionbake::sourceExtents(*model, minimum, maximum));
     QVERIFY(minimum == mesh.sourceMinimum);
@@ -270,6 +271,31 @@ void CollisionBakeTests::aModelUnderTheCountIsNeverSimplified() {
     QVERIFY2(bakeBytes(groundObj(300, false), QUrl("file:///hills.obj"), mesh, error), qPrintable(error));
     QCOMPARE(mesh.numTriangles(), (size_t)180000);
     QCOMPARE(mesh.simplifyError, 0.0f);
+}
+
+void CollisionBakeTests::theShareForASizeIsTwoCentimetresAndNeverOverTheLimit() {
+    QCOMPARE(collisionbake::simplifyErrorForSize(600.0f), 0.02f / 600.0f);     // a 600 m road: 2 cm
+    QCOMPARE(collisionbake::simplifyErrorForSize(20.0f), 0.001f);              // 20 m: the limit, 2 cm
+    QCOMPARE(collisionbake::simplifyErrorForSize(2.0f), 0.001f);               // 2 m: the limit, 2 mm
+    QCOMPARE(collisionbake::simplifyErrorForSize(0.0f), 0.0f);
+    QCOMPARE(collisionbake::simplifyErrorForSize(-1.0f), 0.0f);
+    QCOMPARE(collisionbake::simplifyErrorForSize(std::numeric_limits<float>::quiet_NaN()), 0.0f);
+}
+
+void CollisionBakeTests::aModelOfTooManyTrianglesToTryIsRefused() {
+    // four points and one triangle more than the simplifier is given: refused in the same plain words
+    QByteArray obj("v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 1 1\n");
+    const QByteArray faces[2] = { "f 1 2 3\n", "f 1 3 4\n" };
+    const int count = (int)collisionbake::MAX_SIMPLIFY_INPUT_TRIANGLES + 1;
+    obj.reserve(obj.size() + count * 8);
+    for (int i = 0; i < count; ++i) {
+        obj += faces[i & 1];
+    }
+    CollisionMesh mesh;
+    QString error;
+    QVERIFY(!bakeBytes(obj, QUrl("file:///many.obj"), mesh, error));
+    QCOMPARE(error, QString(collisionbake::TOO_DETAILED));
+    QVERIFY(mesh.points.empty());
 }
 
 int main(int argc, char** argv) {

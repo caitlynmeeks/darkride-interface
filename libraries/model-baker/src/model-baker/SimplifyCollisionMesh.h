@@ -23,7 +23,8 @@ namespace baker {
 
 // Simplifies the triangles (three indices each, into points) to at most maxTriangles, moving the surface by no more
 // than maxError, a share of the points' largest extent (0.001 = a thousandth of it). The points must be in the
-// model's true proportions. Points stay where they are: the triangles left name a subset of them. True with indices
+// model's true proportions, and welded (points at the same place one point: the simplifier takes two points at
+// one place for a seam and stops short). Points stay where they are: the triangles left name a subset of them. True with indices
 // replaced and the error made in resultError (the same share) when the count was reached inside the limit; false,
 // with indices as they were, when it was not: the surface's shape is never given up for the count.
 bool simplifyCollisionMesh(const std::vector<glm::vec3>& points, std::vector<uint32_t>& indices, size_t maxTriangles,

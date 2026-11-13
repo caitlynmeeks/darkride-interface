@@ -41,6 +41,13 @@ void prepare(hfm::Model& model) {
 
 const char* const TOO_DETAILED = "Too detailed to drive on: choose a simpler Collision Model";
 
+float simplifyErrorForSize(float largestDimension) {
+    if (!(largestDimension > 0.0f)) {
+        return 0.0f;
+    }
+    return glm::min(MAX_SIMPLIFY_ERROR, MAX_SIMPLIFY_DISTANCE / largestDimension);
+}
+
 bool sourceExtents(const hfm::Model& model, glm::vec3& minimum, glm::vec3& maximum) {
     Extents meshExtents = model.meshExtents;
     if (!meshExtents.isValid()) {
@@ -118,6 +125,11 @@ bool bake(const hfm::Model& model, hfm::CollisionMesh& mesh, QString& error, flo
         return false;
     }
     if (result.numTriangles() > hfm::collisionfile::MAX_TRIANGLES) {
+        // refused before anything is taken for the simplifier
+        if (result.numTriangles() > MAX_SIMPLIFY_INPUT_TRIANGLES) {
+            error = TOO_DETAILED;
+            return false;
+        }
         // The simplifier measures in the model's true proportions, not in the unit space's (each axis stretched by
         // its own amount). It moves no point, so the unit-space points stay and only the triangles change.
         std::vector<glm::vec3> modelPoints(result.points.size());

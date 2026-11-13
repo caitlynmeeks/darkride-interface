@@ -28,6 +28,8 @@ private slots:
     void aSmoothModelOverTheCountIsSimplifiedInsideTheLimit();
     void aRoughModelOverTheCountIsRefusedNotFlattened();
     void aModelUnderTheCountIsNeverSimplified();
+    void theShareForASizeIsTwoCentimetresAndNeverOverTheLimit();
+    void aModelOfTooManyTrianglesToTryIsRefused();
 };
 
 #endif // hifi_CollisionBakeTests_h
