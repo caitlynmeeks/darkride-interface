@@ -68,6 +68,7 @@ private:
         QUuid id;
         QString modelURL;       // the model the file is made from: a change under the bake drops it
         int percent { 0 };
+        int waits { 0 };        // how often it has waited for the model to load already
         QElapsedTimer clock;
     };
     // what the worker hands back
@@ -78,6 +79,8 @@ private:
     };
 
     void start(const QUuid& entityID);
+    // checks the entity and its model and sets the worker off; waits a while for a model still loading
+    void begin();
     void made(const QUuid& entityID, const Baked& baked);
     void upload(const QByteArray& bytes, const QString& fileName);
     void record(const QString& url);

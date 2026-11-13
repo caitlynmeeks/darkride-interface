@@ -301,6 +301,10 @@ private:
     void onInspectorCommitted(const QString& key, const QVariant& value);
     // an Inspector value for the given entities, as one undo step
     void commitInspectorEdit(const QString& key, const QVariant& value, const QList<QUuid>& targets);
+    // a Model's collision file after the builder's own edit of its shape, Dynamic or model: takes the address off in
+    // the same edit where it is no longer read or names the earlier model, and returns the entities to bake
+    QList<QUuid> collisionFileFollows(const QString& key, const QList<QUuid>& ids, QVector<EntityItemProperties>& before,
+                                      QVector<EntityItemProperties>& after) const;
     void onInspectorEditCancelled(const QString& key);
     // a picture chosen for an Inspector field (a light's Cookie): uploaded, then set on the entities selected now
     void onInspectorUpload(const QString& key, const QString& localPath);

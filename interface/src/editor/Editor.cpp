@@ -7,6 +7,10 @@
 //
 
 #include "Editor.h"
+
+#include <hfm/CollisionFile.h>
+
+#include "CollisionBaker.h"
 #include "ImpostorBaker.h"
 
 #include <algorithm>
@@ -2314,12 +2318,60 @@ void Editor::commitInspectorEdit(const QString& key, const QVariant& value, cons
             }
         }
     }
+    // a Model's collision file follows the builder's own choice of shape, Dynamic and model, in the same undo step
+    QList<QUuid> toBake = collisionFileFollows(key, ids, before, after);
     auto spec = PropertySpecs::find(key);
     _undo.pushPropertyEdit(spec ? spec->label : key, ids, before, after, alreadyApplied);
+    for (const QUuid& id : toBake) {
+        DependencyManager::get<CollisionBaker>()->bake(id);
+    }
     if (key == VOXEL_SIZE_KEY) {
         _terrain.resample(ids);   // a terrain's voxels follow its new size (its own undo step, after the property's)
     }
     refreshInspector(false);
+}
+
+// The collision file of a Model (CollisionBaker.h) is read only while its shape is the static mesh and it is not
+// dynamic, and its address sits in compoundShapeURL, which a dynamic model or the compound shape would read as hulls.
+// So when the builder's edit of the shape, Dynamic or the model leaves that state, or changes the model under it, the
+// address is taken off in the same edit; when the edit enters that state or changes the model in it, the entity is
+// given back to bake. Only this path does so: an edit from elsewhere, an undo or a redo never bakes.
+QList<QUuid> Editor::collisionFileFollows(const QString& key, const QList<QUuid>& ids, QVector<EntityItemProperties>& before,
+                                          QVector<EntityItemProperties>& after) const {
+    QList<QUuid> toBake;
+    const bool shapeEdit = key == QStringLiteral("shapeType");
+    const bool dynamicEdit = key == QStringLiteral("dynamic");
+    const bool modelEdit = key == QStringLiteral("modelURL");
+    if (!shapeEdit && !dynamicEdit && !modelEdit) {
+        return toBake;
+    }
+    for (int i = 0; i < ids.size() && i < before.size() && i < after.size(); ++i) {
+        EntityItemProperties now;
+        if (!EditorUndo::snapshot(ids[i], now) || now.getType() != EntityTypes::Model) {
+            continue;
+        }
+        // "now" is the entity before this edit, but for a scrub's end; none of the three keys is scrubbed
+        const ShapeType shape = shapeEdit ? after[i].getShapeType() : now.getShapeType();
+        const bool dynamic = dynamicEdit ? after[i].getDynamic() : now.getDynamic();
+        const QString modelURL = modelEdit ? after[i].getModelURL() : now.getModelURL();
+        const bool read = shape == SHAPE_TYPE_STATIC_MESH && !dynamic;
+        const bool wasRead = now.getShapeType() == SHAPE_TYPE_STATIC_MESH && !now.getDynamic();
+        const QString recorded = now.getCompoundShapeURL();
+        const bool isCollisionFile = hfm::collisionfile::isFileName(QUrl(recorded).path());
+        const bool modelChanged = modelEdit && modelURL != now.getModelURL();
+        // the address goes: a collision file when it is no longer read or is the earlier model's; a compound shape's
+        // own address when the shape becomes the static mesh, which would read it as a collision file
+        const bool drop = !recorded.isEmpty()
+            && (isCollisionFile ? (!read || modelChanged) : (read && shapeEdit));
+        if (drop) {
+            before[i].setCompoundShapeURL(recorded);
+            after[i].setCompoundShapeURL(QString());
+        }
+        if (read && (!wasRead || modelChanged) && !modelURL.isEmpty()) {
+            toBake << ids[i];
+        }
+    }
+    return toBake;
 }
 
 PickRay Editor::pickRay(const QPoint& viewportPos) const {

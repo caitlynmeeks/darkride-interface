@@ -13,6 +13,9 @@
 #include <algorithm>
 
 #include <QtConcurrent/QtConcurrentRun>
+#include <QtCore/QPointer>
+#include <QtCore/QTimer>
+#include <QtCore/QUrl>
 
 #include <EntityItemProperties.h>
 #include <EntityScriptingInterface.h>
@@ -33,6 +36,8 @@
 namespace {
     const QString COLLISION_FOLDER = "/collision";
     const QString COLLISION_MIME_TYPE = "application/octet-stream";
+    const int LOAD_WAIT_MSECS = 500;   // a bake waits for its model this long at a time,
+    const int MAX_LOAD_WAITS = 120;    // so many times (a minute), then says so
 
     EntityItemPointer findEntity(const QUuid& entityID) {
         auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
@@ -49,13 +54,14 @@ namespace {
         return model;
     }
 
-    // the entity's model as the app has it loaded, or null
-    HFMModel::ConstPointer loadedModel(const QUuid& entityID) {
+    // the entity's model as the app has it loaded, or null: only the model the entity names now (just after its
+    // address changes, the one shown is still the earlier model)
+    HFMModel::ConstPointer loadedModel(const QUuid& entityID, const QString& modelURL) {
         auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
         auto renderer = entityTreeRenderer ? std::dynamic_pointer_cast<render::entities::ModelEntityRenderer>(
             entityTreeRenderer->renderableForEntityId(entityID)) : nullptr;
         ModelPointer model = renderer ? renderer->getModelForBake() : nullptr;
-        if (!model || !model->isLoaded() || !model->getNetworkModel()) {
+        if (!model || !model->isLoaded() || !model->getNetworkModel() || model->getURL() != QUrl(modelURL)) {
             return nullptr;
         }
         return model->getNetworkModel()->getConstHFMModelPointer();
@@ -128,19 +134,32 @@ void CollisionBaker::start(const QUuid& entityID) {
     _job = std::make_unique<Job>();
     _job->id = entityID;
     _job->clock.start();
+    emit changed(entityID);
+    begin();
+}
 
+void CollisionBaker::begin() {
+    const QUuid entityID = _job->id;
     QString why = refusal(entityID);
     if (!why.isEmpty()) {
         finish(false, why);
         return;
     }
-    HFMModel::ConstPointer model = loadedModel(entityID);
+    _job->modelURL = std::dynamic_pointer_cast<ModelEntityItem>(findEntity(entityID))->getModelURL();
+    HFMModel::ConstPointer model = loadedModel(entityID, _job->modelURL);
     if (!model) {
-        finish(false, "Its model hasn't loaded yet");
+        if (_job->waits >= MAX_LOAD_WAITS) {
+            finish(false, "Its model hasn't loaded");
+            return;
+        }
+        _job->waits++;
+        QTimer::singleShot(LOAD_WAIT_MSECS, this, [this, entityID] {
+            if (_job && _job->id == entityID) {
+                begin();
+            }
+        });
         return;
     }
-    _job->modelURL = std::dynamic_pointer_cast<ModelEntityItem>(findEntity(entityID))->getModelURL();
-    emit changed(entityID);
 
     // the worker holds the model by its shared pointer and only reads it
     QPointer<CollisionBaker> self(this);
