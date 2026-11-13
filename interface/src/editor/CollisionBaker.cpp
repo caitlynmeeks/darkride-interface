@@ -356,7 +356,7 @@ void CollisionBaker::worldHeaderAnswered(const QString& url, int world, bool gon
 // Another world: its files are its own, so what was learnt of the last world's files under the same addresses is let go.
 void CollisionBaker::forgetWorldFiles() {
     ++_world;
-    auto inWorldFiles = [](const QString& url) { return url.startsWith(WORLD_FILES_SCHEME); };
+    auto inWorldFiles = [](const QString& url) { return url.startsWith(WORLD_FILES_SCHEME, Qt::CaseInsensitive); };
     for (auto it = _headers.begin(); it != _headers.end();) {
         it = inWorldFiles(it.key()) ? _headers.erase(it) : std::next(it);
     }
@@ -445,13 +445,19 @@ QList<QUuid> CollisionBaker::wanting(const QList<QUuid>& among) const {
             });
         }
     }
-    QList<QUuid> wanting;
+    // the rule itself is collisionrules::pressTakes
+    QList<State> states;
+    QList<bool> refused;
     for (const QUuid& id : candidates) {
         const State now = state(id);
-        if ((now == State::NotYet || now == State::Changed || now == State::Gone || now == State::Elsewhere
-                || (now == State::Custom && chosen)) && refusal(id).isEmpty()) {
-            wanting << id;
-        }
+        states << now;
+        // only asked of those the rule could take
+        refused << (now == State::NotApplicable || now == State::Working || (now == State::Driveable && !chosen)
+                    || !refusal(id).isEmpty());
+    }
+    QList<QUuid> wanting;
+    for (int place : collisionrules::pressTakes(states, refused, chosen)) {
+        wanting << candidates[place];
     }
     return wanting;
 }
