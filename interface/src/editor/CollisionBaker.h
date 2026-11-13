@@ -89,7 +89,8 @@ public:
     collisionrules::Where where(const QUuid& entityID) const;
     // Of these entities, those a bake would mend now: nothing recorded yet, or a file the model changed under, or one
     // made private or deleted, and nothing that refuses (refusal()). With no entities given, every Model of the world,
-    // but for those driven on a custom shape (State::Custom): only a press on chosen Models replaces one.
+    // but for those driven on a custom shape (State::Custom): only a press on chosen Models replaces one. Chosen
+    // Models that need no mending, all driven on already, are made again (collisionrules::pressTakes).
     QList<QUuid> wanting(const QList<QUuid>& among = QList<QUuid>()) const;
 
     bool isBusy() const { return _job != nullptr || !_pending.empty(); }

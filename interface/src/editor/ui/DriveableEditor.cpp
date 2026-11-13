@@ -91,7 +91,11 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
         collisionrules::Several several;
         for (const QUuid& id : ids) {
             const CollisionBaker::State state = baker->state(id);
-            several.count(state, state == CollisionBaker::State::NotYet && !baker->refusal(id).isEmpty());
+            // the button needs only one Model that can be made again: once one is known, the others driven on
+            // already are not asked (a finished world selected whole is mostly these)
+            const bool ask = state == CollisionBaker::State::NotYet
+                || (state == CollisionBaker::State::Driveable && several.again == 0);
+            several.count(state, ask && !baker->refusal(id).isEmpty());
         }
         collisionrules::words(several, line, button);
         return;
@@ -105,6 +109,7 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
     if (one.state == CollisionBaker::State::NotYet) {
         one.refusal = baker->refusal(id);
     } else if (one.state == CollisionBaker::State::Driveable) {
+        one.refusal = baker->refusal(id);   // Make Again is offered only where a bake could run
         one.simplifiedWithin = baker->simplifiedWithin(id);
         one.where = baker->where(id);
         auto editor = DependencyManager::get<Editor>();
@@ -129,6 +134,8 @@ void DriveableEditor::refresh() {
     words(_ids, _ids.size() == 1 ? _problems.value(_ids.first()) : QString(), line, button);
     _line->setText(line);
     _button->setText(button);
+    _button->setToolTip(button == collisionrules::makeAgainButton() ? collisionrules::whatMakingAgainDoes()
+                                                                    : collisionrules::whatMakingDoes());
     _button->setVisible(!button.isEmpty());
 }
 

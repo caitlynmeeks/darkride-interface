@@ -17,6 +17,7 @@
 
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QList>
 #include <QtCore/QString>
 #include <QtCore/QUrl>
 #include <QtCore/QtGlobal>
@@ -94,7 +95,8 @@ inline Follows follows(Edit edit, const Shape& was, bool staticMesh, bool dynami
 
 struct One {
     State state { State::NotApplicable };
-    QString refusal;            // why it can't be baked now (CollisionBaker::refusal); empty when it can
+    QString refusal;            // why it can't be baked now (CollisionBaker::refusal); empty when it can (read for
+                                // NotYet and Driveable)
     QString lastProblem;        // what the last bake of it failed on, if it did
     bool underWay { false };    // Working: its bake is the one running (not waiting its turn)
     int percent { 0 };          // of the upload
@@ -174,6 +176,41 @@ inline QString whatMakingDoes() {
     return QStringLiteral("Saves this model's collision shape where the world can read it");
 }
 
+// the button beside "Vehicles can drive on this.": the file is made afresh from the model as it is loaded now (a
+// model saved again under the same address and of the same outer size is not seen as changed)
+inline QString makeAgainButton() {
+    return QStringLiteral("Make Again");
+}
+inline QString whatMakingAgainDoes() {
+    return QStringLiteral("Makes the shape again from the model as it is now. Use it after you change the model.");
+}
+
+// --- a press
+
+// Which Models a press makes a collision file for, as places in the lists. Those a bake would mend: nothing recorded
+// yet, a file the model changed under, one made private or deleted, one the world can't read; a shape from a
+// Collision Model no longer named only when the builder chose the Models (the press asks before it is replaced).
+// When the builder chose the Models and none of them needs mending, those driven on already are made again. Never a
+// Model that refuses, and never one driven on already when the press is for the whole world.
+inline QList<int> pressTakes(const QList<State>& states, const QList<bool>& refused, bool chosen) {
+    QList<int> mend, again;
+    for (int i = 0; i < states.size(); ++i) {
+        if (refused.value(i)) {
+            continue;
+        }
+        switch (states[i]) {
+            case State::NotYet:
+            case State::Changed:
+            case State::Gone:
+            case State::Elsewhere: mend << i; break;
+            case State::Custom: if (chosen) { mend << i; } break;
+            case State::Driveable: if (chosen) { again << i; } break;
+            default: break;
+        }
+    }
+    return mend.isEmpty() ? again : mend;
+}
+
 inline QString sentence(const QString& words) {
     return words.endsWith('.') ? words : words + ".";
 }
@@ -202,6 +239,9 @@ inline void words(const One& one, QString& line, QString& button) {
                 line += " Its collision file is in this world's files.";
             } else if (one.where == Where::MyFiles) {
                 line += one.modelIsPrivate ? " Its collision file is public, in My Files." : " Its collision file is in My Files.";
+            }
+            if (one.refusal.isEmpty()) {
+                button = makeAgainButton();
             }
             break;
         case State::Changed:
@@ -262,12 +302,14 @@ struct Several {
     int canBake { 0 };      // NotYet with no refusal
     int changed { 0 };
     int gone { 0 };
+    int again { 0 };        // Driveable with no refusal; only "any" is read (the caller may stop asking after one)
+    int custom { 0 };
 
     void count(State state, bool refused) {
         total++;
         switch (state) {
-            case State::Driveable:
-            case State::Custom: driveable++; break;
+            case State::Driveable: driveable++; again += refused ? 0 : 1; break;
+            case State::Custom: driveable++; custom++; break;
             case State::Changed: driveable++; changed++; break;
             case State::Gone: driveable++; gone++; break;
             case State::Working: working++; break;
@@ -297,7 +339,10 @@ inline void words(const Several& several, QString& line, QString& button) {
         line += QString(several.gone == 1 ? " · %1 has a private or missing collision file"
                                           : " · %1 have a private or missing collision file").arg(several.gone);
     }
-    button = several.canBake > 0 ? QString("Make Drivable") : several.changed + several.gone > 0 ? QString("Update") : QString();
+    // nothing to mend: those driven on already can be made again, but one press over several never replaces a shape
+    // from a Collision Model no longer named (pressTakes would take it)
+    button = several.canBake > 0 ? QString("Make Drivable") : several.changed + several.gone > 0 ? QString("Update")
+        : several.again > 0 && several.custom == 0 ? makeAgainButton() : QString();
 }
 
 }   // namespace collisionrules
