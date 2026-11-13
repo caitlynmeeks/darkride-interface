@@ -98,6 +98,10 @@ ScriptEditor::ScriptEditor(const PropertySpec& spec, QWidget* parent) : Property
     linkRow->setSpacing(6);
     linkRow->addWidget(_url, 1);
     _edit = new QPushButton("Edit", this);
+    // the Mac style keeps a push button's layout rect 12 px shorter than the widget, for the system's own button;
+    // editor.qss draws these, and with a skin's application style sheet that margin stayed and made the row 12 px
+    // taller, the field lower than its button. The button is laid out by its real size.
+    _edit->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     _edit->setVisible(false);
     linkRow->addWidget(_edit, 0, Qt::AlignTop);
     layout->addLayout(linkRow);
@@ -136,6 +140,7 @@ ScriptEditor::ScriptEditor(const PropertySpec& spec, QWidget* parent) : Property
     _status->setTextInteractionFlags(Qt::TextSelectableByMouse);
     row->addWidget(_status, 1);
     _reload = new QPushButton("Reload", _statusRow);
+    _reload->setAttribute(Qt::WA_LayoutUsesWidgetRect);   // as Edit above
     _reload->setToolTip(server() ? "Asks the script server to load this script again, from its link"
                                  : "Loads this script again, from its link, for everyone in the world (a server script on the "
                                    "entity starts again too)");

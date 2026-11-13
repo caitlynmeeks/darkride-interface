@@ -28,6 +28,7 @@ DriveableEditor::DriveableEditor(const PropertySpec& spec, QWidget* parent) : Pr
     _line->setWordWrap(true);
     layout->addWidget(_line, 1);
     _button = new QPushButton(this);
+    _button->setAttribute(Qt::WA_LayoutUsesWidgetRect);   // laid out by its real size under a skin too (ScriptEditor.cpp)
     _button->setObjectName("EditorInspectorButton");
     layout->addWidget(_button, 0, Qt::AlignTop);
     _button->setToolTip(collisionrules::whatMakingDoes());

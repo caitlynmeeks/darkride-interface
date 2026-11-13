@@ -79,8 +79,10 @@ ImpostorEditor::ImpostorEditor(const PropertySpec& spec, QWidget* parent) : Prop
     _size->setCurrentIndex(DEFAULT_SIZE_INDEX);
     _size->setToolTip("A frame's side in texels: the card's detail (256 does for a prop; 512 for a big one)");
     _bake = new QPushButton("Bake", this);
+    _bake->setAttribute(Qt::WA_LayoutUsesWidgetRect);     // laid out by its real size under a skin too (ScriptEditor.cpp)
     _bake->setToolTip("Draws the entity's models from six sides and writes the card's atlases (Build > Bake Impostor)");
     _remove = new QPushButton("Remove", this);
+    _remove->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     _remove->setToolTip("Takes the card off the entity (the atlases stay in My Files)");
     actions->addWidget(_size);
     actions->addWidget(_bake);
