@@ -112,6 +112,7 @@ private:
         bool changed { false };
     };
     QHash<QUuid, Compared> _compared;
+    QSet<QUuid> _comparing;   // on a worker now
 };
 
 #endif // hifi_CollisionBaker_h

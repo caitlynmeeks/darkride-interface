@@ -41,8 +41,6 @@ namespace {
     const QString COLLISION_MIME_TYPE = "application/octet-stream";
     const int LOAD_WAIT_MSECS = 500;   // a bake waits for its model this long at a time,
     const int MAX_LOAD_WAITS = 120;    // so many times (a minute), then says so
-    // a model too detailed is simplified to within this far of its own surface at the entity's size, in metres
-    const float SIMPLIFY_WITHIN_METRES = 0.02f;
     // a file's source extents against the shown model's, in the model's own units: the same model gives them bit for
     // bit, so this much allows only for a model exported again with rounding
     const float SAME_EXTENTS_WITHIN = 0.001f;
@@ -131,18 +129,33 @@ void CollisionBaker::look(const QUuid& entityID) {
         return;
     }
     HFMModel::ConstPointer shown = loadedModel(entityID, modelURL);
-    glm::vec3 minimum, maximum;
-    if (!shown || !collisionbake::sourceExtents(*shown, minimum, maximum)) {
-        return;   // not loaded yet: looked at again
+    if (!shown || _comparing.contains(entityID)) {
+        return;   // not loaded yet, or being compared: looked at again
     }
-    Compared result { fileURL, modelURL, false };
-    result.changed = header->bakeVersion < collisionbake::BAKE_VERSION
-        || glm::any(glm::greaterThan(glm::abs(minimum - header->sourceMinimum), glm::vec3(SAME_EXTENTS_WITHIN)))
-        || glm::any(glm::greaterThan(glm::abs(maximum - header->sourceMaximum), glm::vec3(SAME_EXTENTS_WITHIN)));
-    _compared.insert(entityID, result);
-    if (result.changed) {
-        emit changed(entityID);
-    }
+    // the model's extents on a worker (a model without stored extents is walked whole); it holds the model by its
+    // shared pointer and only reads it
+    _comparing.insert(entityID);
+    const hfm::collisionfile::Header made = *header;
+    QPointer<CollisionBaker> self(this);
+    QtConcurrent::run([self, entityID, shown, made, fileURL, modelURL]() {
+        glm::vec3 minimum, maximum;
+        const bool measured = collisionbake::sourceExtents(*shown, minimum, maximum);
+        Compared result { fileURL, modelURL, false };
+        result.changed = measured && (made.bakeVersion < collisionbake::BAKE_VERSION
+            || glm::any(glm::greaterThan(glm::abs(minimum - made.sourceMinimum), glm::vec3(SAME_EXTENTS_WITHIN)))
+            || glm::any(glm::greaterThan(glm::abs(maximum - made.sourceMaximum), glm::vec3(SAME_EXTENTS_WITHIN))));
+        if (self) {
+            QMetaObject::invokeMethod(self.data(), [self, entityID, result]() {
+                if (self) {
+                    self->_comparing.remove(entityID);
+                    self->_compared.insert(entityID, result);
+                    if (result.changed) {
+                        emit self->changed(entityID);
+                    }
+                }
+            }, Qt::QueuedConnection);
+        }
+    });
 }
 
 void CollisionBaker::askHeader(const QString& url) {
@@ -257,8 +270,7 @@ void CollisionBaker::begin() {
     // limit, or tighter for a large entity, so a long road is held to centimetres
     const glm::vec3 size = findEntity(entityID)->getScaledDimensions();
     const float largest = glm::max(size.x, glm::max(size.y, size.z));
-    const float maxSimplifyError = largest > 0.0f ? glm::min(collisionbake::MAX_SIMPLIFY_ERROR, SIMPLIFY_WITHIN_METRES / largest)
-                                                  : collisionbake::MAX_SIMPLIFY_ERROR;
+    const float maxSimplifyError = collisionbake::simplifyErrorForSize(largest);
 
     // the worker holds the model by its shared pointer and only reads it
     QPointer<CollisionBaker> self(this);
