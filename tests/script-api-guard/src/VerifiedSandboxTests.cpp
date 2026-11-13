@@ -775,6 +775,76 @@ void VerifiedSandboxTests::testServerEnginesAreRuled() {
     QCOMPARE(client.ruledOrigin(QUrl("http://127.0.0.1/x.js")), QUrl("http://127.0.0.1/x.js"));
 }
 
+void VerifiedSandboxTests::testAvatarScriptsAreRuledInEveryWorld() {
+    // an avatar's scripts run in a client script engine given a world id by the app: the network rule judges them as
+    // scripts from elsewhere, whatever world the wearer is in and wherever the avatar's files are
+    const QUrl avatarOrigin("about:avatar");
+    QVERIFY(!ScriptNetworkPolicy::isLocalOrigin(avatarOrigin));
+    QVERIFY(!ScriptNetworkPolicy::isAppScript(avatarOrigin));
+    const QList<QUrl> scripts {
+        QUrl("https://example.com/avatar/gestures.js"),                    // on the web
+        QUrl::fromLocalFile(_root + "/world/entity.js"),                    // a file here
+        QUrl::fromLocalFile(_root + "/app/scripts/entities/example.js"),    // one of the app's own scripts
+        QUrl("http://localhost:8000/avatar/gestures.js"),                   // this machine, by name
+        QUrl("http://192.168.1.20/avatar/gestures.js"),                     // its network
+        QUrl("qrc:///scripts/gestures.js"),
+    };
+    const QList<QUrl> refused {
+        QUrl("http://127.0.0.1:8000/status"), QUrl("http://localhost:8000/status"), QUrl("http://192.168.1.1/"),
+        QUrl("http://printer.local/"), QUrl::fromLocalFile(_root + "/world/lib.js"), QUrl("ws://127.0.0.1:9000/"),
+    };
+    for (const char* world : { PUBLIC_WORLD, THIS_MACHINE_WORLD, HOME_NETWORK_WORLD }) {
+        setWorld(world);
+        for (const QUrl& script : scripts) {
+            WasmScriptEngine avatar(ScriptEngine::CLIENT_SCRIPT, NO_SCRIPT, script.toString());
+            avatar.setWorldId(ScriptCaller::newWorld());
+            const QByteArray rowText = QByteArray(world) + " " + script.toString().toUtf8();
+            const char* row = rowText.constData();
+            QVERIFY2(avatar.runsWornScripts(), row);
+            QVERIFY2(avatar.networkRuled(), row);
+            QVERIFY2(!avatar.worldIsLocal(), row);
+            const QUrl origin = avatar.ruledOrigin(avatar.verifiedScriptOrigin(QString()));
+            QVERIFY2(!ScriptNetworkPolicy::isLocalOrigin(origin), row);
+            QCOMPARE(origin, script.scheme() == "https" ? script : avatarOrigin);
+            QVERIFY2(ScriptNetworkPolicy::applies(origin, avatar.worldIsLocal()), row);
+            for (const QUrl& target : refused) {
+                const auto decision = ScriptNetworkPolicy::check(target, origin, avatar.worldIsLocal());
+                QVERIFY2(!decision.allowed && !decision.needsLookup, (rowText + " -> " + target.toString().toUtf8()).constData());
+            }
+            // a public address is not refused (a name is looked up first, then judged by its address)
+            QVERIFY2(ScriptNetworkPolicy::check(QUrl("https://203.0.113.9/data.json"), origin, avatar.worldIsLocal()).allowed, row);
+            const auto named = ScriptNetworkPolicy::check(QUrl("https://example.com/data.json"), origin, avatar.worldIsLocal());
+            QVERIFY2(named.allowed || named.needsLookup, row);
+            // a file beside the script is a request too (the app's own scripts are no request, for any script)
+            const QString beside = script.resolved(QUrl("lib.js")).toString();
+            if (QUrl(beside).isLocalFile() && !ScriptNetworkPolicy::isAppScript(QUrl(beside))) {
+                QVERIFY2(!avatar.resolveInclude("lib.js", script.toString(), QString()).contains("url"), row);
+                QCOMPARE(avatar.fetchScript(beside, false, QString()).value("status").toString(), QString("Refused"));
+            }
+        }
+    }
+    // the visitor's own scripts (no world id), as before: a local one, or any in a local world, keeps every address
+    setWorld(PUBLIC_WORLD);
+    const QUrl ownFile = QUrl::fromLocalFile(_root + "/world/entity.js");
+    WasmScriptEngine own(ScriptEngine::CLIENT_SCRIPT, NO_SCRIPT, ownFile.toString());
+    QVERIFY(!own.runsWornScripts());
+    QCOMPARE(own.ruledOrigin(own.verifiedScriptOrigin(QString())), ownFile);
+    QVERIFY(!ScriptNetworkPolicy::applies(own.ruledOrigin(ownFile), own.worldIsLocal()));
+    WasmScriptEngine ownFromWeb(ScriptEngine::CLIENT_SCRIPT, NO_SCRIPT, "https://example.com/client.js");
+    QVERIFY(!ownFromWeb.worldIsLocal());
+    QVERIFY(ScriptNetworkPolicy::applies(ownFromWeb.ruledOrigin(QUrl("https://example.com/client.js")), ownFromWeb.worldIsLocal()));
+    setWorld(THIS_MACHINE_WORLD);
+    QVERIFY(ownFromWeb.worldIsLocal());
+    QVERIFY(!ScriptNetworkPolicy::applies(ownFromWeb.ruledOrigin(QUrl("https://example.com/client.js")), ownFromWeb.worldIsLocal()));
+    // an entities engine's own world, as before
+    {
+        EntitiesEngine entities;
+        QVERIFY(!entities.runsWornScripts());
+        QVERIFY(entities.worldIsLocal());
+    }
+    setWorld(PUBLIC_WORLD);
+}
+
 void VerifiedSandboxTests::testAppScriptsForAWorldFromTheNetwork() {
     // a world from the network may include and require the app's own libraries (the seats' utils.js): they are no
     // request to the network; anything else of this machine stays refused, a path that climbs out of the folder too

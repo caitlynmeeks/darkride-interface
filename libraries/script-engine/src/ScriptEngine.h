@@ -155,8 +155,9 @@ public:
     /// that isn't local, it never counts local again (an engine serves one world; the next world gets a new engine).
     bool entityScriptsMayBeLocal() const;
     /// Whether the world this engine's scripts are judged in is local, for the network rule: a client's entities engine
-    /// goes by its own world, held one way (entityScriptsMayBeLocal); any other engine by the world the client is in
-    /// now.
+    /// goes by its own world, held one way (entityScriptsMayBeLocal); an engine that runs an avatar's scripts is in no
+    /// local world, whatever world the wearer is in (runsWornScripts); any other engine goes by the world the client
+    /// is in now.
     bool worldIsLocal() const;
     /// The app's say, before the engine runs: its scripts are judged as in a world served from elsewhere, whatever world
     /// the client is in (no file:, no address of this machine or its network). For an engine of the app's own that does
@@ -188,7 +189,8 @@ public:
         return isClientSide() || _context == ENTITY_SERVER_SCRIPT || (_context == AGENT_SCRIPT && !_agentScriptIsLocal);
     }
     /// The origin the rule judges by. A server's engine's scripts count as from the network, whatever their own
-    /// address: a local one is no origin there. Elsewhere the origin itself.
+    /// address: a local one is no origin there. An avatar's scripts likewise (about:avatar), wherever the avatar's
+    /// files are: on the web, on this machine or on its network. Elsewhere the origin itself.
     QUrl ruledOrigin(const QUrl& origin) const;
 
     QList<EntityItemID> getListOfEntityScriptIDs();
@@ -482,6 +484,11 @@ public:
     /// scripts come with content the visitor wears, not from the visitor, so they run under a world's rules, as a
     /// world of their own (security finding #66).
     bool holdsWorldRules() const { return _context == ENTITY_CLIENT_SCRIPT || (_context == CLIENT_SCRIPT && _worldId != 0); }
+    /// Whether this engine runs an avatar's scripts: a client script engine given a world id before it runs, by its
+    /// maker (the app), never by a script. The network rule holds such scripts as scripts from elsewhere in every
+    /// world: they come with content the visitor wears, not from the visitor and not from the world (worldIsLocal,
+    /// ruledOrigin). The app's building tools run the same way and are held so already (holdToNetworkWorldRules).
+    bool runsWornScripts() const { return _context == CLIENT_SCRIPT && _worldId != 0; }
     /// Whether the world this engine runs the scripts of was left (ScriptCaller::retireWorld): its scripts' calls are
     /// refused, and a wait of theirs (a synchronous request, Script.include, Script.require) ends, as when it stops.
     bool worldWasLeft() const;

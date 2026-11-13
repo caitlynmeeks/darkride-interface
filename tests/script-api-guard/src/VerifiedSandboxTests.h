@@ -46,6 +46,7 @@ private slots:
     void testWorldScriptStartsNoScript();
     void testWorldScriptKeepsTheScriptLog();
     void testServerEnginesAreRuled();
+    void testAvatarScriptsAreRuledInEveryWorld();
     void testWorldMappingDestinations();
 
 private:

@@ -246,13 +246,16 @@ bool ScriptEngine::entityScriptsMayBeLocal() const {
 }
 
 bool ScriptEngine::worldIsLocal() const {
-    if (!isClientSide() || _heldToNetworkWorld) {
-        return false;   // a server is in no world of a visitor's
+    if (!isClientSide() || _heldToNetworkWorld || runsWornScripts()) {
+        return false;   // a server is in no world of a visitor's; an avatar's scripts are judged as from elsewhere
     }
     return _context == ENTITY_CLIENT_SCRIPT ? entityScriptsMayBeLocal() : ScriptNetworkPolicy::isWorldLocal();
 }
 
 QUrl ScriptEngine::ruledOrigin(const QUrl& origin) const {
+    if (runsWornScripts() && ScriptNetworkPolicy::isLocalOrigin(origin)) {
+        return QUrl("about:avatar");
+    }
     if (isClientSide() || !ScriptNetworkPolicy::isLocalOrigin(origin)) {
         return origin;
     }
