@@ -370,6 +370,23 @@ TexturePointer Deserializer::readTexture(const json& node, uint32_t external) {
 
     if (chunkIndex != INVALID_CHUNK_INDEX) {
         auto ktxChunk = descriptor->getChunk(chunkIndex);
+        // A texture captured from memory (OpenGLDisplayPlugin's textureToKtx: the engine's own white, grey, blue and
+        // black, a terrain's paint maps) was written as a "bare" KTX, whose "lowest populated mip" key says no mip is
+        // populated, and its mips were then copied in without the key being put right. Read as it stands, such a
+        // texture has no texels: OpenGL's replay allocates it and draws from memory it never filled. The capture did
+        // store every mip it had, so a key that says "none" is put to "all" in a copy of the chunk.
+        if (ktxChunk && ktxChunk->size() > ktx::KTX_HEADER_SIZE) {
+            if (const auto ktxObject = ktx::KTX::create(ktxChunk)) {
+                const size_t keyOffset = ktxObject->toDescriptor().getValueOffsetForKey(ktx::HIFI_MIN_POPULATED_MIP_KEY);
+                const size_t at = ktx::KTX_HEADER_SIZE + keyOffset;
+                const uint32_t mipCount = std::max<uint32_t>(ktxObject->getHeader().numberOfMipmapLevels, 1);
+                if (keyOffset > 0 && at < ktxChunk->size() && ktxChunk->data()[at] >= mipCount) {
+                    auto copy = std::make_shared<storage::MemoryStorage>(ktxChunk->size(), ktxChunk->data());
+                    copy->data()[at] = 0;
+                    ktxChunk = copy;
+                }
+            }
+        }
         texture.setKtxBacking(ktxChunk);
     } else if (!ktxFile.empty()) {
         texture.setSource(ktxFile);
