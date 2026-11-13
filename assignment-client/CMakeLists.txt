@@ -14,7 +14,7 @@ link_hifi_libraries(
   audio avatars octree gpu graphics shaders fbx hfm entities
   networking animation recording shared script-engine embedded-webserver
   controllers physics plugins image
-  material-networking model-networking ktx shaders
+  material-networking model-networking model-baker task ktx shaders
   workload vehicles terrain
 )
 include_hifi_library_headers(procedural)

@@ -1040,6 +1040,11 @@ void Agent::processAgentAvatarAudio() {
 }
 
 void Agent::aboutToFinish() {
+    // a skeleton read still running uses the model readers and ResourceManager, which go below
+    if (auto avatar = DependencyManager::get<ScriptableAvatar>()) {
+        avatar->waitForSkeletonLoads();
+    }
+
     // before the parent finder and the avatar go
     setAvatarAsParent(false);
 
