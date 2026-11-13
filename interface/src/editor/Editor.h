@@ -253,6 +253,10 @@ public slots:
     // on the status bar; Build > Remove Impostor: the selected entities' entries
     void bakeAllImpostors();
     void removeImpostor();
+    // Build > Make Driveable: the selected Models with the exact collision shape get their collision file
+    // (CollisionBaker.h); Make All Driveable: every such Model of the world that has none, or an outdated one
+    void makeDriveable();
+    void makeAllDriveable();
 
 signals:
     void activeChanged(bool active);
@@ -552,6 +556,11 @@ private:
     int _impostorBakesQueued { 0 };       // Bake All's count, for the status bar
     int _impostorBakesDone { 0 };
     bool _impostorBakerConnected { false };
+    void startDriveableBakes(const QList<QUuid>& ids);
+    int _driveableQueued { 0 };           // Make (All) Driveable's count, for the status bar
+    int _driveableDone { 0 };
+    int _driveableFailed { 0 };
+    bool _collisionBakerConnected { false };
     QStatusBar* _statusBar { nullptr };   // the bottom of the window, in build mode: notes go there
     QLabel* _statusLabel { nullptr };
     EntityTreeModel* _treeModel { nullptr };

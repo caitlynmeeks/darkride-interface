@@ -5051,6 +5051,68 @@ void Editor::bakeAllImpostors() {
     setStatus(QString("Baking impostors: 0 of %1…").arg(_impostorBakesQueued));
 }
 
+void Editor::makeDriveable() {
+    QList<QUuid> ids = _selection.topLevel();
+    if (ids.isEmpty()) {
+        setStatus("Make Drivable: nothing selected", STATUS_CLEAR_MS);
+        return;
+    }
+    QList<QUuid> wanting = DependencyManager::get<CollisionBaker>()->wanting(ids);
+    if (wanting.isEmpty()) {
+        setStatus("Make Drivable: nothing to do here (a Model needs the exact collision shape; the Inspector says more)",
+                  STATUS_CLEAR_MS);
+        return;
+    }
+    startDriveableBakes(wanting);
+}
+
+void Editor::makeAllDriveable() {
+    QList<QUuid> wanting = DependencyManager::get<CollisionBaker>()->wanting();
+    if (wanting.isEmpty()) {
+        setStatus("Make All Drivable: nothing to do (every Model with the exact collision shape can be driven on already, "
+                  "or can't be made so: its Inspector says why)", STATUS_CLEAR_MS);
+        return;
+    }
+    startDriveableBakes(wanting);
+}
+
+// the builder's own action (the Build menu): with the Inspector's button and its own edits, the only start of a bake
+void Editor::startDriveableBakes(const QList<QUuid>& ids) {
+    auto baker = DependencyManager::get<CollisionBaker>();
+    if (!_collisionBakerConnected) {
+        _collisionBakerConnected = true;
+        connect(baker.data(), &CollisionBaker::finished, this, [this](const QUuid& id, bool ok, const QString& words) {
+            if (_driveableQueued == 0) {
+                return;   // the Inspector's own bake: its line says it
+            }
+            ++_driveableDone;
+            _driveableFailed += ok ? 0 : 1;
+            if (_driveableDone < _driveableQueued) {
+                setStatus(QString("Making drivable: %1 of %2…").arg(_driveableDone).arg(_driveableQueued));
+                return;
+            }
+            const int made = _driveableDone - _driveableFailed;
+            QString note = _driveableQueued == 1 && !ok
+                ? words
+                : QString("Vehicles can drive on %1 more. Saved to My Files.").arg(made);
+            if (_driveableQueued > 1 && _driveableFailed > 0) {
+                note = made > 0 ? QString("Vehicles can drive on %1 more · %2 couldn't be made drivable (select one: the Inspector says why)")
+                                      .arg(made).arg(_driveableFailed)
+                                : QString("None of the %1 could be made drivable (select one: the Inspector says why).").arg(_driveableFailed);
+            }
+            setStatus(note, STATUS_CLEAR_MS);
+            _driveableQueued = 0;
+            _driveableDone = 0;
+            _driveableFailed = 0;
+        });
+    }
+    _driveableQueued += ids.size();
+    setStatus(QString("Making drivable: %1 of %2…").arg(_driveableDone).arg(_driveableQueued));
+    for (const QUuid& id : ids) {
+        baker->bake(id);
+    }
+}
+
 void Editor::removeImpostor() {
     QList<QUuid> ids = _selection.topLevel();
     if (ids.isEmpty()) {

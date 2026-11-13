@@ -2,7 +2,7 @@
 //  CollisionRules.h
 //  interface/src/editor
 //
-//  The decisions and the sentences of "Vehicles can drive on this" (CollisionBaker.h, ui/DriveableEditor.h), apart
+//  The decisions and the sentences of "Vehicles can drive on this" (in the app's words, "drivable") (CollisionBaker.h, ui/DriveableEditor.h), apart
 //  from the app so each can be checked alone: what an edit of a Model's shape, Dynamic or model does to its recorded
 //  collision file, and what the Inspector's line and button say for each state.
 //
@@ -86,48 +86,55 @@ inline QString sentence(const QString& words) {
     return words.endsWith('.') ? words : words + ".";
 }
 
+// a refusal (CollisionBaker::refusal: "it's locked") as the line that gives it; one that is a whole instruction
+// ("Sign in to make this drivable") stands alone
+inline QString refused(const QString& refusal) {
+    return refusal.at(0).isUpper() ? sentence(refusal) : "Vehicles can't drive on this: " + sentence(refusal);
+}
+
 inline void words(const One& one, QString& line, QString& button) {
     line.clear();
     button.clear();
     switch (one.state) {
         case State::Driveable:
-            line = "Vehicles can drive on this";
+            line = "Vehicles can drive on this.";
             // a shape simplified from a model too detailed: how closely it follows the model, at the entity's size
             if (one.simplifiedWithin > 0.0f) {
-                line += QString(" (simplified, within %1 mm at this size)").arg(qMax(1, qRound(one.simplifiedWithin * 1000.0f)));
+                line = QString("Vehicles can drive on this (simplified, within %1 mm at this size).")
+                    .arg(qMax(1, qRound(one.simplifiedWithin * 1000.0f)));
             }
             break;
         case State::Changed:
-            line = one.lastProblem.isEmpty() ? QString("The model changed: vehicles still drive on the old shape")
+            line = one.lastProblem.isEmpty() ? QString("The model changed: vehicles still drive on the old shape.")
                                              : sentence(one.lastProblem);
             button = "Update";
             break;
         case State::Gone:
             // the world's server keeps the file it fetched until it next starts, so vehicles drive on for now
             line = one.lastProblem.isEmpty()
-                ? QString("Its collision file is private or gone: vehicles will stop driving on this when the world restarts")
+                ? QString("Its collision file is private or missing: vehicles will stop driving on this when the world restarts.")
                 : sentence(one.lastProblem);
             button = "Update";
             break;
         case State::Working:
             if (!one.underWay) {
-                line = "Waiting to be made driveable…";
+                line = "Waiting to start…";
             } else if (one.percent > 0) {
-                line = QString("Making driveable… %1%").arg(one.percent);
+                line = QString("Making drivable… %1%").arg(one.percent);
             } else {
-                line = "Making driveable…";
+                line = "Making drivable…";
             }
             break;
         case State::NotYet:
             if (!one.refusal.isEmpty()) {
                 // nothing a press would mend: the reason, no button
-                line = one.refusal.startsWith("Sign in") ? one.refusal : "Vehicles can't drive on this yet. " + sentence(one.refusal);
+                line = refused(one.refusal);
             } else if (!one.lastProblem.isEmpty()) {
                 line = sentence(one.lastProblem);
-                button = "Make Driveable";
+                button = "Make Drivable";
             } else {
-                line = "Vehicles can't drive on this yet";
-                button = "Make Driveable";
+                line = "Vehicles can't drive on this yet.";
+                button = "Make Drivable";
             }
             break;
         default:
@@ -161,17 +168,22 @@ inline void words(const Several& several, QString& line, QString& button) {
     line.clear();
     button.clear();
     if (several.working > 0) {
-        line = QString("Making driveable… %1 to go").arg(several.working);
+        line = QString("Making drivable… %1 to go").arg(several.working);
         return;
     }
+    // one fact is a sentence; more are joined by middle dots
     line = QString("Vehicles can drive on %1 of these %2").arg(several.driveable).arg(several.total);
+    if (several.changed == 0 && several.gone == 0) {
+        line += ".";
+    }
     if (several.changed > 0) {
-        line += QString("; %1 changed since").arg(several.changed);
+        line += QString(" · %1 changed since").arg(several.changed);
     }
     if (several.gone > 0) {
-        line += QString("; %1 with a collision file that is private or gone").arg(several.gone);
+        line += QString(several.gone == 1 ? " · %1 has a private or missing collision file"
+                                          : " · %1 have a private or missing collision file").arg(several.gone);
     }
-    button = several.canBake > 0 ? QString("Make Driveable") : several.changed + several.gone > 0 ? QString("Update") : QString();
+    button = several.canBake > 0 ? QString("Make Drivable") : several.changed + several.gone > 0 ? QString("Update") : QString();
 }
 
 }   // namespace collisionrules

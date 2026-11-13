@@ -126,13 +126,9 @@ void DriveableEditor::refresh() {
 void DriveableEditor::press() {
     // the builder's own action: the one place this editor starts a bake
     auto baker = DependencyManager::get<CollisionBaker>();
-    for (const QUuid& id : _ids) {
-        const CollisionBaker::State state = baker->state(id);
-        if ((state == CollisionBaker::State::NotYet || state == CollisionBaker::State::Changed
-                || state == CollisionBaker::State::Gone) && baker->refusal(id).isEmpty()) {
-            _problems.remove(id);
-            baker->bake(id);
-        }
+    for (const QUuid& id : baker->wanting(_ids)) {
+        _problems.remove(id);
+        baker->bake(id);
     }
     refresh();
 }

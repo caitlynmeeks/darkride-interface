@@ -54,11 +54,16 @@ public:
     // how far a simplified shape may lie from the model's own at the entity's size, in metres; 0 when the file is the
     // model's own triangles or its header isn't known
     float simplifiedWithin(const QUuid& entityID) const;
-    // why the entity can't be baked now, in plain words for the builder; empty when it can
+    // why the entity can't be baked now, in plain words for the builder, to follow "Vehicles can't drive on this: "
+    // (collisionrules::refused); empty when it can
     QString refusal(const QUuid& entityID) const;
 
     // Bakes the entity's collision file, behind a bake under way. The builder's own action only (see above).
     void bake(const QUuid& entityID);
+    // Of these entities, those a bake would mend now: nothing recorded yet, or a file the model changed under, or one
+    // made private or deleted, and nothing that refuses (refusal()). With no entities given, every Model of the world.
+    QList<QUuid> wanting(const QList<QUuid>& among = QList<QUuid>()) const;
+
     bool isBusy() const { return _job != nullptr || !_pending.empty(); }
     // the bake under way: the entity and how far the upload is (0 to 100; 0 while the file is made)
     QUuid working() const { return _job ? _job->id : QUuid(); }

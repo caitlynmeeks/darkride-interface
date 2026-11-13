@@ -24,6 +24,7 @@
 #include <EntityItemProperties.h>
 #include <EntityScriptingInterface.h>
 #include <EntityTree.h>
+#include <EntityTreeElement.h>
 #include <EntityTreeRenderer.h>
 #include <ModelEntityItem.h>
 #include <NetworkAccessManager.h>
@@ -203,33 +204,59 @@ void CollisionBaker::askHeader(const QString& url) {
 QString CollisionBaker::refusal(const QUuid& entityID) const {
     EntityItemPointer entity = findEntity(entityID);
     if (!entity) {
-        return "It isn't in this world any more";
+        return "it isn't in this world any more";
     }
     auto model = std::dynamic_pointer_cast<ModelEntityItem>(entity);
     if (!model) {
-        return "Only a Model can be made driveable";
+        return "only a Model can be made drivable";
     }
     if (model->getShapeType() != SHAPE_TYPE_STATIC_MESH || model->getDynamic()) {
-        return "Its collision shape must be the exact one, and not dynamic";
+        return "its collision shape must be the exact one, and not dynamic";
     }
     // the file is the model at rest: an animated model would be driven on where it no longer is
     if (model->hasAnimation() || !model->getAnimationURL().isEmpty()) {
-        return "A model with an animation can't be driven on";
+        return "it has an animation";
     }
     if (model->getLocked()) {
-        return "It's locked";
+        return "it's locked";
     }
     auto entities = DependencyManager::get<EntityScriptingInterface>();
     if (!entities->canRez() && !entities->canRezTmp()) {
-        return "You can't build in this world";
+        return "you can't build in this world";
     }
     if (model->getModelURL().isEmpty()) {
-        return "It has no model";
+        return "it has no model";
     }
     if (!UserFiles::isLoggedIn()) {
-        return "Sign in to make this driveable";
+        return "Sign in to make this drivable";
     }
     return QString();
+}
+
+QList<QUuid> CollisionBaker::wanting(const QList<QUuid>& among) const {
+    QList<QUuid> candidates = among;
+    if (candidates.isEmpty()) {
+        auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
+        auto tree = entityTreeRenderer ? entityTreeRenderer->getTree() : nullptr;
+        if (tree) {
+            tree->recurseTreeWithOperation([&](const OctreeElementPointer& element, void*) {
+                std::static_pointer_cast<EntityTreeElement>(element)->forEachEntity([&](EntityItemPointer entity) {
+                    if (entity && entity->isDomainEntity() && meshModel(entity)) {
+                        candidates << entity->getID();
+                    }
+                });
+                return true;
+            });
+        }
+    }
+    QList<QUuid> wanting;
+    for (const QUuid& id : candidates) {
+        const State now = state(id);
+        if ((now == State::NotYet || now == State::Changed || now == State::Gone) && refusal(id).isEmpty()) {
+            wanting << id;
+        }
+    }
+    return wanting;
 }
 
 void CollisionBaker::bake(const QUuid& entityID) {
@@ -256,14 +283,14 @@ void CollisionBaker::begin() {
     const QUuid entityID = _job->id;
     QString why = refusal(entityID);
     if (!why.isEmpty()) {
-        finish(false, why);
+        finish(false, collisionrules::refused(why));
         return;
     }
     _job->modelURL = std::dynamic_pointer_cast<ModelEntityItem>(findEntity(entityID))->getModelURL();
     HFMModel::ConstPointer model = loadedModel(entityID, _job->modelURL);
     if (!model) {
         if (_job->waits >= MAX_LOAD_WAITS) {
-            finish(false, "Its model hasn't loaded");
+            finish(false, "Its model hasn't loaded yet.");
             return;
         }
         _job->waits++;
@@ -293,10 +320,10 @@ void CollisionBaker::begin() {
             if (baked.bytes.isEmpty()) {
                 baked.error = mesh.numTriangles() > hfm::collisionfile::MAX_TRIANGLES
                     ? QString(collisionbake::TOO_DETAILED)
-                    : QString("Its shape couldn't be written (%1)").arg(hfm::collisionfile::describe(result));
+                    : QString("Couldn't make its collision file: %1.").arg(hfm::collisionfile::describe(result));
             }
         } else if (baked.error.isEmpty()) {
-            baked.error = "Its shape couldn't be made";
+            baked.error = "Couldn't make its collision file.";
         }
         if (self) {
             QMetaObject::invokeMethod(self.data(), [self, entityID, baked]() {
@@ -338,13 +365,13 @@ void CollisionBaker::upload(const QByteArray& bytes, const QString& fileName) {
     connect(uploader, &EditorUpload::failed, this, [this, uploader](const QString& error) {
         uploader->deleteLater();
         if (_job) {
-            finish(false, "It couldn't be saved to your My Files: " + error);
+            finish(false, "Couldn't save it to My Files: " + error);
         }
     });
     QString error;
     if (!uploader->startData(bytes, fileName, COLLISION_FOLDER, COLLISION_MIME_TYPE, error)) {
         uploader->deleteLater();
-        finish(false, "It couldn't be saved to your My Files: " + error);
+        finish(false, "Couldn't save it to My Files: " + error);
     }
 }
 
@@ -377,17 +404,17 @@ void CollisionBaker::record(const QString& url) {
     // the entity as it is now: the file is recorded only for the model it was made from, on a shape that reads it
     auto model = meshModel(findEntity(_job->id));
     if (!model) {
-        finish(false, "Its collision shape changed while it was made");
+        finish(false, "Its collision shape changed while this was made.");
         return;
     }
     if (model->getModelURL() != _job->modelURL) {
-        finish(false, "Its model changed while it was made");
+        finish(false, "Its model changed while this was made.");
         return;
     }
     // the address must name the content and carry nothing after its path: the server checks the same
     const QUrl address(url);
     if (!hfm::collisionfile::isFileName(address.path()) || address.hasQuery() || address.hasFragment()) {
-        finish(false, "It was saved under a name the world can't read");
+        finish(false, "Saved, but under a name the world can't read.");
         return;
     }
     _gone.remove(url);   // just read signed out
@@ -396,12 +423,13 @@ void CollisionBaker::record(const QString& url) {
         before.setCompoundShapeURL(model->getCompoundShapeURL());
         EntityItemProperties after;
         after.setCompoundShapeURL(url);
-        DependencyManager::get<Editor>()->undoStack().pushPropertyEdit("Make Driveable", { _job->id }, { before }, { after }, false);
+        DependencyManager::get<Editor>()->undoStack().pushPropertyEdit("Make Drivable", { _job->id }, { before }, { after }, false);
     }
-    finish(true, "Vehicles can drive on this. Saved to your My Files.");
+    finish(true, "Saved to My Files.");
 }
 
-void CollisionBaker::finish(bool ok, const QString& words) {
+void CollisionBaker::finish(bool ok, const QString& said) {
+    const QString words = collisionrules::sentence(said);
     QUuid id = _job ? _job->id : QUuid();
     qint64 took = _job ? _job->clock.elapsed() : 0;
     _job.reset();

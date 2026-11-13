@@ -130,18 +130,16 @@ inline void signedOut(QNetworkAccessManager& manager, const QUrl& address, QObje
 // address names. path: the address's path, whose last part is the file's name.
 inline QString problem(const SignedOut& fetched, const QString& path) {
     if (saysPrivateOrGone(fetched.httpStatus)) {
-        return QStringLiteral("It was saved to your My Files, but the file there is private, so vehicles can't drive "
-                              "on this yet. Make the file public in My Files, then try again.");
+        return QStringLiteral("Saved, but the file is private in My Files: make it public, then try again.");
     }
     if (fetched.tooLong) {
-        return QStringLiteral("It was saved to your My Files, but what the world reads back there isn't the same file");
+        return QStringLiteral("Saved, but the world reads a different file there. Try again in a moment.");
     }
     if (fetched.httpStatus != 200 || fetched.networkError) {
-        return QStringLiteral("It was saved to your My Files, but the world can't read it there yet. Try again in a "
-                              "moment.");
+        return QStringLiteral("Saved, but the world can't read it yet. Try again in a moment.");
     }
     if (!hfm::collisionfile::matchesName(fetched.bytes, path)) {
-        return QStringLiteral("It was saved to your My Files, but what the world reads back there isn't the same file");
+        return QStringLiteral("Saved, but the world reads a different file there. Try again in a moment.");
     }
     return QString();
 }

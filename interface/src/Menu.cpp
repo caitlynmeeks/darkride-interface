@@ -521,6 +521,13 @@ Menu::Menu() {
             editor.data(), SLOT(bakeAllImpostors())));
         editor->addMenuAction(addActionToQMenuAndActionHash(buildMenu, MenuOption::BuildRemoveImpostor, 0,
             editor.data(), SLOT(removeImpostor())));
+        // Build > Make Driveable: the selected Models with the exact collision shape get the collision file vehicles
+        // drive on; Make All Driveable: every such Model of the world that has none or an outdated one
+        buildMenu->addSeparator();
+        editor->addMenuAction(addActionToQMenuAndActionHash(buildMenu, MenuOption::BuildMakeDriveable, 0,
+            editor.data(), SLOT(makeDriveable())));
+        editor->addMenuAction(addActionToQMenuAndActionHash(buildMenu, MenuOption::BuildMakeAllDriveable, 0,
+            editor.data(), SLOT(makeAllDriveable())));
     }
 
     //TODO: Remove Navigation menu when these functions are included in GoTo menu

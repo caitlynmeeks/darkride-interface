@@ -65,6 +65,8 @@ namespace MenuOption {
     const QString BuildImportEntitiesFromUrl = "Import Entities from URL…";
     const QString BuildExportEntities = "Export Selected Entities…";
     const QString BuildBakeImpostor = "Bake Impostor";
+    const QString BuildMakeDriveable = "Make Drivable";
+    const QString BuildMakeAllDriveable = "Make All Drivable";
     const QString BuildBakeAllImpostors = "Bake All Impostors";
     const QString BuildRemoveImpostor = "Remove Impostor";
     const QString BuildUndo = "Undo";
