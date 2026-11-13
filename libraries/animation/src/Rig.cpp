@@ -2357,7 +2357,8 @@ void Rig::updateFromControllerParameters(const ControllerParameters& params, flo
     _headEnabled = params.primaryControllerFlags[PrimaryControllerType_Head] & (uint8_t)ControllerFlags::Enabled;
     _headTurn = _headEnabled ? glm::quat() : params.headTurn;
     // face tracking's chest turn goes into the animation inside the IK node, under the arms' targets
-    _animVars.set(AnimInverseKinematics::CHEST_TURN_VAR, _headEnabled ? glm::quat() : params.chestTurn);
+    static const QString chestTurnVar(AnimInverseKinematics::CHEST_TURN_VAR);  // no new string each frame
+    _animVars.set(chestTurnVar, _headEnabled ? glm::quat() : params.chestTurn);
     bool leftHandEnabled = params.primaryControllerFlags[PrimaryControllerType_LeftHand] & (uint8_t)ControllerFlags::Enabled;
     bool rightHandEnabled = params.primaryControllerFlags[PrimaryControllerType_RightHand] & (uint8_t)ControllerFlags::Enabled;
     bool hipsEnabled = params.primaryControllerFlags[PrimaryControllerType_Hips] & (uint8_t)ControllerFlags::Enabled;

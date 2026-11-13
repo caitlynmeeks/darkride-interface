@@ -206,6 +206,10 @@ const float CHEST_MIN_CUTOFF = 1.0f;
 const float CHEST_BETA = 0.5f;
 const float CHEST_LIMIT = 15.0f;  // degrees the chest may lean either way
 const int CHEST_REST_FRAMES = 15;  // the body's first frames' tilt (about a second): that posture counts as upright
+// what the avatar is given changes only once the lean has moved more than this from it: a still person's line wobbles
+// a little even after the filter, and each change moves the spine, neck and head, which go out to everyone who sees the
+// avatar. Half a degree is a few millimeters at the shoulders
+const float CHEST_HOLD_DEGREES = 0.5f;
 
 // the camera's frame (x right, y up, z toward the camera) as the avatar's: the person faces the camera, the avatar
 // faces -z with +x to its right, so a half turn about y
@@ -585,10 +589,11 @@ void FaceTrackingPlugin::releaseChest() {
     _inputDevice->_poseStateMap[CHEST_TURN_CHANNEL] = controller::Pose();
     _chestShown = false;
     _chestIn = 0.0f;
+    _chestSent = 0.0f;
 }
 
 float FaceTrackingPlugin::chestLean() const {
-    return _chestShown ? glm::smoothstep(0.0f, 1.0f, _chestIn) * _chest : 0.0f;
+    return _chestShown ? _chestSent : 0.0f;
 }
 
 void FaceTrackingPlugin::trackChest(const FaceTracker::Output& output) {
@@ -637,8 +642,12 @@ void FaceTrackingPlugin::updateChest(float deltaTime) {
     }
     // the filtered tilt comes at the body model's rate: eased toward at the display's
     _chest += (_chestTarget - _chest) * (1.0f - std::exp(-deltaTime / EASE_SECONDS));
+    const float shown = glm::smoothstep(0.0f, 1.0f, _chestIn) * _chest;
+    if (std::abs(shown - _chestSent) > CHEST_HOLD_DEGREES) {
+        _chestSent = shown;
+    }
     // in the avatar's frame, which faces the other way from the camera's: the roll changes sign, as the head's does
-    const glm::quat turn(glm::radians(glm::vec3(0.0f, 0.0f, -chestLean())));
+    const glm::quat turn(glm::radians(glm::vec3(0.0f, 0.0f, -_chestSent)));
     _inputDevice->_poseStateMap[CHEST_TURN_CHANNEL] = controller::Pose(glm::vec3(0.0f), turn);
 }
 

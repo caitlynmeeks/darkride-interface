@@ -86,7 +86,7 @@ private:
     void trackChest(const FaceTracker::Output& output);
     void updateChest(float deltaTime);
     void releaseChest();
-    float chestLean() const;  // the chest's lean as the avatar has it now, degrees
+    float chestLean() const;  // the chest's lean as the avatar has it now (as sent), degrees
 
     std::shared_ptr<InputDevice> _inputDevice { std::make_shared<InputDevice>() };
 
@@ -152,6 +152,7 @@ private:
     float _chestSpeed { 0.0f };   // the One Euro filter's
     float _chest { 0.0f };        // eased toward that at the display's rate
     float _chestIn { 0.0f };      // 0 upright, 1 leaning as seen
+    float _chestSent { 0.0f };    // as the avatar has it: changed only once it's moved more than a little
     float _sinceChest { 0.0f };   // since the shoulders were last seen
     float _sinceChestFrame { 0.0f };  // since the shoulders were last measured, for the filter
     float _chestRest { 0.0f };    // the first frames' average: that posture counts as upright

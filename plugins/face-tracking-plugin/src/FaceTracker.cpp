@@ -10,6 +10,7 @@
 
 #include "FaceTracker.h"
 
+#include <algorithm>
 #include <climits>
 #include <cstring>
 
@@ -51,6 +52,9 @@ const int MIN_FRAME_INTERVAL_MS = 25;  // about 30 frames a second, at most, wha
 const int PERMISSION_CHECK_MS = 500;
 const char* STILL_VARIABLE = "DARKRIDE_FACE_TRACKING_STILL";
 const char* LOW_POWER_VARIABLE = "DARKRIDE_FACE_TRACKING_LOW_POWER";  // 1: as in Low Power Mode, for tests
+// 0: the chest doesn't lean (the body model isn't loaded), for measurements of what the lean costs
+const char* LEAN_VARIABLE = "DARKRIDE_FACE_TRACKING_LEAN";
+const size_t MODEL_TIMES_LOG_EVERY = 150;  // runs of the body model (about 10 s): their times' median and 95th percentile
 const quint64 LOW_POWER_CHECK_EVERY = 30;  // frames, about a second
 const int STILL_FRAME_MS = 33;
 // the face needs no more than this, and a smaller frame costs less to copy
@@ -457,6 +461,8 @@ void FaceTracker::process(const QImage& image) {
         qCDebug(faceTracking) << "frames arrive as" << image.format()
                               << (asTheyAre ? "and are used as they are" : "and are converted");
     }
+    QElapsedTimer frameTime;
+    frameTime.start();
     Output output;
     output.result = _landmarker->process(frame);
     if (_handLandmarker) {
@@ -473,8 +479,25 @@ void FaceTracker::process(const QImage& image) {
         output.hands = _handLandmarker->process(frame);
     }
     if (_poseLandmarker && _frames % BODY_EVERY == 0) {
+        QElapsedTimer bodyTime;
+        bodyTime.start();
         output.body = _poseLandmarker->process(frame);
         output.bodyFresh = true;
+        _bodyTimes.push_back(bodyTime.nsecsElapsed() / 1.0e6f);
+        _frameTimes.push_back(frameTime.nsecsElapsed() / 1.0e6f);
+        if (_bodyTimes.size() >= MODEL_TIMES_LOG_EVERY) {
+            // for measurements: what the body model costs on this tracker's thread, and the whole frame with it
+            auto percentiles = [](std::vector<float>& times) {
+                std::sort(times.begin(), times.end());
+                return QString("median %1 p95 %2").arg(times[times.size() / 2], 0, 'f', 2)
+                                                  .arg(times[times.size() * 95 / 100], 0, 'f', 2);
+            };
+            qCDebug(faceTracking).noquote() << "body model ms over" << _bodyTimes.size() << "runs:"
+                                            << percentiles(_bodyTimes) << "; the frame's models with it:"
+                                            << percentiles(_frameTimes);
+            _bodyTimes.clear();
+            _frameTimes.clear();
+        }
     }
     output.frameSize = image.size();
     output.frame = ++_frames;
@@ -517,6 +540,10 @@ void FaceTracker::loadHands() {
 
 void FaceTracker::loadBody() {
     // without it the hands and the face go on as before: the avatar's chest just doesn't lean
+    if (qEnvironmentVariable(LEAN_VARIABLE) == "0") {
+        qCInfo(faceTracking) << "the chest's lean is off:" << LEAN_VARIABLE << "is 0";
+        return;
+    }
     QFile file(POSE_MODEL_RESOURCE);
     if (!file.open(QIODevice::ReadOnly)) {
         qCWarning(faceTracking) << "the body model isn't in this build";

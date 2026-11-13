@@ -12,7 +12,8 @@
 //
 //  For tests on a computer without a camera: DARKRIDE_FACE_TRACKING_STILL=<a picture file> gives that picture as every
 //  frame instead, or =<a folder of pictures> plays them in name order, over and over, as a 30 fps camera would
-//  (FaceTrackingPlugin then also starts switched on).
+//  (FaceTrackingPlugin then also starts switched on). DARKRIDE_FACE_TRACKING_LEAN=0 leaves the body model out (the
+//  chest doesn't lean), to measure what the lean costs.
 //
 //  Copyright 2026 Darkride.
 //
@@ -132,6 +133,8 @@ private:
     int _bodyFound { 0 };
     int _bodySearched { 0 };
     float _bodyRoll { 0.0f };
+    std::vector<float> _bodyTimes;   // the body model's last runs' times, ms, for the log
+    std::vector<float> _frameTimes;  // the whole frame's models on those runs
     bool _lowPower { false };  // the computer is in Low Power Mode, as last checked
     QTimer* _permissionCheck { nullptr };  // while macOS asks the user, whether they have answered
     std::vector<QImage> _still;  // DARKRIDE_FACE_TRACKING_STILL's picture or pictures, given in place of the camera's
