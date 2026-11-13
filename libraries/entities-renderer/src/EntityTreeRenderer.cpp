@@ -28,8 +28,10 @@
 #include <glm/gtx/quaternion.hpp>
 #include <algorithm>
 #include <queue>
+#include <unordered_set>
 
 #include <QEventLoop>
+#include <QMap>
 #include <QProcessEnvironment>
 #include <QThreadPool>
 #include <QTimer>
@@ -847,12 +849,117 @@ void EntityTreeRenderer::updateChangedEntities(const render::ScenePointer& scene
         // Update all the priority items first
         // if (!_isEditMode && _priorityRenderablesToUpdate.size()>0)
         if (_priorityRenderablesToUpdate.size() > 0) {
+            // TIVOLI_UPDATE_DIAG in the environment (vehicle master plan entry 39, an instrument: nothing is read,
+            // timed or gathered unless the switch is set AND this loop holds more than PRIORITY_DIAG_OVER): what
+            // fills the priority loop, which has no budget and no ceiling. A local entity is always PRIORITIZED;
+            // about a hundred of them re-marked every frame cost 5 ms a frame for two seconds (performance,
+            // 2026-11-13, a Port Amarelle ride)
+            static const bool PRIORITY_DIAG = QProcessEnvironment::systemEnvironment().contains("TIVOLI_UPDATE_DIAG");
+            static const size_t PRIORITY_DIAG_OVER = 50;
+            const bool priorityDiag = PRIORITY_DIAG && _priorityRenderablesToUpdate.size() > PRIORITY_DIAG_OVER;
+            const uint64_t priorityStart = priorityDiag ? usecTimestampNow() : 0;
             for (const auto& renderable : _priorityRenderablesToUpdate) {
                 assert(renderable); // only valid renderables are added to _renderablesToUpdate
                 if (renderable != nullptr) {                    
                     renderable->getEntity()->setNeedsRenderUpdate(true);
                     renderable->updateInScene(scene, transaction);
                     markRenderableRefreshed(renderable, frame);
+                }
+            }
+            if (priorityDiag) {
+                const uint64_t priorityUsecs = usecTimestampNow() - priorityStart;
+                // the dozen named in the last line, with where each was then: on the frame after a line, a second
+                // short line says how many of them have moved since (a line is printed at most once a second).
+                // "Moved" compares the ENTITY's world position, orientation and scaled dimensions from one frame to
+                // the next; it is not the renderer's last drawn transform, so it does not say "drawn elsewhere"
+                struct Named { EntityItemID id; glm::vec3 position; glm::quat rotation; glm::vec3 dimensions; };
+                static std::vector<Named> lastNamed;
+                static uint64_t lastNamedFrame = 0;
+                static uint64_t lastPriorityDiag = 0;
+                if (!lastNamed.empty() && frame == lastNamedFrame + 1) {
+                    int moved = 0, gone = 0;
+                    for (const Named& named : lastNamed) {
+                        EntityItemPointer entity = getEntity(named.id);
+                        if (!entity) {
+                            ++gone;
+                        } else if (entity->getWorldPosition() != named.position || entity->getWorldOrientation() != named.rotation ||
+                                   entity->getScaledDimensions() != named.dimensions) {
+                            ++moved;
+                        }
+                    }
+                    qCDebug(entitiesrenderer) << "priority updates: of the" << (int)lastNamed.size()
+                        << "named in the last line," << moved << "moved or changed size by the next frame," << gone << "are gone";
+                    lastNamed.clear();
+                }
+                if (priorityStart - lastPriorityDiag > USECS_PER_SECOND) {
+                    lastPriorityDiag = priorityStart;
+                    std::unordered_set<EntityItemID> carriedThisFrame;
+                    for (const EntityRendererPointer& renderable : carried) {
+                        if (renderable && renderable->getEntity()) {
+                            carriedThisFrame.insert(renderable->getEntity()->getID());
+                        }
+                    }
+                    QMap<QString, int> byType;
+                    int domainHosted = 0, avatarHosted = 0, localHosted = 0, notVisuallyReady = 0;
+                    QStringList named;
+                    lastNamed.clear();
+                    const int MAX_NAMED = 12;
+                    for (const auto& renderable : _priorityRenderablesToUpdate) {
+                        if (!renderable) {
+                            continue;
+                        }
+                        const EntityItemPointer& entity = renderable->getEntity();
+                        byType[EntityTypes::getEntityTypeName(entity->getType())]++;
+                        const entity::HostType hostType = entity->getEntityHostType();
+                        ++(hostType == entity::HostType::LOCAL ? localHosted
+                               : hostType == entity::HostType::AVATAR ? avatarHosted : domainHosted);
+                        if (!entity->isVisuallyReady()) {
+                            ++notVisuallyReady;
+                        }
+                        if (named.size() < MAX_NAMED) {
+                            QString name = entity->getName();
+                            if (name.isEmpty()) {
+                                name = entity->getID().toString().mid(1, 8);
+                            }
+                            const QUuid parentID = entity->getParentID();
+                            QString parentText = "no parent";
+                            if (!parentID.isNull()) {
+                                bool parentFound = false;
+                                SpatiallyNestablePointer parent = entity->getParentPointer(parentFound);
+                                QString parentName = parentID.toString().mid(1, 8);
+                                QString parentKind = "not found";
+                                if (parentFound && parent) {
+                                    if (parent->getNestableType() == NestableType::Avatar) {
+                                        parentKind = "avatar";
+                                    } else {
+                                        parentKind = "entity";
+                                        EntityItemPointer parentEntity = std::dynamic_pointer_cast<EntityItem>(parent);
+                                        if (parentEntity && !parentEntity->getName().isEmpty()) {
+                                            parentName = parentEntity->getName();
+                                        }
+                                    }
+                                }
+                                const bool parentChanged = changedEntities.count(EntityItemID(parentID)) > 0 ||
+                                                           carriedThisFrame.count(EntityItemID(parentID)) > 0;
+                                parentText = QString("parent %1 (%2, %3 on the changed set)").arg(parentName, parentKind,
+                                                                                                  parentChanged ? "IS" : "NOT");
+                            }
+                            named << QString("%1 (%2, %3, %4)").arg(name, EntityTypes::getEntityTypeName(entity->getType()),
+                                hostType == entity::HostType::LOCAL ? "local" : hostType == entity::HostType::AVATAR ? "avatar" : "world",
+                                parentText);
+                            lastNamed.push_back({ entity->getID(), entity->getWorldPosition(), entity->getWorldOrientation(),
+                                                  entity->getScaledDimensions() });
+                        }
+                    }
+                    lastNamedFrame = frame;
+                    QStringList types;
+                    for (auto it = byType.constBegin(); it != byType.constEnd(); ++it) {
+                        types << QString("%1 %2").arg(it.value()).arg(it.key());
+                    }
+                    qCDebug(entitiesrenderer).noquote() << "priority updates:" << (int)_priorityRenderablesToUpdate.size()
+                        << "updated outside the budget in" << priorityUsecs << "us:" << types.join(", ") << "; by host: world"
+                        << domainHosted << "avatar" << avatarHosted << "local" << localHosted << ";" << notVisuallyReady
+                        << "not visually ready; the first" << (int)named.size() << ":" << named.join(", ");
                 }
             }
         }
