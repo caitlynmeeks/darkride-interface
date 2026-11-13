@@ -674,7 +674,8 @@ void HostInterfaceTests::testWorldLeft() {
 void HostInterfaceTests::testDeliveryCost() {
     // not a check: prints how many signal deliveries a second a gated host makes to a live world's module
     const int WORLD = 9221;
-    const int DELIVERIES = 200000;
+    // the test module's allocator only grows (two pages): few enough deliveries in all to stay inside it
+    const int DELIVERIES = 1200;
     Fixture f;
     QString error;
     QVERIFY2(f.start(error), qPrintable(error));
