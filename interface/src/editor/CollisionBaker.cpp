@@ -38,6 +38,8 @@ namespace {
     const QString COLLISION_MIME_TYPE = "application/octet-stream";
     const int LOAD_WAIT_MSECS = 500;   // a bake waits for its model this long at a time,
     const int MAX_LOAD_WAITS = 120;    // so many times (a minute), then says so
+    // a model too detailed is simplified to within this far of its own surface at the entity's size, in metres
+    const float SIMPLIFY_WITHIN_METRES = 0.02f;
 
     EntityItemPointer findEntity(const QUuid& entityID) {
         auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
@@ -161,18 +163,25 @@ void CollisionBaker::begin() {
         return;
     }
 
+    // how far a simplified shape may lie from the model's own, as a share of the model's largest side: the bake's own
+    // limit, or tighter for a large entity, so a long road is held to centimetres
+    const glm::vec3 size = findEntity(entityID)->getScaledDimensions();
+    const float largest = glm::max(size.x, glm::max(size.y, size.z));
+    const float maxSimplifyError = largest > 0.0f ? glm::min(collisionbake::MAX_SIMPLIFY_ERROR, SIMPLIFY_WITHIN_METRES / largest)
+                                                  : collisionbake::MAX_SIMPLIFY_ERROR;
+
     // the worker holds the model by its shared pointer and only reads it
     QPointer<CollisionBaker> self(this);
-    QtConcurrent::run([self, entityID, model]() {
+    QtConcurrent::run([self, entityID, model, maxSimplifyError]() {
         Baked baked;
         hfm::CollisionMesh mesh;
-        if (collisionbake::bake(*model, mesh, baked.error)) {
+        if (collisionbake::bake(*model, mesh, baked.error, maxSimplifyError)) {
             hfm::collisionfile::ReadResult result = hfm::collisionfile::ReadResult::Ok;
             baked.bytes = hfm::collisionfile::write(mesh, &result);
             baked.triangles = (int)mesh.numTriangles();
             if (baked.bytes.isEmpty()) {
                 baked.error = mesh.numTriangles() > hfm::collisionfile::MAX_TRIANGLES
-                    ? QString("Too detailed to drive on: choose a simpler Collision Model")
+                    ? QString(collisionbake::TOO_DETAILED)
                     : QString("Its shape couldn't be written (%1)").arg(hfm::collisionfile::describe(result));
             }
         } else if (baked.error.isEmpty()) {
