@@ -13,6 +13,8 @@
 #ifndef hifi_Editor_h
 #define hifi_Editor_h
 
+#include <memory>
+
 #include <QtCore/QByteArray>
 #include <QtGui/QColor>
 #include <QtCore/QElapsedTimer>
@@ -571,6 +573,8 @@ private:
     bool _collisionBakerConnected { false };
     // a Model's two sources as judged (collisionsource::Kind), and the Models being judged now
     struct DriveableSources;    // Editor.cpp
+    struct DriveableJudging;
+    void judgeNextDriveable(const std::shared_ptr<DriveableJudging>& judging);
     QSet<QUuid> _driveableJudging;
     void continueDriveableBakes(const QList<QUuid>& ids, const QHash<QUuid, DriveableSources>& sources);
     QStatusBar* _statusBar { nullptr };   // the bottom of the window, in build mode: notes go there

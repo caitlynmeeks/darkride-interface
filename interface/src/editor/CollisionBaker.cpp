@@ -123,7 +123,7 @@ CollisionBaker::State CollisionBaker::state(const QUuid& entityID) const {
     // the file says which of the two models it was made from: held against the Collision Model the entity names
     auto header = _headers.constFind(fileURL);
     if (header != _headers.constEnd()) {
-        const bool named = !collisionrules::collisionModelOf(model->getUserData()).isEmpty();
+        const bool named = !collisionModelIn(entityID, model->getUserData()).isEmpty();
         const bool fromOne = collisionbake::isFromCollisionModel(header->bakeVersion);
         if (fromOne != named) {
             return fromOne ? State::Custom : State::Changed;
@@ -140,7 +140,24 @@ const hfm::collisionfile::Header* CollisionBaker::headerOf(const QUuid& entityID
 
 QString CollisionBaker::collisionModelAddress(const QUuid& entityID) const {
     auto model = std::dynamic_pointer_cast<ModelEntityItem>(findEntity(entityID));
-    return model ? collisionrules::collisionModelOf(model->getUserData()) : QString();
+    return model ? collisionModelIn(entityID, model->getUserData()) : QString();
+}
+
+QString CollisionBaker::collisionModelIn(const QUuid& entityID, const QString& userData) const {
+    if (userData.isEmpty()) {
+        return QString();
+    }
+    auto known = _named.constFind(entityID);
+    if (known != _named.constEnd() && known->userData == userData) {
+        return known->address;
+    }
+    const int MAX_REMEMBERED = 4096;    // entities long gone are let go with the rest
+    if (_named.size() >= MAX_REMEMBERED) {
+        _named.clear();
+    }
+    const QString address = collisionrules::collisionModelOf(userData);
+    _named.insert(entityID, NamedCollisionModel { userData, address });
+    return address;
 }
 
 bool CollisionBaker::fromCollisionModel(const QUuid& entityID) const {

@@ -163,6 +163,14 @@ private:
     };
     QHash<QUuid, Compared> _compared;
     QSet<QUuid> _comparing;   // on a worker now
+    // An entity's Collision Model as last read from its user data, with that text: the text is parsed again only when
+    // it is another (the Inspector asks once a second for every Model selected).
+    struct NamedCollisionModel {
+        QString userData;
+        QString address;
+    };
+    mutable QHash<QUuid, NamedCollisionModel> _named;
+    QString collisionModelIn(const QUuid& entityID, const QString& userData) const;
 };
 
 #endif // hifi_CollisionBaker_h

@@ -5091,6 +5091,15 @@ struct Editor::DriveableSources {
     collisionsource::Kind collisionModel { collisionsource::Kind::None };
 };
 
+// the Models of one press while their sources are judged, one Model after another
+struct Editor::DriveableJudging {
+    QList<QUuid> ids;
+    QHash<QUuid, DriveableSources> sources;
+    collisionsource::Rules rules;
+    int next { 0 };
+    int waiting { 0 };
+};
+
 // the builder's own action (the Build menu): with the Inspector's button and its own edits, the only start of a bake
 bool Editor::isPrivateFileOfMine(const QString& address) const {
     if (QUrl(address).scheme() == URL_SCHEME_TEA) {
@@ -5169,37 +5178,45 @@ void Editor::startDriveableBakes(const QList<QUuid>& ids) {
     rules.isOurContentHost = NetworkingConstants::isOurContentHost;
     rules.isPrivateAddress = ScriptNetworkPolicy::isPrivateAddress;
     rules.isLocalHostName = ScriptNetworkPolicy::isLocalHostName;
-    struct Judging {
-        QList<QUuid> ids;
-        QHash<QUuid, DriveableSources> sources;
-        int waiting { 0 };
-    };
-    auto judging = std::make_shared<Judging>();
+    auto judging = std::make_shared<DriveableJudging>();
     judging->ids = wanted;
-    judging->waiting = wanted.size() * 2;
-    setStatus("Make Drivable: checking where the models are…");
+    judging->rules = rules;
     for (const QUuid& id : wanted) {
         _driveableJudging.insert(id);
-        const QString addresses[2] = { baker->modelAddress(id), baker->collisionModelAddress(id) };
-        for (int which = 0; which < 2; ++which) {
-            const QString address = addresses[which];
-            collisionsource::judge(NetworkAccessManager::getInstance(), address, rules, this,
-                    [this, judging, id, which, address](collisionsource::Kind kind) {
-                // a file the My Files listing calls private is private, whatever else was learnt
-                if (kind == collisionsource::Kind::Public && isPrivateFileOfMine(address)) {
-                    kind = collisionsource::Kind::Private;
-                }
-                DriveableSources& at = judging->sources[id];
-                (which == 0 ? at.model : at.collisionModel) = kind;
-                (which == 0 ? at.modelAddress : at.collisionModelAddress) = address;
-                if (--judging->waiting == 0) {
-                    for (const QUuid& judged : judging->ids) {
-                        _driveableJudging.remove(judged);
-                    }
-                    continueDriveableBakes(judging->ids, judging->sources);
-                }
-            });
+    }
+    setStatus("Make Drivable: checking where the models are…");
+    judgeNextDriveable(judging);
+}
+
+// One Model's two sources at a time: at most two small requests are out at once, however many Models a press covers,
+// so they never stand in front of what the world is loading.
+void Editor::judgeNextDriveable(const std::shared_ptr<DriveableJudging>& judging) {
+    if (judging->next >= judging->ids.size()) {
+        for (const QUuid& judged : judging->ids) {
+            _driveableJudging.remove(judged);
         }
+        continueDriveableBakes(judging->ids, judging->sources);
+        return;
+    }
+    auto baker = DependencyManager::get<CollisionBaker>();
+    const QUuid id = judging->ids[judging->next++];
+    const QString addresses[2] = { baker->modelAddress(id), baker->collisionModelAddress(id) };
+    judging->waiting = 2;
+    for (int which = 0; which < 2; ++which) {
+        const QString address = addresses[which];
+        collisionsource::judge(NetworkAccessManager::getInstance(), address, judging->rules, this,
+                [this, judging, id, which, address](collisionsource::Kind kind) {
+            // a file the My Files listing calls private is private, whatever else was learnt
+            if (kind == collisionsource::Kind::Public && isPrivateFileOfMine(address)) {
+                kind = collisionsource::Kind::Private;
+            }
+            DriveableSources& at = judging->sources[id];
+            (which == 0 ? at.model : at.collisionModel) = kind;
+            (which == 0 ? at.modelAddress : at.collisionModelAddress) = address;
+            if (--judging->waiting == 0) {
+                judgeNextDriveable(judging);
+            }
+        });
     }
 }
 
