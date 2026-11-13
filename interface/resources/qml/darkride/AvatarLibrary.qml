@@ -18,6 +18,10 @@
 //  opening (refresh), and `items` and `recent` are replaced only when what they hold changed, so an opening with nothing
 //  new, or wearing an avatar that is listed already, rebuilds no row. My Files' last list is kept per account (a cache,
 //  filesSetting) and shown at once while My Files is asked again, so a slow answer never shows an empty list.
+//  A My Files avatar is worn by its id link (<files host>/f/<id>/<name>, from the listing): the link other people are
+//  served for a private file, and one that survives a move. Its path link (<files host>/<user>/<path>) stays the entry's
+//  key, and keyOf reads an id link listed in My Files as that key (linkKeys), so a row, a favourite and Recent match
+//  whichever of the two links wore the avatar.
 //
 //  Copyright 2026 Darkride.
 //
@@ -77,10 +81,12 @@ QtObject {
     property string filesKeptText: ""    // what the setting holds, so an unchanged answer writes nothing
 
     // what the three places held when last read
-    property var filesRead: []           // My Files' avatars: [{ key, url, title, folder, picture, updated, isPrivate, legacy }]
+    property var filesRead: []           // My Files' avatars: [{ key, url, pathUrl, filesPath, idKey, title, folder, picture,
+                                         //   updated, isPrivate, legacy }]; set with setFilesRead
     property var favoritesRead: ({})     // AvatarBookmarks.getBookmarks()
     property var recentRead: []          // [{ url, name, worn, isDefault }], newest first
-    property var autoPicturesRead: ({})  // the pictures taken by themselves, by key: "file:///…jpg?<taken>"
+    property var autoPicturesRead: ({})  // the pictures taken by themselves, by the link worn: "file:///…jpg?<taken>"
+    property var linkKeys: ({})          // a My Files avatar's id link (as plainKeyOf gives it) -> its entry's key
     property var entriesByKey: ({})      // the entries of `items` and `recent` by key, for entryFor
     property string itemsSignature: ""
     property string recentSignature: ""
@@ -95,7 +101,13 @@ QtObject {
     // The link as one key: a tea:// address becomes the files host's https one, the scheme and host are lower case,
     // and the rest is read as decoded ("TEST%20AVATAR.fst" and "TEST AVATAR.fst" are one avatar; decodeURI leaves
     // the characters that shape an address, such as %2F, as they are). A web path's case matters, so it is kept.
+    // A My Files avatar's id link is its path link's key (linkKeys).
     function keyOf(url) {
+        var key = plainKeyOf(url);
+        return linkKeys[key] || key;
+    }
+
+    function plainKeyOf(url) {
         var address = String(url || "").trim();
         var decoded = function (rest) {
             try {
@@ -161,14 +173,15 @@ QtObject {
         favoritesRead = AvatarBookmarks.getBookmarks() || {};
     }
 
-    // the pictures the app took by itself of the avatars worn, by key
+    // the pictures the app took by itself of the avatars worn, by the link worn (rebuild keys them, once My Files'
+    // id links are known)
     function readAutoPictures() {
         var taken = typeof AvatarThumbnails !== "undefined" && AvatarThumbnails.autoPictures ? AvatarThumbnails.autoPictures() || {} : {};
-        var byKey = {};
+        var byLink = {};
         Object.keys(taken).forEach(function (url) {
-            byKey[keyOf(url)] = String(taken[url]);
+            byLink[url] = String(taken[url]);
         });
-        autoPicturesRead = byKey;
+        autoPicturesRead = byLink;
     }
 
     // the signed-in account's name hashed, or "" (signed out, or its name not known yet)
@@ -201,10 +214,10 @@ QtObject {
         // its base must be on the files host, as an answer's is (security, 11-11)
         var ok = !!kept && typeof kept.url === "string" && kept.url.toLowerCase().indexOf(filesHost().toLowerCase() + "/") === 0
             && Array.isArray(kept.avatars);
-        filesRead = ok ? avatarsFrom({ url: kept.url, avatars: kept.avatars.filter(function (a) {
+        setFilesRead(ok ? avatarsFrom({ url: kept.url, avatars: kept.avatars.filter(function (a) {
             return Array.isArray(a) && typeof a[0] === "string" && /^\/.*\.fst$/i.test(a[0]) && typeof a[1] === "string"
                 && typeof a[2] === "number";
-        }) }) : [];
+        }) }) : []);
         filesKnown = ok;
         filesKeptText = ok ? stored : "";
     }
@@ -257,7 +270,7 @@ QtObject {
     function fetchMyFiles() {
         if (!AccountServices.loggedIn) {
             if (filesRead.length > 0 || status !== "" || filesKnown) {
-                filesRead = [];
+                setFilesRead([]);
                 filesKnown = false;
                 status = "";
                 rebuild();
@@ -286,7 +299,7 @@ QtObject {
             console.log("Avatar: My Files listed " + (data.files || []).length + " files, " + list.avatars.length
                         + " avatars, in " + (Date.now() - started) + " ms");
             status = "";
-            filesRead = avatarsFrom(list);
+            setFilesRead(avatarsFrom(list));
             filesKnown = true;
             if (asked !== "") {
                 var text = JSON.stringify({ url: list.url, avatars: list.avatars.slice(0, filesKept) });
@@ -315,7 +328,8 @@ QtObject {
     }
 
     // My Files' answer as only what the list needs, in the form its last list is kept: the files host's base, and per
-    // .fst its path, its picture's path with the picture's date ("" when none), its date (ms), 1 when private
+    // .fst its path, its picture's path with the picture's date ("" when none), its date (ms), 1 when private, and its
+    // id link from the files host's root ("/f/<id>/<name>", "" when the listing gave none that names this file)
     function listed(data) {
         var files = data.files || [];
         var pathOf = function (file) { return file.key.charAt(0) === "/" ? file.key : "/" + file.key; };
@@ -334,10 +348,52 @@ QtObject {
             var path = pathOf(file);
             var picture = pictureFor(keys, path.substring(0, path.lastIndexOf("/") + 1), path.split("/").pop().replace(/\.fst$/i, ""));
             // the picture's date in its address, so a new picture isn't the old one cached
-            avatars.push([path, picture !== "" ? picture + "?" + updated[picture] : "", Date.parse(file.updated) || 0, file.tea ? 1 : 0]);
+            avatars.push([path, picture !== "" ? picture + "?" + updated[picture] : "", Date.parse(file.updated) || 0, file.tea ? 1 : 0,
+                          idLinkPath(String(data.url || ""), String(file.url || ""), path)]);
         });
         avatars.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
         return { url: String(data.url || "").replace(/\/$/, ""), avatars: avatars };
+    }
+
+    // the files host's root of a My Files base ("https://files.<host>/<user>" -> "https://files.<host>")
+    function rootOf(base) {
+        var root = /^(https?:\/\/[^\/?#]+)/i.exec(base);
+        return root ? root[1] : "";
+    }
+
+    // an id link's path from the files host's root ("/f/<id>/<name>"), when link is one on base's host whose name is the
+    // .fst's at path, else "": an id link can't stand in for another file (as AvatarThumbnails.myFilesPlace checks)
+    function idLinkPath(base, link, path) {
+        var root = rootOf(base);
+        if (root === "" || link.toLowerCase().indexOf(root.toLowerCase() + "/f/") !== 0) {
+            return "";
+        }
+        var rest = link.substring(root.length);
+        return idLinkFits(rest, path) ? rest : "";
+    }
+
+    function idLinkFits(rest, path) {
+        var parts = /^\/f\/[^\/?#]+\/([^\/?#]+)$/.exec(rest);
+        if (!parts) {
+            return false;
+        }
+        try {
+            return decodeURIComponent(parts[1]) === path.split("/").pop();
+        } catch (e) {
+            return false;   // a stray %
+        }
+    }
+
+    // My Files' avatars, and their id links read as their keys
+    function setFilesRead(found) {
+        var keys = {};
+        found.forEach(function (file) {
+            if (file.idKey !== "") {
+                keys[file.idKey] = file.key;
+            }
+        });
+        linkKeys = keys;
+        filesRead = found;
     }
 
     // the entries of My Files' avatars from what listed() gives (or the last list kept)
@@ -345,8 +401,11 @@ QtObject {
         var found = list.avatars.map(function (a) {
             var path = a[0];
             var folder = path.substring(0, path.lastIndexOf("/") + 1);
-            var url = list.url + path;
-            return { key: keyOf(url), url: url, title: path.split("/").pop().replace(/\.fst$/i, ""),
+            var pathUrl = list.url + path;
+            // worn by its id link when it has one: others are served that even when the file is private
+            var idUrl = typeof a[4] === "string" && idLinkFits(a[4], path) ? rootOf(list.url) + a[4] : "";
+            return { key: plainKeyOf(pathUrl), url: idUrl || pathUrl, pathUrl: pathUrl, filesPath: path,
+                     idKey: idUrl !== "" ? plainKeyOf(idUrl) : "", title: path.split("/").pop().replace(/\.fst$/i, ""),
                      folder: folder.replace(/^\/|\/$/g, ""), picture: a[1] !== "" ? pictureSource(list.url + a[1]) : "",
                      updated: a[2], isPrivate: !!a[3], legacy: /^\/legacy\//i.test(path) };
         });
@@ -371,7 +430,7 @@ QtObject {
         var order = [];
         var entryAt = function (key, url) {
             if (!byKey[key]) {
-                byKey[key] = { key: key, url: url, filesTitle: "", wornName: "", folder: "", picture: "", updated: 0,
+                byKey[key] = { key: key, url: url, filesPath: "", filesTitle: "", wornName: "", folder: "", picture: "", updated: 0,
                                isPrivate: false, legacy: false, inMyFiles: false, favorite: false, favoriteName: "",
                                savedLook: false, inRecent: false };
                 order.push(key);
@@ -384,6 +443,7 @@ QtObject {
         filesRead.forEach(function (file) {
             var entry = entryAt(file.key, file.url);
             entry.inMyFiles = true;
+            entry.filesPath = file.filesPath;
             entry.filesTitle = file.title;
             entry.folder = file.folder;
             entry.picture = file.picture;
@@ -422,6 +482,12 @@ QtObject {
             }
         });
 
+        // the pictures taken by themselves, by key: an avatar worn by either of its links has its picture
+        var autoPictures = {};
+        Object.keys(autoPicturesRead).forEach(function (url) {
+            autoPictures[keyOf(url)] = autoPicturesRead[url];
+        });
+
         var newItems = order.map(function (key) {
             var raw = byKey[key];
             var local = isLocalLink(raw.url);
@@ -432,10 +498,10 @@ QtObject {
                 : source === "local" ? "On this computer" : hostOf(raw.url);
             var fileName = fileNameOf(raw.url);
             return {
-                key: key, url: raw.url, link: link, title: title, fileName: fileName, folder: raw.folder,
+                key: key, url: raw.url, link: link, title: title, fileName: fileName, folder: raw.folder, filesPath: raw.filesPath,
                 host: hostOf(raw.url), source: source, subtitle: subtitle,
                 keywords: [title, fileName, raw.folder, link].join(" "),
-                picture: raw.picture || autoPicturesRead[key] || "", updated: raw.updated, isPrivate: raw.isPrivate, badge: raw.isPrivate ? "private" : "",
+                picture: raw.picture || autoPictures[key] || "", updated: raw.updated, isPrivate: raw.isPrivate, badge: raw.isPrivate ? "private" : "",
                 inMyFiles: raw.inMyFiles, favorite: raw.favorite, favoriteName: raw.favoriteName, local: local,
                 legacy: raw.legacy, savedLook: raw.savedLook, recentOnly: !raw.inMyFiles && !raw.favorite
             };
@@ -447,7 +513,7 @@ QtObject {
             if (record.isDefault) {
                 return { key: "default", url: record.url, link: webUrl(record.url), title: "Default", fileName: fileNameOf(record.url),
                          folder: "", host: hostOf(record.url), source: "default", subtitle: "Default", keywords: "Default",
-                         picture: autoPicturesRead[keyOf(record.url)] || "", updated: 0, isPrivate: false, badge: "", inMyFiles: false, favorite: false,
+                         picture: autoPictures[keyOf(record.url)] || "", updated: 0, isPrivate: false, badge: "", inMyFiles: false, favorite: false,
                          favoriteName: "", local: false, legacy: false, savedLook: false, recentOnly: false,
                          lastWorn: record.worn || 0 };
             }

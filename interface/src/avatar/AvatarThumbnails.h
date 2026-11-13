@@ -49,12 +49,14 @@ public:
     Q_INVOKABLE void take(QJSValue callback);
     /// a picture made from the image at path (a file:// address or a local path): callback(error, url)
     Q_INVOKABLE void fromFile(const QString& path, QJSValue callback);
-    /// { folder, name } of an avatar's .fst in the signed-in user's My Files ("/avatars/meehae", "meehae"), or {}
-    Q_INVOKABLE QVariantMap myFilesPlace(const QString& fstUrl) const;
+    /// { folder, name } of an avatar's .fst in the signed-in user's My Files ("/avatars/meehae", "meehae"), or {}.
+    /// fstUrl is its path link (<files host>/<user>/<path>, tea://<user>/<path>) or, with myFilesKey (the .fst's path in
+    /// the My Files listing, "/avatars/meehae/meehae.fst"), its id link (<files host>/f/<id>/<name>), which names no path
+    Q_INVOKABLE QVariantMap myFilesPlace(const QString& fstUrl, const QString& myFilesKey = QString()) const;
     /// the path in My Files an avatar's picture has ("/avatars/meehae/meehae.preview.jpg"), or "" when it isn't yours
-    Q_INVOKABLE QString pictureKey(const QString& fstUrl) const;
+    Q_INVOKABLE QString pictureKey(const QString& fstUrl, const QString& myFilesKey = QString()) const;
     /// uploads the picture at pictureUrl as <name>.preview.jpg beside the .fst: callback(error, url)
-    Q_INVOKABLE void upload(const QString& pictureUrl, const QString& fstUrl, QJSValue callback);
+    Q_INVOKABLE void upload(const QString& pictureUrl, const QString& fstUrl, const QString& myFilesKey, QJSValue callback);
 
     /// the picture's file name for an .fst named name, as the uploads store it ("Auxi Day" → "Auxi_Day.preview.jpg")
     static QString pictureName(const QString& name);
