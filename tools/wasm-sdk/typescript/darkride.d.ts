@@ -711,6 +711,8 @@ interface AvatarListApi {
     setAvatarSortCoefficientValue(name: string, value: number): void;
     getPalData(specificAvatarIdentifiers: string[]): { [key: string]: any };
     getPalData(): { [key: string]: any };
+    findRayIntersection(ray: PickRay, avatarsToInclude?: Uuid[], avatarsToDiscard?: Uuid[], pickAgainstMesh?: boolean): RayToAvatarIntersectionResult;
+    setAvatarSortCoefficient(name: string, value: number): void;
     readonly avatarAddedEvent: Signal<(sessionUUID: Uuid) => void>;
     readonly avatarRemovedEvent: Signal<(sessionUUID: Uuid) => void>;
     readonly avatarSessionChangedEvent: Signal<(sessionUUID: Uuid, oldUUID: Uuid) => void>;
@@ -743,6 +745,8 @@ interface AvatarManagerApi {
     setAvatarSortCoefficientValue(name: string, value: number): void;
     getPalData(specificAvatarIdentifiers: string[]): { [key: string]: any };
     getPalData(): { [key: string]: any };
+    findRayIntersection(ray: PickRay, avatarsToInclude?: Uuid[], avatarsToDiscard?: Uuid[], pickAgainstMesh?: boolean): RayToAvatarIntersectionResult;
+    setAvatarSortCoefficient(name: string, value: number): void;
     readonly avatarAddedEvent: Signal<(sessionUUID: Uuid) => void>;
     readonly avatarRemovedEvent: Signal<(sessionUUID: Uuid) => void>;
     readonly avatarSessionChangedEvent: Signal<(sessionUUID: Uuid, oldUUID: Uuid) => void>;
@@ -1169,6 +1173,8 @@ interface EntitiesApi {
     getStaticCertificateJSON(entityID: Uuid): string;
     verifyStaticCertificateProperties(entityID: Uuid): boolean;
     getPropertyInfo(propertyName: string): any;
+    findRayIntersection(ray: PickRay, precisionPicking?: boolean, entityIdsToInclude?: Uuid[], entityIdsToDiscard?: Uuid[], visibleOnly?: boolean, collidableOnly?: boolean): RayToEntityIntersectionResult;
+    getMultipleEntityProperties(entityIDs: Uuid[], desiredProperties?: string | string[]): EntityProperties[];
     readonly collisionWithEntity: Signal<(idA: Uuid, idB: Uuid, collision: Collision) => void>;
     readonly canAdjustLocksChanged: Signal<(canAdjustLocks: boolean) => void>;
     readonly canRezChanged: Signal<(canRez: boolean) => void>;
@@ -1451,6 +1457,8 @@ interface LaserPointersApi {
     isLeftHand(uid: number): boolean;
     isRightHand(uid: number): boolean;
     isMouse(uid: number): boolean;
+    setIgnoreItems(uid: number, items: Uuid[]): void;
+    setIncludeItems(uid: number, items: Uuid[]): void;
 }
 /** `LaserPointers` (LaserPointerScriptingInterface). */
 declare const LaserPointers: LaserPointersApi;
@@ -2300,6 +2308,7 @@ interface OverlaysApi {
     findRayIntersectionVector(ray: PickRay, precisionPicking: boolean, include: Uuid[], discard: Uuid[], visibleOnly: boolean, collidableOnly: boolean): any;
     findRayIntersectionVector(ray: PickRay, precisionPicking: boolean, include: Uuid[], discard: Uuid[], visibleOnly: boolean): any;
     findRayIntersectionVector(ray: PickRay, precisionPicking: boolean, include: Uuid[], discard: Uuid[]): any;
+    findRayIntersection(ray: PickRay, precisionPicking?: boolean, include?: Uuid[], discard?: Uuid[], visibleOnly?: boolean, collidableOnly?: boolean): any;
     readonly overlayDeleted: Signal<(id: Uuid) => void>;
     readonly mousePressOnOverlay: Signal<(id: Uuid, event: PointerEvent) => void>;
     readonly mouseDoublePressOnOverlay: Signal<(id: Uuid, event: PointerEvent) => void>;
@@ -2432,6 +2441,8 @@ interface PicksApi {
     isLeftHand(uid: number): boolean;
     isRightHand(uid: number): boolean;
     isMouse(uid: number): boolean;
+    setIgnoreItems(uid: number, items: Uuid[]): void;
+    setIncludeItems(uid: number, items: Uuid[]): void;
     readonly PICK_BYPASS_IGNORE: number;
     perFrameTimeBudget: number;
 }
@@ -2489,6 +2500,8 @@ interface PointersApi {
     isRightHand(uid: number): boolean;
     isMouse(uid: number): boolean;
     getPointerProperties(uid: number): { [key: string]: any };
+    setIgnoreItems(uid: number, items: Uuid[]): void;
+    setIncludeItems(uid: number, items: Uuid[]): void;
 }
 /** `Pointers` (PointerScriptingInterface). */
 declare const Pointers: PointersApi;
@@ -2563,6 +2576,8 @@ interface RayPickApi {
     isLeftHand(uid: number): boolean;
     isRightHand(uid: number): boolean;
     isMouse(uid: number): boolean;
+    setIgnoreItems(uid: number, items: Uuid[]): void;
+    setIncludeItems(uid: number, items: Uuid[]): void;
 }
 /** `RayPick` (RayPickScriptingInterface). */
 declare const RayPick: RayPickApi;

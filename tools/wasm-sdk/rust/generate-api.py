@@ -109,6 +109,31 @@ while with let static yield await implements interface package private protected
 RUST_TAKEN = {"Connection", "Error", "FromHost", "Object", "Result", "Value", "Option", "Vec", "String", "Self"}
 CLIENT_ONLY = "Not for a world's script: only a script the visitor runs themselves has it."
 
+# What the JavaScript runtime (tools/wasm-js/runtime.js, extraMembers) adds to an engine object by its class: the
+# forms JavaScript scripts have always called, which the API list cannot show. TypeScript only: Rust calls the
+# listed forms (findRayIntersectionVector, ...).
+ITEM_LISTS = ["setIgnoreItems(uid: number, items: Uuid[]): void;", "setIncludeItems(uid: number, items: Uuid[]): void;"]
+RUNTIME_ADDED = {
+    "EntityScriptingInterface": [
+        "findRayIntersection(ray: PickRay, precisionPicking?: boolean, entityIdsToInclude?: Uuid[], "
+        "entityIdsToDiscard?: Uuid[], visibleOnly?: boolean, collidableOnly?: boolean): RayToEntityIntersectionResult;",
+        "queryPropertyMetadata(entityID: Uuid, property: \"script\" | \"serverScripts\", "
+        "callback: (error: Error | undefined, result: any) => void): any;",
+        "getMultipleEntityProperties(entityIDs: Uuid[], desiredProperties?: string | string[]): EntityProperties[];",
+    ],
+    "AvatarManager": [
+        "findRayIntersection(ray: PickRay, avatarsToInclude?: Uuid[], avatarsToDiscard?: Uuid[], "
+        "pickAgainstMesh?: boolean): RayToAvatarIntersectionResult;",
+        "setAvatarSortCoefficient(name: string, value: number): void;",
+    ],
+    "Overlays": [
+        "findRayIntersection(ray: PickRay, precisionPicking?: boolean, include?: Uuid[], discard?: Uuid[], "
+        "visibleOnly?: boolean, collidableOnly?: boolean): any;",
+    ],
+    "PickScriptingInterface": ITEM_LISTS, "RayPickScriptingInterface": ITEM_LISTS,
+    "LaserPointerScriptingInterface": ITEM_LISTS, "PointerScriptingInterface": ITEM_LISTS,
+}
+
 TYPESCRIPT_HEAD = """\
 //
 //  darkride.d.ts
@@ -618,6 +643,11 @@ def generate_typescript(api, world, enums):
             declared = typescript_arguments(enums, global_name, method["parameters"])
             documented("    ", [CLIENT_ONLY if has and method["signature"] not in has[0] else ""])
             emit(f"    {method['name']}({declared}): {type_of(enums, global_name, method['returns'])[3]};")
+        for added in RUNTIME_ADDED.get(meta["class"], []):
+            name = added.split("(")[0]
+            if name not in used:
+                used.add(name)
+                emit(f"    {added}")
         for signal in own_signals(meta):
             if signal["name"] in used:
                 continue
