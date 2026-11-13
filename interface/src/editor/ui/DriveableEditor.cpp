@@ -86,11 +86,12 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
     }
     if (ids.size() > 1) {
         // several: how many can be driven on, and one button for those that can't yet
-        int driveable = 0, working = 0, canBake = 0, changed = 0;
+        int driveable = 0, working = 0, canBake = 0, changed = 0, gone = 0;
         for (const QUuid& id : ids) {
             switch (baker->state(id)) {
                 case CollisionBaker::State::Driveable: driveable++; break;
                 case CollisionBaker::State::Changed: driveable++; changed++; break;
+                case CollisionBaker::State::Gone: driveable++; gone++; break;
                 case CollisionBaker::State::Working: working++; break;
                 case CollisionBaker::State::NotYet: canBake += baker->refusal(id).isEmpty() ? 1 : 0; break;
                 default: break;
@@ -101,7 +102,11 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
         if (working == 0 && changed > 0) {
             line += QString("; %1 changed since").arg(changed);
         }
-        button = working > 0 ? QString() : canBake > 0 ? QString("Make Driveable") : changed > 0 ? QString("Update") : QString();
+        if (working == 0 && gone > 0) {
+            line += QString("; %1 with a collision file that is private or gone").arg(gone);
+        }
+        button = working > 0 ? QString() : canBake > 0 ? QString("Make Driveable")
+            : changed + gone > 0 ? QString("Update") : QString();
         return;
     }
     const QUuid id = ids.first();
@@ -117,6 +122,13 @@ void DriveableEditor::words(const QList<QUuid>& ids, const QString& lastProblem,
         }
         case CollisionBaker::State::Changed:
             line = "The model changed: vehicles still drive on the old shape";
+            button = "Update";
+            break;
+        case CollisionBaker::State::Gone:
+            // the world's server keeps the file it fetched until it next starts, so vehicles drive on for now
+            line = lastProblem.isEmpty()
+                ? QString("Its collision file is private or gone: vehicles will stop driving on this when the world restarts")
+                : lastProblem.endsWith('.') ? lastProblem : lastProblem + ".";
             button = "Update";
             break;
         case CollisionBaker::State::Working:
@@ -167,7 +179,8 @@ void DriveableEditor::press() {
     auto baker = DependencyManager::get<CollisionBaker>();
     for (const QUuid& id : _ids) {
         const CollisionBaker::State state = baker->state(id);
-        if ((state == CollisionBaker::State::NotYet || state == CollisionBaker::State::Changed) && baker->refusal(id).isEmpty()) {
+        if ((state == CollisionBaker::State::NotYet || state == CollisionBaker::State::Changed
+                || state == CollisionBaker::State::Gone) && baker->refusal(id).isEmpty()) {
             _problems.remove(id);
             baker->bake(id);
         }

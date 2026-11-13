@@ -47,6 +47,7 @@ public:
         NotApplicable,  // not a Model, or its shape is not the static mesh, or it is dynamic: no line
         Driveable,      // its collision file is recorded
         Changed,        // recorded, but made from another model than the one shown, or by an earlier bake
+        Gone,           // recorded, but the file was made private or deleted: the world can't fetch it any more
         NotYet,         // none recorded
         Working         // being made, or waiting its turn
     };
@@ -107,6 +108,9 @@ private:
     // what a recorded file was made from, by its address
     QHash<QString, hfm::collisionfile::Header> _headers;
     QSet<QString> _headersAsked;
+    // files whose address answered "private or gone", with when (msecs since the epoch): asked again now and then,
+    // since their owner can make them public again
+    QHash<QString, qint64> _gone;
     // an entity's file against the model shown: compared once for each pair of addresses
     struct Compared {
         QString fileURL;

@@ -14,6 +14,7 @@
 #include <algorithm>
 
 #include <QtConcurrent/QtConcurrentRun>
+#include <QtCore/QDateTime>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
@@ -45,6 +46,7 @@ namespace {
     // a file's source extents against the shown model's, in the model's own units: the same model gives them bit for
     // bit, so this much allows only for a model exported again with rounding
     const float SAME_EXTENTS_WITHIN = 0.001f;
+    const qint64 GONE_ASK_AGAIN_MSECS = 30 * 1000;   // a file that answered "private or gone" is asked for this often
 
     EntityItemPointer findEntity(const QUuid& entityID) {
         auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
@@ -94,6 +96,9 @@ CollisionBaker::State CollisionBaker::state(const QUuid& entityID) const {
     if (!hfm::collisionfile::isFileName(QUrl(fileURL).path())) {
         return State::NotYet;
     }
+    if (_gone.contains(fileURL)) {
+        return State::Gone;
+    }
     auto compared = _compared.constFind(entityID);
     if (compared != _compared.constEnd() && compared->fileURL == fileURL && compared->modelURL == model->getModelURL()
             && compared->changed) {
@@ -120,8 +125,10 @@ void CollisionBaker::look(const QUuid& entityID) {
         return;
     }
     auto header = _headers.constFind(fileURL);
-    if (header == _headers.constEnd()) {
+    if (header == _headers.constEnd() || _gone.contains(fileURL)) {
         askHeader(fileURL);
+    }
+    if (header == _headers.constEnd()) {
         return;
     }
     const QString modelURL = model->getModelURL();
@@ -164,13 +171,30 @@ void CollisionBaker::askHeader(const QString& url) {
     if (_headersAsked.contains(url) || !collisionfetch::isWebAddress(address)) {
         return;
     }
+    auto gone = _gone.constFind(url);
+    if (gone != _gone.constEnd() && QDateTime::currentMSecsSinceEpoch() - gone.value() < GONE_ASK_AGAIN_MSECS) {
+        return;
+    }
     _headersAsked.insert(url);
-    collisionfetch::header(NetworkAccessManager::getInstance(), address, this, [this, url](const QByteArray& bytes) {
-        hfm::collisionfile::Header header;
-        if (hfm::collisionfile::readHeader(bytes, header) != hfm::collisionfile::ReadResult::Ok) {
-            _headersAsked.remove(url);   // asked again at the next look, should the file come within reach
+    collisionfetch::header(NetworkAccessManager::getInstance(), address, this,
+            [this, url](const QByteArray& bytes, int httpStatus) {
+        _headersAsked.remove(url);   // a file not read is asked for again at a later look
+        if (collisionfetch::saysPrivateOrGone(httpStatus)) {
+            // its owner made it private or deleted it. Only these answers say so: no network or a host in trouble
+            // leaves the line as it was.
+            const bool news = !_gone.contains(url);
+            _gone.insert(url, QDateTime::currentMSecsSinceEpoch());
+            if (news) {
+                emit changed(QUuid());
+            }
             return;
         }
+        hfm::collisionfile::Header header;
+        if (hfm::collisionfile::readHeader(bytes, header) != hfm::collisionfile::ReadResult::Ok) {
+            return;
+        }
+        _gone.remove(url);
+        _headersAsked.insert(url);   // read: kept for good
         _headers.insert(url, header);
         emit changed(QUuid());   // any line may read differently now
     });
@@ -366,6 +390,7 @@ void CollisionBaker::record(const QString& url) {
         finish(false, "It was saved under a name the world can't read");
         return;
     }
+    _gone.remove(url);   // just read signed out
     if (model->getCompoundShapeURL() != url) {
         EntityItemProperties before;
         before.setCompoundShapeURL(model->getCompoundShapeURL());

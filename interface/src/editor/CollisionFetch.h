@@ -62,10 +62,16 @@ inline QNetworkRequest signedOutRequest(const QUrl& address) {
     return request;
 }
 
-// Hands done the file's first HEADER_BYTES, or fewer (none) when the address didn't give them. A host that ignores
-// the range sends the whole file: the fetch stops at the header's length.
+// true for the answers of a files host that mean "not for you, or not here": the file was made private or deleted.
+// Any other failure (no network, a host in trouble) says nothing about the file.
+inline bool saysPrivateOrGone(int httpStatus) {
+    return httpStatus == 401 || httpStatus == 403 || httpStatus == 404;
+}
+
+// Hands done the file's first HEADER_BYTES, or fewer (none) when the address didn't give them, and the host's answer
+// (0 when there was none). A host that ignores the range sends the whole file: the fetch stops at the header's length.
 inline void header(QNetworkAccessManager& manager, const QUrl& address, QObject* context,
-                   std::function<void(const QByteArray&)> done) {
+                   std::function<void(const QByteArray&, int httpStatus)> done) {
     const qint64 wanted = (qint64)hfm::collisionfile::HEADER_BYTES;
     QNetworkReply* reply = manager.get(headerRequest(address));
     QObject::connect(reply, &QNetworkReply::readyRead, context, [reply, wanted] {
@@ -81,7 +87,7 @@ inline void header(QNetworkAccessManager& manager, const QUrl& address, QObject*
         if (bytes.isEmpty() && reply->error() == QNetworkReply::NoError) {
             bytes = reply->read(wanted);
         }
-        done(status == 200 || status == 206 ? bytes : QByteArray());
+        done(status == 200 || status == 206 ? bytes : QByteArray(), status);
     });
 }
 
@@ -123,7 +129,7 @@ inline void signedOut(QNetworkAccessManager& manager, const QUrl& address, QObje
 // What the signed-out fetch came to, in plain words for the builder; empty when the world can read the file the
 // address names. path: the address's path, whose last part is the file's name.
 inline QString problem(const SignedOut& fetched, const QString& path) {
-    if (fetched.httpStatus == 401 || fetched.httpStatus == 403 || fetched.httpStatus == 404) {
+    if (saysPrivateOrGone(fetched.httpStatus)) {
         return QStringLiteral("It was saved to your My Files, but the file there is private, so vehicles can't drive "
                               "on this yet. Make the file public in My Files, then try again.");
     }
