@@ -3,9 +3,14 @@
 `darkride/` is the Rust library a script is written against. A script is a small library crate built into one
 WebAssembly module (`.wasm`); Darkride runs it as it runs a JavaScript script, under the same rules.
 
-Status: in development. The library and one example are here; the typed API (a Rust function for every Darkride
-call, generated from the engine's API list), entity scripts, a starter template and the docs are still to come. Until
-then a script names the calls as text: `entities.call("addEntity", &[properties])`.
+Status: in development. The library, a first cut of the typed API and two examples are here; entity scripts, a
+starter template and the docs are still to come.
+
+The typed API (`darkride::api`) has a struct per global and a Rust function per call, so the editor completes names
+and a typo is a build error: `Entities::add_entity(properties)?`, `MyAvatar::position()?`, `Script::on_update(|args|
+...)`. It is generated from the engine's API list by `generate-api.py <list.json>` (`--check` says whether the file in
+the tree still matches the list). A call can also be made by name: `entities.call("addEntity", &[properties])`.
+Functions a script does not use add nothing to its module.
 
 ## A script
 

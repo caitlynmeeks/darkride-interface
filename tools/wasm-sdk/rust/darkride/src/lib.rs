@@ -34,7 +34,9 @@
 //! On the developer's own computer (any target but wasm32) the engine is replaced by the stand-in of
 //! [`testing`], so a script's logic can be tested with `cargo test`, without a client.
 
+pub mod api;
 mod cbor;
+mod convert;
 mod host;
 mod memory;
 mod vec3;
@@ -48,6 +50,7 @@ use std::fmt;
 use std::panic::Location;
 
 pub use cbor::Value;
+pub use convert::{FromHost, Quat};
 pub use vec3::Vec3;
 
 /// The version of the host interface this crate speaks.
