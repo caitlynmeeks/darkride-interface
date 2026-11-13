@@ -4,7 +4,8 @@
 //
 //  The camera and the face landmarker, on a thread of their own: started when face tracking is switched on, stopped
 //  (camera off, models freed) when it's switched off. Each frame's result goes to a listener on that thread. The hand
-//  landmarker runs on the same frame after the face, and is loaded, only while hands are switched on too.
+//  landmarker runs on the same frame after the face, and is loaded, only while hands are switched on too; so does the
+//  pose landmarker (the shoulders, for the avatar's chest), on every other frame.
 //
 //  The camera's frames come through Qt 5's QAbstractVideoSurface, or on Qt 6 through a QVideoSink on a
 //  QMediaCaptureSession (Qt 6 has no video surface); the rest is the same on both.
@@ -36,6 +37,7 @@
 
 #include "FaceLandmarker.h"
 #include "HandLandmarker.h"
+#include "PoseLandmarker.h"
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 class FrameSurface;
@@ -64,6 +66,8 @@ public:
         QString detail;  // what failed, for CameraFailed and ModelFailed
         FaceLandmarker::Result result;
         HandLandmarker::Result hands;  // none while hands are off
+        PoseLandmarker::Result body;   // the body, on the frames it's looked at (bodyFresh); none while hands are off
+        bool bodyFresh { false };
         QSize frameSize;               // the frame's, in pixels: the hands' landmarks are in its pixels
         quint64 frame { 0 };           // counts the frames processed since the start
     };
@@ -91,6 +95,7 @@ private:
 #endif
     void onFrame(const QVideoFrame& frame, bool bottomToTop);
     void loadHands();
+    void loadBody();
     void processLatest();
     void processStill();
     void process(const QImage& image);
@@ -101,6 +106,7 @@ private:
     std::unique_ptr<FaceLandmarker> _landmarker;
     bool _handsWanted { false };
     std::unique_ptr<HandLandmarker> _handLandmarker;
+    std::unique_ptr<PoseLandmarker> _poseLandmarker;  // with the hands
     QCamera* _camera { nullptr };
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     FrameSurface* _surface { nullptr };
@@ -120,6 +126,12 @@ private:
     int _handsFound { 0 };
     int _handsLost { 0 };
     int _handsSkipped { 0 };
+    // and the body over the same frames: how many it was looked at on, found on and searched for on, and its last
+    // shoulder line's tilt (degrees, as the camera sees it)
+    int _bodyLooked { 0 };
+    int _bodyFound { 0 };
+    int _bodySearched { 0 };
+    float _bodyRoll { 0.0f };
     bool _lowPower { false };  // the computer is in Low Power Mode, as last checked
     QTimer* _permissionCheck { nullptr };  // while macOS asks the user, whether they have answered
     std::vector<QImage> _still;  // DARKRIDE_FACE_TRACKING_STILL's picture or pictures, given in place of the camera's

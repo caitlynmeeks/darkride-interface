@@ -110,6 +110,22 @@ void PoseLandmarker::reset() {
     _framesToSearch = 0;
 }
 
+bool PoseLandmarker::shoulderRoll(const Result& result, float& degrees) {
+    const float MIN_VISIBILITY = 0.5f;
+    if (!result.found || result.visibility[LEFT_SHOULDER] < MIN_VISIBILITY ||
+        result.visibility[RIGHT_SHOULDER] < MIN_VISIBILITY) {
+        return false;
+    }
+    // the frame's pixels run down: the left shoulder higher is a smaller y
+    const glm::vec3 left = result.landmarks[LEFT_SHOULDER];
+    const glm::vec3 right = result.landmarks[RIGHT_SHOULDER];
+    if (left.x <= right.x) {
+        return false;  // turned away, or the two mixed up: no line to read
+    }
+    degrees = glm::degrees(std::atan2(right.y - left.y, left.x - right.x));
+    return true;
+}
+
 PoseLandmarker::Result PoseLandmarker::process(const QImage& image) {
     const QImage frame = image.format() == QImage::Format_RGB32 || image.format() == QImage::Format_ARGB32
                              ? image

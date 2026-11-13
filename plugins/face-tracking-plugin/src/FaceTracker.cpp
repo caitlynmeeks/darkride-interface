@@ -42,6 +42,9 @@ namespace {
 
 const char* MODEL_RESOURCE = ":/face-tracking/face_landmarker.task";
 const char* HAND_MODEL_RESOURCE = ":/face-tracking/hand_landmarker.task";
+const char* POSE_MODEL_RESOURCE = ":/face-tracking/pose_landmarker_lite.task";
+// the body model looks at every this many frames (about 15 a second): a chest moves slower than a hand
+const quint64 BODY_EVERY = 2;
 const int MODEL_THREADS = 2;
 const char* MODEL_THREADS_VARIABLE = "DARKRIDE_FACE_TRACKING_MODEL_THREADS";  // another count, for measurements
 const int MIN_FRAME_INTERVAL_MS = 25;  // about 30 frames a second, at most, whatever the camera gives
@@ -142,6 +145,9 @@ void FaceTracker::start(const QString& cameraId) {
     _handsFrames = {};
     _handsFound = 0;
     _handsLost = 0;
+    _bodyLooked = 0;
+    _bodyFound = 0;
+    _bodySearched = 0;
     report(Status::Starting);
 
     // the models load only while tracking is on, and are freed when it stops
@@ -160,6 +166,7 @@ void FaceTracker::start(const QString& cameraId) {
     _landmarker = std::move(landmarker);
     if (_handsWanted) {
         loadHands();
+        loadBody();
     }
 
     const QString still = qEnvironmentVariable(STILL_VARIABLE);
@@ -465,6 +472,10 @@ void FaceTracker::process(const QImage& image) {
         }
         output.hands = _handLandmarker->process(frame);
     }
+    if (_poseLandmarker && _frames % BODY_EVERY == 0) {
+        output.body = _poseLandmarker->process(frame);
+        output.bodyFresh = true;
+    }
     output.frameSize = image.size();
     output.frame = ++_frames;
     output.status = output.result.face ? Status::Tracking : Status::LookingForFace;
@@ -476,8 +487,14 @@ void FaceTracker::setHands(bool on) {
     _handsWanted = on;
     if (!on) {
         _handLandmarker.reset();
-    } else if (_landmarker && !_handLandmarker) {
-        loadHands();
+        _poseLandmarker.reset();
+    } else if (_landmarker) {
+        if (!_handLandmarker) {
+            loadHands();
+        }
+        if (!_poseLandmarker) {
+            loadBody();
+        }
     }
 }
 
@@ -498,9 +515,26 @@ void FaceTracker::loadHands() {
     _handLandmarker->setLowPower(_lowPower);
 }
 
+void FaceTracker::loadBody() {
+    // without it the hands and the face go on as before: the avatar's chest just doesn't lean
+    QFile file(POSE_MODEL_RESOURCE);
+    if (!file.open(QIODevice::ReadOnly)) {
+        qCWarning(faceTracking) << "the body model isn't in this build";
+        return;
+    }
+    auto landmarker = std::make_unique<PoseLandmarker>();
+    QString error;
+    if (!landmarker->load(file.readAll(), modelThreads(), error)) {
+        qCWarning(faceTracking) << "the body model didn't load:" << error;
+        return;
+    }
+    _poseLandmarker = std::move(landmarker);
+}
+
 void FaceTracker::logFrame(const Output& output) {
     // the first frame and every 900th (about 30 s): whether there's a face, and a few of its weights, for the log; and
-    // while hands are on, every 30th (about a second): how steadily they were followed over those frames
+    // while hands are on, every 30th (about a second): how steadily they and the body were followed over those frames,
+    // and the shoulder line's last tilt
     const quint64 LOG_EVERY = 900;
     const quint64 HANDS_LOG_EVERY = 30;
     if (_handLandmarker) {
@@ -508,14 +542,25 @@ void FaceTracker::logFrame(const Output& output) {
         _handsFound += output.hands.found;
         _handsLost += output.hands.lost;
         _handsSkipped += output.hands.skipped ? 1 : 0;
+        if (output.bodyFresh) {
+            _bodyLooked++;
+            _bodyFound += output.body.found ? 1 : 0;
+            _bodySearched += output.body.searched ? 1 : 0;
+            PoseLandmarker::shoulderRoll(output.body, _bodyRoll);
+        }
         if (output.frame % HANDS_LOG_EVERY == 0) {
             qCDebug(faceTracking) << "frame" << output.frame << "hands: frames with 0/1/2" << _handsFrames[0]
                                   << _handsFrames[1] << _handsFrames[2] << "found" << _handsFound << "lost"
-                                  << _handsLost << "skipped" << _handsSkipped;
+                                  << _handsLost << "skipped" << _handsSkipped << "body: found on" << _bodyFound
+                                  << "of" << _bodyLooked << "searched" << _bodySearched << "shoulders' roll"
+                                  << _bodyRoll;
             _handsFrames = {};
             _handsFound = 0;
             _handsLost = 0;
             _handsSkipped = 0;
+            _bodyLooked = 0;
+            _bodyFound = 0;
+            _bodySearched = 0;
         }
     }
     if (output.frame % LOG_EVERY != 1) {
@@ -576,4 +621,5 @@ void FaceTracker::closeCamera() {
     _sinceProcessed.invalidate();
     _landmarker.reset();
     _handLandmarker.reset();
+    _poseLandmarker.reset();
 }

@@ -64,6 +64,11 @@ public:
     // forget the body: the next frame looks for it again
     void reset();
 
+    // the shoulder line's tilt in degrees, counter-clockwise as the camera sees it (the person's left shoulder, on the
+    // picture's right, higher: more), as the face's roll is read; false unless the body is found and both shoulders are
+    // likely in view
+    static bool shoulderRoll(const Result& result, float& degrees);
+
 private:
     bool detect(const QImage& frame, CropSquare& crop);
     bool landmarks(const QImage& frame, const CropSquare& crop, Result& result, CropSquare& next);

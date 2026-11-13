@@ -11,7 +11,8 @@
 //    enabled        whether it's on (saved)
 //    camera         the camera's id, "" for the system's default (saved)
 //    mouthStrength  how strongly the jaw and lips follow, 1 as tracked; small mouths want 2 to 3 (saved)
-//    hands          whether the camera moves your avatar's hands and fingers too, while face tracking is on (saved)
+//    hands          whether the camera moves your avatar's hands and fingers too, while face tracking is on, and
+//                   leans its chest as your shoulders tilt (saved)
 //    cameras        (read only) [{ id, name }] the cameras there are
 //    status         (read only) off, starting, askingPermission, blocked, noCamera, cameraFailed, modelFailed,
 //                   lookingForFace, tracking or pausedInVR (a headset hides the face: the camera is off meanwhile);
@@ -82,6 +83,10 @@ private:
     void trackHands(const FaceTracker::Output& output, const controller::InputCalibrationData& inputCalibrationData);
     void updateHands(float deltaTime, const controller::InputCalibrationData& inputCalibrationData);
     void releaseHand(int side);
+    void trackChest(const FaceTracker::Output& output);
+    void updateChest(float deltaTime);
+    void releaseChest();
+    float chestLean() const;  // the chest's lean as the avatar has it now, degrees
 
     std::shared_ptr<InputDevice> _inputDevice { std::make_shared<InputDevice>() };
 
@@ -139,4 +144,16 @@ private:
     float _sinceHandsFrame { 0.0f };  // since the tracker's last frame with the hands, for the filter
     glm::vec2 _faceCenter;   // the last face seen: the point between the eyes, and its width, in the frame's pixels
     float _faceWidth { 0.0f };
+
+    // the main thread's, while hands are on: the chest's lean, the shoulder line's tilt (degrees, as the camera sees
+    // it) from the person's resting posture, eased toward the tracker's latest; the avatar's chest turns by it
+    bool _chestShown { false };
+    float _chestTarget { 0.0f };  // the tracker's, filtered
+    float _chestSpeed { 0.0f };   // the One Euro filter's
+    float _chest { 0.0f };        // eased toward that at the display's rate
+    float _chestIn { 0.0f };      // 0 upright, 1 leaning as seen
+    float _sinceChest { 0.0f };   // since the shoulders were last seen
+    float _sinceChestFrame { 0.0f };  // since the shoulders were last measured, for the filter
+    float _chestRest { 0.0f };    // the first frames' average: that posture counts as upright
+    int _chestRestFrames { 0 };
 };

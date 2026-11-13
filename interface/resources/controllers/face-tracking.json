@@ -2,6 +2,7 @@
     "name": "Face Tracking to Standard",
     "channels": [
         { "from": "FaceTracking.HeadTurn", "to": "Actions.HeadTurn" },
+        { "from": "FaceTracking.ChestTurn", "to": "Actions.ChestTurn" },
 
         { "from": "FaceTracking.LeftHand", "to": "Standard.LeftHand" },
         { "from": "FaceTracking.LeftHandThumb1", "to": "Standard.LeftHandThumb1" },

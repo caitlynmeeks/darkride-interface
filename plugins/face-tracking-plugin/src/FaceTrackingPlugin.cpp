@@ -114,7 +114,10 @@ const std::array<int, NUM_SHAPES>& modelIndices() {
     return indices;
 }
 
-const int HEAD_TURN_CHANNEL = 0;  // the device's only pose
+// the head's and the chest's turns: pose channels whose standard joints (the hips, the right thigh) this device doesn't
+// send; its hands' and fingers' channels are their own joints'
+const int HEAD_TURN_CHANNEL = 0;
+const int CHEST_TURN_CHANNEL = 1;
 
 // the face eases toward each frame's weights (the camera's 30 a second, drawn at the display's rate): about MediaPipe's
 // prototype's half-way-each-frame at 30 a second
@@ -197,6 +200,12 @@ const float TURN_MIN_CUTOFF = 1.5f;
 const float TURN_BETA = 0.5f;
 const float FINGER_MIN_CUTOFF = 2.0f;
 const float FINGER_BETA = 0.5f;
+// the chest's lean, from the shoulder line's tilt: looked at about 15 times a second, and a still body's line wobbles a
+// degree or two from frame to frame, so it's held steadier than a hand's turn (per radian per second)
+const float CHEST_MIN_CUTOFF = 1.0f;
+const float CHEST_BETA = 0.5f;
+const float CHEST_LIMIT = 15.0f;  // degrees the chest may lean either way
+const int CHEST_REST_FRAMES = 15;  // the body's first frames' tilt (about a second): that posture counts as upright
 
 // the camera's frame (x right, y up, z toward the camera) as the avatar's: the person faces the camera, the avatar
 // faces -z with +x to its right, so a half turn about y
@@ -265,32 +274,84 @@ float pushOut(const glm::vec3& wrist, const HandShape& shape, const glm::vec3& c
     return distance;
 }
 
-// the avatar's head, chest and arms, from its default pose, as far as a hand needs them: one camera is least sure of
-// how near a hand is, and a hand held to the face would otherwise go into it, or past an arm's reach
+// the avatar's chest lean as the animation's IK puts it in (AnimInverseKinematics::turnChest, with the shares set in
+// AnimInverseKinematics::setSkeletonInternal: keep the two in step), for the points the hands are placed from, which
+// move with it: the spine bends about the Spine joint (0.3 of the turn), Spine1 (0.3) and Spine2 (0.4), then the neck
+// and the head turn back by half each, about themselves, each joint carried by the turns below it. The calibration has
+// no Spine, Spine1 or Neck: the hips, the middle of the back and the neck's middle stand in for them
+struct ChestLean {
+    ChestLean(const controller::InputCalibrationData& calibration, float degrees) {
+        if (degrees == 0.0f) {
+            return;
+        }
+        const float scale = extractUniformScale(calibration.sensorToWorldMat);
+        auto at = [scale](const glm::mat4& pose) { return scale * extractTranslation(pose); };
+        const glm::vec3 hips = at(calibration.defaultHips);
+        const glm::vec3 chest = at(calibration.defaultSpine2);
+        const glm::vec3 head = at(calibration.defaultHeadMat);
+        _pivots = { { hips, 0.5f * (hips + chest), chest, 0.5f * (chest + head), head } };
+        // the turn as sent: about the avatar's z, the other way from the camera's roll, as the head's
+        _angle = glm::radians(-degrees);
+        // the spine's turn and the neck's and head's back add up to none, so the head is only carried: one move for all
+        // of it
+        const glm::vec3 eyes = at(calibration.defaultCenterEyeMat);
+        _headMove = carried(eyes, NUM_STEPS) - eyes;
+    }
+
+    glm::vec3 chest(const glm::vec3& point) const { return _angle == 0.0f ? point : carried(point, CHEST_STEPS); }
+    glm::vec3 head(const glm::vec3& point) const { return point + _headMove; }
+
+private:
+    static const int CHEST_STEPS = 3;  // Spine, Spine1, Spine2: the shoulders hang from the last
+    static const int NUM_STEPS = 5;    // then the neck and the head
+
+    glm::vec3 carried(glm::vec3 point, int steps) const {
+        const float SHARES[NUM_STEPS] = { 0.3f, 0.3f, 0.4f, -0.5f, -0.5f };
+        std::array<glm::vec3, NUM_STEPS> pivots = _pivots;
+        for (int step = 0; step < steps; step++) {
+            const glm::quat turn = glm::angleAxis(SHARES[step] * _angle, glm::vec3(0.0f, 0.0f, 1.0f));
+            for (int above = step + 1; above < NUM_STEPS; above++) {
+                pivots[above] = pivots[step] + turn * (pivots[above] - pivots[step]);
+            }
+            point = pivots[step] + turn * (point - pivots[step]);
+        }
+        return point;
+    }
+
+    std::array<glm::vec3, NUM_STEPS> _pivots;
+    float _angle { 0.0f };
+    glm::vec3 _headMove { 0.0f };
+};
+
+// the avatar's head, chest and arms, from its default pose and the chest's lean, as far as a hand needs them: one
+// camera is least sure of how near a hand is, and a hand held to the face would otherwise go into it, or past an arm's
+// reach
 struct Body {
-    explicit Body(const controller::InputCalibrationData& calibration) {
+    Body(const controller::InputCalibrationData& calibration, const ChestLean& lean) {
         // the calibration's poses are in the avatar's frame at the sensor's scale
         const float scale = extractUniformScale(calibration.sensorToWorldMat);
         auto at = [scale](const glm::mat4& pose) { return scale * extractTranslation(pose); };
         const glm::vec3 eyes = at(calibration.defaultCenterEyeMat);
         // the head as two balls sized from the eyes' distance to the head joint (at the neck's top, ~6-9 cm): the
         // skull, up to ~12 cm over the eyes and ~2 cm ahead of them, and the face and jaw, down to the chin; +z is
-        // behind
+        // behind. The lean carries the head without turning it
         const float headSize = glm::distance(eyes, at(calibration.defaultHeadMat));
-        skullCenter = eyes + headSize * glm::vec3(0.0f, 0.45f, 1.1f);
+        skullCenter = lean.head(eyes + headSize * glm::vec3(0.0f, 0.45f, 1.1f));
         skullRadius = 1.35f * headSize;
-        faceCenter = eyes + headSize * glm::vec3(0.0f, -0.9f, 0.5f);
+        faceCenter = lean.head(eyes + headSize * glm::vec3(0.0f, -0.9f, 0.5f));
         faceRadius = headSize;
-        shoulders[0] = at(calibration.defaultLeftArm);
-        shoulders[1] = at(calibration.defaultRightArm);
-        reach[0] = glm::distance(shoulders[0], at(calibration.defaultLeftHand));
-        reach[1] = glm::distance(shoulders[1], at(calibration.defaultRightHand));
-        // the chest and belly: from the hips up to the shoulders, a little ahead of the spine, which runs at the back
+        const glm::vec3 restShoulders[2] = { at(calibration.defaultLeftArm), at(calibration.defaultRightArm) };
+        shoulders[0] = lean.chest(restShoulders[0]);
+        shoulders[1] = lean.chest(restShoulders[1]);
+        reach[0] = glm::distance(restShoulders[0], at(calibration.defaultLeftHand));
+        reach[1] = glm::distance(restShoulders[1], at(calibration.defaultRightHand));
+        // the chest and belly: from the hips up to the shoulders, a little ahead of the spine, which runs at the back;
+        // upright (the lean moves its top a few centimeters)
         const float shoulderWidth = glm::distance(shoulders[0], shoulders[1]);
         const glm::vec3 hips = at(calibration.defaultHips);
         chestAxis = glm::vec3(hips.x, 0.0f, hips.z - 0.12f * shoulderWidth);
         chestBottom = hips.y;
-        chestTop = 0.5f * (shoulders[0].y + shoulders[1].y);
+        chestTop = 0.5f * (restShoulders[0].y + restShoulders[1].y);
         chestRadius = 0.38f * shoulderWidth;
         // a hand the camera sees is ahead of the body or beside it, never behind its back: no farther back than a
         // little behind the shoulders
@@ -389,6 +450,8 @@ controller::Input::NamedVector FaceTrackingPlugin::InputDevice::getAvailableInpu
     }
     inputs.push_back(controller::Input::NamedPair(
         controller::Input(_deviceID, HEAD_TURN_CHANNEL, controller::ChannelType::POSE), "HeadTurn"));
+    inputs.push_back(controller::Input::NamedPair(
+        controller::Input(_deviceID, CHEST_TURN_CHANNEL, controller::ChannelType::POSE), "ChestTurn"));
     for (int side = 0; side < 2; side++) {
         inputs.push_back(makePair(HAND_CHANNELS[side], QString(HAND_NAMES[side]) + "Hand"));
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
@@ -425,6 +488,7 @@ void FaceTrackingPlugin::deactivate() {
     releaseFace();
     releaseHand(0);
     releaseHand(1);
+    releaseChest();
     DependencyManager::get<controller::UserInputMapper>()->removeDevice(_inputDevice->getDeviceID());
     InputPlugin::deactivate();
 }
@@ -444,6 +508,7 @@ void FaceTrackingPlugin::startTracking() {
         _thread->start(QThread::LowPriority);
     }
     _straightAheadFrames = 0;
+    _chestRestFrames = 0;
     QMetaObject::invokeMethod(_tracker, "setHands", Qt::QueuedConnection, Q_ARG(bool, _hands));
     QMetaObject::invokeMethod(_tracker, "start", Qt::QueuedConnection, Q_ARG(QString, _camera));
 }
@@ -481,7 +546,15 @@ void FaceTrackingPlugin::onOutput(quint64 generation, const FaceTracker::Output&
     if (generation != _generation) {
         return;
     }
-    _output = output;
+    // a frame with the body that the main thread hasn't read yet keeps its body over the next frame, which has none
+    if (_outputFresh && _output.bodyFresh && !output.bodyFresh) {
+        PoseLandmarker::Result body = _output.body;
+        _output = output;
+        _output.body = body;
+        _output.bodyFresh = true;
+    } else {
+        _output = output;
+    }
     _outputFresh = true;
 }
 
@@ -505,6 +578,68 @@ void FaceTrackingPlugin::releaseHand(int side) {
     _handShown[side] = false;
     _handIn[side] = 0.0f;
     _handSentValid[side] = false;
+}
+
+void FaceTrackingPlugin::releaseChest() {
+    // the animation's own chest comes back
+    _inputDevice->_poseStateMap[CHEST_TURN_CHANNEL] = controller::Pose();
+    _chestShown = false;
+    _chestIn = 0.0f;
+}
+
+float FaceTrackingPlugin::chestLean() const {
+    return _chestShown ? glm::smoothstep(0.0f, 1.0f, _chestIn) * _chest : 0.0f;
+}
+
+void FaceTrackingPlugin::trackChest(const FaceTracker::Output& output) {
+    float roll;
+    if (!PoseLandmarker::shoulderRoll(output.body, roll)) {
+        return;
+    }
+    // the filter measures over the time since the shoulders were last seen
+    const float deltaTime = std::max(_sinceChestFrame, 1.0f / 120.0f);
+    _sinceChestFrame = 0.0f;
+    // the lean from the first second's posture, as the head's turn is from straight ahead: few sit quite level
+    if (_chestRestFrames < CHEST_REST_FRAMES) {
+        _chestRest = (_chestRest * (float)_chestRestFrames + roll) / (float)(_chestRestFrames + 1);
+        _chestRestFrames++;
+    }
+    const float measured = glm::clamp(roll - _chestRest, -CHEST_LIMIT, CHEST_LIMIT);
+    if (!_chestShown) {
+        // a chest coming in starts where it's seen, and leans there from upright
+        _chestTarget = measured;
+        _chestSpeed = 0.0f;
+        _chest = measured;
+        _chestShown = true;
+    } else {
+        const float weight = oneEuroWeight(_chestSpeed, glm::radians(std::abs(measured - _chestTarget)), deltaTime,
+                                           CHEST_MIN_CUTOFF, CHEST_BETA);
+        _chestTarget += weight * (measured - _chestTarget);
+    }
+    _sinceChest = 0.0f;
+}
+
+void FaceTrackingPlugin::updateChest(float deltaTime) {
+    _sinceChestFrame += deltaTime;
+    _sinceChest = std::min(_sinceChest + deltaTime, HAND_HOLD_SECONDS + HAND_LEAVE_SECONDS);
+    if (!_chestShown) {
+        return;
+    }
+    // as a hand: in while the shoulders are seen, held a moment once they aren't, then back upright
+    if (_sinceChest < HAND_HOLD_SECONDS) {
+        _chestIn = std::min(_chestIn + deltaTime / HAND_ARRIVE_SECONDS, 1.0f);
+    } else {
+        _chestIn = std::max(_chestIn - deltaTime / HAND_LEAVE_SECONDS, 0.0f);
+        if (_chestIn <= 0.0f) {
+            releaseChest();
+            return;
+        }
+    }
+    // the filtered tilt comes at the body model's rate: eased toward at the display's
+    _chest += (_chestTarget - _chest) * (1.0f - std::exp(-deltaTime / EASE_SECONDS));
+    // in the avatar's frame, which faces the other way from the camera's: the roll changes sign, as the head's does
+    const glm::quat turn(glm::radians(glm::vec3(0.0f, 0.0f, -chestLean())));
+    _inputDevice->_poseStateMap[CHEST_TURN_CHANNEL] = controller::Pose(glm::vec3(0.0f), turn);
 }
 
 void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
@@ -537,10 +672,11 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
         return glm::vec3((pixel.x - frameCenter.x) * depth / focal, (frameCenter.y - pixel.y) * depth / focal, -depth);
     };
     const glm::vec3 face = inCamera(_faceCenter, focal * FACE_WIDTH / _faceWidth);
-    // the avatar's eyes in its own frame, from its default pose; the calibration has them at the sensor's scale, and
-    // the poses go out at the world's, as a headset's controllers do
+    // the avatar's eyes in its own frame, from its default pose, carried by the chest's lean as yours are by yours; the
+    // calibration has them at the sensor's scale, and the poses go out at the world's, as a headset's controllers do
     const float scale = extractUniformScale(inputCalibrationData.sensorToWorldMat);
-    const glm::vec3 eyes = scale * extractTranslation(inputCalibrationData.defaultCenterEyeMat);
+    const glm::vec3 eyes = ChestLean(inputCalibrationData, chestLean())
+                               .head(scale * extractTranslation(inputCalibrationData.defaultCenterEyeMat));
 
     // the hands to follow, and which is which: the model's word for it, unless two say the same (the less sure is the
     // other), or an unsure one is alone while one hand is followed (it's that one)
@@ -647,7 +783,7 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
 
 void FaceTrackingPlugin::updateHands(float deltaTime, const controller::InputCalibrationData& inputCalibrationData) {
     _sinceHandsFrame += deltaTime;
-    const Body body(inputCalibrationData);
+    const Body body(inputCalibrationData, ChestLean(inputCalibrationData, chestLean()));
     const float ease = 1.0f - std::exp(-deltaTime / EASE_SECONDS);
     // no camera frame at all for this long (the camera stopped): the clock counts instead
     const float STALLED_SECONDS = 1.0f;
@@ -743,6 +879,9 @@ void FaceTrackingPlugin::pluginUpdate(float deltaTime, const controller::InputCa
                 releaseHand(side);
             }
         }
+        if (_chestShown) {
+            releaseChest();
+        }
         if (_faceShown) {
             releaseFace();
         }
@@ -758,6 +897,15 @@ void FaceTrackingPlugin::pluginUpdate(float deltaTime, const controller::InputCa
         _outputFresh = false;
     }
 
+    // the chest first: the hands are placed from where its lean has the head
+    if (_hands && wanted) {
+        if (fresh && output.bodyFresh) {
+            trackChest(output);
+        }
+        updateChest(deltaTime);
+    } else if (_chestShown) {
+        releaseChest();
+    }
     if (_hands && wanted && fresh) {
         trackHands(output, inputCalibrationData);
     }
@@ -892,7 +1040,11 @@ void FaceTrackingPlugin::setConfigurationSettings(const QJsonObject configuratio
                                     MIN_MOUTH_STRENGTH, MAX_MOUTH_STRENGTH);
     }
     if (configurationSettings.contains(SETTING_HANDS)) {
+        const bool wereHands = _hands;
         _hands = configurationSettings[SETTING_HANDS].toBool();
+        if (_hands && !wereHands) {
+            _chestRestFrames = 0;  // the posture from now counts as upright
+        }
         if (_tracker) {
             QMetaObject::invokeMethod(_tracker, "setHands", Qt::QueuedConnection, Q_ARG(bool, _hands));
         }
