@@ -23,7 +23,7 @@ Rectangle {
     implicitWidth: label.implicitWidth + 18
     implicitHeight: label.implicitHeight + 6
     radius: BuildTheme.radius
-    color: checked ? "#505050" : mouse.containsMouse ? BuildTheme.hover : "transparent"
+    color: checked ? BuildTheme.button : mouse.containsMouse ? BuildTheme.hover : "transparent"
     border.width: 1
     border.color: checked ? BuildTheme.edge : activeFocus ? BuildTheme.selection : "transparent"
 

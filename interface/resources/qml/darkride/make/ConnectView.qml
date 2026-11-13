@@ -462,10 +462,11 @@ Rectangle {
             implicitWidth: 14
             implicitHeight: 14
             radius: width / 2
-            // macOS's own radio, as the Inspector's check box beside it (mary): #067dff chosen, #4c4c4c not
-            color: routeRow.chosen ? "#067dff" : "#4c4c4c"
-            border.width: routeRow.activeFocus ? 1 : 0
-            border.color: BuildTheme.selection
+            // a radio (mary, 11-13): the one chosen is filled (macOS's own blue, a skin's tint) with a white middle;
+            // the others are empty rings, in every look, so only one ever reads as chosen
+            color: routeRow.chosen ? BuildTheme.radio : "transparent"
+            border.width: routeRow.activeFocus || !routeRow.chosen ? 1 : 0
+            border.color: routeRow.activeFocus ? BuildTheme.selection : BuildTheme.faintText
             Rectangle {
                 anchors.centerIn: parent
                 visible: routeRow.chosen

@@ -253,7 +253,7 @@ Rectangle {
                 objectName: "makeFilesPlaceWords"
                 text: placeRow.choice ? "Keep Make's work in:" : "Keep Make's work in: " + placeRow.placeWords
                 textFormat: Text.PlainText
-                color: "#8f8f8f"
+                color: BuildTheme.mutedText
                 font.pixelSize: 12
             }
             BuildButton {

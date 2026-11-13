@@ -43,6 +43,9 @@ namespace {
     const QColor ICON_HINT(210, 210, 210, 120);         // under the pointer, while off
     const QColor ICON_OFF(210, 210, 210, 60);           // off: always there, dim, as Photoshop's eyes (Caity, 10-27)
     const QColor ICON_UNUSABLE(210, 210, 210, 35);      // a lock or scripts that can't be changed here
+    // under a skin (setGutterColors): the fill, and the one colour the four icon states are shades of
+    QColor gutterFill = GUTTER_FILL;
+    QColor iconColor;       // not valid: Darkride's own four above
     const qreal ICON_PEN = 1.2;
 
     const QString CLICK_HOW = "\nClick: with everything under it. Alt-click: this one alone. Drag along the column to "
@@ -134,7 +137,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
-        painter.fillRect(rect(), GUTTER_FILL);
+        painter.fillRect(rect(), gutterFill);
         painter.setRenderHint(QPainter::Antialiasing);
         QTreeView* tree = _panel->_tree;
         int viewportHeight = tree->viewport()->height();
@@ -688,7 +691,18 @@ void HierarchyPanel::paintToggle(QPainter& painter, Toggle toggle, const QRectF&
 }
 
 QColor HierarchyPanel::toggleColor(bool on, bool hovered, bool usable) {
-    return !usable ? ICON_UNUSABLE : on ? ICON_ON : hovered ? ICON_HINT : ICON_OFF;
+    if (!iconColor.isValid()) {
+        return !usable ? ICON_UNUSABLE : on ? ICON_ON : hovered ? ICON_HINT : ICON_OFF;
+    }
+    // the skin's text colour, as see-through as Darkride's own states are
+    QColor color = iconColor;
+    color.setAlpha(!usable ? ICON_UNUSABLE.alpha() : on ? 255 : hovered ? ICON_HINT.alpha() : ICON_OFF.alpha());
+    return color;
+}
+
+void HierarchyPanel::setGutterColors(const QColor& fill, const QColor& icon) {
+    gutterFill = fill.isValid() ? fill : GUTTER_FILL;
+    iconColor = icon;
 }
 
 int HierarchyPanel::hiddenCount() const {

@@ -31,9 +31,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: BuildTheme.radius
-        color: !button.enabled ? "#424242"
+        color: !button.enabled ? BuildTheme.buttonDisabled
             : buttonMouse.pressed || button.down ? BuildTheme.selection
-            : buttonMouse.containsMouse ? "#5a5a5a" : "#505050"
+            : buttonMouse.containsMouse ? BuildTheme.buttonHover : BuildTheme.button
         border.width: 1
         // the keyboard's focus: the edge in the selection blue
         border.color: button.activeFocus && button.enabled ? BuildTheme.selection
