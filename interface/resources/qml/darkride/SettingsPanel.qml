@@ -143,11 +143,11 @@ Page {
         Section {
             id: face
             title: "Face tracking"
-            footer: (face.hasHands ? "Your camera moves your avatar's face, and its hands if you turn on Hands. "
+            footer: (face.hasHands ? "Your camera moves your avatar's face, and its hands and shoulders if you turn on Hands. "
                                    : "Your camera moves your avatar's face. ")
                   + "The picture never leaves this computer; only your "
-                  + (face.hasHands ? "expressions and hand movements are " : "expressions are ")
-                  + "shared, like your voice is. Off unless you turn it on; the camera runs only while it's on."
+                  + (face.hasHands ? "expressions and your hand and shoulder movements are " : "expressions are ")
+                  + "shared, the way your voice is. Off unless you turn it on; the camera runs only while it's on."
             visible: face.settings.status !== undefined
 
             property var settings: ({})
@@ -226,8 +226,8 @@ Page {
                 label: "Hands"
                 // while on: how many hands the camera sees, in the plugin's words ("" while it isn't tracking)
                 // (short: a longer detail than the row has room for stacks the switch under it)
-                detail: !face.settings.hands ? "your hands and fingers too; uses more power"
-                      : (face.settings.handsText || "your hands and fingers too")
+                detail: !face.settings.hands ? "Your hands, fingers and shoulders too; uses more power"
+                      : (face.settings.handsText || "Your hands, fingers and shoulders too")
                 Toggle {
                     checked: !!face.settings.hands
                     onToggled: face.change({ hands: checked })
