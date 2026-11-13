@@ -200,7 +200,7 @@ VehiclePartsEditor::VehiclePartsEditor(const PropertySpec& spec, QWidget* parent
     bodyLayout->addWidget(_fields);
 
     if (_wheels) {
-        addVec3Field("center", "Center", "The suspension's top attachment point (fully compressed), in the chassis's local metres: Unity's center");
+        addVec3Field("center", "Center", "The suspension's top attachment point (fully compressed), in the chassis's local meters: Unity's center");
         addNumberField("radius", "Radius", PropertyKind::Float, 0.01, 10, 0.01, 3, "m", DEFAULT_RADIUS, "The tyre's radius");
         addNumberField("width", "Width", PropertyKind::Float, 0.01, 5, 0.01, 3, "m", DEFAULT_WIDTH, "The tyre's width");
         addNumberField("mass", "Mass", PropertyKind::Float, 0.1, 10000, 1, 1, "kg", DEFAULT_MASS, "The wheel's mass, for its spin inertia");
@@ -242,7 +242,7 @@ VehiclePartsEditor::VehiclePartsEditor(const PropertySpec& spec, QWidget* parent
         addBoolField("suspensionForcePoint", "Suspension Force Point", true,
                      "Suspension forces act at the wheel's neutral centre, which is steadier than the contact point");
     } else {
-        addVec3Field("position", "Position", "Where the avatar's hips go, in the vehicle's local metres");
+        addVec3Field("position", "Position", "Where the avatar's hips go, in the vehicle's local meters");
         addNumberField("yaw", "Yaw", PropertyKind::Float, -180, 180, 1, 1, "°", 0.0,
                        "The seat's facing about the vehicle's up: 0 faces the vehicle's forward");
         addBoolField("driver", "Driver", false, "The one seat whose occupant drives");

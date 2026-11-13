@@ -142,7 +142,7 @@ void Application::onDesktopRootContextCreated(QQmlContext* surfaceContext) {
     // the window's panels by name: a dock panel's page (made in this context, ui/QmlDock.cpp) asks whether it's open
     // (the radio plays on while tabbed behind another) and closes itself
     surfaceContext->setContextProperty("Panels", DependencyManager::get<Panels>().data());
-    // the Radio panel's Load a skin…: a file the person picks in the app's dialog, as bytes for its page (panels only,
+    // the Radio panel's Load a Skin…: a file the person picks in the app's dialog, as bytes for its page (panels only,
     // never world scripts)
     surfaceContext->setContextProperty("RadioSkins", new RadioSkinPicker(surfaceContext));
     _fileDownload = new FileScriptingInterface(engine);

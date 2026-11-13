@@ -405,7 +405,7 @@ TerrainLayersEditor::TerrainLayersEditor(const PropertySpec& spec, QWidget* pare
              "Layer Height Map", [](terrain::Layer& layer, const std::string& url) { layer.heightURL = url; });
     number(_tiling, numberSpec("tiling", "Tiling", PropertyKind::Float, 0.05, 1000.0, 0.1, 2, "m"), "Layer Tiling",
            [](terrain::Layer& layer, double value) { layer.tiling = (float)value; });
-    _tiling->setToolTip("Metres per repeat of the texture");
+    _tiling->setToolTip("Meters per repeat of the texture");
     number(_offsetX, numberSpec("offsetX", "Offset X", PropertyKind::Float, -10000.0, 10000.0, 0.1, 2, "m"), "Layer Offset",
            [](terrain::Layer& layer, double value) { layer.offset.x = (float)value; });
     number(_offsetZ, numberSpec("offsetZ", "Offset Z", PropertyKind::Float, -10000.0, 10000.0, 0.1, 2, "m"), "Layer Offset",
@@ -450,7 +450,7 @@ TerrainLayersEditor::TerrainLayersEditor(const PropertySpec& spec, QWidget* pare
     };
     color(_tint, colorSpec("tint", "Tint"), "Layer Tint", [](terrain::Layer& layer, const QColor& value) { layer.tint = fromQColor(value); });
     _tint->setToolTip("Multiplies the texture; white leaves it as it is");
-    color(_color, colorSpec("color", "Colour"), "Layer Colour", [](terrain::Layer& layer, const QColor& value) { layer.color = fromQColor(value); });
+    color(_color, colorSpec("color", "Color"), "Layer Color", [](terrain::Layer& layer, const QColor& value) { layer.color = fromQColor(value); });
     _color->setToolTip("The plain colour: drawn without a texture, and until the texture is in");
 
     _visible = new QCheckBox(_fields);

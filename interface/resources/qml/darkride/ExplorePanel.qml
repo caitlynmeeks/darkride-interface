@@ -620,7 +620,7 @@ Page {
             visible: here.current !== null && here.current.instance && here.current.instance.canStop && !here.confirmClose
             action: true
             destructive: true
-            label: "Close This Instance…"
+            label: "Close This Instance"
             onClicked: here.confirmClose = true
         }
         ListRow {

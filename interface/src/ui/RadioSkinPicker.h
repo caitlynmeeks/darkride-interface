@@ -2,7 +2,7 @@
 //  RadioSkinPicker.h
 //  interface/src/ui
 //
-//  The Radio panel's "Load a skin…" (qml/darkride/RadioPanel.qml, its native controls under the player): the app's own
+//  The Radio panel's "Load a Skin…" (qml/darkride/RadioPanel.qml, its native controls under the player): the app's own
 //  file dialog, and the classic skin the person picks in it handed to the radio's page as bytes (base64), size-capped.
 //  The page can't open a file chooser itself unless clicked inside it, and can't read the computer's files; this takes
 //  no path from anyone, so it reads only a file the person chose in its own dialog. Only the app's own panels see it

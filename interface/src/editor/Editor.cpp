@@ -2644,7 +2644,7 @@ void Editor::useStableLinks() {
     QTimer::singleShot(STABLE_LINKS_TIMEOUT_MS, this, [this, done, finish] {
         if (!*done) {
             finish();
-            setStatus("My Files did not answer: no links were changed", STATUS_CLEAR_MS);
+            setStatus("My Files didn't answer: no links were changed", STATUS_CLEAR_MS);
         }
     });
     *onListed = connect(files, &UserFiles::listed, this, [this, files, finish] {
@@ -2889,7 +2889,7 @@ void Editor::updateListNote() {
             note = "Asking the server for everything in the world…";
             break;
         case EditorEntityList::State::Unanswered:
-            note = "The server did not send its list: only what has loaded is shown.";
+            note = "The server didn't send its list: only what has loaded is shown.";
             break;
         default:
             break;

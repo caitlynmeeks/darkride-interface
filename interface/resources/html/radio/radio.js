@@ -8,7 +8,7 @@
 //  here and wears the skin; the controls under it are the panel's own native ones (RadioPanel.qml, Caity 10-31), which
 //  call darkrideRadioApi and take the page's events (notes, stations found) when its title says "Radio: events".
 //  A station found or typed in joins the player's list (kept for next time); one that won't play here is said so, the
-//  player stops, and it comes off the list again. A classic .wsz skin the player loads (the panel's Load a skin…,
+//  player stops, and it comes off the list again. A classic .wsz skin the player loads (the panel's Load a Skin…,
 //  a drop, or the player's own menu) is kept for next time (IndexedDB); "Reset to Darkride" and the skins menu's
 //  "Darkride" bring ours back. Kept cheap (performance, 10-30): the spectrum draws at most 30 times a second, only while
 //  playing (Webamp's own rule) and shown (a hidden page gets no animation frames); RadioPanel.qml tears the page down

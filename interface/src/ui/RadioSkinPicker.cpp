@@ -38,7 +38,7 @@ void RadioSkinPicker::pick() {
         return;
     }
     // as the app's other desktop file dialogs (OffscreenUi::fileDialogAsync): a window of its own, answered later
-    auto dialog = new QFileDialog(nullptr, tr("Load a skin"),
+    auto dialog = new QFileDialog(nullptr, tr("Load a Skin"),
         QStandardPaths::writableLocation(QStandardPaths::DownloadLocation), tr("Classic skins (*.wsz *.zip)"));
     dialog->setFileMode(QFileDialog::ExistingFile);
     _dialog = dialog;
