@@ -23,6 +23,8 @@ private slots:
     void faceCoefficientsTest();
     void moreFaceCoefficientsThanTheHeadHoldsTest();
     void noFaceCoefficientsTest();
+    void changedFaceFlagGoesInTheNextPacketTest();
+    void changedFaceFlagGoesInAnOverSizePacketTest();
 };
 
 #endif // hifi_AvatarDataTests_h

@@ -300,9 +300,12 @@ float AvatarData::getDistanceBasedMinTranslationDistance(glm::vec3 viewerPositio
 QByteArray AvatarData::toByteArrayStateful(AvatarDataDetail dataDetail, bool dropFaceTracking) {
     auto lastSentTime = _lastToByteArray;
     _lastToByteArray = usecTimestampNow();
+    // read before the flags themselves: a change after this is a newer version, and goes in a later packet
+    _additionalFlagsVersionBuilt = _additionalFlagsVersion.load(std::memory_order_acquire);
+    const bool includeAdditionalFlags = _additionalFlagsVersionBuilt != _additionalFlagsVersionSent;
     AvatarDataPacket::SendStatus sendStatus;
     auto avatarByteArray = AvatarData::toByteArray(dataDetail, lastSentTime, getLastSentJointData(),
-        sendStatus, dropFaceTracking, false, glm::vec3(0), nullptr, 0, &_outboundDataRate);
+        sendStatus, dropFaceTracking, false, glm::vec3(0), nullptr, 0, &_outboundDataRate, includeAdditionalFlags);
     return avatarByteArray;
 }
 
@@ -310,7 +313,8 @@ QByteArray AvatarData::toByteArray(AvatarDataDetail dataDetail, quint64 lastSent
                                    const QVector<JointData>& lastSentJointData, AvatarDataPacket::SendStatus& sendStatus,
                                    bool dropFaceTracking, bool distanceAdjust, glm::vec3 viewerPosition,
                                    QVector<JointData>* sentJointDataOut,
-                                   int maxDataSize, AvatarDataRate* outboundDataRateOut) const {
+                                   int maxDataSize, AvatarDataRate* outboundDataRateOut,
+                                   bool includeAdditionalFlags) const {
 
     bool cullSmallChanges = (dataDetail == CullSmallData);
     bool sendAll = (dataDetail == SendAllData);
@@ -394,7 +398,7 @@ QByteArray AvatarData::toByteArray(AvatarDataDetail dataDetail, quint64 lastSent
             hasLookAtPosition = sendAll || lookAtPositionChangedSince(lastSentTime);
             hasAudioLoudness = sendAll || audioLoudnessChangedSince(lastSentTime);
             hasSensorToWorldMatrix = sendAll || sensorToWorldMatrixChangedSince(lastSentTime);
-            hasAdditionalFlags = sendAll || additionalFlagsChangedSince(lastSentTime);
+            hasAdditionalFlags = sendAll || includeAdditionalFlags || additionalFlagsChangedSince(lastSentTime);
             hasParentInfo = sendAll || parentInfoChangedSince(lastSentTime);
             hasAvatarLocalPosition = hasParentForLocalPosition() && (sendAll ||
                 tranlationChangedSince(lastSentTime) ||
@@ -2600,6 +2604,44 @@ void AvatarData::detachAll(const QString& modelURL, const QString& jointName) {
     setAttachmentData(attachmentData);
 }
 
+static bool carriesAdditionalFlags(const QByteArray& avatarByteArray) {
+    AvatarDataPacket::HasFlags included = 0;
+    if (avatarByteArray.size() >= (int)sizeof(included)) {
+        memcpy(&included, avatarByteArray.constData(), sizeof(included));
+    }
+    return (included & AvatarDataPacket::PACKET_HAS_ADDITIONAL_FLAGS) != 0;
+}
+
+QByteArray AvatarData::encodeAvatarDataPacket(AvatarDataDetail dataDetail) {
+    QByteArray avatarByteArray = toByteArrayStateful(dataDetail);
+
+    int maximumByteArraySize = NLPacket::maxPayloadSize(PacketType::AvatarData) - sizeof(AvatarDataSequenceNumber);
+
+    if (avatarByteArray.size() > maximumByteArraySize) {
+        if (dataDetail == SendAllData) {
+            // the full packet also brings the mixer's copy of the additional flags up to date, after a lost packet:
+            // the smaller packet in its place carries them
+            markAdditionalFlagsChanged();
+        }
+        avatarByteArray = toByteArrayStateful(dataDetail, true);
+
+        if (avatarByteArray.size() > maximumByteArraySize) {
+            avatarByteArray = toByteArrayStateful(MinimumData, true);
+
+            if (avatarByteArray.size() > maximumByteArraySize) {
+                qCWarning(avatars) << "toByteArrayStateful() MinimumData resulted in very large buffer:" << avatarByteArray.size() << "... FAIL!!";
+                return QByteArray();
+            }
+        }
+    }
+
+    // the additional flags count as sent once the packet that goes out carries them, whichever of the above it is
+    if (carriesAdditionalFlags(avatarByteArray)) {
+        _additionalFlagsVersionSent = _additionalFlagsVersionBuilt;
+    }
+    return avatarByteArray;
+}
+
 int AvatarData::sendAvatarDataPacket(bool sendAll) {
     auto nodeList = DependencyManager::get<NodeList>();
 
@@ -2608,21 +2650,9 @@ int AvatarData::sendAvatarDataPacket(bool sendAll) {
 
     bool cullSmallData = !sendAll && (randFloat() < AVATAR_SEND_FULL_UPDATE_RATIO);
     auto dataDetail = cullSmallData ? SendAllData : CullSmallData;
-    QByteArray avatarByteArray = toByteArrayStateful(dataDetail);
-
-    int maximumByteArraySize = NLPacket::maxPayloadSize(PacketType::AvatarData) - sizeof(AvatarDataSequenceNumber);
-
-    if (avatarByteArray.size() > maximumByteArraySize) {
-        avatarByteArray = toByteArrayStateful(dataDetail, true);
-
-        if (avatarByteArray.size() > maximumByteArraySize) {
-            avatarByteArray = toByteArrayStateful(MinimumData, true);
-
-            if (avatarByteArray.size() > maximumByteArraySize) {
-                qCWarning(avatars) << "toByteArrayStateful() MinimumData resulted in very large buffer:" << avatarByteArray.size() << "... FAIL!!";
-                return 0;
-            }
-        }
+    QByteArray avatarByteArray = encodeAvatarDataPacket(dataDetail);
+    if (avatarByteArray.isEmpty()) {
+        return 0;
     }
 
     doneEncoding(cullSmallData);
