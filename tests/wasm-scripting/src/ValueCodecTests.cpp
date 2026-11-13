@@ -677,6 +677,9 @@ void ValueCodecTests::testDirectEncodingMatchesTheTree() {
         QVariant(QString()), QVariant(QString("x")), QVariant(QString("héllo ✓")), QVariant(QString(23, 'a')),
         QVariant(QString(24, 'b')), QVariant(QString(300, 'c')), QVariant(QString(70000, 'd')),
         QVariant(QUuid()), QVariant(QUuid("{6ba7b810-9dad-11d1-80b4-00c04fd430c8}")),
+        QVariant(QByteArray()), QVariant(QByteArray("\x00\x01\xff", 3)), QVariant(QByteArray(24, 'e')),
+        QVariant(QByteArray(70000, '\0')),
+        QVariant(QVariantMap { { "data", QByteArray(300, 'f') }, { "url", QString("atp:x") } }),
         QVariant::fromValue(glm::vec3(1.0f, -2.5f, 1.0f / 3.0f)), QVariant::fromValue(glm::vec3(0.0f)),
         QVariant::fromValue(glm::quat(0.5f, -0.5f, 0.25f, 1.0f / 7.0f)), QVariant::fromValue(glm::vec2(3.0f, 0.1f)),
         QVariant::fromValue(glm::vec4(1.0f, 2.0f, 3.0f, 4.0f)),
@@ -744,6 +747,28 @@ void ValueCodecTests::benchmarkLargeMapThroughTheTree() {
         map.insert(QString("action%1").arg(i), double(i) * 0.25);
     }
     const QVariant value(map);
+    QByteArray bytes;
+    QBENCHMARK {
+        bytes = codec.toCbor(value).toCbor();
+    }
+    QCOMPARE(bytes, codec.encode(value));
+}
+
+// A file a script asked for, as its callback's result carries it: the bytes written once.
+void ValueCodecTests::benchmarkLargeByteArray() {
+    ValueCodec codec;
+    const QVariant value(QVariantMap { { "response", QByteArray(16 * 1024 * 1024 - 65536, 'u') }, { "url", QString("atp:x") } });
+    QByteArray bytes;
+    QBENCHMARK {
+        bytes = codec.encode(value);
+    }
+    QVERIFY(bytes.size() > 16 * 1024 * 1024 - 65536);
+}
+
+// The same result through the tree, as encode() wrote a byte array before: for comparison.
+void ValueCodecTests::benchmarkLargeByteArrayThroughTheTree() {
+    ValueCodec codec;
+    const QVariant value(QVariantMap { { "response", QByteArray(16 * 1024 * 1024 - 65536, 'u') }, { "url", QString("atp:x") } });
     QByteArray bytes;
     QBENCHMARK {
         bytes = codec.toCbor(value).toCbor();
