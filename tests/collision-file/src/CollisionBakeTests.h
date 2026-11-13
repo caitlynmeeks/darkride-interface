@@ -31,6 +31,7 @@ private slots:
     void theShareForASizeIsTwoCentimetresAndNeverOverTheLimit();
     void aModelOfTooManyTrianglesToTryIsRefused();
     void aCollisionModelSitsWhereItWasMadeInTheVisibleModelsBox();
+    void aCollisionModelsSimplifyShareIsOfTheVisibleModel();
 };
 
 #endif // hifi_CollisionBakeTests_h

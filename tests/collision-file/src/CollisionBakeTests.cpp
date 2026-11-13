@@ -349,6 +349,31 @@ void CollisionBakeTests::aCollisionModelSitsWhereItWasMadeInTheVisibleModelsBox(
     QVERIFY(!collisionbake::bakeCollisionModel(*slab, maximum, minimum, none, error, 0.0f));
 }
 
+void CollisionBakeTests::aCollisionModelsSimplifyShareIsOfTheVisibleModel() {
+    // a 100 m ground of 217,800 triangles as the Collision Model of a visible model 1 km across: a share of the
+    // visible model is ten times that share of the ground
+    hfm::Model::Pointer ground = ModelLoader().load(groundObj(330, false), hifi::VariantMultiHash(), QUrl("file:///hills.obj"), std::string());
+    QVERIFY(ground);
+    collisionbake::prepare(*ground);
+    const glm::vec3 minimum(-450.0f, -1.0f, -450.0f), maximum(550.0f, 5.0f, 550.0f);
+    CollisionMesh mesh, alone;
+    QString error;
+    // alone, the ground needs some error to reach the count
+    QVERIFY(collisionbake::bake(*ground, alone, error, collisionbake::MAX_SIMPLIFY_ERROR));
+    QVERIFY(alone.simplifyError > 0.0f);
+    qInfo("the ground alone: simplified within %g of its extent", (double)alone.simplifyError);
+    // as a Collision Model, the same distance reads as a tenth of the share
+    QVERIFY2(collisionbake::bakeCollisionModel(*ground, minimum, maximum, mesh, error, collisionbake::MAX_SIMPLIFY_ERROR), qPrintable(error));
+    QVERIFY(mesh.numTriangles() <= collisionfile::MAX_TRIANGLES);
+    QVERIFY(mesh.simplifyError > 0.0f);
+    QVERIFY(mesh.simplifyError <= collisionbake::MAX_SIMPLIFY_ERROR);
+    QVERIFY(mesh.simplifyError < alone.simplifyError);
+    // and a limit under that distance refuses, although the same number would pass as a share of the ground
+    const float tight = alone.simplifyError * 0.05f;    // of 1 km: half the distance the ground needed
+    QVERIFY(!collisionbake::bakeCollisionModel(*ground, minimum, maximum, mesh, error, tight));
+    QCOMPARE(error, QString(collisionbake::TOO_DETAILED));
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     const QStringList arguments = app.arguments();

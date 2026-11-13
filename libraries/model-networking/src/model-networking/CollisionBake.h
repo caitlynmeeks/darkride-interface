@@ -77,7 +77,8 @@ inline bool isFromCollisionModel(uint32_t bakeVersion) { return (bakeVersion & F
 // the visible model and is not stretched to fill its box. The mesh's source corners are the visible model's (a changed
 // visible model shows as it does for bake()), its bakeVersion carries FROM_COLLISION_MODEL. Triangles may reach past
 // the visible model's box by the file's margin (collisionfile::UNIT_SPACE_MARGIN, one box size each way); further
-// is refused in plain words. Simplifying and its limit are as for bake(), measured on the collision model's own points.
+// is refused in plain words. Simplifying is as for bake(), and both shares, the limit given and the simplifyError
+// written, are of the VISIBLE model's largest extent: the same distance at the entity's size as for bake().
 bool bakeCollisionModel(const hfm::Model& collisionModel, const glm::vec3& visibleMinimum, const glm::vec3& visibleMaximum,
                         hfm::CollisionMesh& mesh, QString& error, float maxSimplifyError);
 

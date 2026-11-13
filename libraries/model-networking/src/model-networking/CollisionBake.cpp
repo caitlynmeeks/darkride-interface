@@ -11,6 +11,7 @@
 #include "CollisionBake.h"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtx/component_wise.hpp>
 
 #include <AnimPose.h>
 #include <AnimSkeleton.h>
@@ -162,12 +163,28 @@ bool bakeInto(const hfm::Model& model, const glm::vec3& minimum, const glm::vec3
             modelPoints[i] = result.points[i] * meshDimensions;
         }
         const float allowed = glm::clamp(maxSimplifyError, 0.0f, MAX_SIMPLIFY_ERROR);
+        // The share asked and the share written are of the box the unit space was cut from (the model the entity
+        // shows): the same distance whichever model the triangles came from. The simplifier counts in shares of its
+        // own points' largest extent, which for a Collision Model is another length.
+        float toPointsShare = 1.0f;
+        if (bakeVersion & FROM_COLLISION_MODEL) {
+            glm::vec3 low = modelPoints[0], high = modelPoints[0];
+            for (const glm::vec3& point : modelPoints) {
+                low = glm::min(low, point);
+                high = glm::max(high, point);
+            }
+            const float pointsExtent = glm::compMax(high - low);
+            const float boxExtent = glm::compMax(meshDimensions);
+            if (pointsExtent > 0.0f && boxExtent > 0.0f) {
+                toPointsShare = boxExtent / pointsExtent;
+            }
+        }
         float made = 0.0f;
-        if (!baker::simplifyCollisionMesh(modelPoints, result.indices, hfm::collisionfile::MAX_TRIANGLES, allowed, made)) {
+        if (!baker::simplifyCollisionMesh(modelPoints, result.indices, hfm::collisionfile::MAX_TRIANGLES, allowed * toPointsShare, made)) {
             error = TOO_DETAILED;
             return false;
         }
-        result.simplifyError = made;
+        result.simplifyError = glm::min(made / toPointsShare, allowed);
         // the points no triangle names any more go
         if (hfm::collisionfile::weld(result) < 1) {
             error = "The model has no triangles.";
