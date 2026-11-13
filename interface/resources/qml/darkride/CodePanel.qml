@@ -390,19 +390,19 @@ Rectangle {
         width: 22
         height: 20
         radius: 3
-        color: sidebarMouse.pressed ? root.hoverColor : sidebarMouse.containsMouse ? "#404040" : "transparent"
+        color: sidebarMouse.pressed ? root.hoverColor : sidebarMouse.containsMouse ? BuildTheme.rowHover : "transparent"
         Rectangle {
             anchors.centerIn: parent
             width: 15
             height: 12
             radius: 2
             color: "transparent"
-            border.color: "#c8c8c8"
+            border.color: BuildTheme.icon
             border.width: 1
-            Rectangle { x: 5; y: 1; width: 1; height: parent.height - 2; color: "#c8c8c8" }
-            Rectangle { x: 2; y: 3; width: 2; height: 1; color: "#c8c8c8" }
-            Rectangle { x: 2; y: 5; width: 2; height: 1; color: "#c8c8c8" }
-            Rectangle { x: 2; y: 7; width: 2; height: 1; color: "#c8c8c8" }
+            Rectangle { x: 5; y: 1; width: 1; height: parent.height - 2; color: BuildTheme.icon }
+            Rectangle { x: 2; y: 3; width: 2; height: 1; color: BuildTheme.icon }
+            Rectangle { x: 2; y: 5; width: 2; height: 1; color: BuildTheme.icon }
+            Rectangle { x: 2; y: 7; width: 2; height: 1; color: BuildTheme.icon }
         }
         MouseArea {
             id: sidebarMouse
@@ -439,7 +439,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "Code near you"
                 textFormat: Text.PlainText
-                color: "#e2e2e2"
+                color: BuildTheme.strongText
                 font.pixelSize: 13
                 font.bold: true
             }
@@ -497,7 +497,7 @@ Rectangle {
                 visible: nearbyFilter.text === ""
                 text: "Filter by name or path"
                 textFormat: Text.PlainText
-                color: "#7a7a7a"
+                color: BuildTheme.faintText
                 font.pixelSize: 12
             }
         }
@@ -529,7 +529,7 @@ Rectangle {
                 width: ListView.view.width
                 height: matches ? rowColumn.implicitHeight + 12 : 0
                 visible: matches
-                color: current ? root.selectionColor : rowMouse.containsMouse ? "#404040" : "transparent"
+                color: current ? root.selectionColor : rowMouse.containsMouse ? BuildTheme.rowHover : "transparent"
                 Column {
                     id: rowColumn
                     x: 10
@@ -546,7 +546,7 @@ Rectangle {
                             radius: 3.5
                             visible: model.kindKey === "entity"
                             color: model.state === "running" ? root.runningColor
-                                : model.state === "error" ? root.problemColor : "#777777"
+                                : model.state === "error" ? root.problemColor : BuildTheme.faintText
                         }
                         Text {
                             anchors.left: rowDot.right
@@ -557,7 +557,7 @@ Rectangle {
                             text: model.file
                             textFormat: Text.PlainText
                             elide: Text.ElideMiddle
-                            color: row.current ? "#ffffff" : "#e2e2e2"
+                            color: row.current ? "#ffffff" : BuildTheme.strongText
                             font.pixelSize: 12
                             font.bold: true
                         }
@@ -597,7 +597,7 @@ Rectangle {
                         text: model.usedBy
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        color: row.current ? "#cfe0ef" : "#7d7d7d"
+                        color: row.current ? "#cfe0ef" : BuildTheme.faintText
                         font.pixelSize: 11
                     }
                 }
@@ -605,7 +605,7 @@ Rectangle {
                     anchors.bottom: parent.bottom
                     width: parent.width
                     height: 1
-                    color: "#313131"
+                    color: BuildTheme.inset
                     visible: row.matches
                 }
                 MouseArea {
@@ -691,7 +691,7 @@ Rectangle {
                             : CodeEditor.path !== "" ? CodeEditor.path : CodeEditor.fileName
                         textFormat: Text.PlainText
                         elide: Text.ElideMiddle
-                        color: root.hasEditor && CodeEditor.hasDocument ? "#e8e8e8" : root.mutedColor
+                        color: root.hasEditor && CodeEditor.hasDocument ? BuildTheme.brightText : root.mutedColor
                         font.pixelSize: 13
                         font.bold: root.hasEditor && CodeEditor.hasDocument
                     }
@@ -864,7 +864,7 @@ Rectangle {
                     : root.listOpen ? "Click a script or shader on the left, or select a thing and press New Script."
                     : "Show the code near you with the button at the top left, or select a thing and press New Script."
                 textFormat: Text.PlainText
-                color: "#7a7a7a"
+                color: BuildTheme.faintText
                 font.pixelSize: 12
             }
         }
