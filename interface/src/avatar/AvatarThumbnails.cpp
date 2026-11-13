@@ -455,7 +455,8 @@ void AvatarThumbnails::tryAutoPicture() {
         if (++_autoTries < AUTO_TRIES) {
             _autoTimer->start(AUTO_POLL_MS);
         } else {
-            qCDebug(interfaceapp) << "Avatar picture: not taken, never settled for" << _autoUrl;
+            // the log names only the avatar's file, never its whole link
+            qCDebug(interfaceapp) << "Avatar picture: not taken, never settled for" << QUrl(_autoUrl).fileName();
             _autoUrl.clear();
         }
         return;
@@ -467,7 +468,7 @@ void AvatarThumbnails::tryAutoPicture() {
             _autoUrl.clear();
         }
         if (!error.isEmpty()) {
-            qCDebug(interfaceapp) << "Avatar picture: not taken for" << url << error;
+            qCDebug(interfaceapp) << "Avatar picture: not taken for" << QUrl(url).fileName() << error;
             return;
         }
         if (folder != autoFolder()) {
@@ -486,7 +487,7 @@ void AvatarThumbnails::keepAutoPicture(const QString& url, const QByteArray& jpe
     const QString name = QString::fromLatin1(QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha1).toHex()) + ".jpg";
     QSaveFile picture(folder.filePath(name));
     if (!picture.open(QIODevice::WriteOnly) || picture.write(jpeg) != jpeg.size() || !picture.commit()) {
-        qCDebug(interfaceapp) << "Avatar picture: couldn't keep it for" << url;
+        qCDebug(interfaceapp) << "Avatar picture: couldn't keep it for" << QUrl(url).fileName();
         return;
     }
     autoIndex();
@@ -515,6 +516,6 @@ void AvatarThumbnails::keepAutoPicture(const QString& url, const QByteArray& jpe
         index.write(QJsonDocument(QJsonObject::fromVariantMap(_autoIndex)).toJson(QJsonDocument::Compact));
         index.commit();
     }
-    qCDebug(interfaceapp) << "Avatar picture: kept for" << url;
+    qCDebug(interfaceapp) << "Avatar picture: kept for" << QUrl(url).fileName();
     emit autoPicturesChanged();
 }
