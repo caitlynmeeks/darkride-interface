@@ -94,6 +94,8 @@ private:
     void begin();
     void made(const QUuid& entityID, const Baked& baked);
     void upload(const QByteArray& bytes, const QString& fileName);
+    // fetches the saved file as the world's server will, signed out, and records it only if that reads the same file
+    void checkReach(const QString& url);
     void record(const QString& url);
     void finish(bool ok, const QString& words);
     bool isQueued(const QUuid& entityID) const;

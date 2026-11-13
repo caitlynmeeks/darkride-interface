@@ -9,6 +9,7 @@
 //
 
 #include "CollisionBaker.h"
+#include "CollisionFetch.h"
 
 #include <algorithm>
 
@@ -159,28 +160,12 @@ void CollisionBaker::look(const QUuid& entityID) {
 }
 
 void CollisionBaker::askHeader(const QString& url) {
-    QUrl address(url);
-    if (_headersAsked.contains(url) || (address.scheme() != QStringLiteral("http") && address.scheme() != QStringLiteral("https"))) {
+    const QUrl address(url);
+    if (_headersAsked.contains(url) || !collisionfetch::isWebAddress(address)) {
         return;
     }
     _headersAsked.insert(url);
-    QNetworkRequest request(address);
-    request.setRawHeader("Range", QByteArray("bytes=0-") + QByteArray::number((int)hfm::collisionfile::HEADER_BYTES - 1));
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    QNetworkReply* reply = NetworkAccessManager::getInstance().get(request);
-    // a host that ignores the range sends the whole file: no more than a header's bytes are ever kept
-    connect(reply, &QNetworkReply::readyRead, this, [reply] {
-        if (reply->bytesAvailable() >= (qint64)hfm::collisionfile::HEADER_BYTES) {
-            reply->setProperty("header", reply->read((qint64)hfm::collisionfile::HEADER_BYTES));
-            reply->abort();
-        }
-    });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
-        reply->deleteLater();
-        QByteArray bytes = reply->property("header").toByteArray();
-        if (bytes.isEmpty() && reply->error() == QNetworkReply::NoError) {
-            bytes = reply->read((qint64)hfm::collisionfile::HEADER_BYTES);
-        }
+    collisionfetch::header(NetworkAccessManager::getInstance(), address, this, [this, url](const QByteArray& bytes) {
         hfm::collisionfile::Header header;
         if (hfm::collisionfile::readHeader(bytes, header) != hfm::collisionfile::ReadResult::Ok) {
             _headersAsked.remove(url);   // asked again at the next look, should the file come within reach
@@ -323,7 +308,7 @@ void CollisionBaker::upload(const QByteArray& bytes, const QString& fileName) {
     connect(uploader, &EditorUpload::finished, this, [this, uploader](const QString& url) {
         uploader->deleteLater();
         if (_job) {
-            record(url);
+            checkReach(url);
         }
     });
     connect(uploader, &EditorUpload::failed, this, [this, uploader](const QString& error) {
@@ -339,6 +324,31 @@ void CollisionBaker::upload(const QByteArray& bytes, const QString& fileName) {
     }
 }
 
+void CollisionBaker::checkReach(const QString& url) {
+    // the world's physics server fetches the file with no sign-in: the address is recorded only if a fetch made the
+    // same way gives back the file it names (CollisionFetch.h)
+    const QUrl address(url);
+    if (!collisionfetch::isWebAddress(address)) {
+        record(url);   // the world's own asset server: nothing to sign in to
+        return;
+    }
+    const QUuid entityID = _job->id;
+    collisionfetch::signedOut(NetworkAccessManager::getInstance(), address, this,
+            [this, url, address, entityID](const collisionfetch::SignedOut& fetched) {
+        if (!_job || _job->id != entityID) {
+            return;
+        }
+        const QString words = collisionfetch::problem(fetched, address.path());
+        if (!words.isEmpty()) {
+            qCWarning(interfaceapp) << "collision file not readable signed out:" << url << "status" << fetched.httpStatus
+                                    << fetched.error << fetched.bytes.size() << "bytes";
+            finish(false, words);
+            return;
+        }
+        record(url);
+    });
+}
+
 void CollisionBaker::record(const QString& url) {
     // the entity as it is now: the file is recorded only for the model it was made from, on a shape that reads it
     auto model = meshModel(findEntity(_job->id));
@@ -350,8 +360,9 @@ void CollisionBaker::record(const QString& url) {
         finish(false, "Its model changed while it was made");
         return;
     }
-    // the address must name the content: the server checks the same
-    if (!hfm::collisionfile::isFileName(QUrl(url).path())) {
+    // the address must name the content and carry nothing after its path: the server checks the same
+    const QUrl address(url);
+    if (!hfm::collisionfile::isFileName(address.path()) || address.hasQuery() || address.hasFragment()) {
         finish(false, "It was saved under a name the world can't read");
         return;
     }
