@@ -97,7 +97,7 @@ bool bakeCollisionModel(const hfm::Model& collisionModel, const glm::vec3& visib
         return false;
     }
     return bakeInto(collisionModel, visibleMinimum, visibleMaximum, BAKE_VERSION | FROM_COLLISION_MODEL,
-                    "Part of the Collision Model lies far outside the model it is for.", mesh, error, maxSimplifyError);
+                    "Part of its Collision Model lies far outside the model: check that the two line up.", mesh, error, maxSimplifyError);
 }
 
 namespace {
