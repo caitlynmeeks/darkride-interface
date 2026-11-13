@@ -21,11 +21,12 @@ namespace {
 
 // The settings a script from the network may not write: the scripts the client runs at start (a world's script
 // would install itself for good), where the client goes, whose avatar it wears, what scripting and development
-// allow, the client's own options, and where its files are.
+// allow, the client's own options, where its files are, and what the input plugins keep (which devices are on and
+// how they are set up: the camera for face tracking, game controllers, VR controllers).
 const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keepMeLoggedIn", "address" };
 const QStringList PROTECTED_PREFIXES { "RunningScripts/", "AddressManager/", "Start-Up Location/", "Avatar/", "Scripting/",
                                        "Settings/", "Developer/", "Darkride Options/", "private/", "Networking/",
-                                       "Account/", "AccountManager/" };
+                                       "Account/", "AccountManager/", "FaceTracking/", "SDL2/", "OpenVR/" };
 const QStringList PROTECTED_SUFFIXES { "Location" };
 
 }  // namespace
