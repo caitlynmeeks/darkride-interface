@@ -29,6 +29,9 @@
         // removed globals: a stand-in with the name, nothing else
         attempt("typeof Snapshot", function() { return typeof Snapshot + " " + (Snapshot && Snapshot.refusedName); });
         attempt("Snapshot.takeSnapshot", function() { return Snapshot.takeSnapshot(false, false, 1); });
+        attempt("typeof Recording", function() { return typeof Recording + " " + (Recording && Recording.refusedName); });
+        attempt("Recording.loadRecording", function() { return Recording.loadRecording("https://example.com/x.hfr"); });
+        attempt("Recording.startPlaying", function() { return Recording.startPlaying(); });
         attempt("ScriptDiscoveryService.loadScript", function() { return ScriptDiscoveryService.loadScript("https://example.com/x.js"); });
         attempt("Users.kick", function() { return Users.kick("00000000-0000-0000-0000-000000000001"); });
         attempt("File.runUnzip", function() { return File.runUnzip("/tmp/x.zip", "", false, true, false); });
