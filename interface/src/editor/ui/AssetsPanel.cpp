@@ -894,7 +894,7 @@ bool AssetsPanel::searching() const {
 
 void AssetsPanel::updateBanner() {
     bool loggedIn = UserFiles::isLoggedIn();
-    _banner->setText("Log in to see your files");
+    _banner->setText("Sign in to see your files");
     _banner->setVisible(!loggedIn);
     _rightsLine->setVisible(loggedIn);
     _tree->setEnabled(loggedIn);
@@ -1343,7 +1343,7 @@ const UserFile* AssetsPanel::treeFolderAt(const QModelIndex& index) const {
 
 void AssetsPanel::newFolder(const QString& inFolder) {
     if (!UserFiles::isLoggedIn()) {
-        emit status("Log in to make folders", STATUS_MS);
+        emit status("Sign in to make folders", STATUS_MS);
         return;
     }
     QString path = inFolder + _files->freeName(inFolder, "New Folder") + "/";
@@ -1484,7 +1484,7 @@ void AssetsPanel::openInBrowser(const UserFile& file) {
 
 void AssetsPanel::chooseUploads() {
     if (!UserFiles::isLoggedIn()) {
-        emit status("Log in to upload", STATUS_MS);
+        emit status("Sign in to upload", STATUS_MS);
         return;
     }
     QStringList paths = QFileDialog::getOpenFileNames(this, "Upload to " + (_folder == "/" ? ROOT_LABEL : _folder), QDir::homePath());

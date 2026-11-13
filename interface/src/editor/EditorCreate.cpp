@@ -464,7 +464,7 @@ bool EditorUpload::send(QIODevice* body, const QString& fileName, const QString&
         QString url = QJsonDocument::fromJson(body).object().value("url").toString();
         if (url.isEmpty()) {
             qCWarning(interfaceapp) << "editor upload: no url in the reply for" << remotePath << body.left(200);
-            emit failed("the server did not return a URL");
+            emit failed("the server didn't return a URL");
             return;
         }
         qCDebug(interfaceapp) << "editor upload done" << remotePath << "->" << url << "in" << _timer.elapsed() << "ms";

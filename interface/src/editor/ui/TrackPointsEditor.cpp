@@ -72,7 +72,7 @@ TrackPointsEditor::TrackPointsEditor(const PropertySpec& spec, QWidget* parent) 
     _list->setObjectName("EditorVehicleList");   // the vehicle lists' look
     _list->setSelectionMode(QAbstractItemView::SingleSelection);
     _list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    _list->setToolTip("The control points the curve passes through, in the track's own metres; select one to edit it, "
+    _list->setToolTip("The control points the curve passes through, in the track's own meters; select one to edit it, "
                       "to see it bright in the viewport and to move it with the Move gizmo. Shift+click on the curve in "
                       "the viewport inserts a point there; Delete removes the chosen one.");
     connect(_list, &QListWidget::currentRowChanged, this, [this](int row) {
@@ -135,7 +135,7 @@ TrackPointsEditor::TrackPointsEditor(const PropertySpec& spec, QWidget* parent) 
     };
     const double reach = TrackEntityItem::MAX_POINT_COORDINATE;   // the entity clamps a point to the domain anyway
     _position = field(0, "position", "Position", PropertyKind::Vec3, -reach, reach, 0.1, 3, "m",
-                      "Where the point is, in the track's own metres (from the entity's position, turned by its rotation)");
+                      "Where the point is, in the track's own meters (from the entity's position, turned by its rotation)");
     _bank = field(1, "bank", "Bank", PropertyKind::Float, -89, 89, 1, 1, "°",
                   "The lean of the track at this point, a roll about its direction: positive leans the right side up");
     _dwell = field(2, "dwell", "Stop", PropertyKind::Float, 0, 3600, 1, 1, "s",

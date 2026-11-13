@@ -80,7 +80,7 @@ Rectangle {
         }
     }
 
-    // a file the page asks for (Load a skin…, the player's own Play File): the app's file dialog (Window.browseAsync, as
+    // a file the page asks for (Load a Skin…, the player's own Play File): the app's file dialog (Window.browseAsync, as
     // the Avatar panel's pictures), its answer handed back to the page's request
     property var fileRequest: null
     Connections {
@@ -202,7 +202,7 @@ Rectangle {
         }
     }
 
-    // Load a skin…: the app's own dialog (RadioSkinPicker), the picked skin's bytes into the page's skin gate
+    // Load a Skin…: the app's own dialog (RadioSkinPicker), the picked skin's bytes into the page's skin gate
     Connections {
         target: typeof RadioSkins !== "undefined" ? RadioSkins : null
         function onPicked(name, base64, problem) {
@@ -422,7 +422,7 @@ Rectangle {
             PanelButton {
                 anchors.left: parent.left
                 width: (parent.width - 6 * Theme.unit) / 2
-                text: "Load a skin…"
+                text: "Load a Skin…"
                 enabled: typeof RadioSkins !== "undefined"
                 onPressed: {
                     root.pickingSkin = true;
@@ -521,7 +521,7 @@ Rectangle {
                 root.fileRequest = request;
                 var skin = request.acceptedMimeTypes.join(" ").indexOf("wsz") >= 0;
                 console.log("Radio: a file dialog for", skin ? "a skin" : "a sound file");
-                WindowScriptingInterface.browseAsync(skin ? "Load a skin" : "Play a file", "",
+                WindowScriptingInterface.browseAsync(skin ? "Load a Skin" : "Play a File", "",
                     skin ? "Classic skins (*.wsz *.zip)" : "Sound files (*.mp3 *.ogg *.wav *.flac *.m4a *.aac)");
             }
             onJavaScriptDialogRequested: function (request) {

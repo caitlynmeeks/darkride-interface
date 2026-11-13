@@ -405,7 +405,7 @@ TerrainLayersEditor::TerrainLayersEditor(const PropertySpec& spec, QWidget* pare
              "Layer Height Map", [](terrain::Layer& layer, const std::string& url) { layer.heightURL = url; });
     number(_tiling, numberSpec("tiling", "Tiling", PropertyKind::Float, 0.05, 1000.0, 0.1, 2, "m"), "Layer Tiling",
            [](terrain::Layer& layer, double value) { layer.tiling = (float)value; });
-    _tiling->setToolTip("Metres per repeat of the texture");
+    _tiling->setToolTip("Meters per repeat of the texture");
     number(_offsetX, numberSpec("offsetX", "Offset X", PropertyKind::Float, -10000.0, 10000.0, 0.1, 2, "m"), "Layer Offset",
            [](terrain::Layer& layer, double value) { layer.offset.x = (float)value; });
     number(_offsetZ, numberSpec("offsetZ", "Offset Z", PropertyKind::Float, -10000.0, 10000.0, 0.1, 2, "m"), "Layer Offset",

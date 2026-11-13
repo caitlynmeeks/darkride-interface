@@ -105,7 +105,7 @@ Page {
 
         Section {
             title: "Privacy"
-            footer: "Personal space keeps other avatars from coming closer than about a metre and a half."
+            footer: "Personal space keeps other avatars from coming closer than about a meter and a half."
 
             PickerRow {
                 visible: AccountServices.loggedIn
@@ -751,7 +751,7 @@ Page {
             }
             ListRow {
                 label: "Draw distance"
-                detail: "Metres"
+                detail: "Meters"
                 scrubbable: true
                 scrubValue: Render.farClip
                 scrubFrom: 10
