@@ -864,7 +864,7 @@ Rectangle {
                     : root.listOpen ? "Click a script or shader on the left, or select a thing and press New Script."
                     : "Show the code near you with the button at the top left, or select a thing and press New Script."
                 textFormat: Text.PlainText
-                color: BuildTheme.faintText
+                color: BuildTheme.emptyText
                 font.pixelSize: 12
             }
         }

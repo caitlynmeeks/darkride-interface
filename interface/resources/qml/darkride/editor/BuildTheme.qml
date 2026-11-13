@@ -66,6 +66,8 @@ QtObject {
     readonly property color brightText: skinned("text", "#e8e8e8")
     readonly property color icon: skinned("text", "#c8c8c8")                  // a small drawn icon
     readonly property color faintText: skinned("tertiaryText", "#7a7a7a")
+    // a sentence on an empty page, laid over a field: a skin's tertiary text is too faint to read there
+    readonly property color emptyText: skinned("secondaryText", "#7a7a7a")
     readonly property color minorText: skinned("secondaryText", "#b8b8b8")    // a minor section's disclosure
     readonly property color accentText: skinned("tint", "#8fb6de")   // a mark or a small heading in blue (the Code list's script colour)
     readonly property color mutedText: skinned("secondaryText", "#8f8f8f")    // notes, waiting
