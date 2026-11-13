@@ -8,6 +8,8 @@
 
 #include "EditorCreate.h"
 
+#include <hfm/CollisionFile.h>
+
 #include <cmath>
 
 #include <QtCore/QBuffer>
@@ -95,6 +97,10 @@ QString EditorUpload::safeFileName(const QString& name) {
     // past Windows' 260 (an impostor's cache file; qa's 1.1 review #24)
     const int MAX_LENGTH = 64;
     const int MAX_ENDING = 20;
+    // but a collision file's name, which is its content's hash and must stay whole (hfm/CollisionFile.h): a fixed 74
+    if (hfm::collisionfile::isFileName(s)) {
+        return s;
+    }
     if (s.length() > MAX_LENGTH) {
         int dot = s.indexOf('.', s.length() - MAX_ENDING);
         QString ending = dot >= 0 ? s.mid(dot) : QString();
