@@ -98,11 +98,11 @@ inline QString publicShapeQuestion(int count) {
 inline QString publicShapeExplanation(int count) {
     return count == 1
         ? QStringLiteral("Vehicles need the world to read its shape, so the shape is saved as a public file in My Files. "
-                         "Anyone who has its address can read the shape, and the address is part of this world. The "
-                         "model file, with its textures, stays private.")
-        : QStringLiteral("Vehicles need the world to read their shapes, so each shape is saved as a public file in My "
-                         "Files. Anyone who has its address can read a shape, and the addresses are part of this world. "
-                         "The model files, with their textures, stay private.");
+                         "Anyone who visits this world can get its address and read the shape. The model file, with its "
+                         "textures, stays private.")
+        : QStringLiteral("Vehicles need the world to read their shapes, so the shapes are saved as public files in My "
+                         "Files. Anyone who visits this world can get their addresses and read the shapes. The model "
+                         "files, with their textures, stay private.");
 }
 inline QString publicShapeButton() {
     return QStringLiteral("Save as Public");
