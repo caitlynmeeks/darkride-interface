@@ -8,6 +8,8 @@
 
 #include "HostInterfaceTests.h"
 
+#include <QtCore/QElapsedTimer>
+
 
 #include <QtCore/QCborValue>
 
@@ -667,6 +669,35 @@ void HostInterfaceTests::testWorldLeft() {
         QVERIFY(f.connect(probe, "countChanged") != 0);
     }
     Q_UNUSED(self);
+}
+
+void HostInterfaceTests::testDeliveryCost() {
+    // not a check: prints how many signal deliveries a second a gated host makes to a live world's module
+    const int WORLD = 9221;
+    const int DELIVERIES = 200000;
+    Fixture f;
+    QString error;
+    QVERIFY2(f.start(error), qPrintable(error));
+    HostInterface::MemberGate gate;
+    gate.allowsClass = [](const QMetaObject* meta) { return QByteArray(meta->className()) == "Probe"; };
+    gate.deniesMethod = [](const QMetaObject*, const QByteArray&) { return false; };
+    gate.deniesPropertyWrite = [](const QMetaObject*, const QByteArray&) { return false; };
+    gate.deniesPropertyRead = [](const QMetaObject*, const QByteArray&) { return false; };
+    f.host->setMemberGate(gate);
+    ScriptCaller::WorldScope world(WORLD);
+    QVERIFY(f.connect(f.probeHandle(), "countChanged") > 0);
+    for (int round = 0; round < 5; round++) {
+        const int before = f.i32("events");
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < DELIVERIES; i++) {
+            f.probe.setCount(i + 1 + round * DELIVERIES);
+        }
+        const qint64 ns = timer.nsecsElapsed();
+        QCOMPARE(f.i32("events") - before, DELIVERIES);
+        qInfo().noquote() << QString("DELIVERY-COST round %1: %2 ns a delivery, %3 a second")
+                                 .arg(round).arg(ns / DELIVERIES).arg(qint64(DELIVERIES * 1e9 / ns));
+    }
 }
 
 void HostInterfaceTests::testDeliveriesAfterWorldLeft() {
