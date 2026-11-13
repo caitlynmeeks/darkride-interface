@@ -1119,7 +1119,15 @@ int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QS
     }
     // a signal the gate checks at each delivery (one about an entity the world may not see doesn't arrive)
     const bool checkEach = gated(meta) && _gate.checksDelivery && _gate.holdsBackDelivery && _gate.checksDelivery(meta, name);
-    return _relay.connect(object, signal, [this, checkEach, meta, name](int connection, const QVariantList& arguments) {
+    // a world that was left hears only the few signals its ending code needs. Both answers are fixed here, at the
+    // connection; a delivery reads only whether its world was left. It runs on the script's own thread, which carries
+    // the world's mark (ScriptCaller::markThreadAsWorld), so the read is this script's world's
+    const bool endsWithWorld = gated(meta) &&
+        !(_gate.keepsDeliveryAfterWorldLeft && _gate.keepsDeliveryAfterWorldLeft(meta, name));
+    return _relay.connect(object, signal, [this, checkEach, endsWithWorld, meta, name](int connection, const QVariantList& arguments) {
+        if (endsWithWorld && ScriptCaller::isRetired()) {
+            return;
+        }
         if (checkEach && _gate.holdsBackDelivery(meta, name, arguments)) {
             return;
         }

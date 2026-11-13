@@ -30,6 +30,7 @@ private slots:
     void testCheckedDeliveries();
     void testMemberGate();
     void testWorldLeft();
+    void testDeliveriesAfterWorldLeft();
 };
 
 #endif // hifi_HostInterfaceTests_h

@@ -570,6 +570,7 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
         gate.holdsBackDelivery = &ScriptApiPolicy::holdsBackDelivery;
         gate.refusalLine = &ScriptApiPolicy::refusalLine;
         gate.allowsAfterWorldLeft = &ScriptApiPolicy::allowsAfterWorldLeft;
+        gate.keepsDeliveryAfterWorldLeft = &ScriptApiPolicy::keepsDeliveryAfterWorldLeft;
         if (!_appClasses.isEmpty()) {
             // the app's own objects for this engine (registerAppObject): exactly their classes, all members
             const QSet<const QMetaObject*> own = _appClasses;
