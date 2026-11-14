@@ -296,34 +296,12 @@ public:
             if (cell.width() <= 0) {
                 continue;
             }
-            QString text;
-            Qt::Alignment align = Qt::AlignLeft;
-            QFont font = opt.font;
-            switch (column) {
-                case AssetsPanel::KindColumn:
-                    text = UserFile::kindName((UserFile::Kind)index.data(AssetItemModel::KindRole).toInt());
-                    break;
-                case AssetsPanel::DateColumn: {
-                    QDateTime updated = index.data(AssetItemModel::UpdatedRole).toDateTime();
-                    text = updated.isValid() ? updated.toString("d MMM yyyy HH:mm") : QString();
-                    break;
-                }
-                case AssetsPanel::SizeColumn:
-                    // a folder's: how many files are in it, as Finder has it
-                    text = folder ? fileCountText(index.data(AssetItemModel::FileCountRole).toInt())
-                                  : UserFile::sizeText(index.data(AssetItemModel::SizeRole).toLongLong());
-                    align = Qt::AlignRight;
-                    break;
-                case AssetsPanel::IdColumn:
-                    text = index.data(AssetItemModel::IdRole).toString();
-                    font = _idFont;
-                    break;
-                default:
-                    break;
-            }
+            QFont font = column == AssetsPanel::IdColumn ? _idFont : opt.font;
+            Qt::Alignment align = column == AssetsPanel::SizeColumn ? Qt::AlignRight : Qt::AlignLeft;
             painter->setFont(font);
             painter->setPen(dimColor);
-            painter->drawText(cell, align | Qt::AlignVCenter, QFontMetrics(font).elidedText(text, Qt::ElideRight, cell.width()));
+            painter->drawText(cell, align | Qt::AlignVCenter,
+                              QFontMetrics(font).elidedText(cellText(column, index, folder), Qt::ElideRight, cell.width()));
         }
         painter->restore();
     }
@@ -334,6 +312,24 @@ public:
         initStyleOption(&opt, index);
         Layout layout = layoutOf(opt, index);
         editor->setGeometry(layout.name.adjusted(-3, -3, 0, 3));
+    }
+
+    // a row as it's painted, for Test.myFiles: the name as it fits, the lock, the folder text, and the other columns'
+    // texts in full (empty for a hidden column)
+    QVariantMap describe(const QStyleOptionViewItem& option, const QModelIndex& index) const {
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        NameLine line = nameLine(QFontMetrics(opt.font), index, layoutOf(opt, index).name);
+        bool folder = index.data(AssetItemModel::FolderRole).toBool();
+        auto shown = [&](int column) {
+            return cellRect(opt.rect, column).width() > 12 ? cellText(column, index, folder) : QString();
+        };
+        return {
+            { "name", line.name }, { "fullName", index.data(Qt::DisplayRole).toString() }, { "lock", !line.lock.isEmpty() },
+            { "folder", line.aboutText }, { "isFolder", folder }, { "kind", shown(AssetsPanel::KindColumn) },
+            { "date", shown(AssetsPanel::DateColumn) }, { "size", shown(AssetsPanel::SizeColumn) },
+            { "id", shown(AssetsPanel::IdColumn) }
+        };
     }
 
     // the lock after a private file's name says "Private"; the rest of the row has the item's own tooltip
@@ -370,6 +366,26 @@ private:
 
     static QString fileCountText(int count) {
         return count == 0 ? QStringLiteral("Empty") : count == 1 ? QStringLiteral("1 file") : QStringLiteral("%1 files").arg(count);
+    }
+
+    // a column's text but Name's, in full
+    static QString cellText(int column, const QModelIndex& index, bool folder) {
+        switch (column) {
+            case AssetsPanel::KindColumn:
+                return UserFile::kindName((UserFile::Kind)index.data(AssetItemModel::KindRole).toInt());
+            case AssetsPanel::DateColumn: {
+                QDateTime updated = index.data(AssetItemModel::UpdatedRole).toDateTime();
+                return updated.isValid() ? updated.toString("d MMM yyyy HH:mm") : QString();
+            }
+            case AssetsPanel::SizeColumn:
+                // a folder's: how many files are in it, as Finder has it
+                return folder ? fileCountText(index.data(AssetItemModel::FileCountRole).toInt())
+                              : UserFile::sizeText(index.data(AssetItemModel::SizeRole).toLongLong());
+            case AssetsPanel::IdColumn:
+                return index.data(AssetItemModel::IdRole).toString();
+            default:
+                return QString();
+        }
     }
 
     // a padlock drawn as a symbol in the text's dim colour (the Icons view's badge is too small at 16 px)
@@ -1016,6 +1032,67 @@ void AssetsPanel::fitColumns() {
     if (changed) {
         _grid->viewport()->update();
     }
+}
+
+QVariantMap AssetsPanel::testState(const QVariantMap& change) {
+    static const QStringList COLUMN_NAMES { "name", "kind", "date", "size", "id" };
+    if (change.contains("view")) {
+        setView(change.value("view").toString() == "details" ? View::Details : View::Icons);
+    }
+    if (change.contains("search")) {
+        _search->setText(change.value("search").toString());
+        _searchTimer.stop();
+        rebuildGrid();
+    }
+    if (change.contains("sort") || change.contains("order")) {
+        int column = change.contains("sort") ? COLUMN_NAMES.indexOf(change.value("sort").toString()) : (int)_sortColumn;
+        bool descending = change.contains("order") ? change.value("order").toString() == "down" : _sortDescending;
+        if (column >= 0) {
+            setSort((Column)column, descending);
+        }
+    }
+    auto splitter = qobject_cast<QSplitter*>(_grid->parentWidget());
+    if (change.contains("listWidth") && splitter) {
+        QList<int> sizes = splitter->sizes();
+        int total = sizes.value(0) + sizes.value(1);
+        int list = qBound(0, change.value("listWidth").toInt(), total);
+        splitter->setSizes({ total - list, list });
+    }
+    if (_view == View::Details) {
+        fitColumns();
+    }
+
+    QVariantList columns;
+    for (int column = 0; column < ColumnCount; ++column) {
+        columns.append(QVariantMap { { "name", COLUMN_NAMES.value(column) },
+                                     { "shown", !_header->isSectionHidden(column) },
+                                     { "width", _header->isSectionHidden(column) ? 0 : _header->sectionSize(column) } });
+    }
+    QVariantList rows;
+    auto details = dynamic_cast<AssetDetailsDelegate*>(_grid->itemDelegate());
+    QRect visible = _grid->viewport()->rect();
+    for (int row = 0; row < _gridModel->rowCount() && rows.size() < 100; ++row) {
+        QModelIndex index = _gridModel->index(row, 0);
+        QRect rect = _grid->visualRect(index);
+        if (!rect.intersects(visible)) {
+            continue;
+        }
+        if (details) {
+            QStyleOptionViewItem option;
+            option.initFrom(_grid->viewport());
+            option.font = _grid->font();
+            option.rect = rect;
+            rows.append(details->describe(option, index));
+        } else {
+            rows.append(QVariantMap { { "name", index.data(Qt::DisplayRole).toString() } });
+        }
+    }
+    return {
+        { "view", _view == View::Details ? "details" : "icons" }, { "search", _search->text() },
+        { "sort", COLUMN_NAMES.value((int)_sortColumn) }, { "order", _sortDescending ? "down" : "up" },
+        { "listWidth", _grid->viewport()->width() }, { "rowHeight", details ? AssetDetailsDelegate::ROW_HEIGHT : 0 },
+        { "count", _gridModel->rowCount() }, { "columns", columns }, { "rows", rows }
+    };
 }
 
 void AssetsPanel::setActive(bool active) {

@@ -429,6 +429,23 @@ public slots:
     Q_INVOKABLE QVariantMap codePanel();
 
     /**jsdoc
+     * Makes a change to the My Files panel and answers it as shown, as a test probe (what a typed search, a click on
+     * a column and a dragged divider would do). Every key of the change is optional: <code>view</code> ("icons" or
+     * "details"), <code>search</code> (the search box's text), <code>sort</code> ("name", "kind", "date", "size" or
+     * "id"), <code>order</code> ("up" or "down") and <code>listWidth</code> (the file list's width in px, through the
+     * divider beside the folder tree). Some layout follows on later events: call it again with no change to read it
+     * once settled.
+     * @function Test.myFiles
+     * @param {object} [change] - What to change.
+     * @returns {object} <code>{ view, search, sort, order, listWidth, rowHeight, count, columns, rows }</code>:
+     *     <code>columns</code> each <code>{ name, shown, width }</code>; <code>rows</code> the visible ones, in the
+     *     Details view each <code>{ name, fullName, lock, folder, isFolder, kind, date, size, id }</code> as painted
+     *     (the name as it fits, the "in …" folder text, a hidden column's text empty), in the Icons view
+     *     <code>{ name }</code>; <code>{}</code> when there is no panel.
+     */
+    Q_INVOKABLE QVariantMap myFiles(const QVariantMap& change = QVariantMap());
+
+    /**jsdoc
      * Runs JavaScript in the Code panel's page, as a test probe (the page's own content security policy applies to
      * what it does); its result comes later from Test.codePageAnswer.
      * @function Test.codePageRun
