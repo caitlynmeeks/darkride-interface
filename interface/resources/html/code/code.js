@@ -189,10 +189,12 @@
                 "scrollbarSlider.background": look.text + "33",
                 "scrollbarSlider.hoverBackground": look.text + "55",
                 "scrollbarSlider.activeBackground": look.text + "77",
-                "diffEditor.insertedTextBackground": "#3f7a3a30",
-                "diffEditor.removedTextBackground": "#c0392b30",
-                "diffEditor.insertedLineBackground": "#3f7a3a14",
-                "diffEditor.removedLineBackground": "#c0392b14"
+                // a changed word carries its line's wash and its own, one over the other: 6% + 6% is 11.4% behind
+                // the word, under the 12% that keeps every syntax colour at 4.5:1 (mary); the +/- marks stay too
+                "diffEditor.insertedTextBackground": "#3b73370f",
+                "diffEditor.removedTextBackground": "#ba372a0f",
+                "diffEditor.insertedLineBackground": "#3b73370f",
+                "diffEditor.removedLineBackground": "#ba372a0f"
             }
         });
     }
