@@ -35,6 +35,7 @@
 #include <NodeList.h>
 #include <PathUtils.h>
 #include <ResourceManager.h>
+#include <RecordingScriptingInterface.h>
 #include <ResourceScriptingInterface.h>
 #include <platform/Platform.h>
 
@@ -652,6 +653,12 @@ void VerifiedSandboxTests::testResourcesNotForWorlds() {
     QVERIFY(!ScriptApiPolicy::allowsGlobal("Resources"));
     QVERIFY(!ScriptApiPolicy::allowsClass(&ResourceScriptingInterface::staticMetaObject));
     QVERIFY(ScriptApiPolicy::allowsGlobal("Resource"));
+}
+
+void VerifiedSandboxTests::testRecordingNotForWorlds() {
+    // recording and playing back the visitor's avatar and voice: for the visitor's own scripts
+    QVERIFY(!ScriptApiPolicy::allowsGlobal("Recording"));
+    QVERIFY(!ScriptApiPolicy::allowsClass(&RecordingScriptingInterface::staticMetaObject));
 }
 
 void VerifiedSandboxTests::testInputAndPrivacyNotForWorlds() {

@@ -41,6 +41,7 @@ private slots:
     void testAppScriptsFolder();
     void testAppScriptsForAWorldFromTheNetwork();
     void testResourcesNotForWorlds();
+    void testRecordingNotForWorlds();
     void testInputAndPrivacyNotForWorlds();
     void testSignalsNotForWorlds();
     void testWorldScriptStartsNoScript();

@@ -8,6 +8,7 @@ macro (setup_testcase_dependencies)
   include_hifi_library_headers(material-networking)
   include_hifi_library_headers(procedural)
   include_hifi_library_headers(platform)
+  include_hifi_library_headers(recording)
   package_libraries_for_deployment()
 endmacro ()
 
