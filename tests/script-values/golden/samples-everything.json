@@ -4583,6 +4583,9 @@
             "bloomThreshold": 0.699999988079071,
             "bloomSize": 0.8999999761581421
         },
+        "toneMapping": {
+            "exposure": 0
+        },
         "flyingAllowed": true,
         "ghostingAllowed": true,
         "filterURL": "",
