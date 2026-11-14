@@ -426,6 +426,10 @@ void AddressManager::handleAPIResponse(QNetworkReply* requestReply) {
     // Lookup succeeded, don't keep re-trying it (especially on server restarts)
     _previousAPILookup.clear();
 
+    // the kept place comes back only from a place or domain-id answer that takes us there (end of goToAddressFromObject);
+    // a user's location, an offline place or an answer we can't read leaves none
+    _placeDomain = PlaceDomain();
+
     if (!dataObject.isEmpty()) {
         goToAddressFromObject(dataObject.toVariantMap(), requestReply);
     } else if (responseObject.contains(DATA_OBJECT_DOMAIN_KEY)) {
@@ -440,6 +444,40 @@ const char LOOKUP_TRIGGER_KEY[] = "lookup_trigger";
 // what a lookup asks for, kept with the request so that a failure can say what it couldn't find
 const char LOOKUP_NAME_KEY[] = "lookup_name";
 const char LOOKUP_IS_USER_KEY[] = "lookup_is_user";
+
+AddressManager::PlaceDomain AddressManager::placeDomainFromLookup(const QVariantMap& dataObject, bool isUserLookup) {
+    // a visit to a user goes where that user's own app says it is: another user's report, which could pair a known
+    // world's id with their own server, so it keeps nothing
+    const QString PLACE_KEY = "place";
+    if (isUserLookup || !(dataObject.contains(PLACE_KEY) || dataObject.contains(DATA_OBJECT_DOMAIN_KEY))) {
+        return PlaceDomain();
+    }
+
+    // read as goToAddressFromObject reads it: the place (the answer itself for a domain id), its root, its domain
+    const QVariantMap locationMap = dataObject.contains(PLACE_KEY) ? dataObject[PLACE_KEY].toMap() : dataObject;
+    const QString ONLINE_KEY = "online";
+    if (locationMap.contains(ONLINE_KEY) && !locationMap[ONLINE_KEY].toBool()) {
+        return PlaceDomain();
+    }
+    QVariantMap rootMap = locationMap["root"].toMap();
+    if (rootMap.isEmpty()) {
+        rootMap = locationMap;
+    }
+    const QVariantMap domainObject = rootMap[DATA_OBJECT_DOMAIN_KEY].toMap();
+
+    PlaceDomain found;
+    found.id = QUuid(domainObject["id"].toString());
+    // the name goToAddressFromObject shows: the place's, else the domain's temporary or default place name
+    found.name = rootMap["name"].toString();
+    if (found.name.isEmpty()) {
+        found.name = domainObject.contains("name") ? domainObject["name"].toString()
+                                                   : domainObject["default_place_name"].toString();
+    }
+    if (found.id.isNull() || found.name.isEmpty()) {
+        return PlaceDomain();
+    }
+    return found;
+}
 
 void AddressManager::goToAddressFromObject(const QVariantMap& dataObject, const QNetworkReply* reply) {
 
@@ -580,6 +618,10 @@ void AddressManager::goToAddressFromObject(const QVariantMap& dataObject, const 
                     }
                 }
 
+                // keep what the metaverse gave for this place, last: after this answer's own moves (setHost, the path),
+                // so nothing on this path clears it again. A visit to a user keeps nothing.
+                _placeDomain = placeDomainFromLookup(dataObject, reply && reply->property(LOOKUP_IS_USER_KEY).toBool());
+
             } else {
                 qCDebug(networking) << "Received an address manager API response with no domain key. Cannot parse.";
                 qCDebug(networking) << locationMap;
@@ -597,6 +639,9 @@ void AddressManager::goToAddressFromObject(const QVariantMap& dataObject, const 
 
 void AddressManager::handleAPIError(QNetworkReply* errorReply) {
     qCDebug(networking) << "AddressManager API error -" << errorReply->error() << "-" << errorReply->errorString();
+
+    // a failed lookup keeps no place, even if we stay where we were
+    _placeDomain = PlaceDomain();
 
     if (errorReply->error() == QNetworkReply::ContentNotFoundError) {
         // if this is a lookup that has no result, don't keep re-trying it
@@ -909,6 +954,7 @@ bool AddressManager::setDomainInfo(const QUrl& domainURL, LookupTrigger trigger)
 
     // clear any current place information
     _rootPlaceID = QUuid();
+    _placeDomain = PlaceDomain();  // an address, a local server or a file: no place lookup brought us here
 
     if (_domainURL.scheme() == URL_SCHEME_HIFI) {
         qCDebug(networking) << "Possible domain change required to connect to domain at" << hostname << "on" << port;

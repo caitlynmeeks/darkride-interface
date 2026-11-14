@@ -249,6 +249,23 @@ public:
     QString getPlaceName() const;
     QString getDomainID() const;
 
+    // The domain id and place name the metaverse gave at the place-name or domain-id lookup that brought us here, never
+    // an id a server claims (getDomainID, DomainHandler::getUUID) and never one from a visit to a user (that user's own
+    // app reports where it is). Both empty after any move that isn't such a lookup: an address, back or forward to one,
+    // a local server or file, a failed or offline lookup, a visit to a user. A caller trusting it still checks that
+    // DomainHandler's id equals it while connected. Plain C++ for the app (main thread only): not a slot, Q_INVOKABLE or
+    // property, so scripts (this is their `location`) can neither read nor set it.
+    QUuid getPlaceDomainID() const { return _placeDomain.id; }
+    QString getPlaceDomainName() const { return _placeDomain.name; }
+
+    struct PlaceDomain {
+        QUuid id;
+        QString name;
+    };
+    // the domain id and place name in a metaverse lookup's answer (its "data" object), both or neither: empty for a
+    // user's location, an offline place, a missing or malformed id, or no place name
+    static PlaceDomain placeDomainFromLookup(const QVariantMap& dataObject, bool isUserLookup);
+
     QString getHost() const { return _domainURL.host(); }
 
     void setPositionGetter(PositionGetter positionGetter) { _positionGetter = positionGetter; }
@@ -592,6 +609,7 @@ private:
     QString _domainRestriction;
 
     QUuid _rootPlaceID;
+    PlaceDomain _placeDomain;  // see getPlaceDomainID
     PositionGetter _positionGetter;
     OrientationGetter _orientationGetter;
 
