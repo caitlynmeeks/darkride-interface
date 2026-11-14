@@ -113,6 +113,130 @@
         }
     });
 
+    // Under a light skin the editor follows the skin, as Xcode's follows Light and Dark (mary 11-14): the ground is
+    // the skin's card with the line numbers in its secondary text, the selection a 15% wash of its tint (every
+    // syntax colour stays readable on it), and the syntax hues of the dark theme darkened for a light ground.
+    // The skin's colours come from the panel (setLook), each checked to be #rrggbb before it is used.
+    var themeName = "darkride";
+    function hexColor(value) {
+        return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : null;
+    }
+    // one colour laid over another at a strength, as a solid colour
+    function wash(over, under, strength) {
+        var out = "#";
+        for (var i = 1; i < 7; i += 2) {
+            var a = parseInt(over.substr(i, 2), 16);
+            var b = parseInt(under.substr(i, 2), 16);
+            var mixed = Math.round(a * strength + b * (1 - strength)).toString(16);
+            out += mixed.length < 2 ? "0" + mixed : mixed;
+        }
+        return out;
+    }
+    function defineLightTheme(look) {
+        var selection = wash(look.tint, look.ground, 0.15);
+        monaco.editor.defineTheme("darkride-light", {
+            base: "vs",
+            inherit: true,
+            rules: [
+                { token: "", foreground: look.text.slice(1) },
+                { token: "keyword", foreground: "2f5f95" },
+                { token: "string", foreground: "8a5a1c" },
+                { token: "string.escape", foreground: "4f6b1f" },
+                { token: "number", foreground: "3b7337" },
+                { token: "comment", foreground: "666666", fontStyle: "italic" },
+                { token: "regexp", foreground: "8a5a1c" },
+                { token: "type", foreground: "75660f" },
+                { token: "type.identifier", foreground: "75660f" },
+                { token: "predefined", foreground: "75660f" },
+                { token: "delimiter", foreground: "5f5f5f" }
+            ],
+            colors: {
+                "editor.background": look.ground,
+                "editor.foreground": look.text,
+                "editor.selectionBackground": selection,
+                "editor.inactiveSelectionBackground": wash(look.tint, look.ground, 0.08),
+                "editor.wordHighlightBackground": selection,
+                "editor.wordHighlightStrongBackground": selection,
+                // the current find match stands out by its outline, not a deeper wash (words stay at 4.5:1); the other
+                // matches are a quieter wash (mary 11-14)
+                "editor.findMatchBackground": selection,
+                "editor.findMatchBorder": look.tint,
+                "editor.findMatchHighlightBackground": wash(look.tint, look.ground, 0.08),
+                "editor.lineHighlightBackground": wash(look.text, look.ground, 0.04),
+                // the line a find or a jump lands on (Monaco's own is a pale yellow): a 4% tint wash (mary 11-14)
+                "editor.rangeHighlightBackground": wash(look.tint, look.ground, 0.04),
+                "editor.lineHighlightBorder": "#00000000",
+                "editorCursor.foreground": look.tint,
+                "editorLineNumber.foreground": look.secondary,
+                "editorLineNumber.activeForeground": look.text,
+                "editorIndentGuide.background1": wash(look.text, look.ground, 0.1),
+                "editorIndentGuide.activeBackground1": wash(look.text, look.ground, 0.25),
+                "editorBracketMatch.background": selection,
+                "editorBracketMatch.border": "#00000000",
+                "editorBracketHighlight.foreground1": "#5f5f5f",
+                "editorBracketHighlight.foreground2": "#5f5f5f",
+                "editorBracketHighlight.foreground3": "#5f5f5f",
+                "editorBracketHighlight.foreground4": "#5f5f5f",
+                "editorBracketHighlight.foreground5": "#5f5f5f",
+                "editorBracketHighlight.foreground6": "#5f5f5f",
+                "editorBracketHighlight.unexpectedBracket.foreground": "#ba372a",
+                "editorError.foreground": "#ba372a",
+                "editorWarning.foreground": "#b25000",
+                "editorWidget.background": look.strip,
+                "editorWidget.border": look.edge,
+                "editorHoverWidget.background": look.strip,
+                "editorHoverWidget.border": look.edge,
+                "editorSuggestWidget.background": look.strip,
+                "editorSuggestWidget.border": look.edge,
+                "editorSuggestWidget.selectedBackground": selection,
+                "editorSuggestWidget.selectedForeground": look.text,
+                "minimap.background": look.ground,
+                "scrollbarSlider.background": look.text + "33",
+                "scrollbarSlider.hoverBackground": look.text + "55",
+                "scrollbarSlider.activeBackground": look.text + "77",
+                "editorOverviewRuler.findMatchForeground": look.tint,
+                // a changed word carries its line's wash and its own, one over the other: 9% + 3% is about 11.7%
+                // behind the word, under the 12% that keeps every syntax colour at 4.5:1; the -/+ marks in the gutter
+                // carry the meaning in the full hue (code.css), so the washes stay quiet (mary 11-14)
+                "diffEditor.insertedTextBackground": "#3b733708",
+                "diffEditor.removedTextBackground": "#ba372a08",
+                "diffEditor.insertedLineBackground": "#3b733717",
+                "diffEditor.removedLineBackground": "#ba372a17"
+            }
+        });
+    }
+    // the page's own parts (the error line, the status strip): code.css's variables
+    var LOOK_VARIABLES = { ground: "--background", strip: "--strip", edge: "--edge", text: "--text", secondary: "--secondary" };
+    function setLook(given) {
+        var look = null;
+        if (given && typeof given === "object") {
+            look = {};
+            ["ground", "strip", "edge", "text", "secondary", "tint"].forEach(function (name) {
+                var color = hexColor(given[name]);
+                if (!color || !look) {
+                    look = null;
+                } else {
+                    look[name] = color;
+                }
+            });
+        }
+        var style = document.documentElement.style;
+        Object.keys(LOOK_VARIABLES).forEach(function (name) {
+            if (look) {
+                style.setProperty(LOOK_VARIABLES[name], look[name]);
+            } else {
+                style.removeProperty(LOOK_VARIABLES[name]);
+            }
+        });
+        document.documentElement.classList.toggle("light", !!look);
+        if (look) {
+            defineLightTheme(look);
+        }
+        themeName = look ? "darkride-light" : "darkride";
+        monaco.editor.setTheme(themeName);
+        return themeName;
+    }
+
     // ---- GLSL, for procedural shaders: Monaco has none of its own ----
 
     monaco.languages.register({ id: "glsl", extensions: [".fs", ".vs", ".frag", ".vert", ".glsl"] });
@@ -206,7 +330,7 @@
     var model = plainModel("", "javascript");
     var editor = monaco.editor.create(editorElement, {
         model: model,
-        theme: "darkride",
+        theme: themeName,
         automaticLayout: true,
         fontFamily: "\"SF Mono\", Menlo, Consolas, \"DejaVu Sans Mono\", monospace",
         fontSize: 12,
@@ -374,6 +498,10 @@
     // ---- the panel's fixed calls ----
 
     window.darkrideCode = {
+        // a light skin's colours ({ ground, strip, edge, text, secondary, tint }, each "#rrggbb"): the editor and the
+        // page's strips take them; anything else (a dark skin, no skin) is Darkride's own dark look. Answers the
+        // theme's name.
+        setLook: setLook,
         // the panel's message for the status strip's right end (a save's answer, why it's read only), as plain text;
         // red when it's a problem
         setNote: function (text, problem) {
@@ -476,7 +604,7 @@
         showDiff: function (oldText, newText) {
             if (!diffEditor) {
                 diffEditor = monaco.editor.createDiffEditor(diffElement, {
-                    theme: "darkride",
+                    theme: themeName,
                     automaticLayout: true,
                     readOnly: true,
                     originalEditable: false,

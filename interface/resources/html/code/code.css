@@ -23,6 +23,38 @@
     --mono: "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
 }
 
+/* under a light skin (code.js's setLook gives the skin's colours): reds and ambers that read on a light ground, and
+   a line between the line numbers and the text, which share one ground */
+:root.light {
+    --error: #ba372a;
+    --changed: #b25000;
+}
+
+:root.light .monaco-editor .margin {
+    box-shadow: inset -1px 0 0 var(--edge);
+}
+
+/* the change view's -/+ marks in the full hue, as code.js's theme has it: drawn here as 2 px bars on whole pixels
+   (Monaco's own are a 1 px font glyph at 70%, which a 1x display draws at half strength). The mark's box is
+   10 x 18 px (Monaco's), so the bars sit at whole pixels: a minus 8 x 2 at (1, 8), a plus adds 2 x 8 at (4, 5). */
+:root.light .monaco-diff-editor .insert-sign::before,
+:root.light .monaco-editor .insert-sign::before,
+:root.light .monaco-diff-editor .delete-sign::before,
+:root.light .monaco-editor .delete-sign::before {
+    content: none !important;
+}
+:root.light .monaco-diff-editor .insert-sign,
+:root.light .monaco-editor .insert-sign {
+    opacity: 1 !important;
+    background: linear-gradient(#3b7337, #3b7337) 1px 8px / 8px 2px no-repeat,
+                linear-gradient(#3b7337, #3b7337) 4px 5px / 2px 8px no-repeat !important;
+}
+:root.light .monaco-diff-editor .delete-sign,
+:root.light .monaco-editor .delete-sign {
+    opacity: 1 !important;
+    background: linear-gradient(#ba372a, #ba372a) 1px 8px / 8px 2px no-repeat !important;
+}
+
 html, body {
     margin: 0;
     height: 100%;
@@ -81,7 +113,7 @@ body {
 }
 
 #status #readonly {
-    color: #d8a657;
+    color: var(--changed);
 }
 
 #status #saved.changed {
