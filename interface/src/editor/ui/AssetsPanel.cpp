@@ -956,6 +956,7 @@ void AssetsPanel::setSort(Column column, bool descending) {
     if (_header->sortIndicatorSection() != (int)column || _header->sortIndicatorOrder() != order) {
         _header->setSortIndicator((int)column, order);   // tells us again, with nothing left to change
     }
+    showSortArrow();
     rebuildGrid();
 }
 
@@ -1030,8 +1031,18 @@ void AssetsPanel::fitColumns() {
             changed = true;
         }
     }
+    showSortArrow();
     if (changed) {
         _grid->viewport()->update();
+    }
+}
+
+// the header's sort arrow only over the column the list is sorted by: none while that column is hidden (Qt would draw
+// it over another), back with the column (mary 11-14)
+void AssetsPanel::showSortArrow() {
+    bool shown = !_header->isSectionHidden((int)_sortColumn);
+    if (_header->isSortIndicatorShown() != shown) {
+        _header->setSortIndicatorShown(shown);
     }
 }
 
@@ -1109,6 +1120,7 @@ QVariantMap AssetsPanel::testState(const QVariantMap& change) {
     return {
         { "view", _view == View::Details ? "details" : "icons" }, { "search", _search->text() },
         { "sort", COLUMN_NAMES.value((int)_sortColumn) }, { "order", _sortDescending ? "down" : "up" },
+        { "sortArrow", _header->isSortIndicatorShown() ? COLUMN_NAMES.value(_header->sortIndicatorSection()) : QString() },
         { "listWidth", _grid->viewport()->width() }, { "rowHeight", details ? AssetDetailsDelegate::ROW_HEIGHT : 0 },
         { "count", _gridModel->rowCount() }, { "columns", columns }, { "rows", rows }
     };

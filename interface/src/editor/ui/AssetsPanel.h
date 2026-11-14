@@ -138,6 +138,7 @@ private:
     void updateBanner();
     void placeEmptyNote();
     void fitColumns();
+    void showSortArrow();
     void requestThumbnails();
     QIcon typeIcon(const UserFile& file) const;
     QIcon pictureIcon(const QPixmap& picture, bool isPrivate) const;

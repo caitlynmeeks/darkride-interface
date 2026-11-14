@@ -438,7 +438,8 @@ public slots:
      * change to read it once settled.
      * @function Test.myFiles
      * @param {object} [change] - What to change.
-     * @returns {object} <code>{ view, search, sort, order, listWidth, rowHeight, count, columns, rows }</code>:
+     * @returns {object} <code>{ view, search, sort, order, sortArrow, listWidth, rowHeight, count, columns, rows }</code>
+     *     (<code>sortArrow</code> the column the header's arrow is over, <code>""</code> when none):
      *     <code>columns</code> each <code>{ name, shown, width }</code>; <code>rows</code> the visible ones, in the
      *     Details view each <code>{ name, fullName, lock, folder, isFolder, kind, date, size, id }</code> as painted
      *     (with <code>lockTooltip, nameTooltip</code> when asked)
