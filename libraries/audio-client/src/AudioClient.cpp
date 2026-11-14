@@ -469,14 +469,18 @@ HifiAudioDeviceInfo getNamedAudioDeviceForMode(QAudio::Mode mode, const QString&
 #ifdef Q_OS_WIN
 QString getWinDeviceName(IMMDevice* pEndpoint) {
     QString deviceName;
-    IPropertyStore* pPropertyStore;
-    pEndpoint->OpenPropertyStore(STGM_READ, &pPropertyStore);
+    IPropertyStore* pPropertyStore = nullptr;
+    if (FAILED(pEndpoint->OpenPropertyStore(STGM_READ, &pPropertyStore)) || !pPropertyStore) {
+        return deviceName;
+    }
     PROPVARIANT pv;
     PropVariantInit(&pv);
     HRESULT hr = pPropertyStore->GetValue(PKEY_Device_FriendlyName, &pv);
     pPropertyStore->Release();
     pPropertyStore = nullptr;
-    deviceName = QString::fromWCharArray((wchar_t*)pv.pwszVal);
+    if (SUCCEEDED(hr) && pv.vt == VT_LPWSTR && pv.pwszVal) {
+        deviceName = QString::fromWCharArray((wchar_t*)pv.pwszVal);
+    }
     if (!IsWindows8OrGreater()) {
         // Windows 7 provides only the 31 first characters of the device name.
         const DWORD QT_WIN7_MAX_AUDIO_DEVICENAME_LEN = 31;
@@ -1788,14 +1792,94 @@ static bool isBluetoothDevice(const QString& name) {
     }
     return false;
 }
+#elif defined(Q_OS_WIN)
+// whether this audio endpoint's sound goes through a Bluetooth driver: the driver (the kernel streaming filter the
+// endpoint is connected to) has a device path under a Bluetooth enumerator, and every Bluetooth enumerator's name starts
+// with BTH (a headset's microphone is under BTHHFENUM, the hands-free profile)
+static bool isBluetoothEndpoint(IMMDevice* endpoint) {
+    bool isBluetooth = false;
+    IDeviceTopology* endpointTopology = nullptr;
+    IConnector* endpointConnector = nullptr;
+    IConnector* driverConnector = nullptr;
+    IPart* driverPart = nullptr;
+    IDeviceTopology* driverTopology = nullptr;
+    LPWSTR driverId = nullptr;
+    if (SUCCEEDED(endpoint->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr, (void**)&endpointTopology)) &&
+        SUCCEEDED(endpointTopology->GetConnector(0, &endpointConnector)) &&
+        SUCCEEDED(endpointConnector->GetConnectedTo(&driverConnector)) &&
+        SUCCEEDED(driverConnector->QueryInterface(__uuidof(IPart), (void**)&driverPart)) &&
+        SUCCEEDED(driverPart->GetTopologyObject(&driverTopology)) &&
+        SUCCEEDED(driverTopology->GetDeviceId(&driverId)) && driverId) {
+        // e.g. "{2}.\\?\bthhfenum#{0000111e-...}..." for a Bluetooth headset's microphone
+        const QString id = QString::fromWCharArray(driverId).toLower();
+        isBluetooth = id.contains("\\\\?\\bth");
+        qCDebug(audioclient) << "Audio device driver:" << id << (isBluetooth ? "(Bluetooth)" : "(not Bluetooth)");
+        CoTaskMemFree(driverId);
+    }
+    if (driverTopology) {
+        driverTopology->Release();
+    }
+    if (driverPart) {
+        driverPart->Release();
+    }
+    if (driverConnector) {
+        driverConnector->Release();
+    }
+    if (endpointConnector) {
+        endpointConnector->Release();
+    }
+    if (endpointTopology) {
+        endpointTopology->Release();
+    }
+    return isBluetooth;
+}
+
+// whether the active audio device of this name (as Qt's WASAPI backend names it: the endpoint's friendly name) is a
+// Bluetooth one
+static bool isBluetoothDevice(const QString& name) {
+    const HRESULT comInit = CoInitialize(nullptr);  // RPC_E_CHANGED_MODE: COM is already set up on this thread; usable
+    bool isBluetooth = false;
+    IMMDeviceEnumerator* enumerator = nullptr;
+    IMMDeviceCollection* endpoints = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                   (void**)&enumerator)) &&
+        SUCCEEDED(enumerator->EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE, &endpoints))) {
+        UINT count = 0;
+        endpoints->GetCount(&count);
+        for (UINT i = 0; i < count && !isBluetooth; i++) {
+            IMMDevice* endpoint = nullptr;
+            if (FAILED(endpoints->Item(i, &endpoint)) || !endpoint) {
+                continue;
+            }
+            if (getWinDeviceName(endpoint).trimmed() == name.trimmed()) {
+                isBluetooth = isBluetoothEndpoint(endpoint);
+            }
+            endpoint->Release();
+        }
+    }
+    if (endpoints) {
+        endpoints->Release();
+    }
+    if (enumerator) {
+        enumerator->Release();
+    }
+    if (SUCCEEDED(comInit)) {
+        CoUninitialize();
+    }
+    return isBluetooth;
+}
 #endif
 
 // Muted, a Bluetooth microphone isn't kept open: an open one holds the headset in its call mode (mono, narrow band), so
 // other apps' music goes thin. A built-in, USB or wired one stays open, for the "you're muted" warning and the level
-// meter. Only on macOS for now; elsewhere every microphone stays open, as before.
+// meter. On macOS and Windows (Windows 8 and later); elsewhere every microphone stays open, as before. The check costs
+// a device lookup only when the microphone is opened, switched, muted or unmuted.
 static bool releaseInputWhileMuted(const HifiAudioDeviceInfo& inputDeviceInfo) {
-#ifdef __APPLE__
+#if defined(__APPLE__)
     return !inputDeviceInfo.getDevice().isNull() && isBluetoothDevice(hifi::audio::deviceName(inputDeviceInfo.getDevice()));
+#elif defined(Q_OS_WIN)
+    return IsWindows8OrGreater() && !inputDeviceInfo.getDevice().isNull() &&
+        isBluetoothDevice(hifi::audio::deviceName(inputDeviceInfo.getDevice()));
 #else
     return false;
 #endif
@@ -1966,8 +2050,8 @@ bool AudioClient::switchInputToAudioDevice(const HifiAudioDeviceInfo inputDevice
     }
 
     // Muted, a chosen Bluetooth microphone isn't opened (the dummy input stands in), so nothing holds it: the headset
-    // keeps its stereo music mode, and macOS shows no microphone in use. setMuted opens it. With --noAudioInput, no
-    // microphone is ever opened.
+    // keeps its stereo music mode, and the system shows no microphone in use (macOS, Windows). setMuted opens it. With
+    // --noAudioInput, no microphone is ever opened.
     const bool releaseMicrophone = !inputDeviceInfo.getDevice().isNull() &&
         (_noAudioInput || (_muted && releaseInputWhileMuted(inputDeviceInfo)));
 
