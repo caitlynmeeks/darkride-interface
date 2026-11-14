@@ -369,7 +369,7 @@ private:
     };
 
     static QString fileCountText(int count) {
-        return count == 0 ? QStringLiteral("empty") : count == 1 ? QStringLiteral("1 file") : QStringLiteral("%1 files").arg(count);
+        return count == 0 ? QStringLiteral("Empty") : count == 1 ? QStringLiteral("1 file") : QStringLiteral("%1 files").arg(count);
     }
 
     // a padlock drawn as a symbol in the text's dim colour (the Icons view's badge is too small at 16 px)
