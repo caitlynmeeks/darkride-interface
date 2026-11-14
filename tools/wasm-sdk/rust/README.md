@@ -69,6 +69,22 @@ and runs that check, as a release does). For each global:
 - `on_<signal>` per signal; the handler takes the signal's arguments as Rust types:
   `Entities::on_collision_with_entity(|id_a, id_b, collision| ...)`.
 - the engine's enums as Rust enums: `MyAvatar::get_raw_drive_key(DriveKeys::TranslateZ)?`.
+- an entity's properties as one record, `darkride::EntityProperties`: a `with_<property>` setter and a reader per
+  property, written from the engine's own description of the properties (the one the API reference is built
+  from). Set the ones you mean to add or edit an entity; read them as their types from
+  `Entities::get_entity_properties(id)?` (each an `Option`: there or not). Only the properties a script uses add to
+  its module. A map by name (`Value::map([...])`) is still accepted wherever properties are an argument, and a
+  property the record does not list goes by name (`with("name", value)`, `get("name")`).
+
+```rust
+let lamp = Entities::add_entity(
+    EntityProperties::new()
+        .with_entity_type("Light")
+        .with_position(Vec3::new(0.0, 2.0, 0.0))
+        .with_color(Color::new(255, 200, 120)),
+)?;
+let place = Entities::get_entity_properties(&lamp)?.position();
+```
 
 Every call gives a `Result`. `.or_log()` on it gives the value, or writes the failure to the script log with the
 script's file and line and gives the type's empty value. A call that a world's script does not have says so in its
@@ -76,8 +92,8 @@ documentation.
 
 Types: text and ids are `&str` going in and `String` coming out; numbers are `f64`, `i32`, `u32`, `i64`; `Vec3`,
 `Quat`, `Vec2`; `PickRay`, `RayToEntityIntersectionResult`, `RayToAvatarIntersectionResult`, `Collision`,
-`PointerEvent`, `Pose` as structs; lists as slices going in and `Vec` coming out; one of the engine's objects as
-`Option<Object>`. Anything else (an entity's properties among them) is a `Value`.
+`PointerEvent`, `Pose`, `Color` as structs; lists as slices going in and `Vec` coming out; one of the engine's objects
+as `Option<Object>`. Anything else (a group of an entity's settings, such as `grab`, among them) is a `Value`.
 
 The same pass writes `../typescript/darkride.d.ts`: the API as TypeScript definitions, for an editor's completion
 in JavaScript scripts.

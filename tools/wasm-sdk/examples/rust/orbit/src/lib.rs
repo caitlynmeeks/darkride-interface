@@ -14,7 +14,7 @@
 //
 
 use darkride::api::{self, Entities, MyAvatar, Script, Test};
-use darkride::{print, set_timeout, Connection, Value, Vec3};
+use darkride::{print, set_timeout, Color, Connection, EntityProperties, Vec3};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -40,14 +40,13 @@ thread_local! {
 /// Adds the entity to orbit around: false when there is no world to add it to yet (the id comes back empty).
 fn add_entity(center: Vec3) -> bool {
     let position = Vec3::new(center.x, center.y + 1.0, center.z);
-    let properties = Value::map([
-        ("type", "Box".into()),
-        ("name", "wasm-orbit-rust".into()),
-        ("position", position.into()),
-        ("dimensions", Vec3::new(0.3, 0.3, 0.3).into()),
-        ("color", Value::map([("red", 0.into()), ("green", 140.into()), ("blue", 255.into())])),
-        ("lifetime", 120.into()),
-    ]);
+    let properties = EntityProperties::new()
+        .with_entity_type("Box")
+        .with_name("wasm-orbit-rust")
+        .with_position(position)
+        .with_dimensions(Vec3::new(0.3, 0.3, 0.3))
+        .with_color(Color::new(0, 140, 255))
+        .with_lifetime(120.0);
     match Entities::add_entity(properties) {
         Err(e) => {
             darkride::error(&format!("orbit: addEntity failed: {e}"));
@@ -56,6 +55,14 @@ fn add_entity(center: Vec3) -> bool {
         Ok(id) if id.is_empty() => false,
         Ok(id) => {
             print!("orbit: added entity {id}");
+            // what the engine now holds for it, read back as the typed record
+            match Entities::get_entity_properties(&id) {
+                Ok(read) => print!(
+                    "orbit: read back type {:?}, name {:?}, color {:?}, dimensions {:?}, lifetime {:?}, locked {:?}",
+                    read.entity_type(), read.name(), read.color(), read.dimensions(), read.lifetime(), read.locked()
+                ),
+                Err(e) => darkride::error(&format!("orbit: getEntityProperties failed: {e}")),
+            }
             ORBIT.with(|o| o.borrow_mut().entity = Some(id));
             // the engine's own Vec3 (api::Vec3), to show a call that answers with a number
             print!("orbit: Vec3.distance to the entity = {:.3}", api::Vec3::distance(center, position).unwrap_or(0.0));

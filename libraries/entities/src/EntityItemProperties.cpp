@@ -1528,6 +1528,10 @@ EntityPropertyFlags EntityItemProperties::getChangedProperties() const {
  * @property {Entities.ComponentMode} bloomMode="inherit" - Configures the bloom in the zone.
  * @property {Entities.Bloom} bloom - The bloom properties of the zone.
  *
+ * @property {string} toneMappingMode="inherit" - The tone mapping curve in the zone: <code>"inherit"</code>, 
+ *     <code>"rgb"</code>, <code>"srgb"</code>, <code>"reinhard"</code> or <code>"filmic"</code>.
+ * @property {Entities.ToneMapping} toneMapping - The tone mapping properties of the zone.
+ *
  * @property {boolean} flyingAllowed=true - <code>true</code> if visitors can fly in the zone; <code>false</code> if they 
  *     cannot. Only works for domain entities.
  * @property {boolean} ghostingAllowed=true - <code>true</code> if visitors with avatar collisions turned off will not 

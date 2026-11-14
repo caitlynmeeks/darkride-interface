@@ -13,7 +13,7 @@
 
 use darkride::api::{DriveKeys, Entities, MyAvatar, Performance, PerformancePreset, Script, ScriptDiscoveryService};
 use darkride::testing::{self, Call};
-use darkride::{Collision, Error, OrLog, PickRay, Value, Vec3};
+use darkride::{Collision, Color, EntityProperties, Error, OrLog, PickRay, Value, Vec3};
 
 #[test]
 fn a_typed_call_is_the_call_by_name() {
@@ -145,4 +145,55 @@ fn or_log_gives_the_result_or_logs_the_failure_with_the_scripts_line() {
     let index: i32 = MyAvatar::get_joint_index("Hips").or_log();
     assert_eq!(index, 0);
     assert_eq!(testing::warnings(), [format!("{}:{line}: Error: not now", file!())]);
+}
+
+#[test]
+fn an_entitys_properties_are_a_typed_record() {
+    let entities = testing::add_global("Entities");
+    testing::on_call(|call: &Call| match call.method.as_str() {
+        "addEntity" => Ok("{1}".into()),
+        "getEntityProperties" => Ok(Value::map([
+            ("type", "Light".into()),
+            ("position", Vec3::UP.into()),
+            ("color", Color::new(255, 128, 0).into()),
+            ("intensity", 2.5.into()),
+            ("visible", false.into()),
+            ("grab", Value::map([("grabbable", true.into())])),
+        ])),
+        other => panic!("unexpected {other}"),
+    });
+    // only the properties that are set are sent, under the engine's names, in the order they were set
+    let lamp = EntityProperties::new()
+        .with_entity_type("Light")
+        .with_name("lamp")
+        .with_position(Vec3::UP)
+        .with_color(Color::new(1, 2, 3))
+        .with_color(Color::new(255, 128, 0)) // in place of the first
+        .with_is_spotlight(true)
+        .with("notListed", 7);
+    assert_eq!(lamp.names().collect::<Vec<_>>(), ["type", "name", "position", "color", "isSpotlight", "notListed"]);
+    Entities::add_entity(lamp).unwrap();
+    let sent = &testing::calls()[0];
+    assert_eq!(sent.object, entities);
+    assert_eq!(sent.args, vec![Value::Map(vec![
+        ("type".into(), "Light".into()),
+        ("name".into(), "lamp".into()),
+        ("position".into(), Vec3::UP.into()),
+        ("color".into(), Color::new(255, 128, 0).into()),
+        ("isSpotlight".into(), true.into()),
+        ("notListed".into(), 7.into()),
+    ])]);
+
+    // what the engine gives comes back typed; what it did not give is None
+    let read = Entities::get_entity_properties("{1}").unwrap();
+    assert_eq!(read.entity_type().as_deref(), Some("Light"));
+    assert_eq!(read.position(), Some(Vec3::UP));
+    assert_eq!(read.color(), Some(Color { red: 255, green: 128, blue: 0 }));
+    assert_eq!(read.intensity(), Some(2.5));
+    assert_eq!(read.visible(), Some(false));
+    assert_eq!(read.grab().and_then(|grab| grab.get("grabbable").map(|v| v.truthy())), Some(true));
+    assert_eq!(read.name(), None);
+    assert_eq!(read.model_url(), None);
+    assert_eq!(read.get("intensity").map(|v| v.number()), Some(2.5));
+    assert_eq!(testing::buffers_outstanding(), 0);
 }
