@@ -1419,7 +1419,12 @@ void WasmScriptEngine::callEntityMethod(const EntityItemID& entityID, const QStr
             const QString key = host->name + "\n" + methodName;
             if (_remoteRefusalsReported.size() < MAX_REMOTE_REFUSALS_REPORTED && !_remoteRefusalsReported.contains(key)) {
                 _remoteRefusalsReported.insert(key);
-                scriptPrintedMessage("Method [ " + methodName + " ] not remotely callable.");
+                // the name is the other computer's own text: no control characters, at most 80 of them
+                QString shown;
+                for (const QChar c : methodName.left(80)) {
+                    shown += c.category() == QChar::Other_Control || c.category() == QChar::Other_Format ? QChar('?') : c;
+                }
+                scriptPrintedMessage("Method [ " + shown + " ] not remotely callable.");
                 if (_remoteRefusalsReported.size() == MAX_REMOTE_REFUSALS_REPORTED) {
                     scriptPrintedMessage("Further methods not remotely callable are not shown.");
                 }
