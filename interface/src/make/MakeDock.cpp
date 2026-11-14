@@ -643,6 +643,9 @@ void MakeDock::linkStateChanged() {
     auto link = DependencyManager::get<MakeLink>();
     if (link->stateName() != "connected") {
         resetChannel();   // a new Claude Code proves its channel again
+        // words typed for one Claude Code never go to the next, which has none of their context (security, qa's q6b)
+        ++_connection;
+        returnWaiting("Claude Code changed");
     }
     // the link refused a Claude Code started with another line (MakeLink::judgeConnection): a test's chat ends there
     // (security 21:48 11-07)
