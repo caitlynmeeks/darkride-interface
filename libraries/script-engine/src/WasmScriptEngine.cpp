@@ -81,6 +81,7 @@ const QString ENTITY_LOAD_EXPORT = QStringLiteral("entity_load");
 const QString ENTITY_UNLOAD_EXPORT = QStringLiteral("entity_unload");
 const QString ENTITY_HAS_EXPORT = QStringLiteral("entity_has");
 const QString ENTITY_CALL_EXPORT = QStringLiteral("entity_call");
+const QString ENTITY_REMOTE_EXPORT = QStringLiteral("entity_remote");
 const QString CONSOLE_EVAL_EXPORT = QStringLiteral("console_eval");
 
 // An instance as a callback target: a callback decoded by the instance's codec calls back through it. It
@@ -1395,6 +1396,25 @@ void WasmScriptEngine::callEntityMethod(const EntityItemID& entityID, const QStr
     ModuleInstancePointer host = instanceForEntity(entityID);
     if (!host || !host->running || !host->host || !host->instance->hasExport(ENTITY_CALL_EXPORT)) {
         return;
+    }
+    if (!remoteCallerID.isNull() && host != _main) {
+        // a call from another computer reaches a module's method only when the module says so (entity_remote);
+        // a module that does not say gets none. (The JavaScript guest keeps each script's remotelyCallable list.)
+        bool allowed = false;
+        if (host->instance->hasExport(ENTITY_REMOTE_EXPORT)) {
+            QVariantMap question;
+            question["entity"] = entityID.toString();
+            question["method"] = methodName;
+            QVariant answer;
+            QString error;
+            ++_callDepth;
+            allowed = host->host->callWithPayload(ENTITY_REMOTE_EXPORT, question, answer, error) && answer.toInt() == 1;
+            --_callDepth;
+        }
+        if (!allowed) {
+            scriptPrintedMessage("Method [ " + methodName + " ] not remotely callable.");
+            return;
+        }
     }
     QVariantMap payload;
     payload["entity"] = entityID.toString();

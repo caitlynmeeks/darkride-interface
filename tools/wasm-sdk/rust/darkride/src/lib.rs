@@ -56,7 +56,7 @@ use std::panic::Location;
 pub use cbor::Value;
 pub use convert::{argument, list, FromHost, Quat};
 #[doc(hidden)]
-pub use entity::{__entity_call, __entity_has, __entity_load, __entity_unload};
+pub use entity::{__entity_call, __entity_has, __entity_load, __entity_remote, __entity_unload};
 pub use entity::EntityScript;
 pub use properties::EntityProperties;
 pub use types::{Collision, Color, PickRay, PointerEvent, Pose, RayToAvatarIntersectionResult, RayToEntityIntersectionResult, Vec2};

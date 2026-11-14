@@ -267,6 +267,13 @@ pub fn call_entity<T: EntityScript>(entity: &str, method: &str, args: &[Value], 
         (Value::from("args"), Value::Array(args.to_vec())),
     ];
     if let Some(caller) = remote_caller {
+        // the engine asks the module first, and makes the call only on a yes
+        let question = cbor::encode(&Value::map([("entity", entity.into()), ("method", method.into())]));
+        let (pointer, length) = place(&question);
+        if crate::__entity_remote::<T>(pointer, length) != 1 {
+            imports::log(crate::level::PRINT, &format!("Method [ {method} ] not remotely callable."));
+            return Value::Undefined;
+        }
         pairs.push((Value::from("remoteCallerID"), Value::from(caller)));
     }
     let (pointer, length) = place(&cbor::encode(&Value::Map(pairs)));

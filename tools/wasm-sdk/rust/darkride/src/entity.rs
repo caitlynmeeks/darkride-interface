@@ -14,8 +14,9 @@
 //
 //  The contract (the host's side is HostInterface.h): entity_load(ptr, len) -> i64 with {"entity", "url"},
 //  entity_unload(ptr, len) with {"entity"}, entity_has(ptr, len) -> i32 with {"entity", "method"} and
-//  entity_call(ptr, len) -> i64 with {"entity", "method", "args", "remoteCallerID"?}; each payload is a CBOR map
-//  the host placed in the module's memory. preload and unload arrive through entity_call like every method.
+//  entity_call(ptr, len) -> i64 with {"entity", "method", "args", "remoteCallerID"?}, and entity_remote(ptr, len)
+//  -> i32 with {"entity", "method"}, which the host asks before a call from another computer; each payload is a
+//  CBOR map the host placed in the module's memory. preload and unload arrive through entity_call like every method.
 //
 
 use std::any::Any;
@@ -213,15 +214,26 @@ pub fn __entity_has<T: EntityScript>(pointer: u32, length: i32) -> i32 {
     (loaded && (HANDLERS.contains(&method.as_str()) || T::METHODS.contains(&method.as_str()))) as i32
 }
 
+/// Whether a caller on another computer may call the method: the host asks before each such call.
+#[doc(hidden)]
+pub fn __entity_remote<T: EntityScript>(pointer: u32, length: i32) -> i32 {
+    let method = field(&payload(pointer, length), "method");
+    remotely_callable::<T>(&method) as i32
+}
+
+fn remotely_callable<T: EntityScript>(method: &str) -> bool {
+    // preload and unload are the host's own calls: never another computer's, whatever the script lists
+    method != "preload" && method != "unload" && T::REMOTELY_CALLABLE.contains(&method)
+}
+
 #[doc(hidden)]
 pub fn __entity_call<T: EntityScript>(pointer: u32, length: i32) -> i64 {
     let payload = payload(pointer, length);
     let entity = field(&payload, "entity");
     let method = field(&payload, "method");
     let remote_caller = Some(field(&payload, "remoteCallerID")).filter(|caller| !caller.is_empty());
-    // preload and unload are the host's own calls: never another computer's, whatever the script lists
-    let own_to_host = method == "preload" || method == "unload";
-    if remote_caller.is_some() && (own_to_host || !T::REMOTELY_CALLABLE.contains(&method.as_str())) {
+    // the host has asked entity_remote already; the same rule here, for a host that does not
+    if remote_caller.is_some() && !remotely_callable::<T>(&method) {
         crate::print(&format!("Method [ {method} ] not remotely callable."));
         return 0;
     }
@@ -287,6 +299,10 @@ macro_rules! entity_script {
         #[export_name = "entity_has"]
         pub extern "C" fn __darkride_entity_has(pointer: u32, length: i32) -> i32 {
             $crate::__entity_has::<$type>(pointer, length)
+        }
+        #[export_name = "entity_remote"]
+        pub extern "C" fn __darkride_entity_remote(pointer: u32, length: i32) -> i32 {
+            $crate::__entity_remote::<$type>(pointer, length)
         }
         #[export_name = "entity_call"]
         pub extern "C" fn __darkride_entity_call(pointer: u32, length: i32) -> i64 {

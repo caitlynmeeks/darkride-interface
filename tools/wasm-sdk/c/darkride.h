@@ -193,13 +193,16 @@ void dr_logf(int32_t level, const char* format, ...);
 /* --- the entity-script contract ------------------------------------------------------------------------------------
    A module that runs as an entity script (an entity's `script` or `serverScripts` property naming a .wasm URL)
    exports, beside the usual ones: entity_load(ptr, len) -> i64, entity_unload(ptr, len), entity_has(ptr, len)
-   -> i32 and entity_call(ptr, len) -> i64. Each takes one CBOR map the host placed in the module's memory
+   -> i32 and entity_call(ptr, len) -> i64 (and entity_remote, below). Each takes one CBOR map the host placed in the module's memory
    (the module's to free): {"entity": id, "url": url} for load, {"entity": id} for unload, {"entity": id,
    "method": name} for has, and {"entity": id, "method": name, "args": [...], "remoteCallerID"?: id} for call.
    entity_load returns null or an error record, entity_call the method's result or 0, both packed as a host
    function's result is (the host frees them). One instance of the module serves every entity that runs it;
    the entity's id (text, "{...}") is the key of whatever state the module keeps per entity. The host calls
    preload after load and unload before unload through entity_call, as it calls every method.
+   A method is called for a caller on another computer (remoteCallerID present) only when the module also exports
+   entity_remote(ptr, len) -> i32 and answers 1 for {"entity": id, "method": name}; the host asks before each such
+   call, and a module without the export gets none.
    In this release a module runs as an entity script only where DARKRIDE_WASM_ENTITY_SCRIPTS=1 is set in the
    client's or server's environment (for development); JavaScript entity scripts are not affected. */
 

@@ -137,6 +137,15 @@ int32_t entity_has(uint8_t* payload, int32_t length) {
     return 0;
 }
 
+/* entity_remote: the one method a caller on another computer may reach. */
+int32_t entity_remote(uint8_t* payload, int32_t length) DARKRIDE_EXPORT("entity_remote");
+int32_t entity_remote(uint8_t* payload, int32_t length) {
+    dr_entity_payload p;
+    bool ok = dr_entity_payload_read(payload, length, &p);
+    free(payload);
+    return ok && strcmp(p.method, "ping") == 0 ? 1 : 0;
+}
+
 /* entity_call: the methods, by name; the entity's id is in the payload, the arguments after it. */
 int64_t entity_call(uint8_t* payload, int32_t length) DARKRIDE_EXPORT("entity_call");
 int64_t entity_call(uint8_t* payload, int32_t length) {

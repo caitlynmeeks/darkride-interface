@@ -21,6 +21,7 @@
 #   tests-manual/wasm-scripting/entity-server-rust.sh [seconds to wait at most, 60]
 # RUST_SERVER_BUILD names another checkout's build to run the servers from. RUST_SERVER_SWITCH=0 runs without
 # the development switch (DARKRIDE_WASM_ENTITY_SCRIPTS=1): the modules are refused then, the JavaScript box works.
+# RUST_SERVER_C_MODULE names another module to run on the "c" box in place of examples/c/entity.wasm.
 set -e
 WAIT=${1:-60}
 D=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +31,7 @@ SERVE=http://127.0.0.1:43110/tests-manual/wasm-scripting
 OUT=$D/results/entity-server-rust
 WORLD=$ROOT/entities/models.json.gz
 EXAMPLES=$D/../../tools/wasm-sdk/examples
+C_MODULE=${RUST_SERVER_C_MODULE:-$EXAMPLES/c/entity.wasm}
 
 settings() {
     python3 - "$ROOT/domain-config.json" "$1" "$SERVE/entity-server-rust-agent.js" <<'PY'
@@ -53,7 +55,7 @@ PY
 # on: the two modules are added to the sandbox's asset server (a file named by its SHA-256, a line in map.json);
 # off: map.json is put back, and a file this run added is removed.
 assets() {
-    python3 - "$1" "$ROOT/assets" "$EXAMPLES/rust/button.wasm" "$EXAMPLES/c/entity.wasm" <<'PY'
+    python3 - "$1" "$ROOT/assets" "button.wasm=$EXAMPLES/rust/button.wasm" "entity.wasm=$C_MODULE" <<'PY'
 import hashlib, json, os, shutil, sys
 mode, root = sys.argv[1:3]
 modules = sys.argv[3:]
@@ -81,7 +83,7 @@ else:
     with open(kept, "w") as f:
         json.dump({}, f)
 new = []
-for module in modules:
+for served, module in (pair.split("=", 1) for pair in modules):
     with open(module, "rb") as f:
         data = f.read()
     name = hashlib.sha256(data).hexdigest()
@@ -90,7 +92,7 @@ for module in modules:
         with open(target, "wb") as f:
             f.write(data)
         new.append(name)
-    paths["/rust-server-proof/" + os.path.basename(module)] = name
+    paths["/rust-server-proof/" + served] = name
 with open(added, "w") as f:
     f.write("\n".join(new))
 with open(mapping, "w") as f:
@@ -171,7 +173,7 @@ lines() {
 }
 
 [ -x "$BUILD/domain-server/domain-server" ] || { echo "no domain-server in $BUILD" >&2; exit 1; }
-for module in "$EXAMPLES/rust/button.wasm" "$EXAMPLES/c/entity.wasm"; do
+for module in "$EXAMPLES/rust/button.wasm" "$C_MODULE"; do
     [ -f "$module" ] || { echo "no $module: build the examples first" >&2; exit 1; }
 done
 rm -rf "$OUT"
