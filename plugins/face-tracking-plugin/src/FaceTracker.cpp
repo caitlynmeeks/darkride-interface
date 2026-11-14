@@ -503,6 +503,8 @@ void FaceTracker::process(const QImage& image) {
                                                   [&](const HandLandmarker::Hand& hand) {
                     return glm::distance(at, glm::vec2(hand.landmarks[HandLandmarker::WRIST])) < NEAR;
                 });
+                _wristsInView++;
+                _wristsMissed += followed ? 0 : 1;
                 if (!followed && _handLandmarker->searchSoon()) {
                     _searchesBrought++;
                 }
@@ -544,7 +546,7 @@ void FaceTracker::process(const QImage& image) {
     output.frameSize = image.size();
     output.frame = ++_frames;
     output.status = output.result.face ? Status::Tracking : Status::LookingForFace;
-    logFrame(output);
+    logFrame(output, frame);
     _listener(output);
 }
 
@@ -600,10 +602,63 @@ void FaceTracker::loadBody() {
     _poseLandmarker = std::move(landmarker);
 }
 
-void FaceTracker::logFrame(const Output& output) {
+namespace {
+
+// how readable a frame is, for the log: the face's brightness and contrast (0 to 255: the mean and the spread of its
+// grey), the rest of the frame's brightness (a bright window behind the person is backlight), and the shares of the
+// frame blown out to white and lost to black. A grid of samples, not every pixel: 1,200 pixels once a second
+QString lightOf(const QImage& frame, const FaceLandmarker::Result& face) {
+    const int COLUMNS = 40;
+    const int ROWS = 30;
+    if (frame.isNull() || (frame.format() != QImage::Format_RGB32 && frame.format() != QImage::Format_ARGB32)) {
+        return "light: not measured";
+    }
+    const glm::vec2 half = face.face ? glm::vec2(0.5f * face.width, 0.65f * face.width) : glm::vec2(-1.0f);
+    float faceSum = 0.0f;
+    float faceSquares = 0.0f;
+    int faceCount = 0;
+    float restSum = 0.0f;
+    int restCount = 0;
+    int blown = 0;
+    int black = 0;
+    for (int row = 0; row < ROWS; row++) {
+        const int y = (2 * row + 1) * frame.height() / (2 * ROWS);
+        const QRgb* line = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+        for (int column = 0; column < COLUMNS; column++) {
+            const int x = (2 * column + 1) * frame.width() / (2 * COLUMNS);
+            const float grey = (float)qGray(line[x]);
+            blown += grey >= 250.0f ? 1 : 0;
+            black += grey <= 5.0f ? 1 : 0;
+            if (std::abs(x - face.center.x) < half.x && std::abs(y - face.center.y) < half.y) {
+                faceSum += grey;
+                faceSquares += grey * grey;
+                faceCount++;
+            } else {
+                restSum += grey;
+                restCount++;
+            }
+        }
+    }
+    const int all = COLUMNS * ROWS;
+    QString text = "light: face ";
+    if (faceCount > 0) {
+        const float mean = faceSum / faceCount;
+        text += QString("%1 contrast %2").arg(mean, 0, 'f', 0)
+                    .arg(std::sqrt(std::max(faceSquares / faceCount - mean * mean, 0.0f)), 0, 'f', 0);
+    } else {
+        text += "none";
+    }
+    return text + QString(", the rest %1, blown out %2%, black %3%")
+                      .arg(restCount > 0 ? restSum / restCount : 0.0f, 0, 'f', 0)
+                      .arg(100 * blown / all).arg(100 * black / all);
+}
+
+}  // namespace
+
+void FaceTracker::logFrame(const Output& output, const QImage& frame) {
     // the first frame and every 900th (about 30 s): whether there's a face, and a few of its weights, for the log; and
     // while hands are on, every 30th (about a second): how steadily they and the body were followed over those frames,
-    // and the shoulder line's last tilt
+    // the shoulder line's last tilt, and how readable the camera's picture is
     const quint64 LOG_EVERY = 900;
     const quint64 HANDS_LOG_EVERY = 30;
     if (_handLandmarker) {
@@ -611,18 +666,46 @@ void FaceTracker::logFrame(const Output& output) {
         _handsFound += output.hands.found;
         _handsLost += output.hands.lost;
         _handsSkipped += output.hands.skipped ? 1 : 0;
+        if (!output.hands.skipped) {
+            for (const HandLandmarker::Hand& hand : output.hands.hands) {
+                _handsPresence += hand.presence;
+                _handsSureness += hand.handednessScore;
+                _handsCounted++;
+            }
+        }
         if (output.bodyFresh) {
             _bodyLooked++;
             _bodyFound += output.body.found ? 1 : 0;
             _bodySearched += output.body.searched ? 1 : 0;
             PoseLandmarker::shoulderRoll(output.body, _bodyRoll);
+            if (output.body.found) {
+                for (int elbow : { PoseLandmarker::LEFT_ELBOW, PoseLandmarker::RIGHT_ELBOW }) {
+                    const glm::vec3& at = output.body.landmarks[elbow];
+                    _elbowsLooked++;
+                    _elbowsOut += (at.x < 0.0f || at.y < 0.0f || at.x > output.frameSize.width() ||
+                                   at.y > output.frameSize.height()) ? 1 : 0;
+                }
+            }
         }
         if (output.frame % HANDS_LOG_EVERY == 0) {
-            qCDebug(faceTracking) << "frame" << output.frame << "hands: frames with 0/1/2" << _handsFrames[0]
-                                  << _handsFrames[1] << _handsFrames[2] << "found" << _handsFound << "lost"
-                                  << _handsLost << "skipped" << _handsSkipped << "body: found on" << _bodyFound
-                                  << "of" << _bodyLooked << "searched" << _bodySearched << "shoulders' roll"
-                                  << _bodyRoll;
+            qCDebug(faceTracking).noquote()
+                << "frame" << output.frame << "hands: frames with 0/1/2" << _handsFrames[0] << _handsFrames[1]
+                << _handsFrames[2] << "found" << _handsFound << "lost" << _handsLost << "skipped" << _handsSkipped
+                << "body: found on" << _bodyFound << "of" << _bodyLooked << "searched" << _bodySearched
+                << "shoulders' roll" << _bodyRoll << ";" << lightOf(frame, output.result) << "; hands' sureness:"
+                << (_handsCounted > 0 ? QString("presence %1 which hand %2")
+                                            .arg(_handsPresence / _handsCounted, 0, 'f', 2)
+                                            .arg(_handsSureness / _handsCounted, 0, 'f', 2)
+                                      : QString("none"))
+                << "; wrists in view with no hand there" << _wristsMissed << "of" << _wristsInView
+                << "; elbows outside the frame" << _elbowsOut << "of" << _elbowsLooked;
+            _handsPresence = 0.0f;
+            _handsSureness = 0.0f;
+            _handsCounted = 0;
+            _wristsInView = 0;
+            _wristsMissed = 0;
+            _elbowsLooked = 0;
+            _elbowsOut = 0;
             _handsFrames = {};
             _handsFound = 0;
             _handsLost = 0;

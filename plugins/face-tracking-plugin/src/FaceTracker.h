@@ -100,7 +100,7 @@ private:
     void processLatest();
     void processStill();
     void process(const QImage& image);
-    void logFrame(const Output& output);
+    void logFrame(const Output& output, const QImage& frame);
 
     Listener _listener;
     QString _cameraId;
@@ -133,6 +133,16 @@ private:
     int _bodyFound { 0 };
     int _bodySearched { 0 };
     float _bodyRoll { 0.0f };
+    // and how readable the camera's picture is, for the log only (numbers, nothing of the picture kept): the hand
+    // model's sureness summed over the hands followed, the body's wrists in view (and of those, with no hand followed
+    // there), and its elbows looked at (and of those, outside the frame)
+    float _handsPresence { 0.0f };
+    float _handsSureness { 0.0f };
+    int _handsCounted { 0 };
+    int _wristsInView { 0 };
+    int _wristsMissed { 0 };
+    int _elbowsLooked { 0 };
+    int _elbowsOut { 0 };
     std::vector<float> _bodyTimes;   // the body model's last runs' times, ms, for the log
     std::vector<float> _trackerTimes;  // every frame's models, ms, for the log
     int _framesReplaced { 0 };       // camera frames replaced by the next before they were processed, since the log

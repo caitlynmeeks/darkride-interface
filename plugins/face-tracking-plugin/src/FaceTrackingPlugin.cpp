@@ -742,6 +742,16 @@ void FaceTrackingPlugin::trackArms(const FaceTracker::Output& output) {
         const int shoulder = POINTS[side][0];
         const int elbow = POINTS[side][1];
         const int wrist = POINTS[side][2];
+        if (_stillTest && output.frame % 30 == 1) {
+            // a test's log: how the body model sees each arm, about once a second (it looks on every other frame)
+            const glm::vec3& at = body.landmarks[elbow];
+            const glm::vec3& end = body.landmarks[wrist];
+            qCInfo(faceTracking).nospace()
+                << "arm seen: frame " << output.frame << (side ? " right" : " left") << " shoulder "
+                << body.visibility[shoulder] << ", elbow at " << at.x << "," << at.y << " of "
+                << output.frameSize.width() << "x" << output.frameSize.height() << " seen " << body.visibility[elbow]
+                << ", wrist at " << end.x << "," << end.y << " seen " << body.visibility[wrist];
+        }
         if (body.visibility[shoulder] < ARM_SHOULDER_VISIBILITY || body.visibility[elbow] < ARM_VISIBILITY ||
             body.visibility[wrist] < ARM_VISIBILITY) {
             continue;
