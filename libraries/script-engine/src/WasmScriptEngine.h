@@ -247,6 +247,7 @@ private:
     // unless a reload is forced (the entities engines load a script again whenever its entity changes and the script
     // is not running, which would start a runaway again and again)
     QHash<EntityItemID, QString> _stoppedByTimeLimit;
+    QSet<QString> _remoteRefusalsReported;  // module URL + method: a refused call from another computer, logged once
     std::atomic<int> _callDepth { 0 };
     std::atomic<quint64> _firstStopTime { 0 };  // usecTimestampNow() at the first stop; the handlers' time runs from it
 
