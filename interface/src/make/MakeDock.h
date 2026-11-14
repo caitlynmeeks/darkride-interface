@@ -132,6 +132,8 @@ class MakeDock : public QObject, public Dependency {
     Q_PROPERTY(bool sentWaiting READ sentWaiting NOTIFY channelChanged)
     Q_PROPERTY(bool notGotIt READ notGotIt NOTIFY channelChanged)
     Q_PROPERTY(bool working READ isWorking NOTIFY workingChanged)
+    /// What waits to be sent when Claude finishes, in order: each { text, pictures }.
+    Q_PROPERTY(QVariantList waiting READ waiting NOTIFY waitingChanged)
     Q_PROPERTY(double costSoFar READ costSoFar NOTIFY workingChanged)
     Q_PROPERTY(QObject* timeline READ timeline CONSTANT)
     Q_PROPERTY(QObject* made READ made CONSTANT)
@@ -198,6 +200,14 @@ public:
     Q_INVOKABLE bool forgetKey();
     /// The key route's Send from the dock's own text box: the request's number, 0 when refused. Real input.
     Q_INVOKABLE int send(const QString& text, const QStringList& pictureIds);
+    /// While Claude works: the message waits in line and is sent when the request ends, one at a time, unless the
+    /// person stopped it (Caity 11-14). The real input is the person's own Return or Make now; the later send needs
+    /// none. Its place in line (1 is next), 0 when refused. Real input.
+    Q_INVOKABLE int queue(const QString& text, const QStringList& pictureIds);
+    /// One waiting message out of line: { text, pictures }, empty when there is none at that place.
+    Q_INVOKABLE QVariantMap unqueue(int index);
+    /// Every waiting message out of line, in order (Stop, a disconnect, the spending limit): they go back to the box.
+    Q_INVOKABLE QVariantList takeWaiting();
     /// The person's answer to a question card. Real input.
     Q_INVOKABLE bool answer(const QString& askId, bool allow);
     Q_INVOKABLE void stop();
@@ -263,6 +273,12 @@ signals:
     void foundChanged();
     void setupTextChanged();
     void workingChanged();
+    void waitingChanged();
+    /// The first waiting message went as a request (the chat route's "not taken yet" fallback follows it).
+    void waitingSent(const QString& text);
+    /// The first waiting message couldn't be sent when the request ended (no longer connected, Claude gone):
+    /// everything waiting should go back to the box.
+    void waitingRefused();
     void channelChanged();
     void moreMenuChanged();
     void filesPlaceChanged();
@@ -285,7 +301,9 @@ private:
     /// Connect's work, after the gate (or a test's Terminal connect)
     bool connectNow();
     /// send()'s checks before the real-input gate: the route, the chat's state, the text, not already working
-    bool canSend(const QString& text) const;
+    bool canSend(const QString& text, bool whileWorking = false) const;
+    QVariantList waiting() const;
+    void sendWaiting();
     /// send()'s work after its checks and the gate: the pictures, the link's send, the ask's row
     int sendNow(const QString& text, const QStringList& pictureIds);
     /// A test's chat ends (Disconnect, a refused connect, the person's route): the chat line is the person's own again;
@@ -357,6 +375,11 @@ private:
     void resetChannel();
     QHash<QString, QString> _sheets;  // model id -> its sheet file in the Make folder
     MakeBadge* _badge { nullptr };     // the Make badge, a child of this
+    struct Waiting {
+        QString text;
+        QStringList pictures;
+    };
+    QList<Waiting> _waiting;           // sent while Claude worked, in order
     bool _stopRequested { false };     // the person's Stop or Disconnect since the request began: no "couldn't finish"
     QHash<int, qint64> _askTimes;     // question id -> when it was asked (MakeLink refuses after 100 s)
     QTimer _askTimeouts;

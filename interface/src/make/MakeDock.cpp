@@ -857,10 +857,10 @@ bool MakeDock::forgetKey() {
     return forgot;
 }
 
-bool MakeDock::canSend(const QString& text) const {
+bool MakeDock::canSend(const QString& text, bool whileWorking) const {
     // the key route; or the Claude-plan route's chat, while a Claude Code started with the chat line is connected
     const bool chatting = _route == "terminal" && chat() && state() == "connected" && channelFlag() != "off";
-    if ((_route != "key" && !chatting) || text.trimmed().isEmpty() || _working) {
+    if ((_route != "key" && !chatting) || text.trimmed().isEmpty() || _working != whileWorking) {
         return false;
     }
     // the key route's typing goes only to the app's own Claude Code: once that has ended, MakeLink::send would fall
@@ -876,6 +876,58 @@ int MakeDock::send(const QString& text, const QStringList& pictureIds) {
         return 0;
     }
     return sendNow(text, pictureIds);
+}
+
+int MakeDock::queue(const QString& text, const QStringList& pictureIds) {
+    static const int MOST_WAITING = 20;
+    if (!canSend(text, true) || _waiting.size() >= MOST_WAITING || !takeRealInput("queue")) {
+        return 0;
+    }
+    _waiting.append({ text, pictureIds });
+    emit waitingChanged();
+    return _waiting.size();
+}
+
+QVariantMap MakeDock::unqueue(int index) {
+    if (index < 0 || index >= _waiting.size()) {
+        return QVariantMap();
+    }
+    const Waiting item = _waiting.takeAt(index);
+    emit waitingChanged();
+    return { { "text", item.text }, { "pictures", item.pictures } };
+}
+
+QVariantList MakeDock::takeWaiting() {
+    const QVariantList all = waiting();
+    if (!_waiting.isEmpty()) {
+        _waiting.clear();
+        emit waitingChanged();
+    }
+    return all;
+}
+
+QVariantList MakeDock::waiting() const {
+    QVariantList list;
+    for (const auto& item : _waiting) {
+        list.append(QVariantMap { { "text", item.text }, { "pictures", item.pictures } });
+    }
+    return list;
+}
+
+// the request has ended: the first waiting message goes, as if sent now (its real input was the Return that put it in
+// line); never after the person's Stop, and a refused one sends everything back to the box
+void MakeDock::sendWaiting() {
+    if (_waiting.isEmpty() || _working || _stopRequested) {
+        return;
+    }
+    const Waiting next = _waiting.first();
+    if (!canSend(next.text) || sendNow(next.text, next.pictures) <= 0) {
+        emit waitingRefused();
+        return;
+    }
+    _waiting.removeFirst();
+    emit waitingChanged();
+    emit waitingSent(next.text);
 }
 
 int MakeDock::testSend(const QString& text) {
@@ -1341,6 +1393,10 @@ void MakeDock::setWorking(bool working) {
         }
         _working = working;
         emit workingChanged();
+        if (!working && !_waiting.isEmpty()) {
+            // after the ending has been told everywhere (the badge, the timeline, the state)
+            QTimer::singleShot(0, this, &MakeDock::sendWaiting);
+        }
     }
 }
 
