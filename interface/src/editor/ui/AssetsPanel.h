@@ -107,7 +107,7 @@ public:
     void setView(View view);
     // the order of the contents, in both views; folders come first whatever the order
     void setSort(Column column, bool descending);
-    // for Test.myFiles only: makes the change ({ view, search, sort, order, listWidth }, each optional) and answers
+    // for Test.myFiles only: makes the change ({ view, search, sort, order, listWidth, tooltips }, each optional) and answers
     // the panel as shown (the columns, the sort, the visible rows as painted)
     QVariantMap testState(const QVariantMap& change);
     // build mode on: the listing is fetched, and again after every change; off: nothing is fetched

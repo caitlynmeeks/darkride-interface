@@ -433,13 +433,15 @@ public slots:
      * a column and a dragged divider would do). Every key of the change is optional: <code>view</code> ("icons" or
      * "details"), <code>search</code> (the search box's text), <code>sort</code> ("name", "kind", "date", "size" or
      * "id"), <code>order</code> ("up" or "down") and <code>listWidth</code> (the file list's width in px, through the
-     * divider beside the folder tree). Some layout follows on later events: call it again with no change to read it
-     * once settled.
+     * divider beside the folder tree); <code>tooltips: true</code> also asks each visible Details row for the tooltip
+     * a resting pointer gets, at its lock and at its name. Some layout follows on later events: call it again with no
+     * change to read it once settled.
      * @function Test.myFiles
      * @param {object} [change] - What to change.
      * @returns {object} <code>{ view, search, sort, order, listWidth, rowHeight, count, columns, rows }</code>:
      *     <code>columns</code> each <code>{ name, shown, width }</code>; <code>rows</code> the visible ones, in the
      *     Details view each <code>{ name, fullName, lock, folder, isFolder, kind, date, size, id }</code> as painted
+     *     (with <code>lockTooltip, nameTooltip</code> when asked)
      *     (the name as it fits, the "in …" folder text, a hidden column's text empty), in the Icons view
      *     <code>{ name }</code>; <code>{}</code> when there is no panel.
      */

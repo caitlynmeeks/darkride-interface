@@ -319,7 +319,8 @@ public:
     QVariantMap describe(const QStyleOptionViewItem& option, const QModelIndex& index) const {
         QStyleOptionViewItem opt = option;
         initStyleOption(&opt, index);
-        NameLine line = nameLine(QFontMetrics(opt.font), index, layoutOf(opt, index).name);
+        QRect place = layoutOf(opt, index).name;
+        NameLine line = nameLine(QFontMetrics(opt.font), index, place);
         bool folder = index.data(AssetItemModel::FolderRole).toBool();
         auto shown = [&](int column) {
             return cellRect(opt.rect, column).width() > 12 ? cellText(column, index, folder) : QString();
@@ -328,7 +329,7 @@ public:
             { "name", line.name }, { "fullName", index.data(Qt::DisplayRole).toString() }, { "lock", !line.lock.isEmpty() },
             { "folder", line.aboutText }, { "isFolder", folder }, { "kind", shown(AssetsPanel::KindColumn) },
             { "date", shown(AssetsPanel::DateColumn) }, { "size", shown(AssetsPanel::SizeColumn) },
-            { "id", shown(AssetsPanel::IdColumn) }
+            { "id", shown(AssetsPanel::IdColumn) }, { "lockRect", line.lock }, { "nameRect", place }
         };
     }
 
@@ -1082,7 +1083,25 @@ QVariantMap AssetsPanel::testState(const QVariantMap& change) {
             option.initFrom(_grid->viewport());
             option.font = _grid->font();
             option.rect = rect;
-            rows.append(details->describe(option, index));
+            QVariantMap described = details->describe(option, index);
+            if (change.value("tooltips").toBool()) {
+                // the tooltip a pointer resting there would get, through the view's own tooltip event: at the lock
+                // (empty when there is none) and, as a control, at the start of the name
+                auto tipAt = [this](const QPoint& point) {
+                    QToolTip::hideText();
+                    QHelpEvent help(QEvent::ToolTip, point, _grid->viewport()->mapToGlobal(point));
+                    QApplication::sendEvent(_grid->viewport(), &help);
+                    QString text = QToolTip::isVisible() ? QToolTip::text() : QString();
+                    QToolTip::hideText();
+                    return text;
+                };
+                QRectF lock = described.value("lockRect").toRectF();
+                described.insert("lockTooltip", lock.isEmpty() ? QString() : tipAt(lock.center().toPoint()));
+                described.insert("nameTooltip", tipAt(described.value("nameRect").toRect().topLeft() + QPoint(4, 4)));
+            }
+            described.remove("lockRect");
+            described.remove("nameRect");
+            rows.append(described);
         } else {
             rows.append(QVariantMap { { "name", index.data(Qt::DisplayRole).toString() } });
         }
