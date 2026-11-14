@@ -25,8 +25,469 @@ interface Vec4 { x: number; y: number; z: number; w: number; }
 interface Quat { x: number; y: number; z: number; w: number; }
 type Mat4 = { [element: string]: number };
 
-/** An entity's properties by name: `{ type: "Box", position: { x: 0, y: 1, z: 0 }, ... }`. */
-type EntityProperties = { [property: string]: any };
+interface Color { red: number; green: number; blue: number; }
+
+/**
+ * An entity's properties by name: `{ type: "Box", position: { x: 0, y: 1, z: 0 }, ... }`. Every one is
+ * optional; a name not listed here is still let through.
+ */
+interface EntityProperties {
+    /** The ID of the entity. Read-only. */
+    readonly id?: Uuid;
+    /** A name for the entity. */
+    name?: string;
+    /** The entity's type. Read-only. */
+    readonly type?: string;
+    /** How the entity is hosted and sent to others for display. Read-only. */
+    readonly entityHostType?: string;
+    /** `true` if the entity is an avatar entity, `false` if it isn't. Read-only. */
+    readonly avatarEntity?: boolean;
+    /** A synonym for `avatarEntity`. Read-only. */
+    readonly clientOnly?: boolean;
+    /** `true` if the entity is a local entity, `false` if it isn't. Read-only. */
+    readonly localEntity?: boolean;
+    /** The session ID of the owning avatar if `avatarEntity` is `true`, otherwise Uuid.NULL. Read-only. */
+    readonly owningAvatarID?: Uuid;
+    /** The UTC date and time that the entity was created, in ISO 8601 format as `yyyy-MM-ddTHH:mm:ssZ`. Read-only. */
+    readonly created?: string;
+    /** The age of the entity in seconds since it was created. Read-only. */
+    readonly age?: number;
+    /** The age of the entity since it was created, formatted as `h hours m minutes s seconds`. */
+    ageAsText?: string;
+    /** How long an entity lives for, in seconds, before being automatically deleted. */
+    lifetime?: number;
+    /** When the entity was last edited, expressed as the number of microseconds since 1970-01-01T00:00:00 UTC. Read-only. */
+    readonly lastEdited?: number;
+    /** The session ID of the avatar or agent that most recently created or edited the entity. Read-only. */
+    readonly lastEditedBy?: Uuid;
+    /** `true` if properties other than `locked` cannot be changed and the entity cannot be deleted, `false` if all properties can be changed and the entity can be deleted. */
+    locked?: boolean;
+    /** `true` if the entity is rendered, `false` if it isn't. */
+    visible?: boolean;
+    /** `true` if the entity is locally rendered, `false` if it isn't. */
+    locallyVisible?: boolean;
+    /** The priority with which the entity receives updates from the CPU. */
+    entityPriority?: string;
+    /** `true` if the entity can cast a shadow, `false` if it can't. */
+    canCastShadow?: boolean;
+    /** `true` if the entity is rendered in the secondary camera, `false` if it isn't. */
+    isVisibleInSecondaryCamera?: boolean;
+    /** The layer that the entity renders in. */
+    renderLayer?: string;
+    /** How the entity's geometry is rendered. */
+    primitiveMode?: string;
+    /** `true` if Picks and RayPick ignore the entity, `false` if they don't. */
+    ignorePickIntersection?: boolean;
+    /** `true` if the entity is a moving reference frame: what stands in it is simulated in its own physics world and rides with it (PHYSICS.md). */
+    frame?: boolean;
+    /** The Track entity this entity rides along, if any; the physics moves it. */
+    trackID?: Uuid;
+    /** Where along the train this entity sits, in meters along the track. */
+    trackOffset?: number;
+    /** The position of the entity in world coordinates. */
+    position?: Vec3;
+    /** The orientation of the entity in world coordinates. */
+    rotation?: Quat;
+    /** The point in the entity that is set to the entity's position and is rotated about, range Vec3.ZERO &ndash; Vec3.ONE. */
+    registrationPoint?: Vec3;
+    /** The center of the entity's unscaled mesh model if it has one, otherwise Vec3.ZERO. Read-only. */
+    readonly naturalPosition?: Vec3;
+    /** The dimensions of the entity's unscaled mesh model if it has one, otherwise Vec3.ONE. Read-only. */
+    readonly naturalDimensions?: Vec3;
+    /** The linear velocity of the entity in m/s with respect to world coordinates. */
+    velocity?: Vec3;
+    /** How much the linear velocity of an entity slows down over time, range `0.0` &ndash; `1.0`. */
+    damping?: number;
+    /** The angular velocity of the entity in rad/s with respect to its axes, about its registration point. */
+    angularVelocity?: Vec3;
+    /** How much the angular velocity of an entity slows down over time, range `0.0` &ndash; `1.0`. */
+    angularDamping?: number;
+    /** The acceleration due to gravity in m/s2 that the entity should move with, in world coordinates. */
+    gravity?: Vec3;
+    /** The current, measured acceleration of the entity, in m/s2. */
+    acceleration?: Vec3;
+    /** The "bounciness" of an entity when it collides, range `0.0` &ndash; `0.99`. */
+    restitution?: number;
+    /** How much an entity slows down when it's moving against another, range `0.0` &ndash; `10.0`. */
+    friction?: number;
+    /** The density of the entity in kg/m3, range `100` &ndash; `10000`. */
+    density?: number;
+    /** `true` if the entity shouldn't collide, `false` if it collides with items per its `collisionMask` property. */
+    collisionless?: boolean;
+    /** Synonym for `collisionless`. */
+    ignoreForCollisions?: boolean;
+    /** What types of items the entity should collide with. */
+    collisionMask?: number;
+    /** Synonym for `collisionMask`, in text format. */
+    collidesWith?: string;
+    /** The sound that's played when the entity experiences a collision. */
+    collisionSoundURL?: string;
+    /** `true` if the entity's movement is affected by collisions, `false` if it isn't. */
+    dynamic?: boolean;
+    /** A synonym for `dynamic`. */
+    collisionsWillMove?: boolean;
+    /** A "hifi://" metaverse address that a user is teleported to when they click on the entity. */
+    href?: string;
+    /** A description of the `href` property value. */
+    description?: string;
+    /** Used to store extra data about the entity in JSON format. */
+    userData?: string;
+    /** Like `userData`, but only accessible by server entity scripts, assignment client scripts, and users who have "Can Get and Set Private User Data" permissions in the domain. */
+    privateUserData?: string;
+    /** The URL of the client entity script, if any, that is attached to the entity. */
+    script?: string;
+    /** Used to indicate when the client entity script was loaded. */
+    scriptTimestamp?: number;
+    /** The URL of the server entity script, if any, that is attached to the entity. */
+    serverScripts?: string;
+    /** `true` if the entity's client and server entity scripts run, `false` if they don't. */
+    scriptsEnabled?: boolean;
+    /** The ID of the entity or avatar that the entity is parented to. */
+    parentID?: Uuid;
+    /** The joint of the entity or avatar that the entity is parented to. */
+    parentJointIndex?: number;
+    /** The position of the entity relative to its parent if the entity is parented, otherwise the same value as `position`. */
+    localPosition?: Vec3;
+    /** The rotation of the entity relative to its parent if the entity is parented, otherwise the same value as `rotation`. */
+    localRotation?: Quat;
+    /** The velocity of the entity relative to its parent if the entity is parented, otherwise the same value as `velocity`. */
+    localVelocity?: Vec3;
+    /** The angular velocity of the entity relative to its parent if the entity is parented, otherwise the same value as `angularVelocity`. */
+    localAngularVelocity?: Vec3;
+    /** The dimensions of the entity. */
+    localDimensions?: Vec3;
+    /** The axis-aligned bounding box that tightly encloses the entity. Read-only. */
+    readonly boundingBox?: any;
+    /** The axis-aligned cube that determines where the entity lives in the entity server's octree. */
+    queryAACube?: any;
+    /** Base-64 encoded compressed dump of the actions associated with the entity. Read-only. */
+    readonly actionData?: string;
+    /** Information on the cost of rendering the entity. Read-only. */
+    readonly renderInfo?: any;
+    /** `true` if the domain or avatar entity can be cloned via Entities.cloneEntity, `false` if it can't be. */
+    cloneable?: boolean;
+    /** The entity lifetime for clones created from this entity. */
+    cloneLifetime?: number;
+    /** The total number of clones of this entity that can exist in the domain at any given time. */
+    cloneLimit?: number;
+    /** `true` if clones created from this entity will have their `dynamic` property set to `true`, `false` if they won't. */
+    cloneDynamic?: boolean;
+    /** `true` if clones created from this entity will be created as avatar entities, `false` if they won't be. */
+    cloneAvatarEntity?: boolean;
+    /** `true` if clones created from this entity will have their `grabbable` property set to `true`, `false` if they won't. */
+    cloneGrabbable?: boolean;
+    /** The ID of the entity that this entity was cloned from. */
+    cloneOriginID?: Uuid;
+    /** The entity's grab-related properties. */
+    grab?: any;
+    /** The entity's vehicle properties (PHYSICS.md round 6): what makes it a chassis with wheels and seats, or a wheel of one, and the simulation's state. */
+    vehicle?: any;
+    /** Certifiable name of the Marketplace item. */
+    itemName?: string;
+    /** Certifiable description of the Marketplace item. */
+    itemDescription?: string;
+    /** Certifiable category of the Marketplace item. */
+    itemCategories?: string;
+    /** Certifiable artist that created the Marketplace item. */
+    itemArtist?: string;
+    /** Certifiable license URL for the Marketplace item. */
+    itemLicense?: string;
+    /** Certifiable maximum integer number of editions (copies) of the Marketplace item allowed to be sold. */
+    limitedRun?: number;
+    /** Certifiable integer edition (copy) number or the Marketplace item. */
+    editionNumber?: number;
+    /** Certifiable integer instance number for identical entities in a Marketplace item. */
+    entityInstanceNumber?: number;
+    /** Certifiable UUID for the Marketplace item, as used in the URL of the item's download and its Marketplace Web page. */
+    marketplaceID?: string;
+    /** Hash of the entity's static certificate JSON, signed by the artist's private key. */
+    certificateID?: string;
+    /** The version of the method used to generate the `certificateID`. */
+    staticCertificateVersion?: number;
+    /** The dimensions of the entity. Of Light, Line, Material, Model, ParticleEffect, PolyLine, Shape, Text, Web, Zone, Image, Grid, Terrain, Gizmo entities. */
+    dimensions?: Vec3;
+    /** The color of the light emitted. Of Light, Line, Model, ParticleEffect, Track, PolyLine, Shape, Web, Image, Grid entities. */
+    color?: Color;
+    /** The brightness of the light. Of Light entities. */
+    intensity?: number;
+    /** The distance from the light's center at which intensity is reduced by 25%. Of Light entities. */
+    falloffRadius?: number;
+    /** `true` if the light is directional, emitting along the entity's local negative z-axis; `false` if the light is a point light which emanates in all directions. Of Light entities. */
+    isSpotlight?: boolean;
+    /** Affects the softness of the spotlight beam: the higher the value the softer the beam. Of Light entities. */
+    exponent?: number;
+    /** Affects the size of the spotlight beam: the higher the value the larger the beam. Of Light entities. */
+    cutoff?: number;
+    /** The sequence of points to draw lines between. Of Line, PolyLine entities. */
+    linePoints?: Vec3[];
+    /** URL to a MaterialResource. Of Material entities. */
+    materialURL?: string;
+    /** Used to store MaterialResource data as a JSON string. Of Material entities. */
+    materialData?: string;
+    /** The priority for applying the material to its parent. Of Material entities. */
+    priority?: number;
+    /** Selects the mesh part or parts within the parent to which to apply the material. Of Material entities. */
+    parentMaterialName?: string;
+    /** How the material is mapped to the entity. Of Material entities. */
+    materialMappingMode?: string;
+    /** Offset position in UV-space of the top left of the material, range `{ x: 0, y: 0 }` &ndash; `{ x: 1, y: 1 }`. Of Material entities. */
+    materialMappingPos?: Vec2;
+    /** How much to scale the material within the parent's UV-space. Of Material entities. */
+    materialMappingScale?: Vec2;
+    /** How much to rotate the material within the parent's UV-space, in degrees. Of Material entities. */
+    materialMappingRot?: number;
+    /** `true` if the material repeats, `false` if it doesn't. Of Material entities. */
+    materialRepeat?: boolean;
+    /** The URL of the glTF, FBX, or OBJ model. Of Model entities. */
+    modelURL?: string;
+    /** The scale factor applied to the model's dimensions. Of Model entities. */
+    modelScale?: Vec3;
+    /** A JSON string of a map of blendshape names to values. Of Model entities. */
+    blendshapeCoefficients?: string;
+    /** A JSON string of texture name, URL pairs used when rendering the model in place of the model's original textures. Of Model, ParticleEffect, PolyLine entities. */
+    textures?: string;
+    /** A JSON string of texture name, URL pairs used in the model. Of Model entities. Read-only. */
+    readonly originalTextures?: string;
+    /** The shape of the collision hull used if collisions are enabled. Of Model, ParticleEffect, Zone entities. */
+    shapeType?: string;
+    /** The model file to use for the compound shape if `shapeType` is `"compound"`. Of Model, ParticleEffect, Zone entities. */
+    compoundShapeURL?: string;
+    /** An animation to play on the model. Of Model entities. */
+    animation?: any;
+    /** Joint rotations applied to the model; `[]` if none are applied or the model hasn't loaded. Of Model entities. */
+    jointRotations?: Quat[];
+    /** `true` values for joints that have had rotations applied, `false` otherwise; `[]` if none are applied or the model hasn't loaded. Of Model entities. */
+    jointRotationsSet?: boolean[];
+    /** Joint translations applied to the model; `[]` if none are applied or the model hasn't loaded. Of Model entities. */
+    jointTranslations?: Vec3[];
+    /** `true` values for joints that have had translations applied, `false` otherwise; `[]` if none are applied or the model hasn't loaded. Of Model entities. */
+    jointTranslationsSet?: boolean[];
+    /** `true` if when the entity is parented to an avatar, the avatar's joint rotations are applied to the entity's joints; `false` if a parent avatar's joint rotations are not applied to the entity's joints. Of Model entities. */
+    relayParentJoints?: boolean;
+    /** `true` if the mesh parts of the model are LOD culled as a group, `false` if separate mesh parts are LOD culled individually. Of Model entities. */
+    groupCulled?: boolean;
+    /** `true` if particles are being emitted, `false` if they aren't. Of ParticleEffect entities. */
+    isEmitting?: boolean;
+    /** The maximum number of particles to render at one time. Of ParticleEffect entities. */
+    maxParticles?: number;
+    /** How long, in seconds, each particle lives. Of ParticleEffect entities. */
+    lifespan?: number;
+    /** The number of particles per second to emit. Of ParticleEffect entities. */
+    emitRate?: number;
+    /** The speed, in m/s, that each particle is emitted at. Of ParticleEffect entities. */
+    emitSpeed?: number;
+    /** The spread in speeds at which particles are emitted at. Of ParticleEffect entities. */
+    speedSpread?: number;
+    /** The acceleration that is applied to each particle during its lifetime. Of ParticleEffect entities. */
+    emitAcceleration?: Vec3;
+    /** The spread in accelerations that each particle is given. Of ParticleEffect entities. */
+    accelerationSpread?: Vec3;
+    /** `true` if particles are "left behind" as the emitter moves, `false` if they stay within the entity's dimensions. Of ParticleEffect entities. */
+    emitterShouldTrail?: boolean;
+    /** The orientation of particle emission relative to the entity's axes. Of ParticleEffect entities. */
+    emitOrientation?: Quat;
+    /** The dimensions of the shape from which particles are emitted. Of ParticleEffect entities. */
+    emitDimensions?: Vec3;
+    /** The starting radius within the shape at which particles start being emitted; range `0.0` &ndash; `1.0` for the center to the surface, respectively. Of ParticleEffect entities. */
+    emitRadiusStart?: number;
+    /** The angle in radians from the entity's local z-axis at which particles start being emitted within the shape; range `0` &ndash; `Math.PI`. Of ParticleEffect entities. */
+    polarStart?: number;
+    /** The angle in radians from the entity's local z-axis at which particles stop being emitted within the shape; range `0` &ndash; `Math.PI`. Of ParticleEffect entities. */
+    polarFinish?: number;
+    /** The angle in radians from the entity's local x-axis about the entity's local z-axis at which particles start being emitted; range `-Math.PI` &ndash; `Math.PI`. Of ParticleEffect entities. */
+    azimuthStart?: number;
+    /** The angle in radians from the entity's local x-axis about the entity's local z-axis at which particles stop being emitted; range `-Math.PI` &ndash; `Math.PI`. Of ParticleEffect entities. */
+    azimuthFinish?: number;
+    /** The radius of each particle at the middle of its life. Of ParticleEffect entities. */
+    particleRadius?: number;
+    /** The radius of each particle at the start of its life. Of ParticleEffect entities. */
+    radiusStart?: number;
+    /** The radius of each particle at the end of its life. Of ParticleEffect entities. */
+    radiusFinish?: number;
+    /** The spread in radius that each particle is given. Of ParticleEffect entities. */
+    radiusSpread?: number;
+    /** The color of each particle at the start of its life. Of ParticleEffect entities. */
+    colorStart?: any;
+    /** The color of each particle at the end of its life. Of ParticleEffect entities. */
+    colorFinish?: any;
+    /** The spread in color that each particle is given. Of ParticleEffect entities. */
+    colorSpread?: Color;
+    /** The opacity of each particle at the middle of its life. Of ParticleEffect, Shape, Web, Image, Grid entities. */
+    alpha?: number;
+    /** The opacity of each particle at the start of its life. Of ParticleEffect entities. */
+    alphaStart?: number;
+    /** The opacity of each particle at the end of its life. Of ParticleEffect entities. */
+    alphaFinish?: number;
+    /** The spread in alpha that each particle is given. Of ParticleEffect entities. */
+    alphaSpread?: number;
+    /** Color and alpha pulse. Of ParticleEffect, Shape, Text, Web, Image, Grid entities. */
+    pulse?: any;
+    /** The rotation of each particle at the middle of its life, range `-2 * Math.PI` &ndash; `2 * Math.PI` radians. Of ParticleEffect entities. */
+    particleSpin?: number;
+    /** The rotation of each particle at the start of its life, range `-2 * Math.PI` &ndash; `2 * Math.PI` radians. Of ParticleEffect entities. */
+    spinStart?: number;
+    /** The rotation of each particle at the end of its life, range `-2 * Math.PI` &ndash; `2 * Math.PI` radians. Of ParticleEffect entities. */
+    spinFinish?: number;
+    /** The spread in spin that each particle is given, range `0` &ndash; `2 * Math.PI` radians. Of ParticleEffect entities. */
+    spinSpread?: number;
+    /** `true` if the particles' rotations are relative to the entity's instantaneous rotation, `false` if they're relative to world coordinates. Of ParticleEffect entities. */
+    rotateWithEntity?: boolean;
+    /** The control points, in the entity's local coordinates: a centripetal Catmull-Rom curve passes through each of them. Of Track entities. */
+    trackPoints?: Vec3[];
+    /** The bank at each control point, in degrees: a roll about the track's direction. Of Track entities. */
+    trackBank?: number[];
+    /** The stop at each control point, in seconds: more than zero makes the point a station the train stops at for that long. Of Track entities. */
+    trackDwell?: number[];
+    /** `true` if the track is a loop; otherwise a train shuttles back and forth between its ends. Of Track entities. */
+    trackClosed?: boolean;
+    /** The train's cruising speed, in m/s. Of Track entities. */
+    trackSpeed?: number;
+    /** The train's acceleration and braking, in m/s^2. Of Track entities. */
+    trackAcceleration?: number;
+    /** Read-only. Of Track entities. */
+    readonly trainDistance?: number;
+    /** Read-only. Of Track entities. */
+    readonly trainSpeed?: number;
+    /** Read-only. Of Track entities. */
+    readonly trainReversed?: boolean;
+    /** Read-only. Of Track entities. */
+    readonly trainDwell?: number;
+    /** Read-only. Of Track entities. */
+    readonly trainStation?: number;
+    /** Read-only. Of Track entities. */
+    readonly trainTime?: number;
+    /** What the track draws, and what collides, along its curve: `"beam"` is a monorail's box beam hung under the ride line, with pylons; `"none"` draws nothing (dress the track with models of your own). Of Track entities. */
+    trackProfile?: string;
+    /** The beam's width across the track, in meters. Of Track entities. */
+    trackWidth?: number;
+    /** The beam's height, in meters. Of Track entities. */
+    trackHeight?: number;
+    /** From the ride line (the curve a car's origin follows) down to the beam's top, in meters. Of Track entities. */
+    trackClearance?: number;
+    /** The distance between pylons along the track, in meters; `0` for no pylons. Of Track entities. */
+    trackPylonSpacing?: number;
+    /** The height of the pylons' feet in the entity's local coordinates, in meters: every pylon reaches from the beam's bottom down to this level, so pylons grow where the track climbs; none where the beam is already down at it. Of Track entities. */
+    trackPylonFloor?: number;
+    /** The normal vectors for the line's surface at the `linePoints`. Of PolyLine entities. */
+    normals?: Vec3[];
+    /** The widths, in m, of the line at the `linePoints`. Of PolyLine entities. */
+    strokeWidths?: number[];
+    /** The base colors of each point, with values in the range `0.0,0.0,0.0` &ndash; `1.0,1.0,1.0`. Of PolyLine entities. */
+    strokeColors?: Vec3[];
+    /** `true` if the texture is stretched to fill the whole line, `false` if the texture repeats along the line. Of PolyLine entities. */
+    isUVModeStretch?: boolean;
+    /** `true` if the opacity of the strokes drops off away from the line center, `false` if it doesn't. Of PolyLine entities. */
+    glow?: boolean;
+    /** `true` if each line segment rotates to face the camera, `false` if they don't. Of PolyLine, Text, Web, Image entities. */
+    faceCamera?: boolean;
+    /** The shape of the entity. Of Shape entities. */
+    shape?: string;
+    /** The text to display on the face of the entity. Of Text entities. */
+    text?: string;
+    /** The height of each line of text (thus determining the font size). Of Text entities. */
+    lineHeight?: number;
+    /** The color of the text. Of Text entities. */
+    textColor?: Color;
+    /** The opacity of the text. Of Text entities. */
+    textAlpha?: number;
+    /** The color of the background rectangle. Of Text entities. */
+    backgroundColor?: Color;
+    /** The opacity of the background. Of Text entities. */
+    backgroundAlpha?: number;
+    /** The left margin, in meters. Of Text entities. */
+    leftMargin?: number;
+    /** The right margin, in meters. Of Text entities. */
+    rightMargin?: number;
+    /** The top margin, in meters. Of Text entities. */
+    topMargin?: number;
+    /** The bottom margin, in meters. Of Text entities. */
+    bottomMargin?: number;
+    /** `true` if the entity is unaffected by lighting, `false` if it is lit by the key light and local lights. Of Text entities. */
+    unlit?: boolean;
+    /** The font to render the text with. Of Text entities. */
+    font?: string;
+    /** The effect that is applied to the text. Of Text entities. */
+    textEffect?: string;
+    /** The color of the effect. Of Text entities. */
+    textEffectColor?: Color;
+    /** The magnitude of the text effect, range `0.0` &ndash; `0.5`. Of Text entities. */
+    textEffectThickness?: number;
+    /** Whether the entity is billboarded to face the camera. Of Text, Web, Image entities. */
+    billboardMode?: string;
+    /** `true` if `billboardMode` is `"full"`, `false` if it isn't. Of Text, Web, Image entities. */
+    isFacingAvatar?: boolean;
+    /** The URL of the web page to display. Of Web entities. */
+    sourceUrl?: string;
+    /** The resolution to display the page at, in dots per inch. Of Web entities. */
+    dpi?: number;
+    /** The URL of a JavaScript file to inject into the web page. Of Web entities. */
+    scriptURL?: string;
+    /** The maximum update rate for the web content, in frames/second. Of Web entities. */
+    maxFPS?: number;
+    /** The user input mode to use. Of Web entities. */
+    inputMode?: string;
+    /** `true` if the entity is highlighted when it has keyboard focus, `false` if it isn't. Of Web entities. */
+    showKeyboardFocusHighlight?: boolean;
+    /** `true` if the web entity uses a transparent background, `false` if it doesnt. Of Web entities. */
+    transparentBackground?: boolean;
+    /** Configures the key light in the zone. Of Zone entities. */
+    keyLightMode?: string;
+    /** The key light properties of the zone. Of Zone entities. */
+    keyLight?: any;
+    /** Configures the ambient light in the zone. Of Zone entities. */
+    ambientLightMode?: string;
+    /** The ambient light properties of the zone. Of Zone entities. */
+    ambientLight?: any;
+    /** Configures the skybox displayed in the zone. Of Zone entities. */
+    skyboxMode?: string;
+    /** The skybox properties of the zone. Of Zone entities. */
+    skybox?: any;
+    /** Configures the haze in the zone. Of Zone entities. */
+    hazeMode?: string;
+    /** The haze properties of the zone. Of Zone entities. */
+    haze?: any;
+    /** Configures the bloom in the zone. Of Zone entities. */
+    bloomMode?: string;
+    /** The bloom properties of the zone. Of Zone entities. */
+    bloom?: any;
+    /** `true` if visitors can fly in the zone; `false` if they cannot. Of Zone entities. */
+    flyingAllowed?: boolean;
+    /** `true` if visitors with avatar collisions turned off will not collide with content in the zone; `false` if visitors will always collide with content in the zone. Of Zone entities. */
+    ghostingAllowed?: boolean;
+    /** The URL of a JavaScript file that filters changes to properties of entities within the zone. Of Zone entities. */
+    filterURL?: string;
+    /** Configures the priority of updates from avatars in the zone to other clients. Of Zone entities. */
+    avatarPriority?: string;
+    /** Zone culling: while you stand in the zone, whether the world's entities outside it are drawn and, with `"outsideNoLoad"`, downloaded (ZONE-CULLING.md). Of Zone entities. */
+    zoneCullingMode?: string;
+    /** The URL of the image to use. Of Image entities. */
+    imageURL?: string;
+    /** `true` if the image should be emissive (unlit), `false` if it shouldn't. Of Image entities. */
+    emissive?: boolean;
+    /** `true` if the image should maintain its aspect ratio, `false` if it shouldn't. Of Image entities. */
+    keepAspectRatio?: boolean;
+    /** The portion of the image to display. Of Image entities. */
+    subImage?: any;
+    /** `true` if the grid is always visible even as the camera moves to another position, `false` if it doesn't follow the camrmea. Of Grid entities. */
+    followCamera?: boolean;
+    /** Integer number of `minorGridEvery` intervals at which to draw a thick grid line. Of Grid entities. */
+    majorGridEvery?: number;
+    /** Real number of meters at which to draw thin grid lines. Of Grid entities. */
+    minorGridEvery?: number;
+    /** The size of one voxel, in meters. Of Terrain entities. */
+    voxelSize?: number;
+    /** The URL of the terrain file that holds the voxels. Of Terrain entities. */
+    terrainURL?: string;
+    /** Counts up each time the terrain file is saved, so other clients know to fetch it again. Of Terrain entities. */
+    terrainVersion?: number;
+    /** The terrain's material layers as a JSON array, one entry per voxel material index, up to eight: `[{"albedo": "https://.../grass.jpg", "tiling": 4}, ...]`, the tiling in meters per repeat. Of Terrain entities. */
+    terrainLayers?: string;
+    /** The gizmo type of the entity. Of Gizmo entities. */
+    gizmoType?: string;
+    /** The ring gizmo properties. Of Gizmo entities. */
+    ring?: any;
+    [property: string]: any;
+}
 
 /** A signal of the engine: `Script.update.connect(function (deltaTime) { ... })`. */
 interface Signal<Handler extends (...args: any[]) => void> {

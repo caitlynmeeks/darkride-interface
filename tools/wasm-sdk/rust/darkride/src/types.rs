@@ -64,6 +64,38 @@ impl FromHost for Vec2 {
     }
 }
 
+/// A colour, as the engine's `{red, green, blue}`, each 0 to 255.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Color {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+impl Color {
+    pub const fn new(red: u8, green: u8, blue: u8) -> Color {
+        Color { red, green, blue }
+    }
+
+    /// A `{red, green, blue}` value as a colour; None when it is not one.
+    pub fn from_value(value: &Value) -> Option<Color> {
+        let part = |key: &str| Some(value.get(key)?.number().clamp(0.0, 255.0) as u8);
+        Some(Color { red: part("red")?, green: part("green")?, blue: part("blue")? })
+    }
+}
+
+impl From<Color> for Value {
+    fn from(c: Color) -> Value {
+        Value::map([("red", (c.red as i32).into()), ("green", (c.green as i32).into()), ("blue", (c.blue as i32).into())])
+    }
+}
+
+impl FromHost for Color {
+    fn from_host(value: Value) -> Color {
+        Color::from_value(&value).unwrap_or_default()
+    }
+}
+
 /// A ray to pick with: where it starts and the way it points.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PickRay {

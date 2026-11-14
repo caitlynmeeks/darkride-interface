@@ -39,6 +39,7 @@ mod cbor;
 mod convert;
 mod host;
 mod memory;
+mod properties;
 mod types;
 mod vec3;
 
@@ -52,7 +53,8 @@ use std::panic::Location;
 
 pub use cbor::Value;
 pub use convert::{argument, list, FromHost, Quat};
-pub use types::{Collision, PickRay, PointerEvent, Pose, RayToAvatarIntersectionResult, RayToEntityIntersectionResult, Vec2};
+pub use properties::EntityProperties;
+pub use types::{Collision, Color, PickRay, PointerEvent, Pose, RayToAvatarIntersectionResult, RayToEntityIntersectionResult, Vec2};
 pub use vec3::Vec3;
 
 /// The version of the host interface this crate speaks.

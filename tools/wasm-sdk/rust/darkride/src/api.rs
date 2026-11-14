@@ -3991,12 +3991,12 @@ impl Entities {
     }
 
     /// `Entities.getEntityProperties(QUuid)`
-    pub fn get_entity_properties(entity_id: &str) -> Result<Value> {
+    pub fn get_entity_properties(entity_id: &str) -> Result<crate::EntityProperties> {
         Ok(FromHost::from_host(Self::object()?.call("getEntityProperties", &[entity_id.into()])?))
     }
 
     /// `Entities.getEntityProperties(QUuid,EntityPropertyFlags)`
-    pub fn get_entity_properties_with_desired_properties(entity_id: &str, desired_properties: impl Into<Value>) -> Result<Value> {
+    pub fn get_entity_properties_with_desired_properties(entity_id: &str, desired_properties: impl Into<Value>) -> Result<crate::EntityProperties> {
         Ok(FromHost::from_host(Self::object()?.call("getEntityProperties", &[entity_id.into(), desired_properties.into()])?))
     }
 

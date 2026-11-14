@@ -13,6 +13,9 @@
 #  signals and enums. One pass writes both
 #      darkride/src/api.rs               the Rust API (darkride::api)
 #      ../typescript/darkride.d.ts       the TypeScript definitions, for an editor's completion in JavaScript scripts
+#  and, from the engine's own description of an entity's properties (entity_properties.py),
+#      darkride/src/properties.rs        the Rust record of an entity's properties (darkride::EntityProperties)
+#  with its TypeScript twin inside darkride.d.ts.
 #
 #      generate-api.py <client list .json> [<world-script list .json>] [--check]
 #  --check writes nothing and exits 1 when a file in the tree differs from what the lists give now.
@@ -30,6 +33,8 @@ import json
 import os
 import re
 import sys
+
+import entity_properties
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_RUST = os.path.join(HERE, "darkride", "src", "api.rs")
@@ -89,8 +94,9 @@ TYPES = {
     "QVariant": (None, INTO, None, "any"), "QVariantMap": (None, INTO, None, "{ [key: string]: any }"),
     "QJsonObject": (None, INTO, None, "{ [key: string]: any }"),
     "QVariantList": (None, INTO, "Vec<Value>", "any[]"),
-    "EntityItemProperties": (None, INTO, None, "EntityProperties"),
-    "EntityItemProperties&": (None, INTO, None, "EntityProperties"),
+    # an argument stays any value (a map by name works as before); what the engine returns is the typed record
+    "EntityItemProperties": (None, INTO, "crate::EntityProperties", "EntityProperties"),
+    "EntityItemProperties&": (None, INTO, "crate::EntityProperties", "EntityProperties"),
     "ScriptCallback": (None, INTO, None, "(...args: any[]) => void"),
     "KeyEvent": (None, INTO, None, "KeyEvent"), "MouseEvent": (None, INTO, None, "MouseEvent"),
     "WheelEvent": (None, INTO, None, "WheelEvent"),
@@ -162,8 +168,9 @@ interface Vec4 { x: number; y: number; z: number; w: number; }
 interface Quat { x: number; y: number; z: number; w: number; }
 type Mat4 = { [element: string]: number };
 
-/** An entity's properties by name: `{ type: "Box", position: { x: 0, y: 1, z: 0 }, ... }`. */
-type EntityProperties = { [property: string]: any };
+interface Color { red: number; green: number; blue: number; }
+
+@ENTITY_PROPERTIES@
 
 /** A signal of the engine: `Script.update.connect(function (deltaTime) { ... })`. */
 interface Signal<Handler extends (...args: any[]) => void> {
@@ -677,7 +684,11 @@ def generate(api, world=None):
     rust = generate_rust(api, world, enums, counts, clashes)
     if clashes:
         sys.exit("two members of one name; name them in generate-api.py:\n  " + "\n  ".join(clashes))
-    return {OUT_RUST: rust, OUT_TYPESCRIPT: generate_typescript(api, world, enums)}, counts
+    source = entity_properties.read_source()
+    properties = entity_properties.documented(source)
+    counts["entity properties"] = len(properties)
+    typescript = generate_typescript(api, world, enums).replace("@ENTITY_PROPERTIES@", entity_properties.typescript(properties))
+    return {OUT_RUST: rust, entity_properties.OUT_RUST: entity_properties.rust(properties), OUT_TYPESCRIPT: typescript}, counts
 
 
 if __name__ == "__main__":
@@ -689,7 +700,7 @@ if __name__ == "__main__":
     if "--check" in sys.argv:
         differing = [os.path.relpath(path, HERE) for path, text in files.items()
                      if not os.path.exists(path) or open(path).read() != text]
-        print(f"{'DIFFERS FROM the lists: ' + ', '.join(differing) if differing else 'api.rs and darkride.d.ts match the lists'} ({summary})")
+        print(f"{'DIFFERS FROM the lists: ' + ', '.join(differing) if differing else 'api.rs, properties.rs and darkride.d.ts match the lists'} ({summary})")
         sys.exit(1 if differing else 0)
     for path, text in files.items():
         os.makedirs(os.path.dirname(path), exist_ok=True)
