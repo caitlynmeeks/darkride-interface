@@ -311,7 +311,8 @@ Rectangle {
         secondary: hex(BuildTheme.mutedText),
         tint: hex(BuildTheme.selection)
     } : null
-    onPageLookChanged: showLook()
+    // a skin change sets the colours one after another: one call to the page for all of them
+    onPageLookChanged: Qt.callLater(showLook)
     function showLook() {
         call("setLook", [pageLook]);
     }
