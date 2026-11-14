@@ -218,6 +218,12 @@ const float ARM_NEARER = 0.5f;        // where both arms end at a hand, the near
 const float ARM_SIDE_MATCH = 0.75f;
 const float ARM_SIDE_VISIBILITY = 0.5f;
 const int ARM_SIDE_VOTES = 3;         // hand frames in a row the body model says a hand followed is the other (0.1 s)
+// an elbow outside the frame (a webcam that sees the head and shoulders, a hand at the chin) is the body model's guess:
+// on photos of a hand at the chin with the elbow below the frame, its points put the wrist 21-26 cm in front of the
+// mouth with the forearm level (4 of 5), as on a tester's own camera (27 cm). The face's place is measured, so there
+// the hand is placed from the face and the elbow hangs; the arm takes over across this share of the frame's height
+// inside its edge, so a hand doesn't jump as its elbow comes into view
+const float ARM_ELBOW_EDGE = 0.1f;
 const float ARM_MIN_SPLIT = 0.45f;    // the upper arm's share of the arm, as measured, kept within a person's
 const float ARM_MAX_SPLIT = 0.62f;
 const qint64 ARMS_LOG_MS = 10000;     // a line in the log this often while hands are seen: how often the arms placed them
@@ -754,6 +760,11 @@ void FaceTrackingPlugin::trackArms(const FaceTracker::Output& output) {
         arm.split = glm::clamp(upperLength / (upperLength + foreLength), ARM_MIN_SPLIT, ARM_MAX_SPLIT);
         arm.wristPixel = glm::vec2(body.landmarks[wrist]);
         arm.wristVisibility = body.visibility[wrist];
+        const glm::vec2 elbowPixel(body.landmarks[elbow]);
+        const float width = (float)output.frameSize.width();
+        const float height = (float)output.frameSize.height();
+        const float inside = std::min({ elbowPixel.x, width - elbowPixel.x, elbowPixel.y, height - elbowPixel.y });
+        arm.elbowInView = height > 0.0f ? glm::clamp(inside / (ARM_ELBOW_EDGE * height), 0.0f, 1.0f) : 0.0f;
         arm.frame = output.frame;
         arm.seen = true;
     }
@@ -960,26 +971,32 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
         measured.position = eyes + scale * cameraToAvatar(wrist - face);
         measured.pole = restPole(side);
         // the arm, where the body model sees it and its wrist is this hand's: the hand where the arm's shape puts it on
-        // the avatar's own arm, and the elbow where it points
+        // the avatar's own arm, and the elbow where it points; with the elbow at or past the frame's edge, the face
+        // places the hand (ARM_ELBOW_EDGE), but a cut palm has only its arm
         const ArmShape& arm = _arms[side];
         const glm::vec3 shoulderToWrist = arm.split * arm.upper + (1.0f - arm.split) * arm.fore;
         const float MIN_REACH = 0.1f;  // of the arm's length: a wrist folded onto its shoulder has no direction
-        const bool byArm = armFor(side, hand, pixels) && glm::length(shoulderToWrist) > MIN_REACH;
-        if (!byArm && isPalmCut(hand)) {
+        const bool armEndsHere = armFor(side, hand, pixels) && glm::length(shoulderToWrist) > MIN_REACH;
+        const bool cut = isPalmCut(hand);
+        if (!armEndsHere && cut) {
             continue;  // a cut palm's distance can't be measured (its side may have changed in the handedness vote)
         }
+        const float armShare = armEndsHere ? (cut ? 1.0f : arm.elbowInView) : 0.0f;
         _handFrames[side]++;
-        if (byArm) {
-            measured.position = body.shoulders[side] + body.reach[side] * shoulderToWrist;
+        if (armShare > 0.0f) {
+            const glm::vec3 byArm = body.shoulders[side] + body.reach[side] * shoulderToWrist;
+            measured.position = glm::mix(measured.position, byArm, armShare);
             // the elbow's direction off the line from the shoulder to the wrist; a straight arm has none, and hangs
             const glm::vec3 along = glm::normalize(shoulderToWrist);
             const glm::vec3 bend = arm.upper - glm::dot(arm.upper, along) * along;
             const float REST_SHARE = 0.15f;  // against a bend's sine: a straight arm's elbow turns smoothly to the rest
             const glm::vec3 pole = bend + REST_SHARE * restPole(side);
             if (glm::length(pole) > 1.0e-4f) {
-                measured.pole = glm::normalize(pole);
+                measured.pole = mixDirections(measured.pole, glm::normalize(pole), armShare);
             }
             _armFrames[side]++;
+        } else if (armEndsHere) {
+            _elbowOutFrames[side]++;
         }
         measured.rotation = jointFrame(points[HandLandmarker::MIDDLE_FINGER_MCP] - fromWrist, palmOut);
         for (int i = 0; i < HandLandmarker::NUM_LANDMARKS; i++) {
@@ -1039,11 +1056,14 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
             qCInfo(faceTracking).nospace() << "hands placed by the arms: left " << share(_armFrames[0], _handFrames[0])
                                            << "% of " << _handFrames[0] << " frames, right "
                                            << share(_armFrames[1], _handFrames[1]) << "% of " << _handFrames[1]
+                                           << "; by the face, the elbow out of view: left " << _elbowOutFrames[0]
+                                           << ", right " << _elbowOutFrames[1]
                                            << "; which hand, by the body: the other " << _bodySides[0] << ", the same "
                                            << _bodySides[1] << ", unsure " << _bodySides[2];
         }
         _handFrames = { { 0, 0 } };
         _armFrames = { { 0, 0 } };
+        _elbowOutFrames = { { 0, 0 } };
         _bodySides = { { 0, 0, 0 } };
         _sinceArmsLogged.restart();
     }

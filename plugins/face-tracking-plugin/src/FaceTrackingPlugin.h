@@ -156,6 +156,7 @@ private:
         float split { 0.5f };  // the upper arm's share of the arm's length
         glm::vec2 wristPixel;  // the wrist in the frame's pixels: whether the hand seen is this arm's
         float wristVisibility { 0.0f };  // and how well the body model sees it
+        float elbowInView { 0.0f };  // 1 with the elbow well inside the frame, 0 at or past its edge (ARM_ELBOW_EDGE)
         quint64 frame { 0 };   // the camera frame it was seen on
         bool seen { false };
     };
@@ -170,7 +171,8 @@ private:
     };
     std::vector<TrackSide> _trackSides;
     std::array<int, 2> _handFrames { { 0, 0 } };     // since the last log line: frames each hand was seen on,
-    std::array<int, 2> _armFrames { { 0, 0 } };      // and of those, the ones its arm placed it
+    std::array<int, 2> _armFrames { { 0, 0 } };      // and of those, the ones its arm placed it, or helped to,
+    std::array<int, 2> _elbowOutFrames { { 0, 0 } };  // and the ones its arm ended at but the face placed (elbow out)
     std::array<int, 3> _bodySides { { 0, 0, 0 } };   // and hands the body model said were the other hand, the same,
                                                      // or couldn't say (both arms end near it)
     QElapsedTimer _sinceArmsLogged;
