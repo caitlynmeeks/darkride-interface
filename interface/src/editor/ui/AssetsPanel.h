@@ -107,6 +107,9 @@ public:
     void setView(View view);
     // the order of the contents, in both views; folders come first whatever the order
     void setSort(Column column, bool descending);
+    // for Test.myFiles only: makes the change ({ view, search, sort, order, listWidth, tooltips }, each optional) and answers
+    // the panel as shown (the columns, the sort, the visible rows as painted)
+    QVariantMap testState(const QVariantMap& change);
     // build mode on: the listing is fetched, and again after every change; off: nothing is fetched
     void setActive(bool active);
     // a note at the foot, in normal play (Build mode has its status bar); empty hides it
@@ -134,6 +137,8 @@ private:
     void updateQuota();
     void updateBanner();
     void placeEmptyNote();
+    void fitColumns();
+    void showSortArrow();
     void requestThumbnails();
     QIcon typeIcon(const UserFile& file) const;
     QIcon pictureIcon(const QPixmap& picture, bool isPrivate) const;

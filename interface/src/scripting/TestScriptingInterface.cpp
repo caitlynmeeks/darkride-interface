@@ -70,6 +70,7 @@
 #include "avatar/AvatarImporter.h"
 #include "chat/WorldChat.h"
 #include "editor/Editor.h"
+#include "editor/ui/AssetsPanel.h"
 #include "ui/DockTitleBar.h"
 #include "ui/QmlDock.h"
 #include "ui/StandAloneJSConsole.h"
@@ -1030,6 +1031,17 @@ bool TestScriptingInterface::openInCode(const QUuid& id, const QString& which) {
         return result;
     }
     return DependencyManager::get<CodeEditor>()->open(id, which);
+}
+
+QVariantMap TestScriptingInterface::myFiles(const QVariantMap& change) {
+    if (QThread::currentThread() != thread()) {
+        QVariantMap result;
+        BLOCKING_INVOKE_METHOD(this, "myFiles", Q_RETURN_ARG(QVariantMap, result), Q_ARG(QVariantMap, change));
+        return result;
+    }
+    auto window = qApp->getWindow();
+    auto panel = window ? window->findChild<AssetsPanel*>("EditorAssets") : nullptr;
+    return panel ? panel->testState(change) : QVariantMap();
 }
 
 QVariantMap TestScriptingInterface::codePanel() {
