@@ -10,7 +10,7 @@
 #
 # Dump the API a script sees on the servers, in the wasm sandbox (domain-sandbox.sh's, ports 43100-43102), with no
 # client and no window: an agent (dump-agent-api.js, a persistent script) and the entity script server (an entity in
-# the sandbox's world whose server script is dump-entity-api.js). Both scripts are served from this checkout on
+# the sandbox's world whose server script is a few inline lines). The agent's script is served from this checkout on
 # 127.0.0.1:43110 (http-echo.py). Writes results/api-agent.json and results/api-entity_server.json beside this
 # script; the logs of the run are in results/dump-server-api/. The sandbox's world and settings are put back as they
 # were; a sandbox that was running before is started again, plain, at the end.
@@ -25,6 +25,9 @@ SERVE=http://127.0.0.1:43110/tests-manual/wasm-scripting
 OUT=$D/results/dump-server-api
 WORLD=$ROOT/entities/models.json.gz
 ENTITY_NAME=api-dump-server
+# the entity's server script, as inline code: an entity server gives its script server no script from a private or
+# loopback address, so the kit's own web server cannot serve this one
+SERVER_SCRIPT="(function () { this.preload = function (entityID) { var ok = Script.dumpApi('api-entity_server.json'); print('WASM-API entity_server context ' + (ok ? 'written' : 'FAILED')); }; })"
 
 settings() {
     python3 - "$ROOT/domain-config.json" "$1" "$SERVE/dump-agent-api.js" <<'PY'
@@ -49,7 +52,7 @@ PY
 # writes the list (so no other server script of the world runs beside it); off: the world is put back as it was.
 # The domain-server keeps its own copy of the world and hands it to the entity server, so both files are swapped.
 world() {
-    python3 - "$1" "$ENTITY_NAME" "$SERVE/dump-entity-api.js" "$WORLD" "$ROOT/appdata/entities/models.json.gz" <<'PY'
+    python3 - "$1" "$ENTITY_NAME" "$SERVER_SCRIPT" "$WORLD" "$ROOT/appdata/entities/models.json.gz" <<'PY'
 import gzip, json, os, shutil, sys, uuid
 mode, name, script = sys.argv[1:4]
 paths = sys.argv[4:]
