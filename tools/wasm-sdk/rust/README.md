@@ -60,7 +60,8 @@ shows a signal's typed arguments and a script's own test, `faults` shows calls b
 ## The typed API
 
 `darkride::api` is generated from the engine's API lists by `generate-api.py <client list> <world-script list>`
-(`--check` says whether the files in the tree still match the lists). For each global:
+(`--check` says whether the files in the tree still match the lists; `../check-api.sh` asks an app for fresh lists
+and runs that check, as a release does). For each global:
 
 - a function per method: `Entities::add_entity(properties)?`, `Vec3::distance(a, b)?`. Rust has no overloads: the
   form with the fewest arguments keeps the name, a longer one adds `_with_<the extra arguments>`.
