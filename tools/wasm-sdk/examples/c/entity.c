@@ -151,6 +151,13 @@ int64_t entity_call(uint8_t* payload, int32_t length) {
         free(payload);
         return 0;
     }
+    /* a caller on another computer (remoteCaller set) reaches only `ping`, as a JavaScript entity script's
+       remotelyCallable list would say */
+    if (p.remoteCaller[0] && strcmp(p.method, "ping") != 0) {
+        dr_printf("Method [ %s ] not remotely callable.", p.method);
+        free(payload);
+        return 0;
+    }
     int64_t result = 0;
     if (strcmp(p.method, "preload") == 0) {
         dr_printf("entity.wasm: preload %s", p.entity);
@@ -170,7 +177,6 @@ int64_t entity_call(uint8_t* payload, int32_t length) {
         snprintf(name, sizeof(name), "entity.wasm: %d collisions", entities[i].collisions);
         setName(p.entity, name);
     } else if (strcmp(p.method, "ping") == 0) {
-        /* a remote call is allowed only for the methods a module answers for remote callers: this one */
         char text[256];
         cbor_item head, first;
         char arg[128] = "";
