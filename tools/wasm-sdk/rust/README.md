@@ -157,7 +157,7 @@ darkride::entity_script!(Lamp);
 - `METHODS` names the script's own methods, the ones other scripts reach with `Entities.callEntityMethod`,
   `callEntityServerMethod` or `callEntityClientMethod`; `call` answers them.
 - `REMOTELY_CALLABLE` names what a caller on another computer may reach, as `remotelyCallable` does in JavaScript.
-  Anything not listed is refused for such a caller.
+  Anything not listed is refused for such a caller; `preload` and `unload` always are.
 - While one of an entity's methods runs, another call for the same entity is not delivered into it (a method that
   makes the engine call back into its own entity); calls for other entities are.
 - `entity_script!(Lamp, start)` or `(Lamp, start, stop)` also names functions that run once for the module.

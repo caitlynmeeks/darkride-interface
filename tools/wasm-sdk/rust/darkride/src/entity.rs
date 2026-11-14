@@ -59,7 +59,8 @@ pub trait EntityScript: 'static {
 
     /// The methods (own ones or handlers) that another computer may call: a client calling the script on the
     /// server, or the server calling it on a client. A call from another computer to any other method is
-    /// refused, as it is for a JavaScript entity script's `remotelyCallable` list.
+    /// refused, as it is for a JavaScript entity script's `remotelyCallable` list. `preload` and `unload` are
+    /// never called from another computer, listed or not.
     const REMOTELY_CALLABLE: &'static [&'static str] = &[];
 
     /// The script is loaded for this entity.
@@ -218,7 +219,9 @@ pub fn __entity_call<T: EntityScript>(pointer: u32, length: i32) -> i64 {
     let entity = field(&payload, "entity");
     let method = field(&payload, "method");
     let remote_caller = Some(field(&payload, "remoteCallerID")).filter(|caller| !caller.is_empty());
-    if remote_caller.is_some() && !T::REMOTELY_CALLABLE.contains(&method.as_str()) {
+    // preload and unload are the host's own calls: never another computer's, whatever the script lists
+    let own_to_host = method == "preload" || method == "unload";
+    if remote_caller.is_some() && (own_to_host || !T::REMOTELY_CALLABLE.contains(&method.as_str())) {
         crate::print(&format!("Method [ {method} ] not remotely callable."));
         return 0;
     }

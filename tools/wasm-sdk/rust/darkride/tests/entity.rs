@@ -172,6 +172,41 @@ fn a_call_that_comes_back_into_the_module() {
     nothing_left();
 }
 
+struct Careless;
+
+impl EntityScript for Careless {
+    const REMOTELY_CALLABLE: &'static [&'static str] = &["preload", "unload", "enterEntity"];
+
+    fn new(_entity: &str) -> Careless {
+        Careless
+    }
+
+    fn preload(&mut self, _entity: &str) {
+        print!("preload");
+    }
+
+    fn unload(&mut self, _entity: &str) {
+        print!("unload");
+    }
+
+    fn enter_entity(&mut self, _entity: &str) {
+        print!("enter");
+    }
+}
+
+#[test]
+fn preload_and_unload_are_never_another_computers() {
+    testing::load_entity::<Careless>(DOOR, "file:///careless.wasm").unwrap();
+    testing::call_entity::<Careless>(DOOR, "preload", &[], Some("{visitor}"));
+    testing::call_entity::<Careless>(DOOR, "unload", &[], Some("{visitor}"));
+    testing::call_entity::<Careless>(DOOR, "enterEntity", &[], Some("{visitor}"));
+    assert_eq!(
+        testing::printed(),
+        ["preload", "Method [ preload ] not remotely callable.", "Method [ unload ] not remotely callable.", "enter"]
+    );
+    nothing_left();
+}
+
 struct Leaver;
 
 impl EntityScript for Leaver {
