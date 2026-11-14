@@ -187,6 +187,7 @@ private:
     std::array<int, 2> _handFrames { { 0, 0 } };     // since the last log line: frames each hand was seen on,
     std::array<int, 2> _armFrames { { 0, 0 } };      // and of those, the ones its arm placed it, or helped to,
     std::array<int, 2> _elbowOutFrames { { 0, 0 } };  // and the ones its arm ended at but the face placed (elbow out)
+    std::array<int, 2> _nearFaceFrames { { 0, 0 } };  // and the ones near the face, which the face placed, or helped to
     std::array<int, 3> _bodySides { { 0, 0, 0 } };   // and hands the body model said were the other hand, the same,
                                                      // or couldn't say (both arms end near it)
     int _elbowSides { 0 };  // and hands whose side the elbows said, no arm's wrist at them
