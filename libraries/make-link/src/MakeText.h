@@ -19,11 +19,9 @@
 
 class MakeText {
 public:
-    /// `text` with line breaks kept, a tab as a space, and these dropped: control characters (C0, DEL, C1), the bidi
-    /// overrides, isolates and marks (U+202A-202E, U+2066-2069, U+200E, U+200F, U+061C), the line and paragraph
-    /// separators (U+2028, U+2029), zero-width characters (U+200B-200D, U+2060, U+FEFF) and the tag characters
-    /// (U+E0000-E007F: invisible, and able to carry hidden text). Then at most `maxCodePoints` code points when that
-    /// is more than 0.
+    /// sanitizeText (libraries/shared/src/SanitizeText.h): line breaks kept, a tab as a space; control, bidi, separator,
+    /// zero-width, tag and extra variation-selector characters dropped, by code point; at most `maxCodePoints` when more
+    /// than 0.
     static QString plain(const QString& text, int maxCodePoints = 0);
 };
 
