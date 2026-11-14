@@ -11,6 +11,9 @@ set(TARGET_NAME make-link)
 setup_hifi_library(Network Gui)
 # sanitizeText (MakeText::plain), the one rule for showing another computer's text
 link_hifi_libraries(shared)
+# Make's developer mode (the top CMakeLists' DARKRIDE_DEVELOPER_MAKE option): always defined, 0 or 1, for make-link and
+# everything that links it (the app, the tests), so `#if DARKRIDE_DEVELOPER_MAKE` never meets an undefined name
+target_compile_definitions(${TARGET_NAME} PUBLIC DARKRIDE_DEVELOPER_MAKE=$<BOOL:${DARKRIDE_DEVELOPER_MAKE}>)
 
 if (APPLE)
   # MakeKey: the builder's key in the login keychain; MakeBlender: the memory check (libproc is in libSystem)

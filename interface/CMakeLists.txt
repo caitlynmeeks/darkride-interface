@@ -265,6 +265,10 @@ link_hifi_libraries(
   shaders
 )
 
+# Make's developer mode (the top CMakeLists' DARKRIDE_DEVELOPER_MAKE option): make-link passes it on already; named here
+# as well so the app's marker (src/DeveloperBuildMarker.cpp) follows the option itself, whatever the app links
+target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_DEVELOPER_MAKE=$<BOOL:${DARKRIDE_DEVELOPER_MAKE}>)
+
 # include the binary directory of render-utils for shader includes
 target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_BINARY_DIR}/libraries/render-utils")
 
