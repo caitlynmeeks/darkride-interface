@@ -8,7 +8,9 @@
 //  place a request is sent from. On the Terminal route: where you talk to Claude instead. When a session has used its
 //  spending limit (the `limit` state): MakeDock's line and Connect, which starts a fresh session.
 //
-//  The clock runs only while Claude works.
+//  The clock runs only while Claude works. While it works the box stays live: what you send then waits in line in
+//  MakeDock (Caity 11-14), shown above the box, dim, with an × each, and goes the moment Make finishes, one at a time;
+//  Stop, a disconnect or the spending limit puts the waiting ones back into the box instead (words: mary 13:59).
 //
 //  Copyright 2026 Darkride.
 //
@@ -39,8 +41,9 @@ Rectangle {
     readonly property bool terminalRoute: dock ? dock.route === "terminal" : false
     // the Claude-plan route chats here too when the person chose "in Darkride" (the channel), not "in Terminal"
     readonly property bool typesHere: !terminalRoute || (!!dock && dock.chat === true)
-    readonly property bool canSend: connected && !working && (input.text.trim() !== "" || pictures.length > 0) &&
+    readonly property bool canSend: connected && (input.text.trim() !== "" || pictures.length > 0) &&
         (!terminalRoute || (!!dock && dock.channelFlag !== "off"))
+    readonly property var waiting: dock && dock.waiting ? dock.waiting : []
 
     // the "in Darkride" choice: the last message sent, until Claude takes it up; if Claude never gets it (the 30 s
     // notice) it comes back into the empty box, to copy into Terminal instead of retyping (mary 19:27 11-07)
@@ -76,14 +79,53 @@ Rectangle {
         if (!canSend) {
             return;
         }
-        // the request's number, or 0 when MakeDock refused it: then the text and the pictures stay
         var text = input.text.trim();
+        if (working) {
+            // in line until Make finishes (its place, or 0 when MakeDock refused it: then the text stays)
+            if (dock.queue(text, pictures) > 0) {
+                input.text = "";
+                pictures = [];
+                pictureNote = "";
+            }
+            return;
+        }
+        // the request's number, or 0 when MakeDock refused it: then the text and the pictures stay
         if (dock.send(text, pictures) > 0) {
             notYetTaken = terminalRoute && dock.chat === true ? text : "";
             input.text = "";
             pictures = [];
             pictureNote = "";
             sent();
+        }
+    }
+    // the waiting messages MakeDock gave back (Stop, Disconnect, another world, account or route, a refused send):
+    // into the box, before what's in it, their pictures with them; nothing of them was sent
+    function putBack(items) {
+        if (!items || items.length === 0) {
+            return;
+        }
+        var texts = [];
+        var pics = [];
+        for (var i = 0; i < items.length; i++) {
+            if (items[i].text !== "") {
+                texts.push(items[i].text);
+            }
+            pics = pics.concat(Array.prototype.slice.call(items[i].pictures || []));
+        }
+        if (input.text.trim() !== "") {
+            texts.push(input.text);
+        }
+        input.text = texts.join("\n\n");
+        input.cursorPosition = input.length;
+        pictures = pics.concat(pictures);
+    }
+    // one out of line, back into the box (after what's in it)
+    function cancelWaiting(index) {
+        var item = dock ? dock.unqueue(index) : null;
+        if (item && item.text !== undefined) {
+            input.text = input.text.trim() === "" ? item.text : input.text + "\n\n" + item.text;
+            input.cursorPosition = input.length;
+            pictures = pictures.concat(Array.prototype.slice.call(item.pictures || []));
         }
     }
     function addPictures() {
@@ -102,6 +144,13 @@ Rectangle {
         }
         function onPictureRefused(reason) {
             composer.pictureNote = reason;
+        }
+        function onWaitingSent(text) {
+            composer.notYetTaken = composer.terminalRoute && composer.dock.chat === true ? text : "";
+            composer.sent();
+        }
+        function onWaitingReturned(items) {
+            composer.putBack(items);
         }
     }
 
@@ -139,6 +188,7 @@ Rectangle {
             MakeButton {
                 kind: "stop"
                 text: "Stop"
+                // what waited comes back into the box (MakeDock's waitingReturned): Stop never sends something next
                 onClicked: if (composer.dock) composer.dock.stop()
             }
             Text {
@@ -156,6 +206,61 @@ Rectangle {
                 font.pixelSize: BuildTheme.noteSize
                 elide: Text.ElideRight
             }
+        }
+
+        // what waits for Make to finish, in order, each with its × (back into the box)
+        Repeater {
+            model: composer.typesHere && !composer.atLimit ? composer.waiting : []
+            delegate: RowLayout {
+                id: waitingRow
+                required property var modelData
+                required property int index
+                objectName: "makeWaiting" + index
+                Layout.fillWidth: true
+                spacing: 6
+                Text {
+                    objectName: "makeWaitingText"
+                    Layout.fillWidth: true
+                    text: {
+                        var words = String(waitingRow.modelData.text).replace(/\s+/g, " ");
+                        var count = waitingRow.modelData.pictures ? waitingRow.modelData.pictures.length : 0;
+                        var images = count === 0 ? "" : count === 1 ? "1 image" : count + " images";
+                        return words === "" ? images : images === "" ? words : words + " (+" + images + ")";
+                    }
+                    textFormat: Text.PlainText
+                    color: BuildTheme.mutedText
+                    font.pixelSize: BuildTheme.noteSize
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                }
+                Text {
+                    text: "×"
+                    textFormat: Text.PlainText
+                    color: BuildTheme.mutedText
+                    font.pixelSize: 14
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Don't Send"
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: composer.cancelWaiting(waitingRow.index)
+                        QQC2.ToolTip.visible: containsMouse
+                        QQC2.ToolTip.text: "Don't Send"
+                        QQC2.ToolTip.delay: 600
+                    }
+                }
+            }
+        }
+        Text {
+            objectName: "makeWaitingNote"
+            Layout.fillWidth: true
+            visible: composer.typesHere && !composer.atLimit && composer.waiting.length > 0
+            text: composer.waiting.length > 1 ? "These send in order when Make finishes." : "Sends when Make finishes."
+            textFormat: Text.PlainText
+            color: BuildTheme.dimText
+            font.pixelSize: BuildTheme.noteSize
         }
 
         // the pictures going with the next request, as thumbnails (MakeDock.pictureView), each with its ×
@@ -328,6 +433,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignBottom
                 kind: "primary"
                 text: "Make"
+                tip: composer.working ? "Sends when Make finishes." : ""
                 enabled: composer.canSend
                 onClicked: composer.send()
             }

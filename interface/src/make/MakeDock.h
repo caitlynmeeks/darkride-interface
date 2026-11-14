@@ -132,6 +132,8 @@ class MakeDock : public QObject, public Dependency {
     Q_PROPERTY(bool sentWaiting READ sentWaiting NOTIFY channelChanged)
     Q_PROPERTY(bool notGotIt READ notGotIt NOTIFY channelChanged)
     Q_PROPERTY(bool working READ isWorking NOTIFY workingChanged)
+    /// What waits to be sent when Claude finishes, in order: each { text, pictures }.
+    Q_PROPERTY(QVariantList waiting READ waiting NOTIFY waitingChanged)
     Q_PROPERTY(double costSoFar READ costSoFar NOTIFY workingChanged)
     Q_PROPERTY(QObject* timeline READ timeline CONSTANT)
     Q_PROPERTY(QObject* made READ made CONSTANT)
@@ -198,6 +200,12 @@ public:
     Q_INVOKABLE bool forgetKey();
     /// The key route's Send from the dock's own text box: the request's number, 0 when refused. Real input.
     Q_INVOKABLE int send(const QString& text, const QStringList& pictureIds);
+    /// While Claude works: the message waits in line and is sent when the request ends, one at a time, unless the
+    /// person stopped it (Caity 11-14). The real input is the person's own Return or Make now; the later send needs
+    /// none. Its place in line (1 is next), 0 when refused. Real input.
+    Q_INVOKABLE int queue(const QString& text, const QStringList& pictureIds);
+    /// One waiting message out of line: { text, pictures }, empty when there is none at that place.
+    Q_INVOKABLE QVariantMap unqueue(int index);
     /// The person's answer to a question card. Real input.
     Q_INVOKABLE bool answer(const QString& askId, bool allow);
     Q_INVOKABLE void stop();
@@ -243,6 +251,9 @@ public:
     /// route. The request's number, or 0 whichever check refused it (a kit can't learn which); the log counts
     /// characters, never the text.
     int testSend(const QString& text);
+    /// Tests only (Test.makeDockQueue, qa's rows for security's Q1/Q2): queue() without the real-input check, only into
+    /// the chat a test's Connect turned on, through the same entry as the person's Return; text only. Its place, or 0.
+    int testQueue(const QString& text);
     /// Tests only (Test.makeDockUndo; security 02:06 11-08): undoRequest() without the real-input check, only for a
     /// request the test's own Connect led to (testConnectTerminal, numbered from then on) while that run lasts: it
     /// ends wherever a test's chat ends and with any Connect not made by a test. The same checks as the button. The
@@ -263,6 +274,12 @@ signals:
     void foundChanged();
     void setupTextChanged();
     void workingChanged();
+    void waitingChanged();
+    /// The first waiting message went as a request (the chat route's "not taken yet" fallback follows it).
+    void waitingSent(const QString& text);
+    /// The whole line, taken out by MakeDock (Stop, Disconnect, a world, account or route change, or a refused send):
+    /// each { text, pictures }, for the box. Nothing in it was sent.
+    void waitingReturned(const QVariantList& items);
     void channelChanged();
     void moreMenuChanged();
     void filesPlaceChanged();
@@ -285,7 +302,12 @@ private:
     /// Connect's work, after the gate (or a test's Terminal connect)
     bool connectNow();
     /// send()'s checks before the real-input gate: the route, the chat's state, the text, not already working
-    bool canSend(const QString& text) const;
+    bool canSend(const QString& text, bool whileWorking = false) const;
+    QVariantList waiting() const;
+    void sendWaiting();
+    int queueNow(const QString& text, const QStringList& pictureIds);
+    void returnWaiting(const char* why);
+    QString waitingRoute() const;
     /// send()'s work after its checks and the gate: the pictures, the link's send, the ask's row
     int sendNow(const QString& text, const QStringList& pictureIds);
     /// A test's chat ends (Disconnect, a refused connect, the person's route): the chat line is the person's own again;
@@ -357,6 +379,18 @@ private:
     void resetChannel();
     QHash<QString, QString> _sheets;  // model id -> its sheet file in the Make folder
     MakeBadge* _badge { nullptr };     // the Make badge, a child of this
+    // a waiting message goes out only where it was typed (security Q1): the same Connect, world, account and route
+    struct Waiting {
+        QString text;
+        QStringList pictures;
+        int connection;
+        int place;
+        QString account;
+        QString route;
+    };
+    int _connection { 0 };             // counts Connects and Disconnects
+    int _place { 0 };                  // counts changes of world
+    QList<Waiting> _waiting;           // sent while Claude worked, in order
     bool _stopRequested { false };     // the person's Stop or Disconnect since the request began: no "couldn't finish"
     QHash<int, qint64> _askTimes;     // question id -> when it was asked (MakeLink refuses after 100 s)
     QTimer _askTimeouts;

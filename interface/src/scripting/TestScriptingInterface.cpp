@@ -1317,6 +1317,15 @@ int TestScriptingInterface::makeDockSend(const QString& text) {
     return MakeDock::isAvailable() ? DependencyManager::get<MakeDock>()->testSend(text) : 0;
 }
 
+int TestScriptingInterface::makeDockQueue(const QString& text) {
+    if (QThread::currentThread() != thread()) {
+        int result = 0;
+        BLOCKING_INVOKE_METHOD(this, "makeDockQueue", Q_RETURN_ARG(int, result), Q_ARG(QString, text));
+        return result;
+    }
+    return MakeDock::isAvailable() ? DependencyManager::get<MakeDock>()->testQueue(text) : 0;
+}
+
 bool TestScriptingInterface::makeDockUndo(int request) {
     if (QThread::currentThread() != thread()) {
         bool result = false;
