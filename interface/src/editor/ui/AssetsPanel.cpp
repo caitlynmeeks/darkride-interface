@@ -31,6 +31,7 @@
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QFontDatabase>
+#include <QtGui/QHelpEvent>
 #include <QtGui/QPainterPath>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
@@ -48,6 +49,7 @@
 #include <QtWidgets/QSplitter>
 #include <QtWidgets/QStyle>
 #include <QtWidgets/QStyleOption>
+#include <QtWidgets/QToolTip>
 #include <QtWidgets/QStyledItemDelegate>
 #include <QtWidgets/QToolButton>
 #include <QtWidgets/QTreeView>
@@ -272,18 +274,20 @@ public:
         bool folder = index.data(AssetItemModel::FolderRole).toBool();
         painter->save();
 
-        // the Name column: the icon, the name, and after it in dim text what else there is to say
+        // the Name column: the icon, the name, a lock when it's private, and while searching the folder it is in
         Layout layout = layoutOf(opt, index);
         QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
         icon.paint(painter, layout.icon, Qt::AlignCenter);
         painter->setFont(opt.font);
-        NameLine line = nameLine(metrics, index, layout.name.width());
+        NameLine line = nameLine(metrics, index, layout.name);
         painter->setPen(textColor);
         painter->drawText(layout.name, Qt::AlignLeft | Qt::AlignVCenter, line.name);
+        if (!line.lock.isEmpty()) {
+            paintLock(painter, line.lock, dimColor);
+        }
         if (!line.about.isEmpty()) {
             painter->setPen(dimColor);
-            painter->drawText(layout.name.adjusted(metrics.horizontalAdvance(line.name) + ABOUT_GAP, 0, 0, 0),
-                              Qt::AlignLeft | Qt::AlignVCenter, line.about);
+            painter->drawText(line.about, Qt::AlignLeft | Qt::AlignVCenter, line.aboutText);
         }
 
         // the other columns
@@ -305,7 +309,9 @@ public:
                     break;
                 }
                 case AssetsPanel::SizeColumn:
-                    text = folder ? QString() : UserFile::sizeText(index.data(AssetItemModel::SizeRole).toLongLong());
+                    // a folder's: how many files are in it, as Finder has it
+                    text = folder ? fileCountText(index.data(AssetItemModel::FileCountRole).toInt())
+                                  : UserFile::sizeText(index.data(AssetItemModel::SizeRole).toLongLong());
                     align = Qt::AlignRight;
                     break;
                 case AssetsPanel::IdColumn:
@@ -330,18 +336,58 @@ public:
         editor->setGeometry(layout.name.adjusted(-3, -3, 0, 3));
     }
 
+    // the lock after a private file's name says "Private"; the rest of the row has the item's own tooltip
+    bool helpEvent(QHelpEvent* event, QAbstractItemView* view, const QStyleOptionViewItem& option,
+                   const QModelIndex& index) override {
+        if (event && event->type() == QEvent::ToolTip && index.data(AssetItemModel::PrivateRole).toBool()) {
+            QStyleOptionViewItem opt = option;
+            initStyleOption(&opt, index);
+            NameLine line = nameLine(QFontMetrics(opt.font), index, layoutOf(opt, index).name);
+            if (line.lock.adjusted(-2, -3, 2, 3).contains(event->pos())) {
+                QToolTip::showText(event->globalPos(), QStringLiteral("Private"), view);
+                return true;
+            }
+        }
+        return QStyledItemDelegate::helpEvent(event, view, option, index);
+    }
+
 private:
-    static const int ABOUT_GAP = 8;         // between the name and what's after it
-    static const int NAME_MIN_PIXELS = 60;  // a name shorter than this leaves no room for what's after it
+    static const int ABOUT_GAP = 8;         // between the name (or its lock) and the folder after it
+    static const int LOCK_GAP = 4;          // between the name and its lock
+    static const int LOCK_PIXELS = 9;       // the lock's width
+    static const int NAME_MIN_PIXELS = 60;  // a name shorter than this leaves no room for the folder
 
     struct Layout {
         QRect icon;
         QRect name;    // the line, right of the icon to the column's right edge
     };
     struct NameLine {
-        QString name;
-        QString about;   // after the name, dim; empty when there is nothing to say or no room
+        QString name;        // as it fits
+        QRectF lock;         // the lock after it; empty when the file isn't private
+        QRect about;         // the folder's place; empty when there is none or no room
+        QString aboutText;
     };
+
+    static QString fileCountText(int count) {
+        return count == 0 ? QStringLiteral("empty") : count == 1 ? QStringLiteral("1 file") : QStringLiteral("%1 files").arg(count);
+    }
+
+    // a padlock drawn as a symbol in the text's dim colour (the Icons view's badge is too small at 16 px)
+    static void paintLock(QPainter* painter, const QRectF& area, const QColor& color) {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        QRectF body(area.left(), area.top() + area.height() * 0.45, area.width(), area.height() * 0.55);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(color);
+        painter->drawRoundedRect(body, 1.5, 1.5);
+        painter->setPen(QPen(color, 1.4));
+        painter->setBrush(Qt::NoBrush);
+        QRectF shackle(area.left() + area.width() * 0.2, area.top(), area.width() * 0.6, area.height() * 0.9);
+        painter->drawArc(shackle, 0, 180 * 16);
+        painter->drawLine(QPointF(shackle.left(), shackle.center().y()), QPointF(shackle.left(), body.top()));
+        painter->drawLine(QPointF(shackle.right(), shackle.center().y()), QPointF(shackle.right(), body.top()));
+        painter->restore();
+    }
 
     // a column's part of a row, as the header has it; the whole row when there is no header
     QRect cellRect(const QRect& row, int column) const {
@@ -351,59 +397,60 @@ private:
         return QRect(row.left() + _header->sectionViewportPosition(column), row.top(), _header->sectionSize(column), row.height());
     }
 
-    // what's said after the name, but for the folder it is in: a folder's file count, Private
-    QStringList aboutParts(const QModelIndex& index) const {
-        QStringList parts;
-        if (index.data(AssetItemModel::FolderRole).toBool()) {
-            int count = index.data(AssetItemModel::FileCountRole).toInt();
-            parts << (count == 0 ? QStringLiteral("empty") : count == 1 ? QStringLiteral("1 file") : QStringLiteral("%1 files").arg(count));
-        }
-        if (index.data(AssetItemModel::PrivateRole).toBool()) {
-            parts << QStringLiteral("Private");
-        }
-        return parts;
-    }
-
-    // The line as it fits: the name first. What's after it shortens first (the folder a search found it in, from its
-    // start, down to its nearest folder's name), then the name shortens in its middle, so its type ending shows; with
-    // no room for both, the name alone (mary 11-14). The full name and the rest are in the row's tooltip.
-    NameLine nameLine(const QFontMetrics& metrics, const QModelIndex& index, int width) const {
+    // The line as it fits in its place: the name first, then its lock, which always shows. While searching, the folder
+    // after them shortens first (from its start, down to its nearest folder's name), then the name shortens in its
+    // middle, so its type ending shows; with no room for both, the name alone (mary 11-14). The full name and the rest
+    // are in the row's tooltip.
+    NameLine nameLine(const QFontMetrics& metrics, const QModelIndex& index, const QRect& place) const {
         NameLine line;
         QString name = index.data(Qt::DisplayRole).toString();
-        QStringList parts = aboutParts(index);
-        QString folder;
+        bool locked = index.data(AssetItemModel::PrivateRole).toBool();
+        int width = place.width() - (locked ? LOCK_GAP + LOCK_PIXELS : 0);   // the name's and the folder's
+        int nameWidth = metrics.horizontalAdvance(name);
+        line.name = name;
         if (_showsFolder) {
-            folder = UserFile::folderOf(index.data(AssetItemModel::PathRole).toString());
-            parts << QStringLiteral("in ");
-        }
-        if (parts.isEmpty()) {
+            // "in Pictures/trees": no slash at either end; the top folder by its name in the tree
+            QString folder = UserFile::folderOf(index.data(AssetItemModel::PathRole).toString());
+            while (folder.startsWith('/')) {
+                folder.remove(0, 1);
+            }
+            while (folder.endsWith('/')) {
+                folder.chop(1);
+            }
+            if (folder.isEmpty()) {
+                folder = QStringLiteral("My Files");
+            }
+            const QString prefix = QStringLiteral("in ");
+            int room = width - nameWidth - ABOUT_GAP;
+            QString nearest = folder.section('/', -1, -1, QString::SectionSkipEmpty);
+            QString shortFolder = nearest.isEmpty() || nearest == folder ? folder : QStringLiteral("…/") + nearest;
+            int folderRoom = room - metrics.horizontalAdvance(prefix);
+            if (metrics.horizontalAdvance(folder) <= folderRoom) {
+                line.aboutText = prefix + folder;
+            } else if (metrics.horizontalAdvance(shortFolder) <= folderRoom) {
+                line.aboutText = prefix + metrics.elidedText(folder, Qt::ElideLeft, folderRoom);
+            } else {
+                QString shortest = prefix + shortFolder;
+                int nameRoom = width - metrics.horizontalAdvance(shortest) - ABOUT_GAP;
+                if (nameRoom >= NAME_MIN_PIXELS) {
+                    line.name = metrics.elidedText(name, Qt::ElideMiddle, nameRoom);
+                    line.aboutText = shortest;
+                } else {
+                    line.name = metrics.elidedText(name, Qt::ElideMiddle, width);
+                }
+            }
+        } else if (nameWidth > width) {
             line.name = metrics.elidedText(name, Qt::ElideMiddle, width);
-            return line;
         }
-        QString prefix = parts.join(QStringLiteral(" · "));   // ends "in " while searching
-        int room = width - metrics.horizontalAdvance(name) - ABOUT_GAP;
-        if (metrics.horizontalAdvance(prefix + folder) <= room) {
-            line.name = name;
-            line.about = prefix + folder;
-            return line;
+        int x = place.left() + (line.name == name ? nameWidth : metrics.horizontalAdvance(line.name));
+        if (locked) {
+            qreal height = qMin<qreal>(place.height() * 0.75, 11.0);
+            line.lock = QRectF(x + LOCK_GAP, place.top() + (place.height() - height) / 2.0, LOCK_PIXELS, height);
+            x += LOCK_GAP + LOCK_PIXELS;
         }
-        // the folder at its shortest: its nearest folder's name
-        QString nearest = folder.section('/', -1, -1, QString::SectionSkipEmpty);
-        QString shortFolder = nearest.isEmpty() || nearest == folder ? folder : QStringLiteral("…/") + nearest;
-        int folderRoom = room - metrics.horizontalAdvance(prefix);
-        if (_showsFolder && folderRoom >= metrics.horizontalAdvance(shortFolder)) {
-            line.name = name;
-            line.about = prefix + metrics.elidedText(folder, Qt::ElideLeft, folderRoom);
-            return line;
+        if (!line.aboutText.isEmpty()) {
+            line.about = QRect(x + ABOUT_GAP, place.top(), qMax(0, place.right() - x - ABOUT_GAP + 1), place.height());
         }
-        QString shortest = prefix + shortFolder;
-        int nameRoom = width - metrics.horizontalAdvance(shortest) - ABOUT_GAP;
-        if (nameRoom >= NAME_MIN_PIXELS) {
-            line.name = metrics.elidedText(name, Qt::ElideMiddle, nameRoom);
-            line.about = shortest;
-            return line;
-        }
-        line.name = metrics.elidedText(name, Qt::ElideMiddle, width);
         return line;
     }
 
