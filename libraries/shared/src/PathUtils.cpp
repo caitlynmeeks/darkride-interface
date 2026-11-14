@@ -184,9 +184,10 @@ QString PathUtils::getAppDataPath() {
 
 QString PathUtils::getAppLocalDataPath() {
     QString overriddenPath = qApp->property(hifi::properties::APP_LOCAL_DATA_PATH).toString();
-    // return overridden path if set
+    // return overridden path if set (--cache <dir>), ending in "/" like the default paths below: callers append file and
+    // folder names straight on, which without it landed in folders beside the cache ("<dir>avatar-pictures")
     if (!overriddenPath.isEmpty()) {
-        return overriddenPath;
+        return (overriddenPath.endsWith('/') || overriddenPath.endsWith('\\')) ? overriddenPath : overriddenPath + "/";
     }
     const QString sandboxed = sandboxedAppDataPath();
     if (!sandboxed.isEmpty()) {

@@ -15,6 +15,7 @@ class PathUtilsTests : public QObject {
     Q_OBJECT
 private slots:
     void testPathUtils();
+    void testOverriddenLocalDataPathEndsInSlash();
 };
 
 #endif // hifi_PathUtilsTests_h
