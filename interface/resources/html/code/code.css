@@ -23,6 +23,17 @@
     --mono: "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
 }
 
+/* under a light skin (code.js's setLook gives the skin's colours): reds and ambers that read on a light ground, and
+   a line between the line numbers and the text, which share one ground */
+:root.light {
+    --error: #c0392b;
+    --changed: #b25000;
+}
+
+:root.light .monaco-editor .margin {
+    box-shadow: inset -1px 0 0 var(--edge);
+}
+
 html, body {
     margin: 0;
     height: 100%;
@@ -81,7 +92,7 @@ body {
 }
 
 #status #readonly {
-    color: #d8a657;
+    color: var(--changed);
 }
 
 #status #saved.changed {

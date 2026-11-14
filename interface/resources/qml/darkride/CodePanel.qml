@@ -161,6 +161,7 @@ Rectangle {
                     return;
                 }
                 if (event.type === "ready") {
+                    root.showLook();
                     root.showDocument();
                 } else if (event.type === "save") {
                     root.save();
@@ -284,6 +285,36 @@ Rectangle {
     }
 
     // ---- Build mode's look (interface/resources/styles/editor.qss; Caity 11-07 "ok as drawn", mockups/code-panel) ----
+
+    // Under a light skin the page's editor follows the skin (mary 11-14); under a dark one, or none, it keeps
+    // Darkride's own dark look. Light: the panel's relative luminance over 0.18, where dark text starts to read
+    // better than white. The page gets solid "#rrggbb" colours only.
+    function channel(value) {
+        return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+    }
+    function luminance(color) {
+        return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+    }
+    function hex(color) {
+        function two(value) {
+            var text = Math.round(Math.max(0, Math.min(1, value)) * 255).toString(16);
+            return text.length < 2 ? "0" + text : text;
+        }
+        return "#" + two(color.r) + two(color.g) + two(color.b);
+    }
+    readonly property bool lightSkin: luminance(BuildTheme.panel) > 0.18
+    readonly property var pageLook: lightSkin ? {
+        ground: hex(BuildTheme.sectionBar),     // the skin's card
+        strip: hex(BuildTheme.panel),
+        edge: hex(BuildTheme.edge),
+        text: hex(BuildTheme.text),
+        secondary: hex(BuildTheme.mutedText),
+        tint: hex(BuildTheme.selection)
+    } : null
+    onPageLookChanged: showLook()
+    function showLook() {
+        call("setLook", [pageLook]);
+    }
 
     // the colours: editor/BuildTheme.qml, shared with the Make panel so the two can't drift
     readonly property color panelColor: BuildTheme.panel
