@@ -192,6 +192,22 @@ void ScriptStopTests::testALeftWorldRunsNoHandlers() {
     QVERIFY2(!script.hasLine("handler ran"), qPrintable(script.report()));
 }
 
+// A world's script whose world was left before it started doesn't start (qa 11-14: at a world change the guest's start
+// met only refusals and raised a TypeError): nothing of it runs, it reports no error, and it ends as any script does.
+void ScriptStopTests::testAScriptOfALeftWorldDoesntStart() {
+    RunningScript script(R"(
+        print("started");
+    )");
+    const int world = ScriptCaller::newWorld();
+    script.engine->setWorldId(world);
+    ScriptCaller::retireWorld(world);
+    script.engine->runInThread();
+    QTRY_VERIFY2_WITH_TIMEOUT(script.isDone(), qPrintable(script.report()), SCRIPT_WAIT_MS);
+    script.engine->waitTillDoneRunning();
+    QVERIFY2(!script.hasLine("started"), qPrintable(script.report()));
+    QVERIFY2(script.errors().isEmpty(), qPrintable(script.report()));
+}
+
 // A world that was left hears no more signals: the check runs on the engine's own thread, which carries its world's
 // mark, so it reads this script's world. The handler prints, and a left world's print lines still arrive, so a
 // delivery after the leave would be seen.
