@@ -347,6 +347,7 @@ Item {
                         color: BuildTheme.field
                         TextEdit {
                             id: replyText
+                            objectName: "makeReplyText"   // a test finds it by name
                             x: 12
                             y: 9
                             width: replyBack.width - 24
@@ -359,6 +360,22 @@ Item {
                             selectionColor: BuildTheme.selection
                             selectedTextColor: "#ffffff"
                             font.pixelSize: BuildTheme.textSize
+                            // Copy and Select All here, not the app's menu (Build mode's Copy copies entities): a
+                            // read-only TextEdit doesn't claim them by itself (qa 11-14)
+                            Keys.onShortcutOverride: function (event) {
+                                if (event.matches(StandardKey.Copy) || event.matches(StandardKey.SelectAll)) {
+                                    event.accepted = true;
+                                }
+                            }
+                            Keys.onPressed: function (event) {
+                                if (event.matches(StandardKey.Copy)) {
+                                    replyText.copy();
+                                    event.accepted = true;
+                                } else if (event.matches(StandardKey.SelectAll)) {
+                                    replyText.selectAll();
+                                    event.accepted = true;
+                                }
+                            }
                             Keys.onEscapePressed: if (view.dock) view.dock.giveBackKeyboard()
                         }
                     }
