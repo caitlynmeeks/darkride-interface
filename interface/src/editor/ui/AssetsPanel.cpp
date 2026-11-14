@@ -235,8 +235,9 @@ namespace {
 // the date, the size and the id, each in its column.
 class AssetDetailsDelegate : public QStyledItemDelegate {
 public:
-    static const int ROW_HEIGHT = 56;
-    static const int ICON_PIXELS = 48;
+    // compact rows, as the Entities list has them, so a docked panel shows a dozen files (mary 11-14)
+    static const int ROW_HEIGHT = 24;
+    static const int ICON_PIXELS = 16;
 
     explicit AssetDetailsDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {
         _idFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
@@ -271,18 +272,18 @@ public:
         bool folder = index.data(AssetItemModel::FolderRole).toBool();
         painter->save();
 
-        // the Name column: the icon, the name, and the line under it
+        // the Name column: the icon, the name, and after it in dim text what else there is to say
         Layout layout = layoutOf(opt, index);
         QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
         icon.paint(painter, layout.icon, Qt::AlignCenter);
         painter->setFont(opt.font);
+        NameLine line = nameLine(metrics, index, layout.name.width());
         painter->setPen(textColor);
-        painter->drawText(layout.name, Qt::AlignLeft | Qt::AlignVCenter,
-                          metrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideMiddle, layout.name.width()));
-        if (!layout.about.isEmpty()) {
+        painter->drawText(layout.name, Qt::AlignLeft | Qt::AlignVCenter, line.name);
+        if (!line.about.isEmpty()) {
             painter->setPen(dimColor);
-            painter->drawText(layout.about, Qt::AlignLeft | Qt::AlignVCenter,
-                              metrics.elidedText(aboutText(index), Qt::ElideRight, layout.about.width()));
+            painter->drawText(layout.name.adjusted(metrics.horizontalAdvance(line.name) + ABOUT_GAP, 0, 0, 0),
+                              Qt::AlignLeft | Qt::AlignVCenter, line.about);
         }
 
         // the other columns
@@ -330,10 +331,16 @@ public:
     }
 
 private:
+    static const int ABOUT_GAP = 8;         // between the name and what's after it
+    static const int NAME_MIN_PIXELS = 60;  // a name shorter than this leaves no room for what's after it
+
     struct Layout {
         QRect icon;
-        QRect name;    // the first line, right of the icon to the column's right edge
-        QRect about;   // the second line; empty when there is nothing to say
+        QRect name;    // the line, right of the icon to the column's right edge
+    };
+    struct NameLine {
+        QString name;
+        QString about;   // after the name, dim; empty when there is nothing to say or no room
     };
 
     // a column's part of a row, as the header has it; the whole row when there is no header
@@ -344,7 +351,8 @@ private:
         return QRect(row.left() + _header->sectionViewportPosition(column), row.top(), _header->sectionSize(column), row.height());
     }
 
-    QString aboutText(const QModelIndex& index) const {
+    // what's said after the name, but for the folder it is in: a folder's file count, Private
+    QStringList aboutParts(const QModelIndex& index) const {
         QStringList parts;
         if (index.data(AssetItemModel::FolderRole).toBool()) {
             int count = index.data(AssetItemModel::FileCountRole).toInt();
@@ -353,26 +361,61 @@ private:
         if (index.data(AssetItemModel::PrivateRole).toBool()) {
             parts << QStringLiteral("Private");
         }
+        return parts;
+    }
+
+    // The line as it fits: the name first. What's after it shortens first (the folder a search found it in, from its
+    // start, down to its nearest folder's name), then the name shortens in its middle, so its type ending shows; with
+    // no room for both, the name alone (mary 11-14). The full name and the rest are in the row's tooltip.
+    NameLine nameLine(const QFontMetrics& metrics, const QModelIndex& index, int width) const {
+        NameLine line;
+        QString name = index.data(Qt::DisplayRole).toString();
+        QStringList parts = aboutParts(index);
+        QString folder;
         if (_showsFolder) {
-            parts << "in " + UserFile::folderOf(index.data(AssetItemModel::PathRole).toString());
+            folder = UserFile::folderOf(index.data(AssetItemModel::PathRole).toString());
+            parts << QStringLiteral("in ");
         }
-        return parts.join(QStringLiteral(" · "));
+        if (parts.isEmpty()) {
+            line.name = metrics.elidedText(name, Qt::ElideMiddle, width);
+            return line;
+        }
+        QString prefix = parts.join(QStringLiteral(" · "));   // ends "in " while searching
+        int room = width - metrics.horizontalAdvance(name) - ABOUT_GAP;
+        if (metrics.horizontalAdvance(prefix + folder) <= room) {
+            line.name = name;
+            line.about = prefix + folder;
+            return line;
+        }
+        // the folder at its shortest: its nearest folder's name
+        QString nearest = folder.section('/', -1, -1, QString::SectionSkipEmpty);
+        QString shortFolder = nearest.isEmpty() || nearest == folder ? folder : QStringLiteral("…/") + nearest;
+        int folderRoom = room - metrics.horizontalAdvance(prefix);
+        if (_showsFolder && folderRoom >= metrics.horizontalAdvance(shortFolder)) {
+            line.name = name;
+            line.about = prefix + metrics.elidedText(folder, Qt::ElideLeft, folderRoom);
+            return line;
+        }
+        QString shortest = prefix + shortFolder;
+        int nameRoom = width - metrics.horizontalAdvance(shortest) - ABOUT_GAP;
+        if (nameRoom >= NAME_MIN_PIXELS) {
+            line.name = metrics.elidedText(name, Qt::ElideMiddle, nameRoom);
+            line.about = shortest;
+            return line;
+        }
+        line.name = metrics.elidedText(name, Qt::ElideMiddle, width);
+        return line;
     }
 
     Layout layoutOf(const QStyleOptionViewItem& opt, const QModelIndex& index) const {
+        Q_UNUSED(index);
         Layout layout;
         QRect cell = cellRect(opt.rect, AssetsPanel::NameColumn).adjusted(6, 0, -8, 0);
         layout.icon = QRect(cell.left(), cell.top() + (cell.height() - ICON_PIXELS) / 2, ICON_PIXELS, ICON_PIXELS);
         int lineHeight = QFontMetrics(opt.font).height();
-        int textLeft = layout.icon.right() + 11;
+        int textLeft = layout.icon.right() + 7;
         int textWidth = qMax(0, cell.right() - textLeft + 1);
-        if (aboutText(index).isEmpty()) {
-            layout.name = QRect(textLeft, cell.top() + (cell.height() - lineHeight) / 2, textWidth, lineHeight);
-        } else {
-            int textTop = cell.top() + (cell.height() - 2 * lineHeight - 2) / 2;
-            layout.name = QRect(textLeft, textTop, textWidth, lineHeight);
-            layout.about = QRect(textLeft, textTop + lineHeight + 2, textWidth, lineHeight);
-        }
+        layout.name = QRect(textLeft, cell.top() + (cell.height() - lineHeight) / 2, textWidth, lineHeight);
         return layout;
     }
 
@@ -540,6 +583,20 @@ bool AssetItemModel::dropMimeData(const QMimeData* data, Qt::DropAction action, 
 
 // --- AssetsPanel --------------------------------------------------------------------------------
 
+namespace {
+// the Details view's columns but Name, which takes the rest
+int columnPixels(AssetsPanel::Column column) {
+    switch (column) {
+        case AssetsPanel::KindColumn: return 76;
+        case AssetsPanel::DateColumn: return 140;
+        case AssetsPanel::SizeColumn: return 80;
+        case AssetsPanel::IdColumn: return 150;
+        default: return 0;
+    }
+}
+const int NAME_COLUMN_MIN_PIXELS = 180;
+}
+
 AssetsPanel::AssetsPanel(QWidget* parent) : QDockWidget("My Files", parent) {
     setObjectName("EditorAssets");
 
@@ -685,10 +742,9 @@ AssetsPanel::AssetsPanel(QWidget* parent) : QDockWidget("My Files", parent) {
     _header->setMinimumSectionSize(40);
     _header->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     _header->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
-    _header->resizeSection(KindColumn, 76);
-    _header->resizeSection(DateColumn, 140);
-    _header->resizeSection(SizeColumn, 80);
-    _header->resizeSection(IdColumn, 150);
+    for (int column = KindColumn; column < ColumnCount; ++column) {
+        _header->resizeSection(column, columnPixels((Column)column));
+    }
     _header->hide();
     _detailsDelegate->setHeader(_header);
     _grid->setHeader(_header);
@@ -869,6 +925,7 @@ void AssetsPanel::setView(View view) {
         _grid->setIconSize(QSize(AssetDetailsDelegate::ICON_PIXELS, AssetDetailsDelegate::ICON_PIXELS));
         _grid->setWordWrap(false);
         _grid->setHeaderShown(true);
+        fitColumns();
     }
     // setViewMode resets these to its own defaults where they were never set
     _grid->setMovement(QListView::Static);
@@ -876,6 +933,42 @@ void AssetsPanel::setView(View view) {
     _grid->doItemsLayout();
     placeEmptyNote();
     _thumbnailTimer.start();
+}
+
+// The Details view's columns as the list's width allows: Name keeps at least NAME_COLUMN_MIN_PIXELS and the others
+// give way, Id first, then Kind (the icon says it), Size, and Date last (what was just uploaded); each comes back when
+// there is room again (mary 11-14). A list sorted by a hidden column stays sorted by it.
+void AssetsPanel::fitColumns() {
+    static const Column GIVE_WAY[] = { IdColumn, KindColumn, SizeColumn, DateColumn };
+    if (!_header) {
+        return;
+    }
+    int room = _grid->viewport()->width() - NAME_COLUMN_MIN_PIXELS;
+    int needed = 0;
+    for (int column = KindColumn; column < ColumnCount; ++column) {
+        needed += columnPixels((Column)column);
+    }
+    bool hide[ColumnCount] = {};
+    for (Column column : GIVE_WAY) {
+        if (needed <= room) {
+            break;
+        }
+        hide[column] = true;
+        needed -= columnPixels(column);
+    }
+    bool changed = false;
+    for (int column = KindColumn; column < ColumnCount; ++column) {
+        if (_header->isSectionHidden(column) != hide[column]) {
+            _header->setSectionHidden(column, hide[column]);
+            if (!hide[column]) {
+                _header->resizeSection(column, columnPixels((Column)column));
+            }
+            changed = true;
+        }
+    }
+    if (changed) {
+        _grid->viewport()->update();
+    }
 }
 
 void AssetsPanel::setActive(bool active) {
@@ -1283,6 +1376,9 @@ bool AssetsPanel::eventFilter(QObject* watched, QEvent* event) {
         return QDockWidget::eventFilter(watched, event);
     }
     if (watched == _grid->viewport() && event->type() == QEvent::Resize) {
+        if (_view == View::Details) {
+            fitColumns();
+        }
         placeEmptyNote();
         _thumbnailTimer.start();
     }
