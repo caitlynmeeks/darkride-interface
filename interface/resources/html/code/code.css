@@ -34,6 +34,18 @@
     box-shadow: inset -1px 0 0 var(--edge);
 }
 
+/* the change view's -/+ marks in the full hue, as code.js's theme has it (Monaco draws them grey at 70%) */
+:root.light .monaco-diff-editor .insert-sign,
+:root.light .monaco-editor .insert-sign {
+    color: #3b7337 !important;
+    opacity: 1 !important;
+}
+:root.light .monaco-diff-editor .delete-sign,
+:root.light .monaco-editor .delete-sign {
+    color: #ba372a !important;
+    opacity: 1 !important;
+}
+
 html, body {
     margin: 0;
     height: 100%;

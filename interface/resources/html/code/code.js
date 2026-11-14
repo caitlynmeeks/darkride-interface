@@ -192,12 +192,14 @@
                 "scrollbarSlider.background": look.text + "33",
                 "scrollbarSlider.hoverBackground": look.text + "55",
                 "scrollbarSlider.activeBackground": look.text + "77",
-                // a changed word carries its line's wash and its own, one over the other: 6% + 6% is 11.4% behind
-                // the word, under the 12% that keeps every syntax colour at 4.5:1 (mary); the +/- marks stay too
-                "diffEditor.insertedTextBackground": "#3b73370f",
-                "diffEditor.removedTextBackground": "#ba372a0f",
-                "diffEditor.insertedLineBackground": "#3b73370f",
-                "diffEditor.removedLineBackground": "#ba372a0f"
+                "editorOverviewRuler.findMatchForeground": look.tint,
+                // a changed word carries its line's wash and its own, one over the other: 9% + 3% is about 11.7%
+                // behind the word, under the 12% that keeps every syntax colour at 4.5:1; the -/+ marks in the gutter
+                // carry the meaning in the full hue (code.css), so the washes stay quiet (mary 11-14)
+                "diffEditor.insertedTextBackground": "#3b733708",
+                "diffEditor.removedTextBackground": "#ba372a08",
+                "diffEditor.insertedLineBackground": "#3b733717",
+                "diffEditor.removedLineBackground": "#ba372a17"
             }
         });
     }
