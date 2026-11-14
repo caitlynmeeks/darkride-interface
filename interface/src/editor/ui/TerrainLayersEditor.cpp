@@ -286,6 +286,7 @@ TerrainLayersEditor::TerrainLayersEditor(const PropertySpec& spec, QWidget* pare
     addRow(new QLabel("Name", _fields), _name);
 
     _material = new QComboBox(_fields);
+    _material->setAttribute(Qt::WA_LayoutUsesWidgetRect);   // laid out by its real size under a skin too (ScriptEditor.cpp)
     _material->setToolTip("The layer's material: one of the library's, with its maps, or Custom for any textures by their URLs below");
     // grouped under a disabled heading a category; an item's data is its library index (MATERIAL_HEADING, MATERIAL_CUSTOM)
     QString heading;
@@ -415,6 +416,7 @@ TerrainLayersEditor::TerrainLayersEditor(const PropertySpec& spec, QWidget* pare
     _opacity->setToolTip("How much of the layer's paint shows");
 
     _blend = new QComboBox(_fields);
+    _blend->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     _blend->addItems(BLEND_NAMES);
     _blend->setToolTip("How the layer meets what is below it where it is painted: covers it, darkens it (Multiply), lightens it "
                        "(Screen), deepens its contrast (Overlay), or shows where its height map plus its paint rises above what is "
