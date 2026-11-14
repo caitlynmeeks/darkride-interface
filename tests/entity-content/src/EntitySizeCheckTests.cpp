@@ -10,6 +10,7 @@
 
 #include "EntitySizeCheckTests.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
@@ -45,6 +46,9 @@ QSet<QString> variableSizeNamesInDefinitions() {
         QString group;
         if (fileName != "EntityItemProperties.h") {
             group = fileName.left(fileName.indexOf("PropertyGroup.h"));
+            if (group.isEmpty()) {
+                continue;  // PropertyGroup.h, the groups' base class, names no group (and group[0] would write past it)
+            }
             group[0] = group[0].toLower();
         }
         const QString text = QString::fromUtf8(file.readAll());
@@ -61,6 +65,7 @@ QSet<QString> variableSizeNamesInDefinitions() {
 
 void EntitySizeCheckTests::everyVariableSizePropertyIsChecked() {
     const QSet<QString> defined = variableSizeNamesInDefinitions();
+    qInfo() << "variable-size property definitions found:" << defined.size();
     QVERIFY2(defined.size() > 30, qPrintable(QString("found only %1 definitions in %2")
         .arg(defined.size()).arg(entitiesSource().path())));
     QSet<QString> checked;
