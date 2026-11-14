@@ -163,6 +163,8 @@
                 "editor.findMatchBorder": look.tint,
                 "editor.findMatchHighlightBackground": wash(look.tint, look.ground, 0.08),
                 "editor.lineHighlightBackground": wash(look.text, look.ground, 0.04),
+                // the line a find or a jump lands on (Monaco's own is a pale yellow): a 4% tint wash (mary 11-14)
+                "editor.rangeHighlightBackground": wash(look.tint, look.ground, 0.04),
                 "editor.lineHighlightBorder": "#00000000",
                 "editorCursor.foreground": look.tint,
                 "editorLineNumber.foreground": look.secondary,
