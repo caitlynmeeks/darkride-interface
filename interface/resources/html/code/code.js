@@ -157,8 +157,11 @@
                 "editor.inactiveSelectionBackground": wash(look.tint, look.ground, 0.08),
                 "editor.wordHighlightBackground": selection,
                 "editor.wordHighlightStrongBackground": selection,
-                "editor.findMatchBackground": wash(look.tint, look.ground, 0.3),
-                "editor.findMatchHighlightBackground": selection,
+                // the current find match stands out by its outline, not a deeper wash (words stay at 4.5:1); the other
+                // matches are a quieter wash (mary 11-14)
+                "editor.findMatchBackground": selection,
+                "editor.findMatchBorder": look.tint,
+                "editor.findMatchHighlightBackground": wash(look.tint, look.ground, 0.08),
                 "editor.lineHighlightBackground": wash(look.text, look.ground, 0.04),
                 "editor.lineHighlightBorder": "#00000000",
                 "editorCursor.foreground": look.tint,
