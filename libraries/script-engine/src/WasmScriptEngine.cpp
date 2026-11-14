@@ -1397,9 +1397,10 @@ void WasmScriptEngine::callEntityMethod(const EntityItemID& entityID, const QStr
     if (!host || !host->running || !host->host || !host->instance->hasExport(ENTITY_CALL_EXPORT)) {
         return;
     }
-    if (!remoteCallerID.isNull() && host != _main) {
+    if (!remoteCallerID.isNull() && !(_runsJavaScript && host == _main)) {
         // a call from another computer reaches a module's method only when the module says so (entity_remote);
-        // a module that does not say gets none. (The JavaScript guest keeps each script's remotelyCallable list.)
+        // a module that does not say gets none. Only the JavaScript guest is passed by: it keeps each script's
+        // remotelyCallable list itself.
         bool allowed = false;
         if (host->instance->hasExport(ENTITY_REMOTE_EXPORT)) {
             QVariantMap question;
