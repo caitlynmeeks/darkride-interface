@@ -92,6 +92,7 @@ Card {
         color: BuildTheme.panel
         TextEdit {
             id: exactlyText
+            objectName: "makeExactlyText"   // a test finds it by name
             x: 8
             y: 6
             width: parent.width - 16
@@ -104,6 +105,22 @@ Card {
             selectionColor: BuildTheme.selection
             font.family: "Menlo"
             font.pixelSize: 11
+            // Copy and Select All here, not the app's menu (Build mode's Copy copies entities): a read-only TextEdit
+            // doesn't claim them by itself (qa 11-14)
+            Keys.onShortcutOverride: function (event) {
+                if (event.matches(StandardKey.Copy) || event.matches(StandardKey.SelectAll)) {
+                    event.accepted = true;
+                }
+            }
+            Keys.onPressed: function (event) {
+                if (event.matches(StandardKey.Copy)) {
+                    exactlyText.copy();
+                    event.accepted = true;
+                } else if (event.matches(StandardKey.SelectAll)) {
+                    exactlyText.selectAll();
+                    event.accepted = true;
+                }
+            }
             Keys.onEscapePressed: if (card.dock) card.dock.giveBackKeyboard()
         }
     }
