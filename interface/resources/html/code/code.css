@@ -26,7 +26,7 @@
 /* under a light skin (code.js's setLook gives the skin's colours): reds and ambers that read on a light ground, and
    a line between the line numbers and the text, which share one ground */
 :root.light {
-    --error: #c0392b;
+    --error: #ba372a;
     --changed: #b25000;
 }
 
