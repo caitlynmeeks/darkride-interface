@@ -18,7 +18,7 @@
 
 template <typename Value, typename Engine>
 void ToneMappingPropertyGroup::copyToScriptValue(const EntityPropertyFlags& desiredProperties, Value& properties, Engine* engine, bool skipDefaults, EntityItemProperties& defaultEntityProperties) const {
-    COPY_GROUP_PROPERTY_TO_QSCRIPTVALUE(PROP_TONE_MAPPING_EXPOSURE, ToneMapping, tonemapping, Exposure, exposure);
+    COPY_GROUP_PROPERTY_TO_QSCRIPTVALUE(PROP_TONE_MAPPING_EXPOSURE, ToneMapping, toneMapping, Exposure, exposure);
 }
 
 template <typename Value>
