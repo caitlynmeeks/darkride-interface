@@ -218,6 +218,14 @@ const float ARM_NEARER = 0.5f;        // where both arms end at a hand, the near
 const float ARM_SIDE_MATCH = 0.75f;
 const float ARM_SIDE_VISIBILITY = 0.5f;
 const int ARM_SIDE_VOTES = 3;         // hand frames in a row the body model says a hand followed is the other (0.1 s)
+// where no arm's wrist is at a hand (a hand behind the head: its wrist hidden, and the hand model, seeing its back or a
+// few fingers, can call it the other), the elbows say: the hand is the arm's whose elbow is up beside it, well seen
+// (a raised elbow can be just past the frame's side), while the other elbow is far from it (an arm hanging at the
+// side). In the arm's reach (ElbowSeen):
+// a forearm is about three quarters of the shoulders' width. Clear cases only: in ordinary poses both elbows can be
+// near a hand (test photos and footage: one within 1, the other 0.7 to 2.7 away)
+const float ELBOW_BESIDE = 1.0f;
+const float ELBOW_AWAY = 2.0f;
 // an elbow outside the frame (a webcam that sees the head and shoulders, a hand at the chin) is the body model's guess:
 // on photos of a hand at the chin with the elbow below the frame, its points put the wrist 21-26 cm in front of the
 // mouth with the forearm level (4 of 5), as on a tester's own camera (27 cm). The face's place is measured, so there
@@ -555,6 +563,11 @@ bool FaceTrackingPlugin::activate() {
     if (_swapSidesTest) {
         qCInfo(faceTracking) << "DARKRIDE_FACE_TRACKING_SWAP_HANDS=1: the hand model's left and right swapped (a test)";
     }
+    _hideWristsTest = _stillTest && qEnvironmentVariable("DARKRIDE_FACE_TRACKING_HIDE_WRISTS") == "1";
+    if (_hideWristsTest) {
+        qCInfo(faceTracking) << "DARKRIDE_FACE_TRACKING_HIDE_WRISTS=1: the body model's wrists taken as unseen"
+                             << "(a test)";
+    }
     // pluginUpdate starts the tracker
     return true;
 }
@@ -738,6 +751,13 @@ void FaceTrackingPlugin::trackArms(const FaceTracker::Output& output) {
         { PoseLandmarker::LEFT_SHOULDER, PoseLandmarker::LEFT_ELBOW, PoseLandmarker::LEFT_WRIST },
         { PoseLandmarker::RIGHT_SHOULDER, PoseLandmarker::RIGHT_ELBOW, PoseLandmarker::RIGHT_WRIST },
     };
+    // the shoulders' width in the frame's pixels, both well seen: how far an arm reaches, as the camera sees this
+    // person
+    const bool shouldersSeen = body.visibility[PoseLandmarker::LEFT_SHOULDER] >= ARM_SHOULDER_VISIBILITY &&
+                               body.visibility[PoseLandmarker::RIGHT_SHOULDER] >= ARM_SHOULDER_VISIBILITY;
+    const float shoulders = shouldersSeen ? glm::distance(glm::vec2(body.landmarks[PoseLandmarker::LEFT_SHOULDER]),
+                                                          glm::vec2(body.landmarks[PoseLandmarker::RIGHT_SHOULDER]))
+                                          : 0.0f;
     for (int side = 0; side < 2; side++) {
         const int shoulder = POINTS[side][0];
         const int elbow = POINTS[side][1];
@@ -751,6 +771,16 @@ void FaceTrackingPlugin::trackArms(const FaceTracker::Output& output) {
                 << body.visibility[shoulder] << ", elbow at " << at.x << "," << at.y << " of "
                 << output.frameSize.width() << "x" << output.frameSize.height() << " seen " << body.visibility[elbow]
                 << ", wrist at " << end.x << "," << end.y << " seen " << body.visibility[wrist];
+        }
+        // the elbow, whatever the rest of the arm
+        ElbowSeen& elbowSeen = _elbows[side];
+        elbowSeen.pixel = glm::vec2(body.landmarks[elbow]);
+        elbowSeen.visibility = body.visibility[elbow];
+        elbowSeen.reach = std::max(shoulders, glm::distance(glm::vec2(body.landmarks[shoulder]), elbowSeen.pixel));
+        elbowSeen.frame = output.frame;
+        elbowSeen.seen = shoulders > 0.0f;
+        if (_hideWristsTest) {
+            continue;
         }
         if (body.visibility[shoulder] < ARM_SHOULDER_VISIBILITY || body.visibility[elbow] < ARM_VISIBILITY ||
             body.visibility[wrist] < ARM_VISIBILITY) {
@@ -898,6 +928,27 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
             (armGap(bodySide, hand, pixels, ARM_SIDE_FRAMES) >= ARM_SIDE_MATCH ||
              _arms[bodySide].wristVisibility < ARM_SIDE_VISIBILITY)) {
             bodySide = -1;
+        }
+        // where no arm's wrist is at it, the elbows: the one up beside it, while the other is far away (ELBOW_BESIDE)
+        if (bodySide < 0 && !cut) {
+            const glm::vec2 at(hand.landmarks[HandLandmarker::WRIST]);
+            auto reaches = [&](int side) {  // the elbow's distance from the hand's wrist in its arm's reach, or -1
+                const ElbowSeen& elbow = _elbows[side];
+                return elbow.seen && output.frame - elbow.frame <= ARM_SIDE_FRAMES && elbow.reach > 0.0f
+                           ? glm::distance(elbow.pixel, at) / elbow.reach
+                           : -1.0f;
+            };
+            auto beside = [&](int side) {
+                const ElbowSeen& elbow = _elbows[side];
+                const float reach = reaches(side);
+                return reach >= 0.0f && reach <= ELBOW_BESIDE && elbow.visibility >= ARM_SIDE_VISIBILITY;
+            };
+            for (int side = 0; side < 2; side++) {
+                if (beside(side) && reaches(1 - side) >= ELBOW_AWAY) {
+                    bodySide = side;
+                    _elbowSides++;
+                }
+            }
         }
         // a hand followed keeps the side it's shown as: the body model turns it only by saying so ARM_SIDE_VOTES frames
         // in a row (a moment's wrong word doesn't swap the arms), and what the body model said holds while it says
@@ -1069,12 +1120,14 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
                                            << "; by the face, the elbow out of view: left " << _elbowOutFrames[0]
                                            << ", right " << _elbowOutFrames[1]
                                            << "; which hand, by the body: the other " << _bodySides[0] << ", the same "
-                                           << _bodySides[1] << ", unsure " << _bodySides[2];
+                                           << _bodySides[1] << ", unsure " << _bodySides[2] << "; by the elbows "
+                                           << _elbowSides;
         }
         _handFrames = { { 0, 0 } };
         _armFrames = { { 0, 0 } };
         _elbowOutFrames = { { 0, 0 } };
         _bodySides = { { 0, 0, 0 } };
+        _elbowSides = 0;
         _sinceArmsLogged.restart();
     }
 }
