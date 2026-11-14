@@ -292,9 +292,19 @@ MakeDock::MakeDock() {
     QObject::connect(nodeList.data(), &LimitedNodeList::canWriteAssetsChanged, this, &MakeDock::filesPlaceChanged);
     QObject::connect(&nodeList->getDomainHandler(), &DomainHandler::domainURLChanged, this, &MakeDock::filesPlaceChanged);
     QObject::connect(&nodeList->getDomainHandler(), &DomainHandler::connectedToDomain, this, &MakeDock::filesPlaceChanged);
-    // an Allow covers one signed-in account (allowHash)
+    // an Allow covers one signed-in account (allowHash); the waiting line covers one account too
     QObject::connect(DependencyManager::get<AccountManager>().data(), &AccountManager::usernameChanged, this,
-                     [this] { emit setupTextChanged(); });
+                     [this] {
+                         returnWaiting();
+                         emit setupTextChanged();
+                     });
+    // the waiting line covers one world: another world, or none, gives it back
+    auto worldChanged = [this] {
+        ++_place;
+        returnWaiting();
+    };
+    QObject::connect(&nodeList->getDomainHandler(), &DomainHandler::domainURLChanged, this, worldChanged);
+    QObject::connect(&nodeList->getDomainHandler(), &DomainHandler::disconnectedFromDomain, this, worldChanged);
     QObject::connect(link.data(), &MakeLink::activity, this, [this](int request, const QString& line) {
         // a line about a request the person undid (the undo's own "undid N change(s)", or anything late) goes in with
         // that request's steps and does nothing more: it isn't Claude working, so no "Working for...", no Terminal
@@ -744,6 +754,8 @@ bool MakeDock::testMouse(const QString& objectName, const QPointF& from, const Q
 }
 
 bool MakeDock::connectNow() {
+    ++_connection;
+    returnWaiting();
     auto link = DependencyManager::get<MakeLink>();
     _reason.clear();
     _starting = false;
@@ -790,6 +802,8 @@ void MakeDock::endTestUndo() {
 }
 
 void MakeDock::disconnect() {
+    ++_connection;
+    returnWaiting();
     _stopRequested = true;   // the person's own: never shown as Couldn't finish
     endTestChat();
     DependencyManager::get<MakeLink>()->disconnectLink();
@@ -814,6 +828,7 @@ bool MakeDock::setRoute(const QString& route) {
     }
     endTestChat();   // the person's own choice from now on, not a test's run
     if (plan != _route || chatChanged) {
+        returnWaiting();
         _route = plan;
         routeSetting.set(plan);
         emit routeChanged();
@@ -883,9 +898,25 @@ int MakeDock::queue(const QString& text, const QStringList& pictureIds) {
     if (!canSend(text, true) || _waiting.size() >= MOST_WAITING || !takeRealInput("queue")) {
         return 0;
     }
-    _waiting.append({ text, pictureIds });
+    _waiting.append({ text, pictureIds, _connection, _place,
+                      DependencyManager::get<AccountManager>()->getAccountInfo().getUsername(), waitingRoute() });
     emit waitingChanged();
     return _waiting.size();
+}
+
+QString MakeDock::waitingRoute() const {
+    return _route + (chat() ? QStringLiteral("+chat") : QString());
+}
+
+// the whole line out, unsent, for the box (security Q2: MakeDock empties it itself, whatever stopped or changed)
+void MakeDock::returnWaiting() {
+    if (_waiting.isEmpty()) {
+        return;
+    }
+    const QVariantList items = waiting();
+    _waiting.clear();
+    emit waitingChanged();
+    emit waitingReturned(items);
 }
 
 QVariantMap MakeDock::unqueue(int index) {
@@ -897,15 +928,6 @@ QVariantMap MakeDock::unqueue(int index) {
     return { { "text", item.text }, { "pictures", item.pictures } };
 }
 
-QVariantList MakeDock::takeWaiting() {
-    const QVariantList all = waiting();
-    if (!_waiting.isEmpty()) {
-        _waiting.clear();
-        emit waitingChanged();
-    }
-    return all;
-}
-
 QVariantList MakeDock::waiting() const {
     QVariantList list;
     for (const auto& item : _waiting) {
@@ -915,14 +937,16 @@ QVariantList MakeDock::waiting() const {
 }
 
 // the request has ended: the first waiting message goes, as if sent now (its real input was the Return that put it in
-// line); never after the person's Stop, and a refused one sends everything back to the box
+// line), only where it was typed; never after the person's Stop, and a refused one sends everything back to the box
 void MakeDock::sendWaiting() {
-    if (_waiting.isEmpty() || _working || _stopRequested) {
+    if (_waiting.isEmpty() || _working) {
         return;
     }
     const Waiting next = _waiting.first();
-    if (!canSend(next.text) || sendNow(next.text, next.pictures) <= 0) {
-        emit waitingRefused();
+    const bool samePlace = next.connection == _connection && next.place == _place && next.route == waitingRoute() &&
+        next.account == DependencyManager::get<AccountManager>()->getAccountInfo().getUsername();
+    if (_stopRequested || !samePlace || !canSend(next.text) || sendNow(next.text, next.pictures) <= 0) {
+        returnWaiting();
         return;
     }
     _waiting.removeFirst();
@@ -984,6 +1008,7 @@ bool MakeDock::answer(const QString& askId, bool allow) {
 }
 
 void MakeDock::stop() {
+    returnWaiting();   // Stop never sends something next: the line goes back to the box
     _stopRequested = true;   // the person's own: never shown as Couldn't finish
     DependencyManager::get<MakeLink>()->stop();
     if (_route == "terminal") {

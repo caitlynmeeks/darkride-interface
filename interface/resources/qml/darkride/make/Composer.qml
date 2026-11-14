@@ -98,9 +98,9 @@ Rectangle {
             sent();
         }
     }
-    // the waiting messages back into the box (before what's in it), their pictures with them, nothing sent
-    function takeBackWaiting() {
-        var items = dock ? dock.takeWaiting() : [];
+    // the waiting messages MakeDock gave back (Stop, Disconnect, another world, account or route, a refused send):
+    // into the box, before what's in it, their pictures with them; nothing of them was sent
+    function putBack(items) {
         if (!items || items.length === 0) {
             return;
         }
@@ -119,13 +119,13 @@ Rectangle {
         input.cursorPosition = input.length;
         pictures = pics.concat(pictures);
     }
-    // one out of line: back into the box when the box is empty
+    // one out of line, back into the box (after what's in it)
     function cancelWaiting(index) {
         var item = dock ? dock.unqueue(index) : null;
-        if (item && item.text !== undefined && input.text === "") {
-            input.text = item.text;
+        if (item && item.text !== undefined) {
+            input.text = input.text.trim() === "" ? item.text : input.text + "\n\n" + item.text;
             input.cursorPosition = input.length;
-            pictures = Array.prototype.slice.call(item.pictures || []).concat(pictures);
+            pictures = pictures.concat(Array.prototype.slice.call(item.pictures || []));
         }
     }
     function addPictures() {
@@ -149,13 +149,11 @@ Rectangle {
             composer.notYetTaken = composer.terminalRoute && composer.dock.chat === true ? text : "";
             composer.sent();
         }
-        function onWaitingRefused() {
-            composer.takeBackWaiting();
+        function onWaitingReturned(items) {
+            composer.putBack(items);
         }
     }
 
-    onConnectedChanged: if (!connected) takeBackWaiting()
-    onAtLimitChanged: if (atLimit) takeBackWaiting()
     onWorkingChanged: {
         if (working) {
             workingSince = Date.now();
@@ -190,13 +188,8 @@ Rectangle {
             MakeButton {
                 kind: "stop"
                 text: "Stop"
-                // what waited comes back into the box first: Stop never sends something next
-                onClicked: {
-                    composer.takeBackWaiting();
-                    if (composer.dock) {
-                        composer.dock.stop();
-                    }
-                }
+                // what waited comes back into the box (MakeDock's waitingReturned): Stop never sends something next
+                onClicked: if (composer.dock) composer.dock.stop()
             }
             Text {
                 Layout.fillWidth: true
@@ -215,7 +208,7 @@ Rectangle {
             }
         }
 
-        // what waits for Make to finish, in order, each with its × (back into the box when the box is empty)
+        // what waits for Make to finish, in order, each with its × (back into the box)
         Repeater {
             model: composer.typesHere && !composer.atLimit ? composer.waiting : []
             delegate: RowLayout {
