@@ -38,6 +38,8 @@ QString sanitize(const QString& text, int maxCodePoints, bool oneLine) {
         } else if ((u >= 0x200b && u <= 0x200d) || u == 0x2060 || u == 0xfeff || (u >= 0x2061 && u <= 0x2064) ||
                    (u >= 0x206a && u <= 0x206f) || (u >= 0xfff9 && u <= 0xfffb) || u == 0x180e) {
             continue;   // zero-width and invisible format characters, interlinear annotation, the Mongolian vowel separator
+        } else if (u == 0x00ad || u == 0x115f || u == 0x1160 || u == 0x3164 || u == 0xffa0) {
+            continue;   // the soft hyphen and the Hangul fillers: invisible, so a name can look blank or like another
         } else if (u >= 0xd800 && u <= 0xdfff) {
             continue;   // half of a pair on its own (a Qt that passes it through rather than giving U+FFFD)
         } else if (u >= 0xe0000 && u <= 0xe007f) {

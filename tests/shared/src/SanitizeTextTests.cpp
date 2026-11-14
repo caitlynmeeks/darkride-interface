@@ -31,6 +31,10 @@ void SanitizeTextTests::testInvisibleCharactersDropped() {
     QCOMPARE(sanitizeText(QString("r") + QChar(0x202e) + "tl" + QChar(0x2066) + "i" + QChar(0x2069)), QString("rtli"));
     QCOMPARE(sanitizeText(QString("p") + QChar(0x2061) + QChar(0x2064) + QChar(0x206a) + QChar(0x206f) + QChar(0xfff9) +
                           QChar(0xfffb) + QChar(0x180e) + QChar(0x200b) + QChar(0x200d) + "q"), QString("pq"));
+    // the soft hyphen and the Hangul fillers: a name made of them looks blank (security, 11-14)
+    QCOMPARE(sanitizeTextOneLine(QString("s") + QChar(0x00ad) + QChar(0x115f) + QChar(0x1160) + QChar(0x3164) +
+                                 QChar(0xffa0) + "t"), QString("st"));
+    QCOMPARE(sanitizeTextOneLine(QString(QChar(0x3164)).repeated(5)), QString());
     // ordinary text from anywhere stays as it is
     const QString ordinary = QString::fromUcs4(U"Café ünïcødé 日本語 \U0001F600 ok");
     QCOMPARE(sanitizeText(ordinary), ordinary);
