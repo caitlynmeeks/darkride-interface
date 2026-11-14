@@ -12,3 +12,5 @@ set(TARGET_NAME darkride-mcp)
 project(${TARGET_NAME})
 add_executable(${TARGET_NAME} src/main.cpp)
 set_target_properties(${TARGET_NAME} PROPERTIES FOLDER "Tools" CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+# Make's developer mode (the top CMakeLists' DARKRIDE_DEVELOPER_MAKE option): always defined, 0 or 1
+target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_DEVELOPER_MAKE=$<BOOL:${DARKRIDE_DEVELOPER_MAKE}>)

@@ -67,6 +67,16 @@ if ((NOT "${RELEASE_TYPE}" STREQUAL "PRODUCTION") AND (NOT "${RELEASE_TYPE}" STR
     set(RELEASE_TYPE "DEV")
 endif()
 
+# Make's developer mode is compiled into team and test builds only, never a release. Off by default. make-link and
+# darkride-mcp define DARKRIDE_DEVELOPER_MAKE as 0 or 1 for their code (make-link's reaches everything that links it);
+# a build with it on carries a fixed marker in its program (interface/src/DeveloperBuildMarker.cpp), which the release
+# tools refuse. Refused here before anything is fetched or built, so a PRODUCTION build can't have it.
+option(DARKRIDE_DEVELOPER_MAKE "Compile in Make's developer mode (team and test builds only, never a release)" OFF)
+if (DARKRIDE_DEVELOPER_MAKE AND "${RELEASE_TYPE}" STREQUAL "PRODUCTION")
+    message(FATAL_ERROR "DARKRIDE_DEVELOPER_MAKE is for team and test builds only; a PRODUCTION build can't have it. "
+        "Configure this build with -DDARKRIDE_DEVELOPER_MAKE=OFF, or build the developer app as RELEASE_TYPE=PR.")
+endif()
+
 # ensure prebuild.py doesnt download qt if it's unneccesary
 if (DEFINED QT_CMAKE_PREFIX_PATH)
     set(ENV{QT_CMAKE_PREFIX_PATH} ${QT_CMAKE_PREFIX_PATH})
