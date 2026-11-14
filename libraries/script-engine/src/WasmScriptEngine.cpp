@@ -81,6 +81,7 @@ const QString ENTITY_LOAD_EXPORT = QStringLiteral("entity_load");
 const QString ENTITY_UNLOAD_EXPORT = QStringLiteral("entity_unload");
 const QString ENTITY_HAS_EXPORT = QStringLiteral("entity_has");
 const QString ENTITY_CALL_EXPORT = QStringLiteral("entity_call");
+const QString ENTITY_REMOTE_EXPORT = QStringLiteral("entity_remote");
 const QString CONSOLE_EVAL_EXPORT = QStringLiteral("console_eval");
 
 // An instance as a callback target: a callback decoded by the instance's codec calls back through it. It
@@ -1395,6 +1396,41 @@ void WasmScriptEngine::callEntityMethod(const EntityItemID& entityID, const QStr
     ModuleInstancePointer host = instanceForEntity(entityID);
     if (!host || !host->running || !host->host || !host->instance->hasExport(ENTITY_CALL_EXPORT)) {
         return;
+    }
+    if (!remoteCallerID.isNull() && !(_runsJavaScript && host == _main)) {
+        // a call from another computer reaches a module's method only when the module says so (entity_remote);
+        // a module that does not say gets none. Only the JavaScript guest is passed by: it keeps each script's
+        // remotelyCallable list itself.
+        bool allowed = false;
+        if (host->instance->hasExport(ENTITY_REMOTE_EXPORT)) {
+            QVariantMap question;
+            question["entity"] = entityID.toString();
+            question["method"] = methodName;
+            QVariant answer;
+            QString error;
+            ++_callDepth;
+            allowed = host->host->callWithPayload(ENTITY_REMOTE_EXPORT, question, answer, error) && answer.toInt() == 1;
+            --_callDepth;
+        }
+        if (!allowed) {
+            // once per module and method, and at most MAX_REMOTE_REFUSALS_REPORTED in all: another computer may send
+            // these as fast as it likes, with a new method name each time
+            static const int MAX_REMOTE_REFUSALS_REPORTED = 64;
+            const QString key = host->name + "\n" + methodName;
+            if (_remoteRefusalsReported.size() < MAX_REMOTE_REFUSALS_REPORTED && !_remoteRefusalsReported.contains(key)) {
+                _remoteRefusalsReported.insert(key);
+                // the name is the other computer's own text: no control characters, at most 80 of them
+                QString shown;
+                for (const QChar c : methodName.left(80)) {
+                    shown += c.category() == QChar::Other_Control || c.category() == QChar::Other_Format ? QChar('?') : c;
+                }
+                scriptPrintedMessage("Method [ " + shown + " ] not remotely callable.");
+                if (_remoteRefusalsReported.size() == MAX_REMOTE_REFUSALS_REPORTED) {
+                    scriptPrintedMessage("Further methods not remotely callable are not shown.");
+                }
+            }
+            return;
+        }
     }
     QVariantMap payload;
     payload["entity"] = entityID.toString();

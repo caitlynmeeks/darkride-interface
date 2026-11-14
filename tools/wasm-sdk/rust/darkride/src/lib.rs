@@ -14,7 +14,8 @@
 //! a JavaScript script, under the same rules. This crate is the script's side of the scripting host interface
 //! (ABI version 1): [`Object`] is a handle to one of the engine's objects (`MyAvatar`, `Entities`, ...),
 //! [`Value`] is anything that crosses between the script and the engine, closures receive signals and callbacks,
-//! and [`script!`] names the script's start and stop functions.
+//! and [`script!`] names the script's start and stop functions. A script attached to an entity is a type with
+//! [`EntityScript`], named by [`entity_script!`].
 //!
 //! ```no_run
 //! use darkride::{global, print};
@@ -37,6 +38,7 @@
 pub mod api;
 mod cbor;
 mod convert;
+mod entity;
 mod host;
 mod memory;
 mod properties;
@@ -53,6 +55,9 @@ use std::panic::Location;
 
 pub use cbor::Value;
 pub use convert::{argument, list, FromHost, Quat};
+#[doc(hidden)]
+pub use entity::{__entity_call, __entity_has, __entity_load, __entity_remote, __entity_unload};
+pub use entity::EntityScript;
 pub use properties::EntityProperties;
 pub use types::{Collision, Color, PickRay, PointerEvent, Pose, RayToAvatarIntersectionResult, RayToEntityIntersectionResult, Vec2};
 pub use vec3::Vec3;
@@ -569,6 +574,7 @@ pub(crate) fn reset() {
     let callbacks = CALLBACKS.with(|callbacks| std::mem::take(&mut *callbacks.borrow_mut()));
     drop(callbacks);
     NEXT_CALLBACK.with(|next| *next.borrow_mut() = 1);
+    entity::reset();
     memory::reset();
 }
 

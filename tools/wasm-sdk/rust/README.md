@@ -3,7 +3,7 @@
 `darkride/` is the Rust library a script is written against. A script is a small library crate built into one
 WebAssembly module (`.wasm`); Darkride runs it as it runs a JavaScript script, under the same rules.
 
-Status: in development. The library, the typed API and three examples are here; entity scripts, a starter template
+Status: in development. The library, the typed API, entity scripts and four examples are here; a starter template
 and the docs are still to come.
 
 The typed API (`darkride::api`) has a struct per global and a Rust function per call, so the editor completes names
@@ -53,7 +53,8 @@ cargo build --release --target wasm32-wasip1
 
 The script is `target/wasm32-wasip1/release/<name>.wasm`. `check-module.py <file.wasm>` says whether a file has the
 shape of a Darkride script. The examples in `../examples/rust`: `orbit` is a whole script on the typed API, `clicks`
-shows a signal's typed arguments and a script's own test, `faults` shows calls by name, a refused call and a panic.
+shows a signal's typed arguments and a script's own test, `faults` shows calls by name, a refused call and a panic,
+`button` is an entity script.
 `../examples/rust/build.sh` builds them, and `../examples/rust/run-check.js` runs them in a test client
 (`--testScript`).
 
@@ -113,6 +114,58 @@ in JavaScript scripts.
 
 A panic is written to the script log with its file and line (`panic at src/lib.rs:40:29: index out of bounds ...`);
 the engine then stops that script and runs its stop function. Other scripts go on. `../examples/rust/faults` shows it.
+
+## Entity scripts
+
+A script attached to an entity (its `script` property, run by each visitor's client, or `serverScripts`, run by the
+world's entity script server) is a type with the `EntityScript` trait, named once with `entity_script!`:
+
+```rust
+use darkride::api::Entities;
+use darkride::{EntityProperties, EntityScript, OrLog, PointerEvent, Value};
+
+struct Lamp {
+    on: bool,
+}
+
+impl EntityScript for Lamp {
+    const METHODS: &'static [&'static str] = &["isOn"];
+    const REMOTELY_CALLABLE: &'static [&'static str] = &["isOn"];
+
+    fn new(_entity: &str) -> Lamp {
+        Lamp { on: false }
+    }
+
+    fn click_down_on_entity(&mut self, entity: &str, _event: &PointerEvent) {
+        self.on = !self.on;
+        Entities::edit_entity(entity, EntityProperties::new().with_visible(self.on)).or_log();
+    }
+
+    fn call(&mut self, _entity: &str, _method: &str, _params: &[String], _remote_caller: Option<&str>) -> Value {
+        self.on.into()
+    }
+}
+
+darkride::entity_script!(Lamp);
+```
+
+- The engine loads the module once for all the entities that name it; the library makes one `Lamp` per entity
+  (`new`, then `preload`) and drops it when that entity's script is unloaded (after `unload`). Every method is told
+  which entity it is called for.
+- The handlers have a JavaScript entity script's names and arguments, as Rust types: `preload`, `unload`, the mouse,
+  click and hover handlers (`&PointerEvent`), `enter_entity`, `leave_entity`, `collision_with_entity` (the other's
+  id and a `&Collision`). Write the ones the script needs.
+- `METHODS` names the script's own methods, the ones other scripts reach with `Entities.callEntityMethod`,
+  `callEntityServerMethod` or `callEntityClientMethod`; `call` answers them.
+- `REMOTELY_CALLABLE` names what a caller on another computer may reach, as `remotelyCallable` does in JavaScript.
+  Anything not listed is refused for such a caller; `preload` and `unload` always are.
+- While one of an entity's methods runs, another call for the same entity is not delivered into it (a method that
+  makes the engine call back into its own entity); calls for other entities are.
+- `entity_script!(Lamp, start)` or `(Lamp, start, stop)` also names functions that run once for the module.
+
+In this release the engine runs a module as an entity script only where `DARKRIDE_WASM_ENTITY_SCRIPTS=1` is set in
+the client's or server's environment (for development). `../examples/rust/button` is a whole one with its tests
+(`testing::load_entity`, `call_entity`, `call_entity_method`, `unload_entity`).
 
 ## Testing a script without a client
 

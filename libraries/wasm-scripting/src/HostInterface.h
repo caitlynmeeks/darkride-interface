@@ -48,6 +48,9 @@
 //      entity_has(ptr, len) -> i32        {"entity": id, "method": name}: 1 when the method exists
 //      entity_call(ptr, len) -> i64       {"entity": id, "method": name, "args": [...], "remoteCallerID"?: id};
 //                                         the method's result packed, or 0
+//      entity_remote(ptr, len) -> i32     {"entity": id, "method": name}: 1 when a caller on another computer may
+//                                         call the method. Asked before every such entity_call; a module
+//                                         without this export gets no calls from another computer
 //      interrupted_entity() -> i64        the entity script that was running when the host last interrupted a
 //                                         call (the time limit), as a packed text, taken once; 0 for none
 //

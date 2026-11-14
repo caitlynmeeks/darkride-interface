@@ -31,7 +31,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use crate::{cbor, memory, Error, Object, Result, Value};
+use crate::{cbor, memory, EntityScript, Error, Object, Result, Value};
 
 /// A call the script made.
 #[derive(Debug, Clone, PartialEq)]
@@ -233,6 +233,57 @@ pub fn invoke(callback: &Value, args: &[Value]) -> Value {
     let Value::Callback(id) = callback else { panic!("not a function of the script: {callback:?}") };
     let (pointer, length) = place(&cbor::encode_array(args));
     cbor::decode(&memory::read_returned(crate::call_callback(*id, pointer, length)))
+}
+
+/// Loads an entity script for an entity as the engine does: the script's value is made, then `preload` is called.
+/// An error is what the script's module answered the load with.
+pub fn load_entity<T: EntityScript>(entity: &str, url: &str) -> Result<()> {
+    let (pointer, length) = place(&cbor::encode(&Value::map([("entity", entity.into()), ("url", url.into())])));
+    crate::result(memory::read_returned(crate::__entity_load::<T>(pointer, length)))?;
+    call_entity::<T>(entity, "preload", &[Value::Array(Vec::new())], None);
+    Ok(())
+}
+
+/// Unloads an entity's script as the engine does: `unload` is called, then the script's value is dropped.
+pub fn unload_entity<T: EntityScript>(entity: &str) {
+    call_entity::<T>(entity, "unload", &[Value::Array(Vec::new())], None);
+    let (pointer, length) = place(&cbor::encode(&Value::map([("entity", entity.into())])));
+    crate::__entity_unload(pointer, length);
+}
+
+/// Whether the entity's script says it has the method.
+pub fn entity_has<T: EntityScript>(entity: &str, method: &str) -> bool {
+    let (pointer, length) = place(&cbor::encode(&Value::map([("entity", entity.into()), ("method", method.into())])));
+    crate::__entity_has::<T>(pointer, length) != 0
+}
+
+/// Calls a method of an entity's script with the arguments the engine gives it: `[event]` for a pointer handler,
+/// `[other, collision]` for collisionWithEntity, `[[text, ...]]` (see [`call_entity_method`]) for the rest.
+/// `remote_caller` is the id of a caller on another computer. The method's result.
+pub fn call_entity<T: EntityScript>(entity: &str, method: &str, args: &[Value], remote_caller: Option<&str>) -> Value {
+    let mut pairs = vec![
+        (Value::from("entity"), Value::from(entity)),
+        (Value::from("method"), Value::from(method)),
+        (Value::from("args"), Value::Array(args.to_vec())),
+    ];
+    if let Some(caller) = remote_caller {
+        // the engine asks the module first, and makes the call only on a yes
+        let question = cbor::encode(&Value::map([("entity", entity.into()), ("method", method.into())]));
+        let (pointer, length) = place(&question);
+        if crate::__entity_remote::<T>(pointer, length) != 1 {
+            imports::log(crate::level::PRINT, &format!("Method [ {method} ] not remotely callable."));
+            return Value::Undefined;
+        }
+        pairs.push((Value::from("remoteCallerID"), Value::from(caller)));
+    }
+    let (pointer, length) = place(&cbor::encode(&Value::Map(pairs)));
+    cbor::decode(&memory::read_returned(crate::__entity_call::<T>(pointer, length)))
+}
+
+/// Calls a method as `Entities.callEntityMethod(entity, method, params)` does (and, with a remote caller, as
+/// callEntityServerMethod or callEntityClientMethod from another computer).
+pub fn call_entity_method<T: EntityScript>(entity: &str, method: &str, params: &[&str], remote_caller: Option<&str>) -> Value {
+    call_entity::<T>(entity, method, &[Value::Array(params.iter().map(|text| (*text).into()).collect())], remote_caller)
 }
 
 /// Bytes placed in the script's memory, as the engine places them: through the script's alloc.
