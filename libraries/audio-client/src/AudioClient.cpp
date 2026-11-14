@@ -1794,8 +1794,8 @@ static bool isBluetoothDevice(const QString& name) {
 }
 #elif defined(Q_OS_WIN)
 // whether this audio endpoint's sound goes through a Bluetooth driver: the driver (the kernel streaming filter the
-// endpoint is connected to) has a device path under a Bluetooth enumerator, and every Bluetooth enumerator's name starts
-// with BTH (a headset's microphone is under BTHHFENUM, the hands-free profile)
+// endpoint is connected to) has a device path under a Bluetooth enumerator, and every Bluetooth enumerator's name
+// starts with BTH (a headset's microphone is under BTHHFENUM, the hands-free profile)
 static bool isBluetoothEndpoint(IMMDevice* endpoint) {
     bool isBluetooth = false;
     IDeviceTopology* endpointTopology = nullptr;
@@ -1810,11 +1810,22 @@ static bool isBluetoothEndpoint(IMMDevice* endpoint) {
         SUCCEEDED(driverConnector->QueryInterface(__uuidof(IPart), (void**)&driverPart)) &&
         SUCCEEDED(driverPart->GetTopologyObject(&driverTopology)) &&
         SUCCEEDED(driverTopology->GetDeviceId(&driverId)) && driverId) {
-        // e.g. "{2}.\\?\bthhfenum#{0000111e-...}..." for a Bluetooth headset's microphone
+        // e.g. "{2}.\\?\bthhfenum#{0000111e-...}..." for a Bluetooth headset's microphone. Only the enumerator (between
+        // "\\?\" and the first "#") is kept and logged: the rest of a Bluetooth path can carry the headset's address
         const QString id = QString::fromWCharArray(driverId).toLower();
-        isBluetooth = id.contains("\\\\?\\bth");
-        qCDebug(audioclient) << "Audio device driver:" << id << (isBluetooth ? "(Bluetooth)" : "(not Bluetooth)");
         CoTaskMemFree(driverId);
+        QString enumerator;
+        const int prefix = id.indexOf("\\\\?\\");
+        if (prefix >= 0) {
+            const int nameStart = prefix + 4;
+            const int nameEnd = id.indexOf('#', nameStart);
+            if (nameEnd > nameStart) {
+                enumerator = id.mid(nameStart, nameEnd - nameStart);
+            }
+        }
+        isBluetooth = enumerator.startsWith("bth");
+        qCDebug(audioclient) << "Audio device driver's enumerator:" << (enumerator.isEmpty() ? "unknown" : enumerator)
+                             << (isBluetooth ? "(Bluetooth)" : "(not Bluetooth)");
     }
     if (driverTopology) {
         driverTopology->Release();
@@ -1834,16 +1845,18 @@ static bool isBluetoothEndpoint(IMMDevice* endpoint) {
     return isBluetooth;
 }
 
-// whether the active audio device of this name (as Qt's WASAPI backend names it: the endpoint's friendly name) is a
+// whether the active microphone of this name (as Qt's WASAPI backend names it: the endpoint's friendly name) is a
 // Bluetooth one
 static bool isBluetoothDevice(const QString& name) {
+    QElapsedTimer lookupTime;
+    lookupTime.start();
     const HRESULT comInit = CoInitialize(nullptr);  // RPC_E_CHANGED_MODE: COM is already set up on this thread; usable
     bool isBluetooth = false;
     IMMDeviceEnumerator* enumerator = nullptr;
     IMMDeviceCollection* endpoints = nullptr;
     if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
                                    (void**)&enumerator)) &&
-        SUCCEEDED(enumerator->EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE, &endpoints))) {
+        SUCCEEDED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &endpoints))) {
         UINT count = 0;
         endpoints->GetCount(&count);
         for (UINT i = 0; i < count && !isBluetooth; i++) {
@@ -1866,6 +1879,9 @@ static bool isBluetoothDevice(const QString& name) {
     if (SUCCEEDED(comInit)) {
         CoUninitialize();
     }
+    // the lookup runs on the audio client's thread: its time says whether mute and unmute need a cached answer
+    qCDebug(audioclient) << "Bluetooth check for" << name << ":" << (isBluetooth ? "Bluetooth" : "not Bluetooth")
+                         << "in" << lookupTime.nsecsElapsed() / 1.0e6 << "ms";
     return isBluetooth;
 }
 #endif
@@ -1892,7 +1908,12 @@ void AudioClient::setMuted(bool muted, bool emitSignal) {
         // thread
         QMetaObject::invokeMethod(this, [this] {
             if (!_noAudioInput && releaseInputWhileMuted(_inputDeviceInfo) && (_audioInput == nullptr) != _muted) {
+                QElapsedTimer switchTime;
+                switchTime.start();
                 switchInputToAudioDevice(_inputDeviceInfo);
+                qCDebug(audioclient) << (_muted ? "Muted: Bluetooth microphone released in"
+                                                : "Unmuted: Bluetooth microphone opened in")
+                                     << switchTime.nsecsElapsed() / 1.0e6 << "ms";
             }
         }, Qt::QueuedConnection);
         if (emitSignal) {
