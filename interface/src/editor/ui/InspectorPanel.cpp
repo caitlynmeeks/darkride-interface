@@ -99,7 +99,7 @@ namespace {
             const bool hovered = underMouse() && _state.usable;
             if (hovered) {
                 painter.setPen(Qt::NoPen);
-                painter.setBrush(QColor(255, 255, 255, 20));
+                painter.setBrush(HierarchyPanel::hoverFill());
                 painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 4.0, 4.0);
                 painter.setBrush(Qt::NoBrush);
             }

@@ -700,6 +700,13 @@ QColor HierarchyPanel::toggleColor(bool on, bool hovered, bool usable) {
     return color;
 }
 
+QColor HierarchyPanel::hoverFill() {
+    // Darkride's own: a breath of white; under a skin, as much of the skin's text colour (dark on a light skin)
+    QColor color = iconColor.isValid() ? iconColor : QColor(Qt::white);
+    color.setAlpha(20);
+    return color;
+}
+
 void HierarchyPanel::setGutterColors(const QColor& fill, const QColor& icon) {
     gutterFill = fill.isValid() ? fill : GUTTER_FILL;
     iconColor = icon;

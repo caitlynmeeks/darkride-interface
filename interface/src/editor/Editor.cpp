@@ -1064,6 +1064,12 @@ void Editor::applyStyle() {
             child->update();
         }
     }
+    // My Files paints its Details rows and view buttons itself: the skin's text colours for them
+    AssetsPanel::setSkinColors(solidOver(QColor(colors.value("text").toString()), background),
+                               solidOver(QColor(colors.value("secondaryText").toString()), background));
+    if (_assets) {
+        _assets->skinChanged();
+    }
     // the window's sheet holds other parts too: ours goes between its markers, in place
     QString sheet = window->styleSheet();
     int begin = sheet.indexOf(STYLE_BEGIN);

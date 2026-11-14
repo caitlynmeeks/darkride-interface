@@ -108,6 +108,10 @@ namespace {
         return UserFile::kindName(kind);
     }
 
+    // under a skin (setSkinColors): the rows' text and the dimmer line under a name; not valid: Darkride's own
+    QColor skinText;
+    QColor skinDimText;
+
     QColor kindColor(UserFile::Kind kind) {
         switch (kind) {
             case UserFile::Kind::Picture: return QColor("#4f8fc9");
@@ -202,7 +206,7 @@ namespace {
             QPainter painter(&pixmap);
             painter.setRenderHint(QPainter::Antialiasing);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor("#c8c8c8"));
+            painter.setBrush(skinText.isValid() ? skinText : QColor("#c8c8c8"));
             const qreal s = pixels / 16.0;
             if (details) {
                 for (int row = 0; row < 3; ++row) {
@@ -260,8 +264,9 @@ public:
         style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter, widget);
 
         bool selected = opt.state & QStyle::State_Selected;
-        QColor textColor(selected ? "#ffffff" : "#d2d2d2");
-        QColor dimColor(selected ? "#d8e4f0" : "#8f8f8f");
+        // a selected row keeps white on the tint, as the style sheet has it
+        QColor textColor = selected ? QColor("#ffffff") : skinText.isValid() ? skinText : QColor("#d2d2d2");
+        QColor dimColor = selected ? QColor("#d8e4f0") : skinDimText.isValid() ? skinDimText : QColor("#8f8f8f");
         QFontMetrics metrics(opt.font);
         bool folder = index.data(AssetItemModel::FolderRole).toBool();
         painter->save();
@@ -946,6 +951,22 @@ QIcon AssetsPanel::typeIcon(const UserFile& file) const {
     icon.addPixmap(paintTypeIcon(file.kind, suffix, file.isPrivate, ICON_PIXELS * 2));   // for a Retina display
     _typeIcons.insert(key, icon);
     return icon;
+}
+
+void AssetsPanel::setSkinColors(const QColor& text, const QColor& dimText) {
+    skinText = text;
+    skinDimText = dimText;
+}
+
+void AssetsPanel::skinChanged() {
+    for (int i = 0; i < 2; ++i) {
+        if (_viewButtons[i]) {
+            _viewButtons[i]->setIcon(viewIcon(i == (int)View::Details));
+        }
+    }
+    for (QWidget* child : findChildren<QWidget*>()) {
+        child->update();
+    }
 }
 
 QIcon AssetsPanel::pictureIcon(const QPixmap& picture, bool isPrivate) const {

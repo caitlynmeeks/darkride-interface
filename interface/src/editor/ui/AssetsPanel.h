@@ -92,6 +92,10 @@ private:
 class AssetsPanel : public QDockWidget {
     Q_OBJECT
 public:
+    // a skin's text colours for what the panel paints itself (the Details rows, the view buttons' pictures); not
+    // valid: Darkride's own. skinChanged() redraws with them.
+    static void setSkinColors(const QColor& text, const QColor& dimText);
+    void skinChanged();
     // how the folder's contents are shown: icons with the name under each, or rows with the name and the details
     enum class View { Icons, Details };
     // the Details view's columns, which are also what the contents can be sorted by
