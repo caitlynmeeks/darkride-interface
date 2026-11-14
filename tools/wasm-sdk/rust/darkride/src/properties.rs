@@ -2161,6 +2161,26 @@ impl EntityProperties {
         self.with("bloom", value)
     }
 
+    /// The tone mapping curve in the zone: `"inherit"`, `"rgb"`, `"srgb"`, `"reinhard"` or `"filmic"`. Of Zone entities.
+    pub fn tone_mapping_mode(&self) -> Option<String> {
+        self.typed("toneMappingMode")
+    }
+
+    /// With `toneMappingMode` set.
+    pub fn with_tone_mapping_mode(self, value: &str) -> EntityProperties {
+        self.with("toneMappingMode", value)
+    }
+
+    /// The tone mapping properties of the zone. Of Zone entities.
+    pub fn tone_mapping(&self) -> Option<Value> {
+        self.typed("toneMapping")
+    }
+
+    /// With `toneMapping` set.
+    pub fn with_tone_mapping(self, value: impl Into<Value>) -> EntityProperties {
+        self.with("toneMapping", value)
+    }
+
     /// `true` if visitors can fly in the zone; `false` if they cannot. Of Zone entities.
     pub fn flying_allowed(&self) -> Option<bool> {
         self.typed("flyingAllowed")

@@ -450,6 +450,10 @@ interface EntityProperties {
     bloomMode?: string;
     /** The bloom properties of the zone. Of Zone entities. */
     bloom?: any;
+    /** The tone mapping curve in the zone: `"inherit"`, `"rgb"`, `"srgb"`, `"reinhard"` or `"filmic"`. Of Zone entities. */
+    toneMappingMode?: string;
+    /** The tone mapping properties of the zone. Of Zone entities. */
+    toneMapping?: any;
     /** `true` if visitors can fly in the zone; `false` if they cannot. Of Zone entities. */
     flyingAllowed?: boolean;
     /** `true` if visitors with avatar collisions turned off will not collide with content in the zone; `false` if visitors will always collide with content in the zone. Of Zone entities. */
