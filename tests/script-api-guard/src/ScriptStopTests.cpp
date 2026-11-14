@@ -19,6 +19,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include <AccountManager.h>
 #include <AddressManager.h>
@@ -55,7 +56,7 @@ public:
         engine(new WasmScriptEngine(ScriptEngine::CLIENT_SCRIPT, source, "about:stop-test"), &QObject::deleteLater) {
         auto scriptEngines = DependencyManager::get<ScriptEngines>();
         engine->setScriptEngines(scriptEngines);
-        QObject::connect(engine.data(), &ScriptEngine::printedMessage, engine.data(),
+        _connections.push_back(QObject::connect(engine.data(), &ScriptEngine::printedMessage, engine.data(),
                          [this](const QString& message, const QString&) {
             {
                 std::lock_guard<std::mutex> lock(_mutex);
@@ -64,14 +65,26 @@ public:
             if (onLine) {
                 onLine(message);
             }
-        }, Qt::DirectConnection);
-        QObject::connect(engine.data(), &ScriptEngine::errorMessage, engine.data(),
+        }, Qt::DirectConnection));
+        _connections.push_back(QObject::connect(engine.data(), &ScriptEngine::errorMessage, engine.data(),
                          [this](const QString& message, const QString&) {
             std::lock_guard<std::mutex> lock(_mutex);
             _errors << message;
-        }, Qt::DirectConnection);
-        QObject::connect(engine.data(), &ScriptEngine::doneRunning, engine.data(), [this] { _done = true; },
-                         Qt::DirectConnection);
+        }, Qt::DirectConnection));
+        _connections.push_back(QObject::connect(engine.data(), &ScriptEngine::doneRunning, engine.data(),
+                                                [this] { _done = true; }, Qt::DirectConnection));
+    }
+
+    // a test that failed early leaves its script running: nothing of it may call back into this object once it's gone,
+    // and it stops here (release 11-14: a failed test's script reached the next test as a bad_function_call)
+    ~RunningScript() {
+        for (const QMetaObject::Connection& connection : _connections) {
+            QObject::disconnect(connection);
+        }
+        if (engine && !_done) {
+            stopFromAnotherThread(engine.data());
+            engine->waitTillDoneRunning();
+        }
     }
 
     QStringList lines() const {
@@ -90,6 +103,7 @@ public:
     std::function<void(const QString&)> onLine;
 
 private:
+    std::vector<QMetaObject::Connection> _connections;
     mutable std::mutex _mutex;
     QStringList _lines;
     QStringList _errors;
@@ -190,6 +204,22 @@ void ScriptStopTests::testALeftWorldRunsNoHandlers() {
     script.engine->waitTillDoneRunning();
     QVERIFY2(script.hasLine("still printing"), qPrintable(script.report()));
     QVERIFY2(!script.hasLine("handler ran"), qPrintable(script.report()));
+}
+
+// A world's script whose world was left before it started doesn't start (qa 11-14: at a world change the guest's start
+// met only refusals and raised a TypeError): nothing of it runs, it reports no error, and it ends as any script does.
+void ScriptStopTests::testAScriptOfALeftWorldDoesntStart() {
+    RunningScript script(R"(
+        print("started");
+    )");
+    const int world = ScriptCaller::newWorld();
+    script.engine->setWorldId(world);
+    ScriptCaller::retireWorld(world);
+    script.engine->runInThread();
+    QTRY_VERIFY2_WITH_TIMEOUT(script.isDone(), qPrintable(script.report()), SCRIPT_WAIT_MS);
+    script.engine->waitTillDoneRunning();
+    QVERIFY2(!script.hasLine("started"), qPrintable(script.report()));
+    QVERIFY2(script.errors().isEmpty(), qPrintable(script.report()));
 }
 
 // A world that was left hears no more signals: the check runs on the engine's own thread, which carries its world's

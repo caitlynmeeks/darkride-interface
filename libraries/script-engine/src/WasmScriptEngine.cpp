@@ -469,7 +469,14 @@ void WasmScriptEngine::run() {
     _isRunning = true;
     emit runningStateChanged();
 
-    if (startMain()) {
+    // a world's script whose world was left before it could start (a world change at that very moment) would get
+    // nothing done: its start would only meet refusals (qa 11-14: the guest's start then read an answer that never
+    // came). It doesn't start, and ends as any script does.
+    const bool worldLeft = holdsWorldRules() && ScriptCaller::isRetired(_worldId);
+    if (worldLeft) {
+        qCDebug(scriptengine) << "not started, its world was left:" << getFilename();
+    }
+    if (!worldLeft && startMain()) {
         loop();
     }
     stopAll();
