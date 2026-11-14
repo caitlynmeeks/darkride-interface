@@ -29,6 +29,7 @@
 #include <array>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonArray>
@@ -98,6 +99,8 @@ private:
 
     bool _stillTest { false };  // DARKRIDE_FACE_TRACKING_STILL
     bool _armsOn { true };      // DARKRIDE_FACE_TRACKING_ARMS=0: no arms from the body model (a measurement's A side)
+    bool _swapSidesTest { false };  // DARKRIDE_FACE_TRACKING_SWAP_HANDS=1 with a still: the hand model's left and right
+                                    // swapped, as it can get them on a live camera, so a test shows the body model's fix
     bool _inVR { false };
     QJsonArray _cameras;
     QElapsedTimer _camerasListed;
@@ -152,12 +155,24 @@ private:
         glm::vec3 fore;        // from the elbow toward the wrist, a direction
         float split { 0.5f };  // the upper arm's share of the arm's length
         glm::vec2 wristPixel;  // the wrist in the frame's pixels: whether the hand seen is this arm's
+        float wristVisibility { 0.0f };  // and how well the body model sees it
         quint64 frame { 0 };   // the camera frame it was seen on
         bool seen { false };
     };
     std::array<ArmShape, 2> _arms;
+    // the hands followed on the last hand frame, by the tracker's number: the side each was shown as, whether the body
+    // model said it, and the frames in a row the body model has said the other side since
+    struct TrackSide {
+        int track;
+        int side;
+        bool byBody;
+        int against;
+    };
+    std::vector<TrackSide> _trackSides;
     std::array<int, 2> _handFrames { { 0, 0 } };     // since the last log line: frames each hand was seen on,
     std::array<int, 2> _armFrames { { 0, 0 } };      // and of those, the ones its arm placed it
+    std::array<int, 3> _bodySides { { 0, 0, 0 } };   // and hands the body model said were the other hand, the same,
+                                                     // or couldn't say (both arms end near it)
     QElapsedTimer _sinceArmsLogged;
     glm::vec2 _faceCenter;   // the last face seen: the point between the eyes, and its width, in the frame's pixels
     float _faceWidth { 0.0f };

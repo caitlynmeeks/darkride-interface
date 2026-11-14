@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
@@ -206,6 +207,17 @@ const float ARM_SHOULDER_VISIBILITY = 0.5f;
 const float ARM_VISIBILITY = 0.3f;
 const float ARM_WRIST_MATCH = 1.5f;   // the body model's wrist within this many palm lengths of the hand model's
 const quint64 ARM_HOLD_FRAMES = 6;    // camera frames an arm seen is used for: the body model looks every other frame
+// which hand is which: the body model sees the whole person, and its left and right don't swap as the hand model's can
+// (a hand alone in the frame, its back to the camera). Where one arm ends at a hand, or of two the clearly nearer, the
+// hand is that arm's; against the hand model's word only an arm from the body model's latest look says so, and a hand
+// already shown changes side only when the body model says so a few frames in a row
+const quint64 ARM_SIDE_FRAMES = 3;    // the latest look: every other frame, and one frame late at most
+const float ARM_NEARER = 0.5f;        // where both arms end at a hand, the nearer wrist says, at most this share as far
+// against the hand model's word, the arm's wrist this near (palm lengths) and this well seen: a well-seen arm's wrist sits
+// within 0.2 of the hand's in test photos, and a misplaced one 1.15 away was the wrong word on test footage
+const float ARM_SIDE_MATCH = 0.75f;
+const float ARM_SIDE_VISIBILITY = 0.5f;
+const int ARM_SIDE_VOTES = 3;         // hand frames in a row the body model says a hand followed is the other (0.1 s)
 const float ARM_MIN_SPLIT = 0.45f;    // the upper arm's share of the arm, as measured, kept within a person's
 const float ARM_MAX_SPLIT = 0.62f;
 const qint64 ARMS_LOG_MS = 10000;     // a line in the log this often while hands are seen: how often the arms placed them
@@ -533,6 +545,10 @@ bool FaceTrackingPlugin::activate() {
         qCInfo(faceTracking) << "DARKRIDE_FACE_TRACKING_ARMS=0: hands placed from the face only, the elbows guessed, no"
                              << "palm search brought forward (for a measurement)";
     }
+    _swapSidesTest = _stillTest && qEnvironmentVariable("DARKRIDE_FACE_TRACKING_SWAP_HANDS") == "1";
+    if (_swapSidesTest) {
+        qCInfo(faceTracking) << "DARKRIDE_FACE_TRACKING_SWAP_HANDS=1: the hand model's left and right swapped (a test)";
+    }
     // pluginUpdate starts the tracker
     return true;
 }
@@ -633,6 +649,10 @@ void FaceTrackingPlugin::releaseHand(int side) {
     _handShown[side] = false;
     _handIn[side] = 0.0f;
     _handSentValid[side] = false;
+    // the tracker's numbers start again with it: what was shown on this side is forgotten
+    _trackSides.erase(std::remove_if(_trackSides.begin(), _trackSides.end(),
+                                     [side](const TrackSide& known) { return known.side == side; }),
+                      _trackSides.end());
 }
 
 void FaceTrackingPlugin::releaseChest() {
@@ -733,6 +753,7 @@ void FaceTrackingPlugin::trackArms(const FaceTracker::Output& output) {
         arm.fore = fore / foreLength;
         arm.split = glm::clamp(upperLength / (upperLength + foreLength), ARM_MIN_SPLIT, ARM_MAX_SPLIT);
         arm.wristPixel = glm::vec2(body.landmarks[wrist]);
+        arm.wristVisibility = body.visibility[wrist];
         arm.frame = output.frame;
         arm.seen = true;
     }
@@ -780,11 +801,19 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
     // and its shoulders and arms' reach, for the hands the arms place
     const Body body(inputCalibrationData, lean);
 
-    // the hands to follow, and which is which: the model's word for it, unless two say the same (the less sure is the
-    // other), or an unsure one is alone while one hand is followed (it's that one)
+    // the hands to follow, and which is which: the arm that ends at it, where the body model sees one (ARM_SIDE_FRAMES);
+    // else the hand model's word, unless two say the same (the less sure is the other), or an unsure one is alone while
+    // one hand is followed (it's that one)
     const float width = (float)output.frameSize.width();
     const float height = (float)output.frameSize.height();
-    std::vector<std::pair<const HandLandmarker::Hand*, int>> seen;
+    struct Seen {
+        const HandLandmarker::Hand* hand;
+        TrackSide sides;  // its side, and whether the body model said it
+        int said;         // the hand model's word, and the arms' gaps (a test's log)
+        float ownGap;
+        float otherGap;
+    };
+    std::vector<Seen> seen;
     // the palm's size in the frame's pixels and in meters, measured both ways; the landmarks' z (pixels from the wrist's
     // depth) keeps a tilted palm the same size
     auto palmSize = [](const HandLandmarker::Hand& hand, float& pixels, float& meters) {
@@ -799,13 +828,18 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
             pixels += glm::distance(hand.landmarks[bone[0]], hand.landmarks[bone[1]]);
         }
     };
+    // how far the body model's arm on that side ends from this hand's wrist, in the hand's palm lengths (the four
+    // measures' average); none where the arm isn't fresh
+    auto armGap = [&](int side, const HandLandmarker::Hand& hand, float pixels, quint64 frames = ARM_HOLD_FRAMES) {
+        const ArmShape& arm = _arms[side];
+        if (!arm.seen || output.frame - arm.frame > frames || pixels <= 0.0f) {
+            return std::numeric_limits<float>::max();
+        }
+        return glm::distance(arm.wristPixel, glm::vec2(hand.landmarks[HandLandmarker::WRIST])) / (0.25f * pixels);
+    };
     // whether the body model's arm on that side is fresh and ends at this hand's wrist (its fingers' side of it)
     auto armFor = [&](int side, const HandLandmarker::Hand& hand, float pixels) {
-        const ArmShape& arm = _arms[side];
-        const float palmLength = 0.25f * pixels;  // the four measures' average
-        return arm.seen && output.frame - arm.frame <= ARM_HOLD_FRAMES &&
-               glm::distance(arm.wristPixel, glm::vec2(hand.landmarks[HandLandmarker::WRIST])) <
-                   ARM_WRIST_MATCH * palmLength;
+        return armGap(side, hand, pixels) < ARM_WRIST_MATCH;
     };
     auto isPalmCut = [&](const HandLandmarker::Hand& hand) {
         return std::any_of(std::begin(PALM_LANDMARKS), std::end(PALM_LANDMARKS), [&](int landmark) {
@@ -815,32 +849,93 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
     };
     // (how sure each hand is, the tracker has judged already)
     for (const HandLandmarker::Hand& hand : output.hands.hands) {
-        if (!isPalmCut(hand)) {
-            seen.emplace_back(&hand, hand.right ? 1 : 0);
-            continue;
-        }
-        // a palm cut by the frame's edge (a hand coming up from below it) can't be measured, but where the body model
-        // sees the arm it ends, the arm places it: that arm's side
         float pixels;
         float meters;
         palmSize(hand, pixels, meters);
-        for (int side = 0; side < 2; side++) {
-            if (armFor(side, hand, pixels)) {
-                seen.emplace_back(&hand, side);
-                break;
+        // a palm cut by the frame's edge (a hand coming up from below it) can't be measured, so the hand model's word
+        // places nothing: where an arm ends at it, the arm places it, as that arm's side; where none does, it's left out
+        const bool cut = isPalmCut(hand);
+        const int said = (hand.right != _swapSidesTest) ? 1 : 0;
+        // the arm that ends at it, as the body model sees it: the one arm that does, or of two the clearly nearer (a
+        // hidden arm's wrist can be guessed at the other's hand)
+        const float ownGap = armGap(said, hand, pixels);
+        const float otherGap = armGap(1 - said, hand, pixels);
+        const bool otherNearer = otherGap < ownGap;
+        const float nearer = otherNearer ? otherGap : ownGap;
+        const float farther = otherNearer ? ownGap : otherGap;
+        int bodySide = -1;
+        if (nearer < ARM_WRIST_MATCH) {
+            if (farther >= ARM_WRIST_MATCH || nearer < ARM_NEARER * farther) {
+                bodySide = otherNearer ? 1 - said : said;
+            } else {
+                _bodySides[2]++;
+            }
+        }
+        // against the hand model, only an arm from the body model's latest look (ARM_SIDE_FRAMES) whose wrist is well
+        // seen and close (ARM_SIDE_MATCH); or at a cut palm, which the hand model's word can't place
+        if (bodySide == 1 - said && !cut &&
+            (armGap(bodySide, hand, pixels, ARM_SIDE_FRAMES) >= ARM_SIDE_MATCH ||
+             _arms[bodySide].wristVisibility < ARM_SIDE_VISIBILITY)) {
+            bodySide = -1;
+        }
+        // a hand followed keeps the side it's shown as: the body model turns it only by saying so ARM_SIDE_VOTES frames
+        // in a row (a moment's wrong word doesn't swap the arms), and what the body model said holds while it says
+        // nothing (an arm hidden a moment); a hand new in view takes the body model's word at once
+        TrackSide sides { hand.track, bodySide >= 0 ? bodySide : said, bodySide >= 0, 0 };
+        const auto last = std::find_if(_trackSides.begin(), _trackSides.end(),
+                                       [&](const TrackSide& known) { return known.track == hand.track; });
+        if (last != _trackSides.end()) {
+            if (bodySide < 0 && last->byBody) {
+                sides.side = last->side;
+                sides.byBody = true;
+            } else if (bodySide >= 0 && bodySide != last->side && last->against + 1 < ARM_SIDE_VOTES) {
+                sides.side = last->side;
+                sides.byBody = last->byBody;
+                sides.against = last->against + 1;
+            }
+        }
+        if (cut && !armFor(sides.side, hand, pixels)) {
+            continue;  // a cut palm no arm of its side ends at can't be measured
+        }
+        if (sides.byBody) {
+            _bodySides[sides.side == said ? 1 : 0]++;
+        }
+        seen.push_back({ &hand, sides, said, ownGap, otherGap });
+    }
+    if (seen.size() == 2 && seen[0].sides.side == seen[1].sides.side) {
+        // the one the body model didn't say, or else the less sure, is the other hand
+        Seen& change = seen[0].sides.byBody != seen[1].sides.byBody
+                           ? (seen[0].sides.byBody ? seen[1] : seen[0])
+                           : (seen[0].hand->handednessScore < seen[1].hand->handednessScore ? seen[0] : seen[1]);
+        change.sides.side = 1 - change.sides.side;
+    } else if (seen.size() == 1 && !seen[0].sides.byBody && seen[0].hand->handednessScore < SURE_HANDEDNESS &&
+               _handShown[0] != _handShown[1]) {
+        seen[0].sides.side = _handShown[0] ? 0 : 1;
+    }
+    if (_stillTest) {
+        // a test's log: each hand shown on another side than on the last frame, or, new in view, than the hand model said
+        for (const Seen& each : seen) {
+            const auto last = std::find_if(_trackSides.begin(), _trackSides.end(),
+                                           [&](const TrackSide& known) { return known.track == each.hand->track; });
+            if (each.sides.side != (last != _trackSides.end() ? last->side : each.said)) {
+                const glm::vec3& at = each.hand->landmarks[HandLandmarker::WRIST];
+                qCInfo(faceTracking).nospace()
+                    << "hand side: frame " << output.frame << " hand " << each.hand->track << " said "
+                    << (each.said ? "right " : "left ") << each.hand->handednessScore << " -> "
+                    << (each.sides.side ? "right" : "left") << (each.sides.byBody ? " by the body" : "")
+                    << "; wrist at " << at.x << "," << at.y << "; gaps own " << each.ownGap << " other "
+                    << each.otherGap;
             }
         }
     }
-    if (seen.size() == 2 && seen[0].second == seen[1].second) {
-        auto& lessSure = seen[0].first->handednessScore < seen[1].first->handednessScore ? seen[0] : seen[1];
-        lessSure.second = 1 - lessSure.second;
-    } else if (seen.size() == 1 && seen[0].first->handednessScore < SURE_HANDEDNESS &&
-               _handShown[0] != _handShown[1]) {
-        seen[0].second = _handShown[0] ? 0 : 1;
+    _trackSides.clear();
+    for (const Seen& each : seen) {
+        _trackSides.push_back(each.sides);
     }
 
-    for (const auto& [handPointer, side] : seen) {
-        const HandLandmarker::Hand& hand = *handPointer;
+    for (const Seen& each : seen) {
+        const HandLandmarker::Hand& hand = *each.hand;
+        const int side = each.sides.side;
         float pixels;
         float meters;
         palmSize(hand, pixels, meters);
@@ -943,10 +1038,13 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
             auto share = [](int part, int whole) { return whole > 0 ? (100 * part + whole / 2) / whole : 0; };
             qCInfo(faceTracking).nospace() << "hands placed by the arms: left " << share(_armFrames[0], _handFrames[0])
                                            << "% of " << _handFrames[0] << " frames, right "
-                                           << share(_armFrames[1], _handFrames[1]) << "% of " << _handFrames[1];
+                                           << share(_armFrames[1], _handFrames[1]) << "% of " << _handFrames[1]
+                                           << "; which hand, by the body: the other " << _bodySides[0] << ", the same "
+                                           << _bodySides[1] << ", unsure " << _bodySides[2];
         }
         _handFrames = { { 0, 0 } };
         _armFrames = { { 0, 0 } };
+        _bodySides = { { 0, 0, 0 } };
         _sinceArmsLogged.restart();
     }
 }
