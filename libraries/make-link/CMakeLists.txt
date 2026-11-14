@@ -9,6 +9,8 @@
 
 set(TARGET_NAME make-link)
 setup_hifi_library(Network Gui)
+# sanitizeText (MakeText::plain), the one rule for showing another computer's text
+link_hifi_libraries(shared)
 
 if (APPLE)
   # MakeKey: the builder's key in the login keychain; MakeBlender: the memory check (libproc is in libSystem)

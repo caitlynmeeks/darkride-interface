@@ -36,6 +36,7 @@
 #include <PointerEvent.h>
 #include <ResourceCache.h>
 #include <ResourceManager.h>
+#include <SanitizeText.h>
 #include <ScriptCaller.h>
 #include <SharedUtil.h>
 #include <shared/LocalFileAccessGate.h>
@@ -1419,12 +1420,8 @@ void WasmScriptEngine::callEntityMethod(const EntityItemID& entityID, const QStr
             const QString key = host->name + "\n" + methodName;
             if (_remoteRefusalsReported.size() < MAX_REMOTE_REFUSALS_REPORTED && !_remoteRefusalsReported.contains(key)) {
                 _remoteRefusalsReported.insert(key);
-                // the name is the other computer's own text: no control characters, at most 80 of them
-                QString shown;
-                for (const QChar c : methodName.left(80)) {
-                    shown += c.category() == QChar::Other_Control || c.category() == QChar::Other_Format ? QChar('?') : c;
-                }
-                scriptPrintedMessage("Method [ " + shown + " ] not remotely callable.");
+                // the name is the other computer's own text: one line, nothing invisible, at most 80 code points
+                scriptPrintedMessage("Method [ " + sanitizeTextOneLine(methodName, 80) + " ] not remotely callable.");
                 if (_remoteRefusalsReported.size() == MAX_REMOTE_REFUSALS_REPORTED) {
                     scriptPrintedMessage("Further methods not remotely callable are not shown.");
                 }
