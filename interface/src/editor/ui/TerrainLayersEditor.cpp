@@ -646,6 +646,9 @@ void TerrainLayersEditor::rebuildList() {
     _list->setCurrentRow(selectRow);
     _addButton->setEnabled(_stack.freeSlot() >= 0);
     _updating = false;
+    // the material menu's icons for pictures that were already here (a picture that arrives later brings its own
+    // refresh): without this only the first Inspector of a session showed them
+    refreshSwatches();
     markSelectedRow();
     showSelected();
     emit layersShown();
