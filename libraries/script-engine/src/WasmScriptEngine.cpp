@@ -1413,10 +1413,16 @@ void WasmScriptEngine::callEntityMethod(const EntityItemID& entityID, const QStr
             --_callDepth;
         }
         if (!allowed) {
-            // once per module and method: another computer may send these as fast as it likes
-            if (!_remoteRefusalsReported.contains(host->name + "\n" + methodName)) {
-                _remoteRefusalsReported.insert(host->name + "\n" + methodName);
+            // once per module and method, and at most MAX_REMOTE_REFUSALS_REPORTED in all: another computer may send
+            // these as fast as it likes, with a new method name each time
+            static const int MAX_REMOTE_REFUSALS_REPORTED = 64;
+            const QString key = host->name + "\n" + methodName;
+            if (_remoteRefusalsReported.size() < MAX_REMOTE_REFUSALS_REPORTED && !_remoteRefusalsReported.contains(key)) {
+                _remoteRefusalsReported.insert(key);
                 scriptPrintedMessage("Method [ " + methodName + " ] not remotely callable.");
+                if (_remoteRefusalsReported.size() == MAX_REMOTE_REFUSALS_REPORTED) {
+                    scriptPrintedMessage("Further methods not remotely callable are not shown.");
+                }
             }
             return;
         }
