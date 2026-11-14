@@ -440,7 +440,7 @@ macro(AUTOSCRIBE_SHADER_LIBS)
     # The optimizer and the validator: a pinned SPIRV-Tools built for this machine (cmake/externals/spirv-tools-host),
     # the same version on every platform, the target environment named (glslang writes Vulkan 1.0 modules). spirv-val
     # then checks every stored module: SHADER_VALIDATION_MODE "report" prints the invalid ones, "fail" fails the build.
-    set(SHADER_VALIDATION_MODE report)
+    set(SHADER_VALIDATION_MODE fail)
     if (NOT TARGET spirv-tools-host)
         add_subdirectory(${EXTERNAL_PROJECT_DIR}/spirv-tools-host ${EXTERNALS_BINARY_DIR}/spirv-tools-host)
     endif()
