@@ -251,6 +251,9 @@ public:
     /// route. The request's number, or 0 whichever check refused it (a kit can't learn which); the log counts
     /// characters, never the text.
     int testSend(const QString& text);
+    /// Tests only (Test.makeDockQueue, qa's rows for security's Q1/Q2): queue() without the real-input check, only into
+    /// the chat a test's Connect turned on, through the same entry as the person's Return; text only. Its place, or 0.
+    int testQueue(const QString& text);
     /// Tests only (Test.makeDockUndo; security 02:06 11-08): undoRequest() without the real-input check, only for a
     /// request the test's own Connect led to (testConnectTerminal, numbered from then on) while that run lasts: it
     /// ends wherever a test's chat ends and with any Connect not made by a test. The same checks as the button. The
@@ -302,7 +305,8 @@ private:
     bool canSend(const QString& text, bool whileWorking = false) const;
     QVariantList waiting() const;
     void sendWaiting();
-    void returnWaiting();
+    int queueNow(const QString& text, const QStringList& pictureIds);
+    void returnWaiting(const char* why);
     QString waitingRoute() const;
     /// send()'s work after its checks and the gate: the pictures, the link's send, the ask's row
     int sendNow(const QString& text, const QStringList& pictureIds);

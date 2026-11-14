@@ -295,13 +295,13 @@ MakeDock::MakeDock() {
     // an Allow covers one signed-in account (allowHash); the waiting line covers one account too
     QObject::connect(DependencyManager::get<AccountManager>().data(), &AccountManager::usernameChanged, this,
                      [this] {
-                         returnWaiting();
+                         returnWaiting("the account changed");
                          emit setupTextChanged();
                      });
     // the waiting line covers one world: another world, or none, gives it back
     auto worldChanged = [this] {
         ++_place;
-        returnWaiting();
+        returnWaiting("the world changed");
     };
     QObject::connect(&nodeList->getDomainHandler(), &DomainHandler::domainURLChanged, this, worldChanged);
     QObject::connect(&nodeList->getDomainHandler(), &DomainHandler::disconnectedFromDomain, this, worldChanged);
@@ -755,7 +755,7 @@ bool MakeDock::testMouse(const QString& objectName, const QPointF& from, const Q
 
 bool MakeDock::connectNow() {
     ++_connection;
-    returnWaiting();
+    returnWaiting("connected again");
     auto link = DependencyManager::get<MakeLink>();
     _reason.clear();
     _starting = false;
@@ -803,7 +803,7 @@ void MakeDock::endTestUndo() {
 
 void MakeDock::disconnect() {
     ++_connection;
-    returnWaiting();
+    returnWaiting("disconnected");
     _stopRequested = true;   // the person's own: never shown as Couldn't finish
     endTestChat();
     DependencyManager::get<MakeLink>()->disconnectLink();
@@ -828,7 +828,7 @@ bool MakeDock::setRoute(const QString& route) {
     }
     endTestChat();   // the person's own choice from now on, not a test's run
     if (plan != _route || chatChanged) {
-        returnWaiting();
+        returnWaiting("the route changed");
         _route = plan;
         routeSetting.set(plan);
         emit routeChanged();
@@ -894,12 +894,33 @@ int MakeDock::send(const QString& text, const QStringList& pictureIds) {
 }
 
 int MakeDock::queue(const QString& text, const QStringList& pictureIds) {
+    if (!canSend(text, true) || !takeRealInput("queue")) {
+        return 0;
+    }
+    return queueNow(text, pictureIds);
+}
+
+int MakeDock::testQueue(const QString& text) {
+    // only the chat a test turned on (as testSend): never the person's own chat nor the key route
+    const int place = _testChat && canSend(text, true) ? queueNow(text, QStringList()) : 0;
+    if (place <= 0) {
+        qCWarning(interfaceapp) << "Make: a test's queue refused";
+    }
+    return place;
+}
+
+// the one way into the line, after the checks: the line records where it was typed (security Q1); the log counts
+// characters, never the text
+int MakeDock::queueNow(const QString& text, const QStringList& pictureIds) {
     static const int MOST_WAITING = 20;
-    if (!canSend(text, true) || _waiting.size() >= MOST_WAITING || !takeRealInput("queue")) {
+    if (_waiting.size() >= MOST_WAITING) {
         return 0;
     }
     _waiting.append({ text, pictureIds, _connection, _place,
                       DependencyManager::get<AccountManager>()->getAccountInfo().getUsername(), waitingRoute() });
+    qCWarning(interfaceapp) << "Make: waiting line: queued" << text.size() << "characters," << pictureIds.size()
+                            << "pictures, place" << _waiting.size() << "behind request"
+                            << DependencyManager::get<MakeLink>()->currentRequest();
     emit waitingChanged();
     return _waiting.size();
 }
@@ -909,10 +930,11 @@ QString MakeDock::waitingRoute() const {
 }
 
 // the whole line out, unsent, for the box (security Q2: MakeDock empties it itself, whatever stopped or changed)
-void MakeDock::returnWaiting() {
+void MakeDock::returnWaiting(const char* why) {
     if (_waiting.isEmpty()) {
         return;
     }
+    qCWarning(interfaceapp) << "Make: waiting line:" << _waiting.size() << "back to the box, unsent:" << why;
     const QVariantList items = waiting();
     _waiting.clear();
     emit waitingChanged();
@@ -945,10 +967,13 @@ void MakeDock::sendWaiting() {
     const Waiting next = _waiting.first();
     const bool samePlace = next.connection == _connection && next.place == _place && next.route == waitingRoute() &&
         next.account == DependencyManager::get<AccountManager>()->getAccountInfo().getUsername();
-    if (_stopRequested || !samePlace || !canSend(next.text) || sendNow(next.text, next.pictures) <= 0) {
-        returnWaiting();
+    const char* why = _stopRequested ? "stopped" : !samePlace ? "not where it was typed" : !canSend(next.text) ? "can't send now" : nullptr;
+    const int request = why ? 0 : sendNow(next.text, next.pictures);
+    if (request <= 0) {
+        returnWaiting(why ? why : "the send was refused");
         return;
     }
+    qCWarning(interfaceapp) << "Make: waiting line: sent" << next.text.size() << "characters as request" << request;
     _waiting.removeFirst();
     emit waitingChanged();
     emit waitingSent(next.text);
@@ -1008,7 +1033,7 @@ bool MakeDock::answer(const QString& askId, bool allow) {
 }
 
 void MakeDock::stop() {
-    returnWaiting();   // Stop never sends something next: the line goes back to the box
+    returnWaiting("stopped");   // Stop never sends something next: the line goes back to the box
     _stopRequested = true;   // the person's own: never shown as Couldn't finish
     DependencyManager::get<MakeLink>()->stop();
     if (_route == "terminal") {

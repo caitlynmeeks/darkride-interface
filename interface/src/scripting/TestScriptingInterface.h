@@ -582,6 +582,16 @@ public slots:
     Q_INVOKABLE int makeDockSend(const QString& text);
 
     /**jsdoc
+     * Puts text in the Make dock's waiting line as the person's Return does while Claude works, without the keypress,
+     * for a kit (qa's rows for the waiting line). Only into the chat <code>Test.makeDockConnect("chat")</code> turned
+     * on; every check of the Return applies (connected, the chat line, working). Text only.
+     * @function Test.makeDockQueue
+     * @param {string} text - What to queue.
+     * @returns {number} Its place in line (1 is next), or 0.
+     */
+    Q_INVOKABLE int makeDockQueue(const QString& text);
+
+    /**jsdoc
      * Undo for a request, as the Make dock's Undo does, without the person's click, for a kit that checks Undo while
      * Claude may still edit the world (scripting's channel-kit.py <code>--mode chat-late</code>). Only a request made
      * after <code>Test.makeDockConnect</code> connected, while that run lasts: it ends with Disconnect, a refused
