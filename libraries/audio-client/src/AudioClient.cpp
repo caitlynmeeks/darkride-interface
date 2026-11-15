@@ -1908,9 +1908,16 @@ void AudioClient::setMuted(bool muted, bool emitSignal) {
         // thread
         QMetaObject::invokeMethod(this, [this] {
             if (!_noAudioInput && releaseInputWhileMuted(_inputDeviceInfo) && (_audioInput == nullptr) != _muted) {
+                // opening or releasing it can hold this thread for a second (the headset changing to or from its call
+                // mode), and the received audio and the output wait with it. That pause is this computer's: the
+                // received stream doesn't take it as the network's jitter (which grew its target past its buffer, and
+                // everyone went silent for 5-10 s, #81), and the output's starve check doesn't take the underruns just
+                // after it as a reason to grow the output buffer
+                _receivedAudioStream.expectLocalPause();
                 QElapsedTimer switchTime;
                 switchTime.start();
                 switchInputToAudioDevice(_inputDeviceInfo);
+                _outputStarveChecksToSkip = 2;
                 qCDebug(audioclient) << (_muted ? "Muted: Bluetooth microphone released in"
                                                 : "Unmuted: Bluetooth microphone opened in")
                                      << switchTime.nsecsElapsed() / 1.0e6 << "ms";
@@ -2237,6 +2244,16 @@ void AudioClient::setHeadsetPluggedIn(bool pluggedIn) {
 
 void AudioClient::outputNotify() {
     int recentUnfulfilled = _audioOutputIODevice.getRecentUnfulfilledReads();
+    if (_outputStarveChecksToSkip > 0) {
+        // the output ran dry while this thread was held up switching the microphone (setMuted), not because its buffer
+        // is too small. Two checks, since that pause's underruns land in the first check after it, or in the second if
+        // the first came before the output's first read
+        _outputStarveChecksToSkip--;
+        if (recentUnfulfilled > 0) {
+            qCDebug(audioclient, "Starve after a microphone switch, %d unfulfilled reads, not counted", recentUnfulfilled);
+        }
+        return;
+    }
     if (recentUnfulfilled > 0) {
         qCDebug(audioclient, "Starve detected, %d new unfulfilled reads", recentUnfulfilled);
 

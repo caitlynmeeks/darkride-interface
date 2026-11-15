@@ -391,6 +391,7 @@ private:
 
     quint64 _outputStarveDetectionStartTimeMsec{ 0 };
     int _outputStarveDetectionCount { 0 };
+    int _outputStarveChecksToSkip { 0 };  // outputNotify's checks left to skip after a microphone switch (setMuted)
 
     Setting::Handle<int> _outputBufferSizeFrames{"audioOutputBufferFrames", DEFAULT_BUFFER_FRAMES};
     int _sessionOutputBufferSizeFrames{ _outputBufferSizeFrames.get() };

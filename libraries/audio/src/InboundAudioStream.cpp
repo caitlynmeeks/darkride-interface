@@ -452,6 +452,12 @@ void InboundAudioStream::setToStarved() {
     // be considered refilled. in that case, there's no need to set _isStarved to true.
     _isStarved = (_ringBuffer.framesAvailable() < _desiredJitterBufferFrames);
 
+    // a starve while this computer itself held up the packets (expectLocalPause) says nothing about the network: it is
+    // counted, but stays out of the history and doesn't grow the target
+    if (_localPauseExpected.load(std::memory_order_acquire)) {
+        return;
+    }
+
     // record the time of this starve in the starve history
     quint64 now = usecTimestampNow();
     _starveHistory.insert(now);
@@ -480,7 +486,11 @@ void InboundAudioStream::setToStarved() {
             // the window max gap, then we should use that value to calculate desired frames.
             int framesSinceLastPacket = ceilf((float)(now - _lastPacketReceivedTime)
                                               / (float)AudioConstants::NETWORK_FRAME_USECS);
-            calculatedJitterBufferFrames = std::max(_calculatedJitterBufferFrames, framesSinceLastPacket);
+            // never past what the buffer can fill up to: a target over that is never reached, and the stream stayed
+            // starved and silent until the 10 s reduction window let go of the gap (a 1 s gap set 106 frames on a
+            // 100-frame buffer: #81's ~10 s of silence, #75's 20 s after two stalls)
+            calculatedJitterBufferFrames = std::min(std::max(_calculatedJitterBufferFrames, framesSinceLastPacket),
+                                                    maxDesiredJitterBufferFrames());
             // make sure _desiredJitterBufferFrames does not become lower here
             if (calculatedJitterBufferFrames >= _desiredJitterBufferFrames) {
                 _desiredJitterBufferFrames = calculatedJitterBufferFrames;
@@ -502,6 +512,12 @@ void InboundAudioStream::setDynamicJitterBufferEnabled(bool enable) {
     _dynamicJitterBufferEnabled = enable;
 }
 
+int InboundAudioStream::maxDesiredJitterBufferFrames() const {
+    // one under the capacity less MAX_FRAMES_OVER_DESIRED, so the drop of old frames (over the target by more than
+    // that) can still happen in a full buffer: a 100-frame buffer's target stops at 89
+    return std::max(1, _ringBuffer.getFrameCapacity() - MAX_FRAMES_OVER_DESIRED - 1);
+}
+
 void InboundAudioStream::setStaticJitterBufferFrames(int staticJitterBufferFrames) {
     _staticJitterBufferFrames = staticJitterBufferFrames;
     if (!_dynamicJitterBufferEnabled) {
@@ -515,6 +531,16 @@ void InboundAudioStream::packetReceivedUpdateTimingStats() {
     // discard the first few packets we receive since they usually have gaps that aren't represensative of normal jitter
     const quint32 NUM_INITIAL_PACKETS_DISCARD = 1000; // 10s
     quint64 now = usecTimestampNow();
+
+    // the first packet after this computer held up the packets itself (expectLocalPause): its gap is that hold-up, not
+    // the network's jitter, so it isn't measured. A plain read first: on every packet (and on the mixer, every stream's),
+    // the exchange only when it is set
+    if (_localPauseExpected.load(std::memory_order_relaxed) &&
+        _localPauseExpected.exchange(false, std::memory_order_acq_rel)) {
+        _lastPacketReceivedTime = now;
+        return;
+    }
+
     if (_incomingSequenceNumberStats.getReceived() > NUM_INITIAL_PACKETS_DISCARD) {
         quint64 gap = now - _lastPacketReceivedTime;
         _timeGapStatsForStatsPacket.update(gap);

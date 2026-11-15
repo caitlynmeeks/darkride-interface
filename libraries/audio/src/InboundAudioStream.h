@@ -12,6 +12,8 @@
 #ifndef hifi_InboundAudioStream_h
 #define hifi_InboundAudioStream_h
 
+#include <atomic>
+
 #include <Node.h>
 #include <NodeData.h>
 #include <NumericalConstants.h>
@@ -68,6 +70,12 @@ public:
 
     void setToStarved();
 
+    /// Called just before this computer holds up the thread that receives the packets (the audio client's, opening a
+    /// microphone; a Bluetooth headset's can take a second): until the next packet arrives, the time since the last one
+    /// is that hold-up, not the network's jitter, so it doesn't grow the jitter buffer's target or count as a gap.
+    /// Safe from any thread.
+    void expectLocalPause() { _localPauseExpected.store(true, std::memory_order_release); }
+
     void setDynamicJitterBufferEnabled(bool enable);
     void setStaticJitterBufferFrames(int staticJitterBufferFrames);
 
@@ -116,6 +124,10 @@ public slots:
 
 private:
     void packetReceivedUpdateTimingStats();
+
+    /// the most the dynamic target may grow to: what the ring buffer holds, less the frames it may sit over the target
+    /// before old ones are dropped, so a stream at this target can always fill up to it and leave its starve
+    int maxDesiredJitterBufferFrames() const;
 
     void popSamplesNoCheck(int samples);
     void framesAvailableChanged();
@@ -172,6 +184,7 @@ protected:
     SequenceNumberStats _incomingSequenceNumberStats;
 
     quint64 _lastPacketReceivedTime { 0 };
+    std::atomic<bool> _localPauseExpected { false };  // expectLocalPause(), until the next packet
     MovingMinMaxAvg<quint64> _timeGapStatsForDesiredCalcOnTooManyStarves { 0, WINDOW_SECONDS_FOR_DESIRED_CALC_ON_TOO_MANY_STARVES };
     int _calculatedJitterBufferFrames { 0 };
     MovingMinMaxAvg<quint64> _timeGapStatsForDesiredReduction { 0, WINDOW_SECONDS_FOR_DESIRED_REDUCTION };
