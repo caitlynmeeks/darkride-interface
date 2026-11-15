@@ -9,7 +9,6 @@
 //
 
 import QtQuick 2.5
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
 
 import "qrc:///qml/stylesUit"
 
@@ -119,20 +118,18 @@ Column {
             }
         }
 
-        LinearGradient {
+        // Qt 6: a straight vertical gradient is the Rectangle's own (no effect, no shader built at run time)
+        Rectangle {
             id: bottomBar
             visible: desktop.gradientsSupported && isCollapsible
             width: frame.width
             height: visible ? 4 : 0
             x: -hifi.dimensions.contentMargin.x
             anchors.top: heading.bottom
-            start: Qt.point(0, 0)
-            end: Qt.point(0, 4)
             gradient: Gradient {
                 GradientStop { position: 0.0; color: hifi.colors.darkGray }
                 GradientStop { position: 1.0; color: hifi.colors.baseGray }  // Equivalent of darkGray0 over baseGray background.
             }
-            cached: true
         }
     }
 }

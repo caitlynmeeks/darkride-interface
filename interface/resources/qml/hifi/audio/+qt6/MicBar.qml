@@ -15,7 +15,7 @@
 //
 
 import QtQuick 2.5
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects   // Qt 6: MultiEffect (precompiled shaders), not Qt5Compat.GraphicalEffects; the Qt 5 file is beside this +qt6 folder
 
 import TabletScriptingInterface 1.0
 
@@ -117,10 +117,16 @@ Item {
                     source: micBar.mode === "muted" || micBar.mode === "waiting"
                         ? "qrc:///icons/bar/audio-muted.svg" : "qrc:///icons/bar/audio.svg"
                 }
-                ColorOverlay {
+                // Qt 6: ColorOverlay's look by MultiEffect: brightness 1 makes the source white, colorization 1 then gives the colour;
+                // colorization gets the colour opaque and its alpha is the effect's opacity, as ColorOverlay multiplied it in
+                MultiEffect {
+                    property color color: micBar.iconColor
                     anchors.fill: parent
                     source: glyph
-                    color: micBar.iconColor
+                    brightness: 1.0
+                    colorization: 1.0
+                    colorizationColor: Qt.rgba(color.r, color.g, color.b, 1)
+                    opacity: color.a
                 }
             }
 

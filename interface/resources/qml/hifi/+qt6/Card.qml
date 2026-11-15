@@ -13,7 +13,8 @@
 
 import Hifi 1.0
 import QtQuick 2.5
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import Qt5Compat.GraphicalEffects   // Qt 6: the DropShadows, until they move to MultiEffect too (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects   // the badge's tint (MultiEffect)
 import TabletScriptingInterface 1.0
 
 import "qrc:///qml/hifi/toolbars"
@@ -290,11 +291,17 @@ Item {
         fillMode: Image.PreserveAspectFit
         source: "qrc:///icons/standalone-optimized.svg"
     }
-    ColorOverlay {
+    // Qt 6: ColorOverlay's look by MultiEffect: brightness 1 makes the source white, colorization 1 then gives the colour;
+    // colorization gets the colour opaque and its alpha is the effect's opacity, as ColorOverlay multiplied it in
+    MultiEffect {
+        property color color: hifi.colors.blueHighlight
         anchors.fill: standaloneOptomizedBadge
         source: standaloneOptomizedBadge
-        color: hifi.colors.blueHighlight
         visible: root.standaloneOptimized && isConcurrency
+        brightness: 1.0
+        colorization: 1.0
+        colorizationColor: Qt.rgba(color.r, color.g, color.b, 1)
+        opacity: color.a
     }
 
     StateImage {
