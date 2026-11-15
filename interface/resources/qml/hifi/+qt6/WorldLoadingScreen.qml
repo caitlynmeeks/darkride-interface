@@ -17,6 +17,7 @@
 
 import QtQuick 2.15
 import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects
 
 Item {
     id: root
@@ -116,12 +117,18 @@ Item {
                 anchors.fill: parent
                 radius: 22
                 visible: false
+                layer.enabled: true   // Qt 6: MultiEffect's mask reads a layer or an image
             }
-            OpacityMask {
+            // Qt 6: OpacityMask's look by MultiEffect's mask; threshold 0.5 with spread 1 keeps the soft edge pixels soft
+            // (the defaults cut every mask pixel above 0 to fully shown). The shadow under it moves off Qt5Compat later.
+            MultiEffect {
                 id: cardRounded
                 anchors.fill: parent
                 source: cardImage
+                maskEnabled: true
                 maskSource: cardShape
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
                 visible: false
             }
             DropShadow {

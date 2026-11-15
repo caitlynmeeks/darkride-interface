@@ -10,7 +10,7 @@
 //
 
 import QtQuick 2.5
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects
 
 Item {
     property var peak;
@@ -77,12 +77,28 @@ Item {
             }
         }
 
-        LinearGradient {
-            anchors { fill: mask }
-            source: mask
-            start: Qt.point(0, 0);
-            end: Qt.point(bar.width, 0);
+        // Qt 6: LinearGradient's look (the gradient across the whole bar, shown only where the level's rounded shape is) by a
+        // plain gradient the bar's size and MultiEffect's mask; threshold 0.5 with spread 1 keeps the shape's soft edge
+        // pixels soft (the defaults cut every mask pixel above 0 to fully shown). The shape above stays drawn under it, as before.
+        Item {
+            id: levelShape;
+            anchors { fill: parent }
+            visible: false;
+            layer.enabled: true;   // MultiEffect's mask reads a layer or an image
+
+            Rectangle {
+                width: mask.width;
+                height: mask.height;
+                radius: mask.radius;
+            }
+        }
+
+        Rectangle {
+            id: levelGradient;
+            anchors { fill: parent }
+            visible: false;
             gradient: Gradient {
+                orientation: Gradient.Horizontal;
                 GradientStop {
                     position: 0;
                     color: colors.greenStart;
@@ -96,6 +112,15 @@ Item {
                     color: colors.yellow;
                 }
             }
+        }
+
+        MultiEffect {
+            anchors { fill: parent }
+            source: levelGradient;
+            maskEnabled: true;
+            maskSource: levelShape;
+            maskThresholdMin: 0.5;
+            maskSpreadAtMin: 1.0;
         }
     }
 }

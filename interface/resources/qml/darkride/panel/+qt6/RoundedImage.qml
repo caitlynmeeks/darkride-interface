@@ -13,7 +13,7 @@
 
 import QtQuick 2.15
 import QtQuick.Window 2.15
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects
 import "qrc:///qml/darkride/panel"
 
 Item {
@@ -26,20 +26,30 @@ Item {
     property int fillMode: Image.PreserveAspectCrop
     readonly property bool ready: image.status === Image.Ready
 
+    // the rounded shape, drawn only into its own layer: the mask below reads its alpha
+    Item {
+        id: shape
+        anchors.fill: parent
+        visible: false
+        layer.enabled: picture.radius > 0
+        Rectangle {
+            width: parent.width
+            height: parent.height + (picture.roundBottom ? 0 : picture.radius)
+            radius: picture.radius
+        }
+    }
+
     Item {
         id: content
         anchors.fill: parent
         layer.enabled: picture.radius > 0
-        layer.effect: OpacityMask {
-            maskSource: Item {
-                width: content.width
-                height: content.height
-                Rectangle {
-                    width: parent.width
-                    height: parent.height + (picture.roundBottom ? 0 : picture.radius)
-                    radius: picture.radius
-                }
-            }
+        // Qt 6: OpacityMask's look by MultiEffect's mask; threshold 0.5 with spread 1 keeps the shape's soft edge pixels
+        // soft (the defaults cut every mask pixel above 0 to fully shown)
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: shape
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
         }
 
         Rectangle {
