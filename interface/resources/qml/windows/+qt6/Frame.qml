@@ -9,7 +9,6 @@
 //
 
 import QtQuick 2.5
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
 
 import stylesUit 1.0
 import "qrc:///qml/js/Utils.js" as Utils
@@ -33,8 +32,9 @@ Item {
     // beyond the window via negative margin sizes
     anchors.fill: parent
 
+    // Qt 6: no focusShadow here. The Qt 5 file's RadialGradient behind a focused window has both stops fully transparent,
+    // so it draws nothing; its cached window-and-a-half texture is left out
     children: [
-        focusShadow,
         decoration,
         debugZ,
         sizeDrag
@@ -53,27 +53,6 @@ Item {
         newSize = Utils.clampVector(newSize, window.minSize, window.maxSize);
         window.width = newSize.x
         window.height = newSize.y
-    }
-
-    RadialGradient {
-        id: focusShadow
-        width: 1.66 * window.width
-        height: 1.66 * window.height
-        x: (window.width - width) / 2
-        y: window.height / 2 - 0.375 * height
-        visible: gradientsSupported && window && window.focus && window.content.visible
-        gradient: Gradient {
-            // GradientStop position 0.5 is at full circumference of circle that fits inside the square.
-            // GradientStop { position: 0.0; color: "#ff000000" }    // black, 100% opacity
-            // GradientStop { position: 0.333; color: "#1f000000" }  // black, 12% opacity
-            // GradientStop { position: 0.5; color: "#00000000" }    // black, 0% opacity
-            // GradientStop { position: 1.0; color: "#00000000" }
-
-            // the background behind the frame? should be transparent
-            GradientStop { position: 0.0; color: "#00000000" }
-            GradientStop { position: 1.0; color: "#00000000" }
-        }
-        cached: true
     }
 
     MouseArea {
