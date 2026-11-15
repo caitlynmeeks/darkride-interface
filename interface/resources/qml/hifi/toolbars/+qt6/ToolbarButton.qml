@@ -1,5 +1,5 @@
 import QtQuick 2.5
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects
 import TabletScriptingInterface 1.0
 import DarkridePanels 1.0
 
@@ -144,6 +144,12 @@ Item {
         height: button.size
         radius: isTablet ? 12 : 4
         visible: false
+        // Qt 6: drawn only into its own layer, which the masks below read (MultiEffect's mask takes a layer or an image);
+        // OpacityMask's look by MultiEffect's mask: threshold 0.5 with spread 1 keeps the soft edge pixels soft (the
+        // defaults cut every mask pixel above 0 to fully shown). Smooth sampling, as OpacityMask read its mask: the active
+        // state's smaller layers stretch this mask over themselves
+        layer.enabled: true
+        layer.smooth: true
     }
 
     // a skin's frame behind the whole button, icon and caption
@@ -172,8 +178,11 @@ Item {
         visible: isActive && !(button.skinFrame && button.skinFrame.checked)
 
         layer.enabled: true
-        layer.effect: OpacityMask {
+        layer.effect: MultiEffect {
+            maskEnabled: true
             maskSource: roundedIconMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
         }
     }
 
@@ -191,8 +200,11 @@ Item {
         color: button.backgroundColor
 
         layer.enabled: true
-        layer.effect: OpacityMask {
+        layer.effect: MultiEffect {
+            maskEnabled: true
             maskSource: roundedIconMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
         }
     }
 
@@ -217,8 +229,11 @@ Item {
         sourceSize.height: button.iconSize
 
         layer.enabled: iconPadding <= 0
-        layer.effect: OpacityMask {
+        layer.effect: MultiEffect {
+            maskEnabled: true
             maskSource: roundedIconMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
         }
     }
 
@@ -234,8 +249,11 @@ Item {
         visible: isEntered
 
         layer.enabled: true
-        layer.effect: OpacityMask {
+        layer.effect: MultiEffect {
+            maskEnabled: true
             maskSource: roundedIconMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
         }
     }
 
