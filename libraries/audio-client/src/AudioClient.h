@@ -391,6 +391,12 @@ private:
 
     quint64 _outputStarveDetectionStartTimeMsec{ 0 };
     int _outputStarveDetectionCount { 0 };
+    int _outputStarveChecksToSkip { 0 };  // outputNotify's checks left to skip after a microphone switch (setMuted)
+    // a Bluetooth microphone released while muted (setMuted): the visitor's input volume and the device, for its reopen
+    // on unmute; the volume is < 0 before any release
+    float _releasedInputVolume { -1.0f };
+    hifi::audio::Device _releasedInputDevice;
+    bool _reopenWithReleasedVolume { false };  // set only around setMuted's switchInputToAudioDevice
 
     Setting::Handle<int> _outputBufferSizeFrames{"audioOutputBufferFrames", DEFAULT_BUFFER_FRAMES};
     int _sessionOutputBufferSizeFrames{ _outputBufferSizeFrames.get() };

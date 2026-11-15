@@ -469,14 +469,18 @@ HifiAudioDeviceInfo getNamedAudioDeviceForMode(QAudio::Mode mode, const QString&
 #ifdef Q_OS_WIN
 QString getWinDeviceName(IMMDevice* pEndpoint) {
     QString deviceName;
-    IPropertyStore* pPropertyStore;
-    pEndpoint->OpenPropertyStore(STGM_READ, &pPropertyStore);
+    IPropertyStore* pPropertyStore = nullptr;
+    if (FAILED(pEndpoint->OpenPropertyStore(STGM_READ, &pPropertyStore)) || !pPropertyStore) {
+        return deviceName;
+    }
     PROPVARIANT pv;
     PropVariantInit(&pv);
     HRESULT hr = pPropertyStore->GetValue(PKEY_Device_FriendlyName, &pv);
     pPropertyStore->Release();
     pPropertyStore = nullptr;
-    deviceName = QString::fromWCharArray((wchar_t*)pv.pwszVal);
+    if (SUCCEEDED(hr) && pv.vt == VT_LPWSTR && pv.pwszVal) {
+        deviceName = QString::fromWCharArray((wchar_t*)pv.pwszVal);
+    }
     if (!IsWindows8OrGreater()) {
         // Windows 7 provides only the 31 first characters of the device name.
         const DWORD QT_WIN7_MAX_AUDIO_DEVICENAME_LEN = 31;
@@ -1788,14 +1792,110 @@ static bool isBluetoothDevice(const QString& name) {
     }
     return false;
 }
+#elif defined(Q_OS_WIN)
+// whether this audio endpoint's sound goes through a Bluetooth driver: the driver (the kernel streaming filter the
+// endpoint is connected to) has a device path under a Bluetooth enumerator, and every Bluetooth enumerator's name
+// starts with BTH (a headset's microphone is under BTHHFENUM, the hands-free profile)
+static bool isBluetoothEndpoint(IMMDevice* endpoint) {
+    bool isBluetooth = false;
+    IDeviceTopology* endpointTopology = nullptr;
+    IConnector* endpointConnector = nullptr;
+    IConnector* driverConnector = nullptr;
+    IPart* driverPart = nullptr;
+    IDeviceTopology* driverTopology = nullptr;
+    LPWSTR driverId = nullptr;
+    if (SUCCEEDED(endpoint->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr, (void**)&endpointTopology)) &&
+        SUCCEEDED(endpointTopology->GetConnector(0, &endpointConnector)) &&
+        SUCCEEDED(endpointConnector->GetConnectedTo(&driverConnector)) &&
+        SUCCEEDED(driverConnector->QueryInterface(__uuidof(IPart), (void**)&driverPart)) &&
+        SUCCEEDED(driverPart->GetTopologyObject(&driverTopology)) &&
+        SUCCEEDED(driverTopology->GetDeviceId(&driverId)) && driverId) {
+        // e.g. "{2}.\\?\bthhfenum#{0000111e-...}..." for a Bluetooth headset's microphone. Only the enumerator (between
+        // "\\?\" and the first "#") is kept and logged: the rest of a Bluetooth path can carry the headset's address
+        const QString id = QString::fromWCharArray(driverId).toLower();
+        CoTaskMemFree(driverId);
+        QString enumerator;
+        const int prefix = id.indexOf("\\\\?\\");
+        if (prefix >= 0) {
+            const int nameStart = prefix + 4;
+            const int nameEnd = id.indexOf('#', nameStart);
+            if (nameEnd > nameStart) {
+                enumerator = id.mid(nameStart, nameEnd - nameStart);
+            }
+        }
+        isBluetooth = enumerator.startsWith("bth");
+        qCDebug(audioclient) << "Audio device driver's enumerator:" << (enumerator.isEmpty() ? "unknown" : enumerator)
+                             << (isBluetooth ? "(Bluetooth)" : "(not Bluetooth)");
+    }
+    if (driverTopology) {
+        driverTopology->Release();
+    }
+    if (driverPart) {
+        driverPart->Release();
+    }
+    if (driverConnector) {
+        driverConnector->Release();
+    }
+    if (endpointConnector) {
+        endpointConnector->Release();
+    }
+    if (endpointTopology) {
+        endpointTopology->Release();
+    }
+    return isBluetooth;
+}
+
+// whether the active microphone of this name (as Qt's WASAPI backend names it: the endpoint's friendly name) is a
+// Bluetooth one
+static bool isBluetoothDevice(const QString& name) {
+    QElapsedTimer lookupTime;
+    lookupTime.start();
+    const HRESULT comInit = CoInitialize(nullptr);  // RPC_E_CHANGED_MODE: COM is already set up on this thread; usable
+    bool isBluetooth = false;
+    IMMDeviceEnumerator* enumerator = nullptr;
+    IMMDeviceCollection* endpoints = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                   (void**)&enumerator)) &&
+        SUCCEEDED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &endpoints))) {
+        UINT count = 0;
+        endpoints->GetCount(&count);
+        for (UINT i = 0; i < count && !isBluetooth; i++) {
+            IMMDevice* endpoint = nullptr;
+            if (FAILED(endpoints->Item(i, &endpoint)) || !endpoint) {
+                continue;
+            }
+            if (getWinDeviceName(endpoint).trimmed() == name.trimmed()) {
+                isBluetooth = isBluetoothEndpoint(endpoint);
+            }
+            endpoint->Release();
+        }
+    }
+    if (endpoints) {
+        endpoints->Release();
+    }
+    if (enumerator) {
+        enumerator->Release();
+    }
+    if (SUCCEEDED(comInit)) {
+        CoUninitialize();
+    }
+    // the lookup runs on the audio client's thread: its time says whether mute and unmute need a cached answer
+    qCDebug(audioclient) << "Bluetooth check for" << name << ":" << (isBluetooth ? "Bluetooth" : "not Bluetooth")
+                         << "in" << lookupTime.nsecsElapsed() / 1.0e6 << "ms";
+    return isBluetooth;
+}
 #endif
 
 // Muted, a Bluetooth microphone isn't kept open: an open one holds the headset in its call mode (mono, narrow band), so
 // other apps' music goes thin. A built-in, USB or wired one stays open, for the "you're muted" warning and the level
-// meter. Only on macOS for now; elsewhere every microphone stays open, as before.
+// meter. On macOS and Windows (Windows 8 and later); elsewhere every microphone stays open, as before. The check costs
+// a device lookup only when the microphone is opened, switched, muted or unmuted.
 static bool releaseInputWhileMuted(const HifiAudioDeviceInfo& inputDeviceInfo) {
-#ifdef __APPLE__
+#if defined(__APPLE__)
     return !inputDeviceInfo.getDevice().isNull() && isBluetoothDevice(hifi::audio::deviceName(inputDeviceInfo.getDevice()));
+#elif defined(Q_OS_WIN)
+    return IsWindows8OrGreater() && !inputDeviceInfo.getDevice().isNull() &&
+        isBluetoothDevice(hifi::audio::deviceName(inputDeviceInfo.getDevice()));
 #else
     return false;
 #endif
@@ -1808,7 +1908,30 @@ void AudioClient::setMuted(bool muted, bool emitSignal) {
         // thread
         QMetaObject::invokeMethod(this, [this] {
             if (!_noAudioInput && releaseInputWhileMuted(_inputDeviceInfo) && (_audioInput == nullptr) != _muted) {
+                // opening or releasing it can hold this thread for a second (the headset changing to or from its call
+                // mode), and the received audio and the output wait with it. That pause is this computer's: the
+                // received stream doesn't take it as the network's jitter (which grew its target past its buffer, and
+                // everyone went silent for 5-10 s, #81), and the output's starve check doesn't take the underruns just
+                // after it as a reason to grow the output buffer
+                _receivedAudioStream.expectLocalPause();
+                // the visitor's input volume stays with the microphone across its release and reopen: the reopened
+                // device doesn't take its own default volume, and nothing is announced (a world script hearing
+                // inputVolumeChanged on every unmute would learn the visitor wears a Bluetooth headset)
+                const bool releasing = _audioInput != nullptr;
+                if (releasing) {
+                    _releasedInputVolume = (float)_audioInput->volume();
+                    _releasedInputDevice = _inputDeviceInfo.getDevice();
+                }
+                _reopenWithReleasedVolume = !releasing && _releasedInputVolume >= 0.0f &&
+                    _releasedInputDevice == _inputDeviceInfo.getDevice();
+                QElapsedTimer switchTime;
+                switchTime.start();
                 switchInputToAudioDevice(_inputDeviceInfo);
+                _reopenWithReleasedVolume = false;
+                _outputStarveChecksToSkip = 2;
+                qCDebug(audioclient) << (_muted ? "Muted: Bluetooth microphone released in"
+                                                : "Unmuted: Bluetooth microphone opened in")
+                                     << switchTime.nsecsElapsed() / 1.0e6 << "ms";
             }
         }, Qt::QueuedConnection);
         if (emitSignal) {
@@ -1966,8 +2089,8 @@ bool AudioClient::switchInputToAudioDevice(const HifiAudioDeviceInfo inputDevice
     }
 
     // Muted, a chosen Bluetooth microphone isn't opened (the dummy input stands in), so nothing holds it: the headset
-    // keeps its stereo music mode, and macOS shows no microphone in use. setMuted opens it. With --noAudioInput, no
-    // microphone is ever opened.
+    // keeps its stereo music mode, and the system shows no microphone in use (macOS, Windows). setMuted opens it. With
+    // --noAudioInput, no microphone is ever opened.
     const bool releaseMicrophone = !inputDeviceInfo.getDevice().isNull() &&
         (_noAudioInput || (_muted && releaseInputWhileMuted(inputDeviceInfo)));
 
@@ -2013,8 +2136,13 @@ bool AudioClient::switchInputToAudioDevice(const HifiAudioDeviceInfo inputDevice
 #else
                 _audioInput->setBufferSize(_numInputCallbackBytes);
 #endif
-                // different audio input devices may have different volumes
-                emit inputVolumeChanged(_audioInput->volume());
+                if (_reopenWithReleasedVolume) {
+                    // the same microphone, reopened on unmute (setMuted): it keeps the visitor's volume
+                    _audioInput->setVolume(_releasedInputVolume);
+                } else {
+                    // different audio input devices may have different volumes
+                    emit inputVolumeChanged(_audioInput->volume());
+                }
 
                 // how do we want to handle input working, but output not working?
                 int numFrameSamples = calculateNumberOfFrameSamples(_numInputCallbackBytes);
@@ -2132,13 +2260,26 @@ void AudioClient::setHeadsetPluggedIn(bool pluggedIn) {
 
 void AudioClient::outputNotify() {
     int recentUnfulfilled = _audioOutputIODevice.getRecentUnfulfilledReads();
+    if (_outputStarveChecksToSkip > 0) {
+        // the output ran dry while this thread was held up switching the microphone (setMuted), not because its buffer
+        // is too small. Two checks, since that pause's underruns land in the first check after it, or in the second if
+        // the first came before the output's first read
+        _outputStarveChecksToSkip--;
+        if (recentUnfulfilled > 0) {
+            qCDebug(audioclient, "Starve after a microphone switch, %d unfulfilled reads, not counted", recentUnfulfilled);
+        }
+        return;
+    }
     if (recentUnfulfilled > 0) {
         qCDebug(audioclient, "Starve detected, %d new unfulfilled reads", recentUnfulfilled);
 
         if (_outputStarveDetectionEnabled.get()) {
             quint64 now = usecTimestampNow() / 1000;
-            int dt = (int)(now - _outputStarveDetectionStartTimeMsec);
-            if (dt > STARVE_DETECTION_PERIOD) {
+            // compared unsigned: the window starts at 0 (never), and the milliseconds since 1970 don't fit an int, which
+            // made the first window negative and never-ending, so a session's first few starves ever doubled the buffer
+            quint64 sinceStart = now - _outputStarveDetectionStartTimeMsec;
+            int dt = (int)std::min(sinceStart, (quint64)STARVE_DETECTION_PERIOD + 1);
+            if (sinceStart > (quint64)STARVE_DETECTION_PERIOD) {
                 _outputStarveDetectionStartTimeMsec = now;
                 _outputStarveDetectionCount = 0;
             } else {
@@ -2593,6 +2734,11 @@ void AudioClient::startThread() {
 }
 
 void AudioClient::setInputVolume(float volume, bool emitSignal) {
+    if (!_audioInput && _releasedInputVolume >= 0.0f) {
+        // a Bluetooth microphone released while muted: the volume is kept for its reopen
+        _releasedInputVolume = volume;
+        return;
+    }
     if (_audioInput && volume != (float)_audioInput->volume()) {
         _audioInput->setVolume(volume);
         if (emitSignal) {
