@@ -2242,8 +2242,11 @@ void AudioClient::outputNotify() {
 
         if (_outputStarveDetectionEnabled.get()) {
             quint64 now = usecTimestampNow() / 1000;
-            int dt = (int)(now - _outputStarveDetectionStartTimeMsec);
-            if (dt > STARVE_DETECTION_PERIOD) {
+            // compared unsigned: the window starts at 0 (never), and the milliseconds since 1970 don't fit an int, which
+            // made the first window negative and never-ending, so a session's first few starves ever doubled the buffer
+            quint64 sinceStart = now - _outputStarveDetectionStartTimeMsec;
+            int dt = (int)std::min(sinceStart, (quint64)STARVE_DETECTION_PERIOD + 1);
+            if (sinceStart > (quint64)STARVE_DETECTION_PERIOD) {
                 _outputStarveDetectionStartTimeMsec = now;
                 _outputStarveDetectionCount = 0;
             } else {
