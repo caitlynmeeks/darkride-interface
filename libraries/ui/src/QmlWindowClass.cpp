@@ -39,6 +39,25 @@ static const char* const ENABLED_PROPERTY = "enabled";
 static const uvec2 MAX_QML_WINDOW_SIZE { 1280, 720 };
 static const uvec2 MIN_QML_WINDOW_SIZE { 120, 80 };
 
+// The event bridge the window's web page gets (the web view's QML registers "eventBridge" on its web channel): the
+// page's messages to the script and the script's to the page, and nothing else of the window
+class WindowPageBridge : public QObject {
+    Q_OBJECT
+
+public:
+    explicit WindowPageBridge(QmlWindowClass* window) : QObject(window), _window(window) {
+        connect(window, &QmlWindowClass::scriptEventReceived, this, &WindowPageBridge::scriptEventReceived);
+    }
+
+    Q_INVOKABLE void emitWebEvent(const QVariant& message) { _window->emitWebEvent(message); }
+
+signals:
+    void scriptEventReceived(const QVariant& message);
+
+private:
+    QmlWindowClass* const _window;   // its parent: it lives as long as the bridge does
+};
+
 QVariantMap QmlWindowClass::normalizeProperties(QVariantMap properties) {
     QUrl url { properties[SOURCE_PROPERTY].toString() };
     // If the passed URL doesn't correspond to a known scheme, assume it's a local file path
@@ -82,7 +101,8 @@ void QmlWindowClass::initQml(QVariantMap properties) {
 
     auto objectInitLambda = [&](QQmlContext* context, QObject* object) {
         _qmlWindow = object;
-        context->setContextProperty(EVENT_BRIDGE_PROPERTY, this);
+        // the window's QML and its web page see the small bridge (made on this thread: the window was moved here)
+        context->setContextProperty(EVENT_BRIDGE_PROPERTY, new WindowPageBridge(this));
         context->engine()->setObjectOwnership(this, QQmlEngine::CppOwnership);
         context->engine()->setObjectOwnership(object, QQmlEngine::CppOwnership);
         if (properties.contains(TITLE_PROPERTY)) {
@@ -410,3 +430,5 @@ void QmlWindowClass::raise() {
         QMetaObject::invokeMethod(asQuickItem(), "raise", Qt::DirectConnection);
     }
 }
+
+#include "QmlWindowClass.moc"
