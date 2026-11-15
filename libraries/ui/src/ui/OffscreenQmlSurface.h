@@ -130,6 +130,9 @@ private:
 
     QString _currentAudioOutputDevice;
     QTimer _audioOutputUpdateTimer;
+
+    // the event bridge the web pages on this surface get (made with the root context; see WebPageBridge)
+    QObject* _pageBridge { nullptr };
 };
 
 #endif

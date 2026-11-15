@@ -180,6 +180,30 @@ private:
     QObject* _eventBridge;
 };
 
+// The event bridge a web page on a surface gets on its web channel (the web views' QML registers "eventBridge" there):
+// the five members pages use, each passed to the surface or from it, and nothing else of the surface. The QML-only
+// names webEntity and QmlSurface stay the surface itself; no web channel is given them.
+class WebPageBridge : public QObject {
+    Q_OBJECT
+
+public:
+    explicit WebPageBridge(OffscreenQmlSurface* surface) : QObject(surface), _surface(surface) {
+        connect(surface, &OffscreenQmlSurface::scriptEventReceived, this, &WebPageBridge::scriptEventReceived);
+        connect(surface, &OffscreenQmlSurface::audioOutputDeviceChanged, this, &WebPageBridge::audioOutputDeviceChanged);
+    }
+
+    Q_INVOKABLE void emitWebEvent(const QVariant& message) { _surface->emitWebEvent(message); }
+    Q_INVOKABLE void updateCursor(const QString& cursor) { _surface->updateCursor(cursor); }
+    Q_INVOKABLE void forceHtmlAudioOutputDeviceUpdate() { _surface->forceHtmlAudioOutputDeviceUpdate(); }
+
+signals:
+    void scriptEventReceived(const QVariant& message);
+    void audioOutputDeviceChanged(const QString& deviceName);
+
+private:
+    OffscreenQmlSurface* const _surface;   // its parent: it lives as long as the bridge does
+};
+
 }}}  // namespace hifi::qml::offscreen
 
 using namespace hifi::qml::offscreen;
@@ -345,12 +369,17 @@ void OffscreenQmlSurface::addWhitelistContextHandler(const std::initializer_list
 void OffscreenQmlSurface::onRootContextCreated(QQmlContext* qmlContext) {
     OffscreenSurface::onRootContextCreated(qmlContext);
     qmlContext->setBaseUrl(PathUtils::qmlBaseUrl());
-    qmlContext->setContextProperty("eventBridge", this);
+    // web pages get the small bridge, under both names; the same object for both, so a web channel always knows the
+    // wrapper's eventBridge as the object registered under that name
+    if (!_pageBridge) {
+        _pageBridge = new WebPageBridge(this);
+    }
+    qmlContext->setContextProperty("eventBridge", _pageBridge);
     qmlContext->setContextProperty("webEntity", this);
     qmlContext->setContextProperty("QmlSurface", this);
     // FIXME Compatibility mechanism for existing HTML and JS that uses eventBridgeWrapper
     // Find a way to flag older scripts using this mechanism and wanr that this is deprecated
-    qmlContext->setContextProperty("eventBridgeWrapper", new EventBridgeWrapper(this, qmlContext));
+    qmlContext->setContextProperty("eventBridgeWrapper", new EventBridgeWrapper(_pageBridge, qmlContext));
 #if !defined(Q_OS_ANDROID)
     {
         PROFILE_RANGE(startup, "FileTypeProfile");
@@ -388,7 +417,7 @@ QQmlContext* OffscreenQmlSurface::contextForUrl(const QUrl& qmlSource, QQuickIte
 
 void OffscreenQmlSurface::onItemCreated(QQmlContext* qmlContext, QQuickItem* newItem) {
     QObject* eventBridge = qmlContext->contextProperty("eventBridge").value<QObject*>();
-    if (qmlContext != getSurfaceContext() && eventBridge && eventBridge != this) {
+    if (qmlContext != getSurfaceContext() && eventBridge && eventBridge != _pageBridge) {
         // FIXME Compatibility mechanism for existing HTML and JS that uses eventBridgeWrapper
         // Find a way to flag older scripts using this mechanism and wanr that this is deprecated
         qmlContext->setContextProperty("eventBridgeWrapper", new EventBridgeWrapper(eventBridge, qmlContext));
