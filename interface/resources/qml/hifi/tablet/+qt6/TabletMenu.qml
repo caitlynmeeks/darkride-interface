@@ -66,17 +66,18 @@ FocusScope {
             }
         }
 
-        // Qt 6: ColorOverlay's look by MultiEffect: brightness 1 makes the source white, colorization 1 then gives the colour;
-        // colorization gets the colour opaque and its alpha is the effect's opacity, as ColorOverlay multiplied it in
+        // Qt 6: ColorOverlay's look, mix(source, colour, colour's alpha), by MultiEffect: contrast -1 then brightness 0.5 make
+        // each source pixel white at its own alpha, colorization then mixes it toward the colour by the colour's alpha (exact for
+        // white icons and opaque colours; editor-ui's test-kit/multieffect, 11-15); a transparent colour redraws the source, as before
         MultiEffect {
             id: iconColorOverlay
             property color color: "#34a2c7"
             anchors.fill: menuRootIcon
             source: menuRootIcon
-            brightness: 1.0
-            colorization: 1.0
+            contrast: color.a > 0 ? -1.0 : 0.0
+            brightness: color.a > 0 ? 0.5 : 0.0
+            colorization: color.a
             colorizationColor: Qt.rgba(color.r, color.g, color.b, 1)
-            opacity: color.a
         }
 
         RobotoBold {
