@@ -13,3 +13,4 @@
 
 Q_LOGGING_CATEGORY(audio, "hifi.audio")
 Q_LOGGING_CATEGORY(audiostream, "hifi.audio-stream")
+Q_LOGGING_CATEGORY(audiojitter, "hifi.audio.jitter", QtInfoMsg)   // its debug lines off by default

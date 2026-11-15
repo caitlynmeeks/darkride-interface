@@ -16,5 +16,8 @@
 
 Q_DECLARE_LOGGING_CATEGORY(audio)
 Q_DECLARE_LOGGING_CATEGORY(audiostream)
+// the jitter buffer's counts, a line every 10 s a stream (InboundAudioStream): off unless switched on, e.g.
+// QT_LOGGING_RULES="hifi.audio.jitter.debug=true" (the measuring kit does); an audio mixer has a stream a speaker
+Q_DECLARE_LOGGING_CATEGORY(audiojitter)
 
 #endif // hifi_AudioLogging_h
