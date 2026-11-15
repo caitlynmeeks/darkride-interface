@@ -1914,9 +1914,20 @@ void AudioClient::setMuted(bool muted, bool emitSignal) {
                 // everyone went silent for 5-10 s, #81), and the output's starve check doesn't take the underruns just
                 // after it as a reason to grow the output buffer
                 _receivedAudioStream.expectLocalPause();
+                // the visitor's input volume stays with the microphone across its release and reopen: the reopened
+                // device doesn't take its own default volume, and nothing is announced (a world script hearing
+                // inputVolumeChanged on every unmute would learn the visitor wears a Bluetooth headset)
+                const bool releasing = _audioInput != nullptr;
+                if (releasing) {
+                    _releasedInputVolume = (float)_audioInput->volume();
+                    _releasedInputDevice = _inputDeviceInfo.getDevice();
+                }
+                _reopenWithReleasedVolume = !releasing && _releasedInputVolume >= 0.0f &&
+                    _releasedInputDevice == _inputDeviceInfo.getDevice();
                 QElapsedTimer switchTime;
                 switchTime.start();
                 switchInputToAudioDevice(_inputDeviceInfo);
+                _reopenWithReleasedVolume = false;
                 _outputStarveChecksToSkip = 2;
                 qCDebug(audioclient) << (_muted ? "Muted: Bluetooth microphone released in"
                                                 : "Unmuted: Bluetooth microphone opened in")
@@ -2125,8 +2136,13 @@ bool AudioClient::switchInputToAudioDevice(const HifiAudioDeviceInfo inputDevice
 #else
                 _audioInput->setBufferSize(_numInputCallbackBytes);
 #endif
-                // different audio input devices may have different volumes
-                emit inputVolumeChanged(_audioInput->volume());
+                if (_reopenWithReleasedVolume) {
+                    // the same microphone, reopened on unmute (setMuted): it keeps the visitor's volume
+                    _audioInput->setVolume(_releasedInputVolume);
+                } else {
+                    // different audio input devices may have different volumes
+                    emit inputVolumeChanged(_audioInput->volume());
+                }
 
                 // how do we want to handle input working, but output not working?
                 int numFrameSamples = calculateNumberOfFrameSamples(_numInputCallbackBytes);
@@ -2718,6 +2734,11 @@ void AudioClient::startThread() {
 }
 
 void AudioClient::setInputVolume(float volume, bool emitSignal) {
+    if (!_audioInput && _releasedInputVolume >= 0.0f) {
+        // a Bluetooth microphone released while muted: the volume is kept for its reopen
+        _releasedInputVolume = volume;
+        return;
+    }
     if (_audioInput && volume != (float)_audioInput->volume()) {
         _audioInput->setVolume(volume);
         if (emitSignal) {
