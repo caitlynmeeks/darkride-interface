@@ -118,6 +118,7 @@ Item {
                 radius: 22
                 visible: false
                 layer.enabled: true   // Qt 6: MultiEffect's mask reads a layer or an image
+                layer.smooth: true    // read with smooth sampling, as OpacityMask read its mask
             }
             // Qt 6: OpacityMask's look by MultiEffect's mask; threshold 0.5 with spread 1 keeps the soft edge pixels soft
             // (the defaults cut every mask pixel above 0 to fully shown). The shadow under it moves off Qt5Compat later.

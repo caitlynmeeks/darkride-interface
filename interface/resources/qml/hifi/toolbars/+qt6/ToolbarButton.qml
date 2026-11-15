@@ -146,8 +146,10 @@ Item {
         visible: false
         // Qt 6: drawn only into its own layer, which the masks below read (MultiEffect's mask takes a layer or an image);
         // OpacityMask's look by MultiEffect's mask: threshold 0.5 with spread 1 keeps the soft edge pixels soft (the
-        // defaults cut every mask pixel above 0 to fully shown)
+        // defaults cut every mask pixel above 0 to fully shown). Smooth sampling, as OpacityMask read its mask: the active
+        // state's smaller layers stretch this mask over themselves
         layer.enabled: true
+        layer.smooth: true
     }
 
     // a skin's frame behind the whole button, icon and caption

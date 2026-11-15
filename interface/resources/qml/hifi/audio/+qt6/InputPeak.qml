@@ -85,6 +85,7 @@ Item {
             anchors { fill: parent }
             visible: false;
             layer.enabled: true;   // MultiEffect's mask reads a layer or an image
+            layer.smooth: true;    // read with smooth sampling, as the old effect read its mask
 
             Rectangle {
                 width: mask.width;

@@ -32,6 +32,7 @@ Item {
         anchors.fill: parent
         visible: false
         layer.enabled: picture.radius > 0
+        layer.smooth: true   // read with smooth sampling, as OpacityMask read its mask
         Rectangle {
             width: parent.width
             height: parent.height + (picture.roundBottom ? 0 : picture.radius)
