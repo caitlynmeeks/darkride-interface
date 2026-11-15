@@ -52,6 +52,7 @@ public:
     static const char* StatusCode401;
     static const char* StatusCode403;
     static const char* StatusCode404;
+    static const char* StatusCode405;
     static const char* StatusCode500;
     static const char* DefaultContentType;
 
@@ -77,6 +78,9 @@ public:
 
     /// Returns a pointer to the underlying socket, to which WebSocket message bodies should be written.
     QTcpSocket* socket() const { return _socket; }
+
+    /// Returns the address of the computer that made the request, as it was when the connection opened.
+    const QHostAddress& peerAddress() const { return _address; }
 
     /// Returns the request operation.
     QNetworkAccessManager::Operation requestOperation() const { return _requestOperation; }

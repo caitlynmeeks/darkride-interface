@@ -129,8 +129,9 @@ $(document).ready(function(){
     }
     if (security.http_username) {
       $('#dr-sign-in-banner-title').text("These admin pages have a username but no password");
-      $('#dr-sign-in-banner-body').text("Anyone who knows the username can change your world's settings, replace its " +
-        "content or restart it. Add a password to lock them properly.");
+      $('#dr-sign-in-banner-body').text("Until you add a password, they open only on this computer, and anyone using " +
+        "it can change your world's settings, replace its content or restart it. A password locks them and lets you " +
+        "open them from other computers too.");
       $('#dr-sign-in-banner .btn-primary').text("Add a password");
     }
     $('#dr-sign-in-banner').show();

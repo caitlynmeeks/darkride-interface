@@ -8,10 +8,11 @@
 <div class="dr-banner" id="dr-sign-in-banner" role="alert" style="display: none;">
   <span class="glyphicon glyphicon-lock dr-banner-icon"></span>
   <div class="dr-banner-text">
-    <strong id="dr-sign-in-banner-title">These admin pages aren't locked</strong>
+    <strong id="dr-sign-in-banner-title">These admin pages open only on this computer</strong>
     <p id="dr-sign-in-banner-body">
-      Anyone who can reach this page can change your world's settings, replace its content or restart it. Setting up a
-      sign-in takes a minute, and then your browser asks for it before showing these pages.
+      Until you set up a sign-in, anyone using this computer can change your world's settings, replace its content or
+      restart it, and no other computer can open them. Setting up a sign-in takes a minute; then your browser asks for
+      it, and you can open these pages from other computers too.
     </p>
   </div>
   <div class="dr-banner-actions">

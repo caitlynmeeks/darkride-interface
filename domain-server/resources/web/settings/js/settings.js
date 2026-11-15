@@ -1209,7 +1209,7 @@ $(document).ready(function(){
     var username = (Settings.data.values.security && Settings.data.values.security.http_username) || "";
     var passwordSet = Settings.data.http_password_set === true;
 
-    // these pages ask for a sign-in whenever there's a username, with or without a password
+    // the sign-in is on with a username; the pages ask for it, and open from other computers, once it has a password
     var signInOn = username !== "";
     var state;
     if (signInOn && passwordSet) {
@@ -1217,11 +1217,11 @@ $(document).ready(function(){
         "Signed in as <strong>" + _.escape(username) + "</strong>, with a password</span>";
     } else if (signInOn) {
       state = "<span class='dr-state dr-state-off'><span class='glyphicon glyphicon-warning-sign'></span> " +
-        "Username <strong>" + _.escape(username) + "</strong>, but no password: anyone who knows the username can " +
-        "change your world</span>";
+        "Username <strong>" + _.escape(username) + "</strong>, but no password: these pages open only on this " +
+        "computer, for anyone using it</span>";
     } else {
       state = "<span class='dr-state dr-state-off'><span class='glyphicon glyphicon-warning-sign'></span> " +
-        "No sign-in: anyone who can open these pages can change your world</span>";
+        "No sign-in: these pages open only on this computer, for anyone using it</span>";
     }
 
     $username.html(
@@ -1232,7 +1232,8 @@ $(document).ready(function(){
       (signInOn ? "<button type='button' class='btn btn-link' id='remove-admin-password'>Turn off sign-in</button>" : "") +
       "</div>" +
       "<span class='help-block'>The username and password these pages ask for. They're saved as soon as you change " +
-      "them here, apart from your other settings, and your browser then asks you to sign in with them.</span>"
+      "them here, apart from your other settings, and your browser then asks you to sign in with them. Until there's " +
+      "a password, these pages open only on this computer.</span>"
     );
 
     $('#change-admin-sign-in').on('click', function() {
@@ -1250,11 +1251,13 @@ $(document).ready(function(){
     }
     $('#remove-admin-password').on('click', function() {
       swalAreYouSure(
-        "Without a sign-in, anyone who can open these pages can change your world's settings and content.",
+        "Without a sign-in, these pages open only on this computer, and anyone using it can change your world's " +
+        "settings and content.",
         "Turn off sign-in",
         function() {
           swal.close();
-          saveAdminSignIn({ "http_username": "", "http_password": "" }, "Sign-in is turned off.");
+          saveAdminSignIn({ "http_username": "", "http_password": "" },
+            "Sign-in is turned off. These pages now open only on this computer.");
         }
       );
     });

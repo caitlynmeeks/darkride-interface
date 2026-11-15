@@ -285,7 +285,7 @@ $(document).ready(function(){
           closeOnConfirm: true,
         },
         function () {
-          $.get("/restart");
+          $.post("/restart");
           showRestartModal();
         });
       }

@@ -77,7 +77,7 @@ $(document).ready(function(){
       "Restart",
       function() {
         swal.close();
-        $.get("/restart");
+        $.post("/restart");
         showRestartModal();
       }
     )

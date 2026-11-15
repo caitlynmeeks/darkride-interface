@@ -130,6 +130,10 @@ private slots:
     void updateDownstreamNodes();
     void updateUpstreamNodes();
 
+    // the settings page listens on every address once it's protected, on 127.0.0.1 until then; at start and after
+    // every settings save
+    void updateSettingsPageListenAddress();
+
     void tokenGrantFinished();
     void profileRequestFinished();
 
@@ -195,6 +199,11 @@ private:
 
     std::pair<bool, QString>  isAuthenticatedRequest(HTTPConnection* connection);
 
+    // the one test for "protected", used by the listen address, the request guard and the password check
+    bool settingsPageIsProtected();
+    // the checks before anything else (HTTPRequestGuard.h); false = refused and answered
+    bool passesSettingsPageGuard(HTTPConnection* connection);
+
     QNetworkReply* profileRequestGivenTokenReply(QNetworkReply* tokenReply);
     Headers setupCookieHeadersFromProfileReply(QNetworkReply* profileReply);
 
@@ -235,6 +244,7 @@ private:
     bool _isUsingDTLS { false };
 
     bool _oauthEnable { false };
+    bool _settingsPageListenLogged { false };
     QUrl _oauthProviderURL;
     QString _oauthClientID;
     QString _oauthClientSecret;
