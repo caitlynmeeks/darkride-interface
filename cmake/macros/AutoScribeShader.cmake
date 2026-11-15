@@ -437,20 +437,36 @@ macro(AUTOSCRIBE_SHADER_LIBS)
         endif()
     endif()
 
+    # The optimizer and the validator: a pinned SPIRV-Tools built for this machine (cmake/externals/spirv-tools-host),
+    # the same version on every platform, the target environment named (glslang writes Vulkan 1.0 modules). spirv-val
+    # then checks every stored module: SHADER_VALIDATION_MODE "report" prints the invalid ones, "fail" fails the build.
+    set(SHADER_VALIDATION_MODE fail)
+    if (NOT TARGET spirv-tools-host)
+        add_subdirectory(${EXTERNAL_PROJECT_DIR}/spirv-tools-host ${EXTERNALS_BINARY_DIR}/spirv-tools-host)
+    endif()
+    list(APPEND EXTRA_SHADERGEN_ARGS
+        --spirv-opt ${SPIRV_TOOLS_HOST_OPT}
+        --spirv-val ${SPIRV_TOOLS_HOST_VAL}
+        --spirv-target vulkan1.0
+        --spirv-val-mode ${SHADER_VALIDATION_MODE}
+        --tools-version ${SPIRV_TOOLS_HOST_VERSION})
+
     # A custom python script which will generate all our shader artifacts
     add_custom_command(
         OUTPUT ${SCRIBED_SHADERS} ${SPIRV_SHADERS} ${REFLECTED_SHADERS}
         COMMENT "Generating/updating shaders"
-        COMMAND ${HIFI_PYTHON_EXEC} ${CMAKE_SOURCE_DIR}/tools/shadergen.py 
-            --commands ${AUTOSCRIBE_SHADERGEN_COMMANDS_FILE} 
+        COMMAND ${HIFI_PYTHON_EXEC} ${CMAKE_SOURCE_DIR}/tools/shadergen.py
+            --commands ${AUTOSCRIBE_SHADERGEN_COMMANDS_FILE}
             --tools-dir ${VCPKG_TOOLS_DIR}
             --build-dir ${CMAKE_CURRENT_BINARY_DIR}
             --source-dir ${CMAKE_SOURCE_DIR}
             ${EXTRA_SHADERGEN_ARGS}
-        DEPENDS ${AUTOSCRIBE_SHADER_HEADERS} ${CMAKE_SOURCE_DIR}/tools/shadergen.py ${ALL_SCRIBE_SHADERS})
+        DEPENDS ${AUTOSCRIBE_SHADER_HEADERS} ${CMAKE_SOURCE_DIR}/tools/shadergen.py ${ALL_SCRIBE_SHADERS}
+            ${SPIRV_TOOLS_HOST_OPT} ${SPIRV_TOOLS_HOST_VAL})
 
     add_custom_target(shadergen DEPENDS ${SCRIBED_SHADERS} ${SPIRV_SHADERS} ${REFLECTED_SHADERS})
     set_target_properties(shadergen PROPERTIES FOLDER "Shaders")
+    add_dependencies(shadergen spirv-tools-host)
 
     # Custom targets required to force generation of the shaders via scribe
     add_custom_target(scribe_shaders SOURCES ${ALL_SCRIBE_SHADERS} ${AUTOSCRIBE_SHADER_HEADERS})

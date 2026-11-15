@@ -1,4 +1,5 @@
 import re
+import hashlib
 import subprocess
 import sys
 import time
@@ -171,6 +172,9 @@ def processCommand(line):
     spirvOptExec = args.tools_dir + '/spirv-tools/spirv-opt'
     if platform.system() == "Windows": # uses an older vcpkg port
         spirvOptExec = args.tools_dir + '/spirv-opt'
+    if args.spirv_opt:
+        # the pinned SPIRV-Tools built for this machine (cmake/externals/spirv-tools-host): one version everywhere
+        spirvOptExec = args.spirv_opt
     params = line.split(';')
     dialect = params.pop(0)
     variant = params.pop(0)
@@ -220,8 +224,13 @@ def processCommand(line):
         # Generate the un-optimized output
         executeSubprocess([glslangExec, '-V110', '-o', upoptSpirvFile, unoptGlslFile])
 
-        # Optimize the SPIRV
-        executeSubprocess([spirvOptExec, '-O', '-o', spirvFile, upoptSpirvFile])
+        # Optimize the SPIRV. With the target environment named, the optimizer keeps to the module's SPIR-V version
+        # (glslang -V110 writes Vulkan 1.0 modules); left to its default, a current spirv-opt may use later forms.
+        optArgs = [spirvOptExec]
+        if args.spirv_target:
+            optArgs.append('--target-env=' + args.spirv_target)
+        optArgs.extend(['-O', '-o', spirvFile, upoptSpirvFile])
+        executeSubprocess(optArgs)
 
         # Generation JSON reflection
         executeSubprocess([spirvCrossExec, '--reflect', 'json', '--output', reflectionFile, spirvFile])
@@ -245,8 +254,101 @@ def processCommand(line):
 
 
 
+def commandOutputs(line):
+    # the files one command writes, as processCommand names them: dialect, the scribe output, its .spv, .opt.spv,
+    # .json and .glsl
+    params = line.split(';')
+    unoptGlslFile = os.path.join(args.source_dir, params[3])
+    return params[0], unoptGlslFile, [unoptGlslFile, unoptGlslFile + '.spv', unoptGlslFile + '.opt.spv',
+                                      unoptGlslFile + '.json', unoptGlslFile + '.glsl']
+
+def toolVersion(executable):
+    if not executable or not os.path.exists(executable):
+        return 'missing: {}'.format(executable)
+    result = subprocess.run([executable, '--version'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, timeout=TOOL_TIMEOUT)
+    lines = result.stdout.decode('utf-8', 'replace').strip().splitlines()
+    return lines[0] if lines else 'no version'
+
+def optimizerExec():
+    if args.spirv_opt:
+        return args.spirv_opt
+    if platform.system() == "Windows":
+        return args.tools_dir + '/spirv-opt'
+    return args.tools_dir + '/spirv-tools/spirv-opt'
+
+def optimizerVersion():
+    # The pinned tools' tag and commit when given: a source build's --version line carries its build time, which
+    # differs on every machine and every rebuild
+    return args.tools_version or toolVersion(optimizerExec())
+
+def toolsStamp():
+    # What the outputs depend on besides the scribe sources: the optimizer, its version and its flags. When it differs
+    # from the stamp of the last run every shader is made again; a source-only check would keep the old modules.
+    return json.dumps({
+        'spirv-opt': optimizerVersion(),
+        'target-env': args.spirv_target or '',
+        'flags': '-O',
+    }, sort_keys=True)
+
+def validateStoredModules(commands):
+    # Every stored module (the .opt.spv the app's resources carry) through spirv-val for the same target environment.
+    # 'report' prints the failures; 'fail' prints them and fails the build.
+    failures = []
+    lock = Lock()
+    def check(line):
+        dialect, unoptGlslFile, _ = commandOutputs(line)
+        module = unoptGlslFile + '.opt.spv'
+        valArgs = [args.spirv_val]
+        if args.spirv_target:
+            valArgs.extend(['--target-env', args.spirv_target])
+        valArgs.append(module)
+        result = subprocess.run(valArgs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                timeout=TOOL_TIMEOUT)
+        if result.returncode != 0:
+            message = result.stdout.decode('utf-8', 'replace').strip().splitlines()
+            with lock:
+                failures.append((dialect, os.path.relpath(module, args.build_dir), message[0] if message else ''))
+    workers = max(1, os.cpu_count() - 2)
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        list(executor.map(check, commands))
+    perDialect = {}
+    for dialect, _, _ in failures:
+        perDialect[dialect] = perDialect.get(dialect, 0) + 1
+    print('spirv-val ({}, {}): {} of {} stored modules invalid{}'.format(
+        args.tools_version or toolVersion(args.spirv_val), args.spirv_target or 'default target', len(failures), len(commands),
+        ''.join(' [{}: {}]'.format(d, n) for d, n in sorted(perDialect.items()))), flush=True)
+    for dialect, module, message in sorted(failures):
+        print('  invalid: {} : {}'.format(module, message), flush=True)
+    if failures and args.spirv_val_mode == 'fail':
+        raise RuntimeError('{} stored shader modules are not valid SPIR-V for {}'.format(len(failures), args.spirv_target))
+
+def outputsHash(commands):
+    # One hash over the generated modules, reflection and GLSL (sorted by path relative to the build folder, then
+    # bytes), so two machines can show they make the same shaders; written beside the outputs and printed. Scribe's own
+    # text output is left out: it carries the time it was generated.
+    digest = hashlib.sha256()
+    files = sorted({f for line in commands for f in commandOutputs(line)[2][1:]})
+    for f in files:
+        digest.update(os.path.relpath(f, args.build_dir).replace(os.sep, '/').encode('utf-8') + b'\0')
+        with open(f, 'rb') as data:
+            digest.update(data.read())
+        digest.update(b'\0')
+    text = 'shader outputs: {} files, sha256 {} (optimizer: {}; target: {})'.format(
+        len(files), digest.hexdigest(), optimizerVersion(), args.spirv_target or 'default')
+    with open(os.path.join(args.build_dir, 'shaders-sha256.txt'), 'w') as out:
+        out.write(text + '\n')
+    print(text, flush=True)
+
 def main():
     commands = args.commands.read().splitlines(False)
+    commands = [c for c in commands if c.strip()]
+    stampFile = os.path.join(args.build_dir, 'shadergen-tools.json')
+    stamp = toolsStamp()
+    oldStamp = Path(stampFile).read_text() if os.path.exists(stampFile) else ''
+    if stamp != oldStamp and not args.force:
+        print('Shader tools changed since the last run: every shader is made again ({})'.format(stamp), flush=True)
+        args.force = True
     if args.debug:
         for command in commands:
             processCommand(command)
@@ -257,6 +359,12 @@ def main():
                 if not result:
                     raise RuntimeError("Failed to execute all subprocesses")
             executor.shutdown()
+    if args.dry_run:
+        return
+    Path(stampFile).write_text(stamp)
+    if args.spirv_val:
+        validateStoredModules(commands)
+    outputsHash(commands)
 
 
 parser = ArgumentParser(description='Generate shader artifacts.')
@@ -268,6 +376,11 @@ parser.add_argument('--source-dir', type=str, help='The root directory of the gi
 parser.add_argument('--debug', action='store_true')
 parser.add_argument('--force', action='store_true', help='Ignore timestamps and force regeneration of all files')
 parser.add_argument('--dry-run', action='store_true', help='Report the files that would be process, but do not output')
+parser.add_argument('--spirv-opt', type=str, default='', help='The optimizer to run instead of the tools folder\'s (the pinned host build)')
+parser.add_argument('--spirv-val', type=str, default='', help='A validator to run over every stored module after the build')
+parser.add_argument('--spirv-target', type=str, default='', help='The target environment for the optimizer and the validator (e.g. vulkan1.0)')
+parser.add_argument('--spirv-val-mode', type=str, default='fail', choices=['report', 'fail'], help='Invalid modules: report them, or fail the build')
+parser.add_argument('--tools-version', type=str, default='', help='The pinned tools\' version, printed and part of the tools stamp')
 
 # Windows: a tool that can't load a DLL fails with an error code instead of opening a dialog that nobody
 # answers on a build machine (the children inherit this)
