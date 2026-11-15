@@ -48,6 +48,7 @@
 #include <plugins/PluginUtils.h>
 #include <display-plugins/CompositorHelper.h>
 #include <display-plugins/OpenGLDisplayPlugin.h>
+#include <display-plugins/PresentPacing.h>
 #include <display-plugins/hmd/HmdDisplayPlugin.h>
 
 #include "Application.h"
@@ -667,11 +668,11 @@ void Display::setDisplayPlugin(DisplayPluginPointer newDisplayPlugin) {
         }
 
         RefreshRateManager& refreshRateManager = qApp->getRefreshRateManager();
-        refreshRateManager.setRefreshRateOperator(OpenGLDisplayPlugin::getRefreshRateOperator());
+        refreshRateManager.setRefreshRateOperator(PresentPacing::refreshRateOperator());
         // the present cadence's last second, for the refresh governor
         // a ride in view keeps the full rate through the unfocused regime (Caity, 2026-10-31)
         refreshRateManager.setRideInViewSource([]() { return qApp->isRideInView(); });
-        refreshRateManager.setCadenceSource([counters = OpenGLDisplayPlugin::getCadenceCountersOperator()]() {
+        refreshRateManager.setCadenceSource([counters = PresentPacing::cadenceCountersOperator()]() {
             RefreshRateController::CadenceCounters c = counters();
             RefreshRateManager::CadenceSample sample;
             sample.displayRate = c.displayRefreshRate;
