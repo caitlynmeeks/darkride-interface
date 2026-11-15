@@ -331,7 +331,8 @@ void Audio::enableAcousticEchoCancellation(bool enable) {
 }
 
 float Audio::getInputVolume() const {
-    return resultWithReadLock<bool>([&] {
+    // read as a float: read as a bool, every volume above 0 came back as 1
+    return resultWithReadLock<float>([&] {
         return _inputVolume;
     });
 }
