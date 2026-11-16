@@ -1,5 +1,5 @@
 import QtQuick 2.3
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects   // Qt 6: MultiEffect (precompiled shaders), not Qt5Compat.GraphicalEffects; the Qt 5 file is beside this +qt6 folder
 
 import "qrc:///qml/hifi/overlays"
 
@@ -47,10 +47,23 @@ Overlay {
         image.anchors.bottomMargin = (image.yStart + image.ySize - image.sourceSize.height) * root.height / image.ySize;
     }
 
-    ColorOverlay {
+    // Qt 6: ColorOverlay's look, mix(source, colour, colour's alpha), by MultiEffect: contrast -1 then brightness 0.5 make
+    // each source pixel white at its own alpha, colorization then mixes it toward the colour by the colour's alpha (exact for
+    // white icons and opaque colours; editor-ui's test-kit/multieffect, 11-15); a transparent colour redraws the source, as before
+    MultiEffect {
         id: color
+        property color color: "transparent"   // ColorOverlay's default: nothing drawn until a script sets one
         anchors.fill: image
         source: image
+        // the image is drawn underneath too: a colour with alpha is the full tint at that opacity over it (exact inside
+        // the image, its soft edges a little different: no single MultiEffect mixes toward the image's own colours; at most
+        // 32 levels on a soft white image, only for a half-transparent colour; mary chose this over the five tints' recipe,
+        // which flattens a two-tone image, 11-16)
+        contrast: color.color.a > 0 ? -1.0 : 0.0
+        brightness: color.color.a > 0 ? 0.5 : 0.0
+        colorization: color.color.a > 0 ? 1.0 : 0.0
+        colorizationColor: Qt.rgba(color.color.r, color.color.g, color.color.b, 1)   // id color, its property color
+        opacity: color.color.a > 0 ? color.color.a : 1.0
     }
 
     function updateSubImage(subImage) {
