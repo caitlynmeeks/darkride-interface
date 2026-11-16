@@ -10,11 +10,13 @@
 //  is not read as network jitter. Before this, 2% loss held the buffer 3 frames up for good (the measuring kit's
 //  series, 11-13: 28.5 ms to the sound card clean, 55.5 ms at 2% loss). Since LOSS-PLAN 1c (11-14): an underrun
 //  conceals and keeps playing, a late packet is played (its concealed 10 ms becomes delay), and delay not needed for a
-//  whole second is dropped down to the target + 1.
+//  whole second is dropped. Since 1d (11-16): down to the target (at least 1 frame), and the second after an outage
+//  doesn't grow the target, so a stall leaves the delay as it was before it.
 //
 
 #include "AudioJitterBufferTests.h"
 
+#include <algorithm>
 #include <climits>
 #include <functional>
 #include <vector>
@@ -445,23 +447,56 @@ void AudioJitterBufferTests::latePacketsPlayed() {
     QCOMPARE(stream.getConcealedFrames(), 2);
 }
 
+// 1d's counts for the kit (qa's question on 1c, 11-16): runs of 2 or more packets lost in a row, from the sequence
+// numbers, beside runs of 2 or more frames concealed in a row in what plays, either way of concealing. A run the loss
+// pattern didn't make shows as a concealed run with no lost run.
+void AudioJitterBufferTests::concealmentRunsCounted() {
+    TestStream stream;
+    stream.receive(0);
+    QCOMPARE(stream.popFrame(), FRAME_SAMPLES);
+    stream.receive(3);   // 1 and 2 lost: concealed at this arrival, a run of 2
+    QCOMPARE(stream.getLostRuns(), 1);
+    QCOMPARE(stream.getConcealedRuns(), 1);
+    stream.receive(5);   // 4 lost: one frame, no run
+    QCOMPARE(stream.getLostRuns(), 1);
+    QCOMPARE(stream.getConcealedRuns(), 1);
+    while (stream.framesAvailable() > 0) {
+        QCOMPARE(stream.popFrame(), FRAME_SAMPLES);
+    }
+    QCOMPARE(stream.popFrame(), FRAME_SAMPLES);   // two underruns in a row, concealed and played: a run of 2 that
+    QCOMPARE(stream.popFrame(), FRAME_SAMPLES);   // no lost packets made
+    QCOMPARE(stream.getConcealedFrames(), 2);
+    QCOMPARE(stream.getConcealedRuns(), 2);
+    QCOMPARE(stream.getLostRuns(), 1);
+    stream.receive(6);   // late, played: a real frame ends the run
+    QCOMPARE(stream.getLatePacketsPlayed(), 1);
+    QCOMPARE(stream.popFrame(), FRAME_SAMPLES);
+    QCOMPARE(stream.popFrame(), FRAME_SAMPLES);   // one underrun: no run
+    QCOMPARE(stream.getConcealedFrames(), 3);
+    QCOMPARE(stream.getConcealedRuns(), 2);
+}
+
 void AudioJitterBufferTests::standingDelayDropped_data() {
     QTest::addColumn<int>("target");
     QTest::addColumn<int>("extra");
     QTest::addColumn<int>("dropped");
     // a buffer holding the target + `extra` frames before each pop all second (so one frame less after each): the
-    // frames over the target + 1 after a pop go, oldest first
-    QTest::newRow("target 1, 6 over") << 1 << 6 << 4;
-    QTest::newRow("target 1, 2 over: kept") << 1 << 2 << 0;
-    QTest::newRow("target 1, 3 over") << 1 << 3 << 1;
+    // frames over the target after a pop go, oldest first, but never under 1 frame (1d; 1c kept the target + 1, so
+    // the rows at a target of 1 or more dropped a frame less)
+    QTest::newRow("target 1, 6 over") << 1 << 6 << 5;
+    QTest::newRow("target 1, 1 over: kept") << 1 << 1 << 0;
+    QTest::newRow("target 1, 2 over") << 1 << 2 << 1;
+    QTest::newRow("target 1, 3 over") << 1 << 3 << 2;
+    QTest::newRow("target 2, 1 over: kept") << 2 << 1 << 0;
+    QTest::newRow("target 2, 2 over") << 2 << 2 << 1;
     QTest::newRow("target 0, 1 over: kept") << 0 << 1 << 0;
-    QTest::newRow("target 0, 2 over: kept") << 0 << 2 << 0;
+    QTest::newRow("target 0, 2 over: kept (never under 1 frame)") << 0 << 2 << 0;
     QTest::newRow("target 0, 4 over") << 0 << 4 << 2;
-    QTest::newRow("target 3, 12 over (the flood trim cuts first)") << 3 << 12 << 0;
+    QTest::newRow("target 3, 12 over (the flood trim cuts first)") << 3 << 12 << 1;
 }
 
 // 1c: the once-a-second level check, at the audio mixer's pops (a whole frame each 10 ms). The second is counted in
-// samples popped: the drop comes with the 100th frame popped, not before.
+// samples popped: the drop comes with the 100th frame popped, not before. 1d: it keeps the target, at least 1 frame.
 void AudioJitterBufferTests::standingDelayDropped() {
     QFETCH(int, target);
     QFETCH(int, extra);
@@ -492,7 +527,7 @@ void AudioJitterBufferTests::standingDelayDropped() {
     QCOMPARE(stream.popFrame(), FRAME_SAMPLES);
     QCOMPARE(stream.getStandingFramesDropped(), dropped);
     QCOMPARE(stream.framesAvailable(), start - 1 - dropped);
-    // the next second, nothing more: the lowest level is the target + 1 or less
+    // the next second, nothing more: the lowest level is the target (at least 1) or less
     for (int pop = 0; pop < 100; pop++) {
         stream.receive((quint16)sequence++);
         QCOMPARE(stream.popFrame(), FRAME_SAMPLES);
@@ -670,62 +705,129 @@ void AudioJitterBufferTests::stallAsTheKnobDeliversIt_data() {
     QTest::addColumn<int>("pops");
     QTest::addColumn<int>("held");
     QTest::addColumn<int>("stalls");
+    QTest::addColumn<int>("stallEvery");     // packets from one stall's start to the next (100 a second)
+    QTest::addColumn<int>("lateBefore");     // a clean link's underruns before the first stall: packets 45 ms late
+    QTest::addColumn<int>("firstStallAt");   // packets; at 6000 (60 s) the stream's first underruns are out of the
+                                             // 50 s window, so only the late packets are in it
     for (int held = 1; held <= 10; held++) {
-        QTest::newRow(qPrintable(QString("app, %1 held").arg(held))) << (int)APP_POPS << held << 1;
+        QTest::newRow(qPrintable(QString("app, %1 held").arg(held))) << (int)APP_POPS << held << 1 << 1000 << 0 << 1500;
     }
     for (int held = 1; held <= 10; held += 3) {
-        QTest::newRow(qPrintable(QString("mixer, %1 held").arg(held))) << (int)MIXER_POPS << held << 1;
+        QTest::newRow(qPrintable(QString("mixer, %1 held").arg(held)))
+            << (int)MIXER_POPS << held << 1 << 1000 << 0 << 1500;
     }
-    QTest::newRow("app, 5 held, twice") << (int)APP_POPS << 5 << 2;
-    QTest::newRow("mixer, 5 held, twice") << (int)MIXER_POPS << 5 << 2;
+    QTest::newRow("app, 5 held, twice") << (int)APP_POPS << 5 << 2 << 1000 << 0 << 1500;
+    QTest::newRow("mixer, 5 held, twice") << (int)MIXER_POPS << 5 << 2 << 1000 << 0 << 1500;
+    // the kit's stall row (three, 7 s apart) and qa's stall-6 row (LOSS-PLAN 1d)
+    QTest::newRow("app, 5 held, 3 times 7 s apart") << (int)APP_POPS << 5 << 3 << 700 << 0 << 1500;
+    QTest::newRow("app, 5 held, 6 times 7 s apart") << (int)APP_POPS << 5 << 6 << 700 << 0 << 1500;
+    QTest::newRow("mixer, 5 held, 6 times 7 s apart") << (int)MIXER_POPS << 5 << 6 << 700 << 0 << 1500;
+    // one or two underruns of a clean link before the stall, and its tail's the third in 50 s: on 1c that raised the
+    // target (the kit's one-stall row, 11-16: 0 -> 2), and the delay kept rose with it
+    for (int late = 1; late <= 2; late++) {
+        QTest::newRow(qPrintable(QString("app, 5 held, %1 late before").arg(late)))
+            << (int)APP_POPS << 5 << 1 << 1000 << late << 6000;
+        QTest::newRow(qPrintable(QString("mixer, 5 held, %1 late before").arg(late)))
+            << (int)MIXER_POPS << 5 << 1 << 1000 << late << 6000;
+        QTest::newRow(qPrintable(QString("app, 5 held, 6 times 7 s apart, %1 late before").arg(late)))
+            << (int)APP_POPS << 5 << 6 << 700 << late << 6000;
+    }
 }
 
-// 1c: a 2 s stall as the networking test knob delivers it (TIVOLI_PACKET_DELAY_MS=2000 with a 50 ms
-// TIVOLI_PACKET_DELAY_WINDOW, Socket.cpp releaseHeldForTest): the packets of the window are each held 2 s, so they come
-// out 10 ms apart; the ~200 queued behind them come out at once with the last. 1b read the paced head as a delay step,
-// its backlog trim ended before the backlog came, and main's flood trim (over target + 10, cut to target + 1) left up
-// to 10 frames for good (the kit's one-stall row, 11-13 18:53: target 2, 9-11 buffered to the end). The rows hold 1 to
-// 10 packets, so every leftover comes up; two stalls 10 s apart (qa: the second must not add up, nor go quiet long).
-// Pass: in the second from 1 to 2 s after the last backlog, the buffer's lowest level is within the target + 1; one
-// outage a stall; every packet that lands is decoded; real sound again within 100 ms of the backlog.
+// The packets a test sends, stalled as the networking test knob delivers a stall (TIVOLI_PACKET_DELAY_MS=2000 with a
+// 50 ms TIVOLI_PACKET_DELAY_WINDOW, Socket.cpp releaseHeldForTest): the `held` packets of the window are each held 2 s,
+// so they come out 10 ms apart; the ~200 queued behind them come out at once with the last. Packets in `late` come
+// 45 ms late (the ones behind wait in order): an underrun even over the frame or two of margin an earlier late packet
+// leaves (at 25 ms, the audio mixer's pops rode out the second one on the first one's margin: no wait, no growth).
+namespace {
+struct KnobStalls {
+    const Run& run;
+    int held;
+    std::vector<int> stallAt;   // the first held packet of each stall
+    std::vector<int> late;
+    static constexpr quint64 HOLD_USECS = 2 * USECS_PER_SECOND;
+    static constexpr quint64 LATE_USECS = 45000;
+
+    quint64 holdStart(size_t stall) const { return appArrival(run.start, stallAt[stall]); }
+    quint64 releaseOf(size_t stall) const { return appArrival(run.start, stallAt[stall] + held - 1) + HOLD_USECS; }
+    quint64 arrivalOf(int sequence) const {
+        quint64 at = appArrival(run.start, sequence);
+        if (std::find(late.begin(), late.end(), sequence) != late.end()) {
+            at += LATE_USECS;
+        }
+        for (size_t stall = 0; stall < stallAt.size(); stall++) {
+            if (sequence >= stallAt[stall] && sequence < stallAt[stall] + held) {
+                at += HOLD_USECS;
+            } else if (sequence >= stallAt[stall] && at < releaseOf(stall)) {
+                at = releaseOf(stall);
+            }
+        }
+        return at;
+    }
+};
+}
+
+// 1c: a 2 s stall as the knob delivers it. 1b read the paced head as a delay step, its backlog trim ended before the
+// backlog came, and main's flood trim (over target + 10, cut to target + 1) left up to 10 frames for good (the kit's
+// one-stall row, 11-13 18:53: target 2, 9-11 buffered to the end). The rows hold 1 to 10 packets, so every leftover
+// comes up. 1d: on 1c a stall still left 2-3 frames more than before it (the kit's rerun, 11-16: +23 to +32 ms): an
+// underrun in the stall's tail was the third in 50 s, the target rose 0 -> 2, and the flood trim and the level check
+// both kept the target + 1. Pass (LOSS-PLAN 1d, qa and performance): after each stall, in the first whole second
+// that ends 2 s or more after its backlog, the buffer's lowest level is within 1 frame of the last whole second's
+// before the first stall, and within 1 frame of the first stall's (no adding up, qa's stall-6 line); the target
+// hasn't risen; one outage a stall; every packet that lands is decoded; real sound again within 100 ms of the
+// backlog.
 void AudioJitterBufferTests::stallAsTheKnobDeliversIt() {
     QFETCH(int, pops);
     QFETCH(int, held);
     QFETCH(int, stalls);
+    QFETCH(int, stallEvery);
+    QFETCH(int, lateBefore);
+    QFETCH(int, firstStallAt);
 
     Run run;
     run.pops = (Pops)pops;
-    const int FIRST_STALL_AT = 1500;   // past the stream's first 1000 packets, whose gaps it ignores
-    const int STALL_EVERY = 1000;
-    const quint64 HOLD_USECS = 2 * USECS_PER_SECOND;
-    auto stallAt = [&](int stall) { return FIRST_STALL_AT + stall * STALL_EVERY; };
-    auto releaseOf = [&](int stall) { return appArrival(run.start, stallAt(stall) + held - 1) + HOLD_USECS; };
-    const quint64 lastRelease = releaseOf(stalls - 1);
+    KnobStalls knob { run, held, {}, {} };
     for (int stall = 0; stall < stalls; stall++) {
-        run.watchFrom.push_back(appArrival(run.start, stallAt(stall)) + HOLD_USECS);   // the first held packet lands
+        knob.stallAt.push_back(firstStallAt + stall * stallEvery);
+        run.watchFrom.push_back(knob.holdStart(stall) + KnobStalls::HOLD_USECS);   // the first held packet lands
         run.firstRealAfter.push_back(0);
     }
-    int lowestAfter = -1;
-    int target = -1;
+    // the clean link's late packets: 9 s and 5 s before the first stall. 4 s apart, so each is its own wait: the level
+    // check sheds what a late packet added at the second whole second after it, and a second late packet 1.5 s after
+    // the first rode on those frames at the audio mixer's pops (no underrun, no wait). Both shed before the last second
+    // before the stall.
+    if (lateBefore >= 1) {
+        knob.late.push_back(firstStallAt - 900);
+    }
+    if (lateBefore >= 2) {
+        knob.late.push_back(firstStallAt - 500);
+    }
+
+    int lowestBefore = -1;
+    int targetBefore = -1;
+    std::vector<int> lowestAfter(stalls, -1);
+    int targetAfter = -1;
     run.onSecond = [&](int lowest) {
-        if (lowestAfter < 0 && usecTimestampNow() >= lastRelease + 2 * USECS_PER_SECOND) {
-            lowestAfter = lowest;
-            target = run.stream.getDesiredJitterBufferFrames();
+        const quint64 now = usecTimestampNow();
+        if (now <= knob.holdStart(0)) {
+            lowestBefore = lowest;
+            targetBefore = run.stream.getDesiredJitterBufferFrames();
+        }
+        for (int stall = 0; stall < stalls; stall++) {
+            if (lowestAfter[stall] < 0 && now >= knob.releaseOf(stall) + 2 * USECS_PER_SECOND) {
+                lowestAfter[stall] = lowest;
+                if (stall == stalls - 1) {
+                    targetAfter = run.stream.getDesiredJitterBufferFrames();
+                }
+            }
         }
     };
 
     const int decodesBefore = decodes;
     int received = 0;
-    for (int sequence = 0; lowestAfter < 0 && sequence < stallAt(stalls - 1) + 800; sequence++) {
-        quint64 at = appArrival(run.start, sequence);
-        for (int stall = 0; stall < stalls; stall++) {
-            if (sequence >= stallAt(stall) && sequence < stallAt(stall) + held) {
-                at += HOLD_USECS;
-            } else if (sequence >= stallAt(stall) && at < releaseOf(stall)) {
-                at = releaseOf(stall);
-            }
-        }
-        run.arrive(at, sequence);
+    for (int sequence = 0; lowestAfter[stalls - 1] < 0 && sequence < knob.stallAt.back() + 800; sequence++) {
+        run.arrive(knob.arrivalOf(sequence), sequence);
         received++;
     }
     // from the stall's end (its first held packet landing) to real sound again, the longest of the stalls
@@ -734,21 +836,95 @@ void AudioJitterBufferTests::stallAsTheKnobDeliversIt() {
         worstSilenceMs = std::max(worstSilenceMs, run.firstRealAfter[stall] == 0 ? (qint64)-1
                                   : (qint64)(run.firstRealAfter[stall] - run.watchFrom[stall]) / 1000);
     }
+    QString after;
+    for (int stall = 0; stall < stalls; stall++) {
+        after += QString(" %1").arg(lowestAfter[stall]);
+    }
 
-    fprintf(stdout, "RESULT knob stall, %s pops, %d held, %d stall(s): lowest level %d frames in the second from 1-2 s "
-            "after the last backlog (target %d), %d of %d packets decoded, %d outages, %d late packets played, %d "
-            "standing frames dropped, %d flood frames cut, %d frames concealed; real sound again %lld ms after the "
-            "stall's end (the longest)\n",
-            pops == MIXER_POPS ? "mixer" : "app", held, stalls, lowestAfter, target, decodes - decodesBefore, received,
-            run.stream.getOutages(), run.stream.getLatePacketsPlayed(), run.stream.getStandingFramesDropped(),
-            run.stream.getFloodFramesDropped(), run.stream.getConcealedFrames(), (long long)worstSilenceMs);
+    fprintf(stdout, "RESULT knob stall, %s pops, %d held, %d stall(s) %d ms apart, %d late before: lowest level %d "
+            "frames in the last second before (target %d), after each stall:%s (target %d); %d of %d packets decoded, "
+            "%d outages, %d late packets played, %d standing frames dropped, %d flood frames cut, %d frames concealed, "
+            "%d underruns; real sound again %lld ms after the stall's end (the longest)\n",
+            pops == MIXER_POPS ? "mixer" : "app", held, stalls, stallEvery * 10, lateBefore, lowestBefore,
+            targetBefore, qPrintable(after), targetAfter, decodes - decodesBefore, received, run.stream.getOutages(),
+            run.stream.getLatePacketsPlayed(), run.stream.getStandingFramesDropped(),
+            run.stream.getFloodFramesDropped(), run.stream.getConcealedFrames(), run.stream.getStarveCount(),
+            (long long)worstSilenceMs);
     fflush(stdout);
     QVERIFY2(worstSilenceMs >= 0 && worstSilenceMs <= 100, qPrintable(QString("real sound again after %1 ms")
                                                                       .arg(worstSilenceMs)));
-    QVERIFY2(lowestAfter >= 0 && lowestAfter <= target + 1,
-             qPrintable(QString("lowest level %1, target %2").arg(lowestAfter).arg(target)));
+    QVERIFY2(lowestBefore >= 0, "no second measured before the first stall");
+    for (int stall = 0; stall < stalls; stall++) {
+        QVERIFY2(lowestAfter[stall] >= 0 && lowestAfter[stall] <= lowestBefore + 1,
+                 qPrintable(QString("after stall %1: lowest level %2, before %3").arg(stall + 1)
+                            .arg(lowestAfter[stall]).arg(lowestBefore)));
+        QVERIFY2(lowestAfter[stall] <= lowestAfter[0] + 1,
+                 qPrintable(QString("after stall %1: lowest level %2, after the first %3").arg(stall + 1)
+                            .arg(lowestAfter[stall]).arg(lowestAfter[0])));
+    }
+    QVERIFY2(targetAfter <= targetBefore, qPrintable(QString("target %1 after, %2 before").arg(targetAfter)
+                                                     .arg(targetBefore)));
     QCOMPARE(run.stream.getOutages(), stalls);
     QCOMPARE(decodes - decodesBefore, received);
+}
+
+void AudioJitterBufferTests::lateWaitAfterAnOutage_data() {
+    QTest::addColumn<int>("pops");
+    QTest::addColumn<int>("lateAfterMs");   // a clean link's late packet, this long after the stall's backlog
+    QTest::addColumn<bool>("grows");
+    QTest::newRow("app, 300 ms after: the outage's tail") << (int)APP_POPS << 300 << false;
+    QTest::newRow("app, 3 s after: jitter") << (int)APP_POPS << 3000 << true;
+    QTest::newRow("mixer, 300 ms after: the outage's tail") << (int)MIXER_POPS << 300 << false;
+    QTest::newRow("mixer, 3 s after: jitter") << (int)MIXER_POPS << 3000 << true;
+}
+
+// 1d's tail rule has an edge: two late packets of a clean link in 50 s, a 2 s stall, then a third late packet. In the
+// second after the outage it is the outage's tail and doesn't grow the target; 3 s after, it is jitter again, and the
+// third wait in 50 s grows the target as before (a bigger buffer would have covered it).
+void AudioJitterBufferTests::lateWaitAfterAnOutage() {
+    QFETCH(int, pops);
+    QFETCH(int, lateAfterMs);
+    QFETCH(bool, grows);
+
+    Run run;
+    run.pops = (Pops)pops;
+    const int STALL_AT = 6000;   // the stream's first underruns are out of the 50 s window by then
+    const int HELD = 5;
+    KnobStalls knob { run, HELD, { STALL_AT }, { STALL_AT - 900, STALL_AT - 500 } };   // 4 s apart: see above
+    // the packet due about lateAfterMs after the backlog lands (the backlog is the ~200 queued in the 2 s hold)
+    const int lateSequence = STALL_AT + HELD + 200 + lateAfterMs / 10;
+    knob.late.push_back(lateSequence);
+    const quint64 measureAt = appArrival(run.start, lateSequence) + KnobStalls::LATE_USECS + 2 * USECS_PER_SECOND;
+
+    int targetBefore = -1;
+    int targetAfter = -1;
+    run.onSecond = [&](int) {
+        const quint64 now = usecTimestampNow();
+        if (now <= knob.holdStart(0)) {
+            targetBefore = run.stream.getDesiredJitterBufferFrames();
+        }
+        if (targetAfter < 0 && now >= measureAt) {
+            targetAfter = run.stream.getDesiredJitterBufferFrames();
+        }
+    };
+    for (int sequence = 0; targetAfter < 0 && sequence < lateSequence + 600; sequence++) {
+        run.arrive(knob.arrivalOf(sequence), sequence);
+    }
+
+    fprintf(stdout, "RESULT a late packet %d ms after a 2 s stall, %s pops, two late before: target %d before the "
+            "stall, %d after the late packet; %d underruns, %d outages, %d late packets played\n",
+            lateAfterMs, pops == MIXER_POPS ? "mixer" : "app", targetBefore, targetAfter,
+            run.stream.getStarveCount(), run.stream.getOutages(), run.stream.getLatePacketsPlayed());
+    fflush(stdout);
+    QVERIFY2(targetBefore >= 0 && targetAfter >= 0, "the target not measured");
+    QCOMPARE(run.stream.getOutages(), 1);
+    if (grows) {
+        QVERIFY2(targetAfter > targetBefore, qPrintable(QString("target %1 after, %2 before").arg(targetAfter)
+                                                        .arg(targetBefore)));
+    } else {
+        QVERIFY2(targetAfter <= targetBefore, qPrintable(QString("target %1 after, %2 before").arg(targetAfter)
+                                                         .arg(targetBefore)));
+    }
 }
 
 void AudioJitterBufferTests::steadyLink_data() {
@@ -767,6 +943,16 @@ void AudioJitterBufferTests::steadyLink_data() {
     QTest::newRow("mixer, dynamic, a hair late") << (int)MIXER_POPS << true << -1 << 0;
     QTest::newRow("mixer, target 2, clean") << (int)MIXER_POPS << false << 2 << 0;
     QTest::newRow("mixer, dynamic, 5% loss") << (int)MIXER_POPS << false << -1 << 5;
+    // 1d keeps the target itself (at least 1 frame), not the target + 1: one frame less held at a target of 1 or more,
+    // so these must not churn either (performance's read of 1d, 11-16)
+    QTest::newRow("app, target 1, clean") << (int)APP_POPS << false << 1 << 0;
+    QTest::newRow("app, target 1, a hair late") << (int)APP_POPS << true << 1 << 0;
+    QTest::newRow("app, target 2, a hair late") << (int)APP_POPS << true << 2 << 0;
+    QTest::newRow("app, target 1, 5% loss") << (int)APP_POPS << false << 1 << 5;
+    QTest::newRow("mixer, target 1, clean") << (int)MIXER_POPS << false << 1 << 0;
+    QTest::newRow("mixer, target 1, a hair late") << (int)MIXER_POPS << true << 1 << 0;
+    QTest::newRow("mixer, target 2, a hair late") << (int)MIXER_POPS << true << 2 << 0;
+    QTest::newRow("mixer, target 1, 5% loss") << (int)MIXER_POPS << false << 1 << 5;
 }
 
 // 1c on a steady link, at the app's pops and the audio mixer's, at targets 0 and 2 and the dynamic one. 1b concealed

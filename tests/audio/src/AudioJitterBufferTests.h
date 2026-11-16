@@ -24,12 +24,15 @@ private slots:
     void longStall();
     void underrunConcealsAndKeepsPlaying();
     void latePacketsPlayed();
+    void concealmentRunsCounted();
     void standingDelayDropped_data();
     void standingDelayDropped();
     void delayStep_data();
     void delayStep();
     void stallAsTheKnobDeliversIt_data();
     void stallAsTheKnobDeliversIt();
+    void lateWaitAfterAnOutage_data();
+    void lateWaitAfterAnOutage();
     void steadyLink_data();
     void steadyLink();
     void cleanup();
