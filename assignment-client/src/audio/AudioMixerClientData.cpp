@@ -797,7 +797,9 @@ void AudioMixerClientData::handleMismatchAudioFormat(SharedNodePointer node, con
 }
 
 void AudioMixerClientData::sendSelectAudioFormat(SharedNodePointer node, const QString& selectedCodecName) {
-    auto replyPacket = NLPacket::create(PacketType::SelectedAudioFormat);
+    // reliable, as the request is: a lost reply left the client decoding nothing until 10 packets in the other codec
+    // had come (~110 ms of silence at the start)
+    auto replyPacket = NLPacket::create(PacketType::SelectedAudioFormat, -1, true);
     replyPacket->writeString(selectedCodecName);
     auto nodeList = DependencyManager::get<NodeList>();
     nodeList->sendPacket(std::move(replyPacket), *node);

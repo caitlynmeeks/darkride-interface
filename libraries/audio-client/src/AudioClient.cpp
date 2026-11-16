@@ -980,7 +980,10 @@ void AudioClient::handleMuteEnvironmentPacket(QSharedPointer<ReceivedMessage> me
 
 void AudioClient::negotiateAudioFormat() {
     auto nodeList = DependencyManager::get<NodeList>();
-    auto negotiateFormatPacket = NLPacket::create(PacketType::NegotiateAudioFormat);
+    // reliable (resent until the audio mixer has it): it is sent once a session, and when it was lost the mixer kept no
+    // codec for this sender and both sides stayed on raw PCM for good, with no loss concealment and several times the
+    // bandwidth, and nothing ever noticed (both agree on PCM)
+    auto negotiateFormatPacket = NLPacket::create(PacketType::NegotiateAudioFormat, -1, true);
     auto codecPlugins = PluginManager::getInstance()->getCodecPlugins();
     quint8 numberOfCodecs = (quint8)codecPlugins.size();
     negotiateFormatPacket->writePrimitive(numberOfCodecs);
