@@ -67,6 +67,10 @@ Item {
     Item {
         anchors.fill: parent
         layer.enabled: root.visible
+        // at half the window's pixels: a blurred picture under a veil and a smooth vignette loses nothing to the eye,
+        // and the texture, held at arrival while the world's own textures load, is a quarter of the size
+        layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio / 2), Math.ceil(height * Screen.devicePixelRatio / 2))
+        layer.smooth: true
 
         // FastBlur's look by MultiEffect's blur on the picture at its own 256 px width, the result stretched to the
         // window, so the blur runs on 256 px instead of the whole window
