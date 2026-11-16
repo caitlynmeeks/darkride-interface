@@ -34,6 +34,8 @@ private slots:
     void farPastOutputTimeIsNotWalked();
     // a callback whose period is nonsense
     void badPeriodDoesNotSleepForever();
+    // a signal that sends only bad callbacks reads quiet: the presents go on at the target rate
+    void onlyBadCallbacksReadAsQuietSignal();
 };
 
 #endif // hifi_PresentPacingSleepTests_h

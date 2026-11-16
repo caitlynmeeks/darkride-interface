@@ -73,12 +73,13 @@ namespace {
     // feeds the signal like a display at this rate until stopped
     class Feeder {
     public:
-        explicit Feeder(double hz) : _thread([this, hz] {
+        // secondsToOutput: what every callback names as its refresh; under 0 = the healthy value, a period ahead
+        explicit Feeder(double hz, double secondsToOutput = -1.0) : _thread([this, hz, secondsToOutput] {
             const auto period = duration_cast<nanoseconds>(duration<double>(1.0 / hz));
             auto next = steady_clock::now();
             while (!_stop) {
                 // a callback arrives about a period before the refresh it announces
-                feedRefresh(1.0 / hz, 1.0 / hz);
+                feedRefresh(secondsToOutput < 0.0 ? 1.0 / hz : secondsToOutput, 1.0 / hz);
                 next += period;
                 std::this_thread::sleep_until(next);
             }
@@ -288,4 +289,40 @@ void PresentPacingSleepTests::badPeriodDoesNotSleepForever() {
                 qPrintable(QString("a call after a callback with a period of %1 s took %2 us").arg(badPeriod).arg(took.count())));
         }
     }
+}
+
+void PresentPacingSleepTests::onlyBadCallbacksReadAsQuietSignal() {
+    // In phase at 60 Hz, then the signal sends nothing but callbacks naming a refresh an hour ahead. They must count
+    // for nothing: after a quarter second the signal reads quiet and the presents go on at the target rate on the
+    // free schedule, as with a silent signal.
+    auto pacer = std::make_shared<RefreshRateController>();
+    pacer->setRefreshRateLimitPeriod(60);
+    pacer->setDisplayRefreshRate(60);
+    {
+        Feeder display(60.0);
+        std::this_thread::sleep_for(milliseconds(40));
+        for (int i = 0; i < 6; i++) {
+            auto took = timedCall(pacer);
+            QVERIFY2(took >= milliseconds(0) && took < BOUND, "a healthy 60 Hz call did not return in time");
+        }
+    }
+    Feeder bad(60.0, 3600.0);
+    std::this_thread::sleep_for(milliseconds(400));
+    for (int i = 0; i < 4; i++) {
+        auto took = timedCall(pacer);
+        QVERIFY2(took >= milliseconds(0) && took < BOUND, "a call under bad callbacks only did not return in time");
+    }
+    int64_t refreshNs = 0;
+    int64_t periodNs = 0;
+    int64_t nowNs = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+    QVERIFY2(!DisplayLink::instance().nextRefresh(nowNs, refreshNs, periodNs),
+        "a signal sending only far output times still hands out a next refresh");
+    auto start = steady_clock::now();
+    for (int i = 0; i < 12; i++) {
+        auto took = timedCall(pacer);
+        QVERIFY2(took >= milliseconds(0) && took < BOUND, "a call under bad callbacks only did not return in time");
+    }
+    auto total = duration_cast<milliseconds>(steady_clock::now() - start).count();
+    QVERIFY2(total >= 170 && total <= 260,
+        qPrintable(QString("12 free-schedule slots at 60 Hz under bad callbacks took %1 ms, 200 expected").arg(total)));
 }
