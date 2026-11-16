@@ -112,6 +112,7 @@ void PresentPacingSleepTests::healthyFreeScheduleSleepIsNotCut() {
         QVERIFY2(took < BOUND, "a 30 Hz free-schedule call slept past the bound");
     }
     auto total = duration_cast<milliseconds>(steady_clock::now() - start).count();
+    QVERIFY2(pacer->getBoundedSleeps() == 0, "a healthy free-schedule run counted a bounded sleep");
     // six periods of 33.3 ms: 200 ms, neither cut short nor stretched
     QVERIFY2(total >= 190 && total <= 260, qPrintable(QString("six 30 Hz slots took %1 ms, 200 expected").arg(total)));
 }
@@ -131,6 +132,7 @@ void PresentPacingSleepTests::healthyInPhaseSpacingIsKept() {
         QVERIFY2(took < BOUND, "an in-phase call slept past the bound");
     }
     auto total = duration_cast<milliseconds>(steady_clock::now() - start).count();
+    QVERIFY2(pacer->getBoundedSleeps() == 0, "a healthy in-phase run counted a bounded sleep");
     // a present every second refresh of 144 Hz: 36 slots of 13.9 ms, half a second
     QVERIFY2(total >= 450 && total <= 600, qPrintable(QString("36 slots at 72 of 144 Hz took %1 ms, 500 expected").arg(total)));
 }
@@ -367,6 +369,9 @@ void PresentPacingSleepTests::farSlotPastTheLinkCheckIsBounded() {
         uint64_t advanced = pacer->getSlotIndex() - slotBefore;
         QVERIFY2(advanced == 1,
             qPrintable(QString("variant %1: the bounded call advanced the slot index by %2").arg(variant).arg(advanced)));
+        // and it is counted, once: the pacer's own count of slots it did not sleep towards
+        QVERIFY2(pacer->getBoundedSleeps() == 1,
+            qPrintable(QString("variant %1: the bounded-sleep count reads %2, 1 expected").arg(variant).arg(pacer->getBoundedSleeps())));
         Feeder display(60.0);
         std::this_thread::sleep_for(milliseconds(40));
         for (int i = 0; i < 4; i++) {
@@ -386,4 +391,44 @@ void PresentPacingSleepTests::farSlotPastTheLinkCheckIsBounded() {
         QVERIFY2(advanced >= 11 && advanced <= 14,
             qPrintable(QString("variant %1: 12 presents advanced the slot index by %2").arg(variant).arg(advanced)));
     }
+}
+
+void PresentPacingSleepTests::farValuesInForceStayPaced() {
+    // Far values that STAY in force round the link's check, across 12 presents with no good callback between: every
+    // present declines its slot. They must not run flat out: the first goes at once, the rest keep the target rate on
+    // the free schedule. All return, about 12 target periods in all, one slot and one count each.
+    auto pacer = std::make_shared<RefreshRateController>();
+    pacer->setRefreshRateLimitPeriod(60);
+    pacer->setDisplayRefreshRate(60);
+    {
+        Feeder display(60.0);
+        std::this_thread::sleep_for(milliseconds(40));
+        for (int i = 0; i < 6; i++) {
+            auto took = timedCall(pacer);
+            QVERIFY2(took >= milliseconds(0) && took < BOUND, "a healthy 60 Hz call did not return in time");
+        }
+    }
+    const int64_t HOUR_NS = 3600LL * 1000000000LL;
+    uint64_t slotBefore = pacer->getSlotIndex();
+    auto start = steady_clock::now();
+    const int CALLS = 12;
+    for (int i = 0; i < CALLS; i++) {
+        // the far refresh, as if a callback had just brought it (so the signal never reads stale)
+        int64_t nowNs = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+        DisplayLink::instance()._running = true;
+        DisplayLink::instance()._periodNs = 1000000000LL / 60;
+        DisplayLink::instance()._nextRefreshNs = nowNs + HOUR_NS;
+        DisplayLink::instance()._lastCallbackNs = nowNs;
+        auto took = timedCall(pacer);
+        QVERIFY2(took >= milliseconds(0), "a call under far values in force did not return");
+        QVERIFY2(took < BOUND, qPrintable(QString("a call under far values in force took %1 us").arg(took.count())));
+    }
+    auto total = duration_cast<milliseconds>(steady_clock::now() - start).count();
+    // the first at once, then 11 periods of 16.7 ms: 183 ms; flat out would be a few milliseconds
+    QVERIFY2(total >= 150 && total <= 260,
+        qPrintable(QString("12 declined presents at 60 Hz took %1 ms, about 183 expected").arg(total)));
+    uint64_t advanced = pacer->getSlotIndex() - slotBefore;
+    QVERIFY2(advanced == (uint64_t)CALLS, qPrintable(QString("12 declined presents advanced the slot index by %1").arg(advanced)));
+    QVERIFY2(pacer->getBoundedSleeps() == (uint64_t)CALLS,
+        qPrintable(QString("12 declined presents counted %1 bounded sleeps").arg(pacer->getBoundedSleeps())));
 }

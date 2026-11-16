@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <chrono>
 
+#include <QtCore/QString>
 #include <QtCore/QtGlobal>
 
 #include <SharedUtil.h>
@@ -84,11 +85,40 @@ std::vector<uint64_t> DisplayLink::takeTrace() {
     return trace;
 }
 
-void DisplayLink::onRefresh(double secondsToOutput, double periodSeconds) {
+void DisplayLink::onRefresh(double secondsToOutput, double periodSeconds, bool hostTimeValid, uint64_t stampFlags) {
     int64_t now = steadyNowNs();
+    // The range check (DisplayLink.h), in seconds, before anything is converted or stored: a value that is not a
+    // number fails every compare and is refused with the rest. A refused callback stores nothing the pacer reads.
+    // A callback that reports NO period (0: the link has not measured one yet, as just after its start) is not a bad
+    // one: as before, the period stored last stands, and the output time is checked against that; with none stored
+    // either, only "a callback arrived" is kept (nextRefresh hands nothing out without a period).
+    const bool noPeriod = periodSeconds == 0.0;
+    const double checkedPeriod = noPeriod ? (double)_periodNs.load() * 1.0e-9 : periodSeconds;
+    if (hostTimeValid && noPeriod && checkedPeriod <= 0.0) {
+        _lastCallbackNs = now;
+        return;
+    }
+    const bool periodUsable = checkedPeriod >= PERIOD_MIN_NS * 1.0e-9 && checkedPeriod <= PERIOD_MAX_NS * 1.0e-9;
+    const bool outputUsable = periodUsable && secondsToOutput >= OUTPUT_LOW_PERIODS * checkedPeriod &&
+        secondsToOutput <= OUTPUT_HIGH_PERIODS * checkedPeriod;
+    if (!hostTimeValid || !outputUsable) {
+        // Not the healthy path: one count, and a line at most once a second with what the callback said (the count
+        // since the last line with it, so a burst is not hidden). This thread only; no lock of the present path.
+        uint64_t refused = _refusedCallbacks.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (_refusedLoggedNs == 0 || now - _refusedLoggedNs >= 1000000000LL) {
+            qCWarning(displayPlugins).nospace().noquote() << "Display link: refused a refresh callback on display " << _displayId
+                << " (" << (!hostTimeValid ? "its host time is not valid" : !periodUsable ? "its period is out of range" :
+                    "its output time is out of range") << "): output in " << secondsToOutput * 1000.0 << " ms, period "
+                << periodSeconds * 1000.0 << " ms, flags 0x" << QString::number((qulonglong)stampFlags, 16) << "; "
+                << (refused - _refusedAtLastLog) << " refused since the last such line";
+            _refusedLoggedNs = now;
+            _refusedAtLastLog = refused;
+        }
+        return;
+    }
     int64_t toOutput = (int64_t)(secondsToOutput * 1.0e9);
     _nextRefreshNs = now + toOutput;
-    if (periodSeconds > 0.0) {
+    if (!noPeriod) {
         _periodNs = (int64_t)(periodSeconds * 1.0e9);
     }
     _lastCallbackNs = now;
@@ -106,8 +136,11 @@ static CVReturn displayLinkCallback(CVDisplayLinkRef link, const CVTimeStamp* no
                                     CVOptionFlags, CVOptionFlags*, void* context) {
     // the output time is the refresh at which a frame rendered now is shown; the host times are in the host clock's
     // units, whose frequency CoreVideo reports
+    // The output stamp's host time is used only when the stamp flags it valid; otherwise the callback is refused.
+    const bool hostTimeValid = (outputTime->flags & kCVTimeStampHostTimeValid) != 0;
     double frequency = CVGetHostClockFrequency();
-    double secondsToOutput = frequency > 0.0 ? (double)(int64_t)(outputTime->hostTime - CVGetCurrentHostTime()) / frequency : 0.0;
+    double secondsToOutput = (hostTimeValid && frequency > 0.0) ?
+        (double)(int64_t)(outputTime->hostTime - CVGetCurrentHostTime()) / frequency : 0.0;
     double period = CVDisplayLinkGetActualOutputVideoRefreshPeriod(link);
     if (period <= 0.0) {
         CVTime nominal = CVDisplayLinkGetNominalOutputVideoRefreshPeriod(link);
@@ -115,7 +148,7 @@ static CVReturn displayLinkCallback(CVDisplayLinkRef link, const CVTimeStamp* no
             period = (double)nominal.timeValue / (double)nominal.timeScale;
         }
     }
-    static_cast<DisplayLink*>(context)->onRefresh(secondsToOutput, period);
+    static_cast<DisplayLink*>(context)->onRefresh(secondsToOutput, period, hostTimeValid, outputTime->flags);
     return kCVReturnSuccess;
 }
 

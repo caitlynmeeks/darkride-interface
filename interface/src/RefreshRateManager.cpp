@@ -430,7 +430,9 @@ void RefreshRateManager::governorDiag(const CadenceSample& sample) const {
         << _governorFitSeconds << " of " << _governorHoldSeconds << " s"
         << (sample.startedAtNs < _governorChangeNs + GOVERNOR_SETTLE_NS ? ", mixed (no verdict)" : "")
         << (_governorProbeSecondsLeft > 0 ? ", probe" : "")
-        << (inArrivalGrace() ? "; arriving" : "");
+        << (inArrivalGrace() ? "; arriving" : "")
+        // last on the line, so the columns before keep their places: 0 and 0 on a healthy display (GitHub #87)
+        << "; refused callbacks " << sample.refusedCallbacks << ", bounded sleeps " << sample.boundedSleeps;
 }
 
 void RefreshRateManager::resetInactiveTimer(bool deliberate) {

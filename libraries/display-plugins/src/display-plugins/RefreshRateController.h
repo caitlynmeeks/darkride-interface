@@ -46,6 +46,9 @@ public:
     // the slot of the next present: counts the paced intervals, one per present as a rule and more when a present
     // lost one (DisplayPlugin::presented carries it to the game loop)
     uint64_t getSlotIndex() const { return _slotIndex; }
+    // presents since this pacer was made whose slot lay further off than the bound and was not slept towards
+    // (sleepThreadIfNeeded); written only when it happens
+    uint64_t getBoundedSleeps() const { return _boundedSleeps.load(std::memory_order_relaxed); }
 
     // The present cadence's counters (team/performance/INSTRUMENTS-PLAN.md, item 3): a few integers the present
     // thread keeps per present and rolls over once a second, so any thread can read what the last whole second's
@@ -85,6 +88,11 @@ public:
         int slowExecutes { 0 };         // presents whose own work (the present less its swap) took over half a refresh (its real budget at full rate)
         int maxExecuteUs { 0 };
         float gpuMs { 0.0f };           // the GPU's frame time as last averaged
+        // 0 on a healthy display, read by no decision (2026-11-16, GitHub #87): the display link's callbacks refused
+        // in the second (DisplayLink::onRefresh's range check), and the presents whose slot lay further off than the
+        // pacer's bound and was not slept towards (sleepThreadIfNeeded)
+        int refusedCallbacks { 0 };
+        int boundedSleeps { 0 };
         int64_t rolledAtNs { 0 };       // when the second ended, on std::chrono::steady_clock; 0 before the first second
         int64_t startedAtNs { 0 };      // when it began, on the same clock (the governor skips a second that began before a change of target)
     };
@@ -125,6 +133,9 @@ private:
     void countPresent(int64_t nowNs, Schedule schedule, int refreshes, int lateUs, int displayRate);
     // a log line when the schedule, the target or the display's rate changes (present thread)
     void logSchedule(bool inPhase, int refreshesPerPresent, int targetRate, int displayRate, bool linkRunning);
+    // a slot further off than the bound was not taken, or (unsleptNs 0) the link's period was out of range and not
+    // used (present thread): the count, and a log line at most once a second
+    void noteBoundedSleep(int64_t nowNs, int64_t unsleptNs, int64_t linkPeriodNs, int refreshesPerPresent, bool inPhase);
     std::chrono::time_point<std::chrono::high_resolution_clock> _startTime { std::chrono::high_resolution_clock::now() };
     std::chrono::time_point<std::chrono::high_resolution_clock> _endTime { std::chrono::high_resolution_clock::now() };
     std::atomic<int64_t> _refreshRateLimitPeriod { 50 };
@@ -134,6 +145,13 @@ private:
     // after the free schedule restarts (a present that overran its period, a change of rate) the slots are not whole
     // periods after the last ones: the clock is reported unpaced (getPacedPeriodSeconds 0) for this many presents more
     std::atomic<int> _unpacedPresents { 0 };
+    // the bound (2026-11-16): see getBoundedSleeps; the log line's limit and the counts at the last second's roll
+    // (present thread only)
+    std::atomic<uint64_t> _boundedSleeps { 0 };
+    int64_t _boundedLoggedNs { 0 };
+    uint64_t _boundedAtLastLog { 0 };
+    uint64_t _boundedAtRoll { 0 };
+    uint64_t _refusedAtRoll { 0 };
     // how late the kernel's sleep wakes the present thread, a decaying maximum: the spin before a slot covers it
     int64_t _sleepLateNs { 600000 };
     // the schedule (present thread only)

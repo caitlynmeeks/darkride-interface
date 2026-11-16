@@ -39,6 +39,9 @@ private slots:
     // the pacer's own bound, with far values written into the link round its callback's check: the call returns,
     // counts as one slot for the paced clock, and the next presents are at one a refresh
     void farSlotPastTheLinkCheckIsBounded();
+    // far values that stay in force across many presents: every present declines its slot, and they stay paced at
+    // the target rate (never flat out)
+    void farValuesInForceStayPaced();
 };
 
 #endif // hifi_PresentPacingSleepTests_h

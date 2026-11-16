@@ -690,6 +690,8 @@ void Display::setDisplayPlugin(DisplayPluginPointer newDisplayPlugin) {
             sample.maxBuildUs = c.maxBuildUs;
             sample.maxExecuteUs = c.maxExecuteUs;
             sample.gpuMs = c.gpuMs;
+            sample.refusedCallbacks = c.refusedCallbacks;
+            sample.boundedSleeps = c.boundedSleeps;
             sample.rolledAtNs = c.rolledAtNs;
             sample.startedAtNs = c.startedAtNs;
             return sample;
