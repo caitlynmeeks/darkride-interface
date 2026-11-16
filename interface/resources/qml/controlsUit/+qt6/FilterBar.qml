@@ -10,7 +10,7 @@
 
 import QtQuick 2.9
 import QtQuick.Controls 2.2
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects
 
 import "qrc:///qml/stylesUit"
 import "qrc:///qml/controlsUit" as HifiControls
@@ -310,14 +310,19 @@ Item {
         }
     }
 
-    DropShadow {
+    // Qt 6: DropShadow's look by MultiEffect's shadow (it draws the source over its shadow, as DropShadow did); blurMax 8
+    // with shadowBlur 0.9 is the closest match to radius 4 in editor-ui's picture kit (test-kit/multieffect run3.sh, 11-16)
+    MultiEffect {
         anchors.fill: dropdownContainer;
-        horizontalOffset: 0;
-        verticalOffset: 4;
-        radius: 4.0;
-        samples: 9
-        color: Qt.rgba(0, 0, 0, 0.25);
         source: dropdownContainer;
+        shadowEnabled: true;
+        shadowColor: Qt.rgba(0, 0, 0, 0.25);
+        shadowHorizontalOffset: 0;
+        shadowVerticalOffset: 4;
+        shadowBlur: 0.9;
+        blurMax: 8;
+        blurMultiplier: 0;
+        autoPaddingEnabled: true;
         visible: dropdownContainer.visible;
     }
 

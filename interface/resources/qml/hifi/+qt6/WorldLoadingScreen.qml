@@ -121,7 +121,7 @@ Item {
                 layer.smooth: true    // read with smooth sampling, as OpacityMask read its mask
             }
             // Qt 6: OpacityMask's look by MultiEffect's mask; threshold 0.5 with spread 1 keeps the soft edge pixels soft
-            // (the defaults cut every mask pixel above 0 to fully shown). The shadow under it moves off Qt5Compat later.
+            // (the defaults cut every mask pixel above 0 to fully shown)
             MultiEffect {
                 id: cardRounded
                 anchors.fill: parent
@@ -130,15 +130,19 @@ Item {
                 maskSource: cardShape
                 maskThresholdMin: 0.5
                 maskSpreadAtMin: 1.0
-                visible: false
             }
-            DropShadow {
-                anchors.fill: cardRounded
-                source: cardRounded
-                verticalOffset: 18
-                radius: 40
-                samples: 81
+            // Qt 6: DropShadow's look under the card by RectangularShadow: the card's rounded shape is known, so its shadow is
+            // drawn from that shape in one pass, once (cached), never from the picture; blur 30 is the closest match to
+            // radius 40 in editor-ui's picture kit (test-kit/multieffect run3.sh, 11-16)
+            RectangularShadow {
+                z: -1
+                anchors.fill: parent
+                radius: 22
+                offset: Qt.vector2d(0, 18)
                 color: "#8c000000"
+                blur: 30
+                spread: 0
+                cached: true
             }
             // a hairline, so a dark picture still has an edge
             Rectangle {
