@@ -22,6 +22,8 @@
 
 // The refresh signal is a process-wide object whose "running" flag only a real display link sets. The tests feed it
 // by hand instead, so they reach that flag directly; the library's own code is used as built.
+// (Every standard header DisplayLink.h includes is included above, before the define: a standard library may refuse a
+// keyword redefined while its headers are read. Only data members are reached this way, never a private function.)
 #define private public
 #include <display-plugins/DisplayLink.h>
 #undef private
@@ -40,17 +42,17 @@ namespace {
 
     using Pacer = std::shared_ptr<RefreshRateController>;
 
-    // One call of the pacer on a thread of its own. The time it took, or -1 ms when it did not return.
-    milliseconds timedCall(const Pacer& pacer) {
-        auto done = std::make_shared<std::promise<milliseconds>>();
+    // One call of the pacer on a thread of its own. The time it took, or -1 when it did not return.
+    microseconds timedCall(const Pacer& pacer) {
+        auto done = std::make_shared<std::promise<microseconds>>();
         auto result = done->get_future();
         std::thread([pacer, done] {
             auto start = steady_clock::now();
             pacer->sleepThreadIfNeeded(nullptr, false, false);
-            done->set_value(duration_cast<milliseconds>(steady_clock::now() - start));
+            done->set_value(duration_cast<microseconds>(steady_clock::now() - start));
         }).detach();
         if (result.wait_for(GIVE_UP) != std::future_status::ready) {
-            return milliseconds(-1);
+            return microseconds(-1);
         }
         return result.get();
     }
@@ -221,11 +223,69 @@ void PresentPacingSleepTests::farOutputTimeDoesNotSleepForever() {
     QVERIFY2(took >= milliseconds(0),
         "the pacer slept towards a refresh an hour ahead and did not return (given up after 2 s)");
     QVERIFY2(took < BOUND, qPrintable(QString("the call after a far output time took %1 ms").arg(took.count())));
-    // good callbacks follow: the presents go on
+    // good callbacks follow: the presents are back at one a refresh within a few presents, not one per bound (the
+    // far slot must not stay behind as "the last slot taken")
     Feeder display(60.0);
     std::this_thread::sleep_for(milliseconds(40));
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 4; i++) {
         auto after = timedCall(pacer);
         QVERIFY2(after >= milliseconds(0) && after < BOUND, "a call after the signal recovered did not return in time");
+    }
+    auto start = steady_clock::now();
+    for (int i = 0; i < 12; i++) {
+        auto after = timedCall(pacer);
+        QVERIFY2(after >= milliseconds(0) && after < BOUND, "a call after the signal recovered did not return in time");
+    }
+    auto total = duration_cast<milliseconds>(steady_clock::now() - start).count();
+    QVERIFY2(total >= 170 && total <= 260,
+        qPrintable(QString("12 slots at 60 Hz after the recovery took %1 ms, 200 expected").arg(total)));
+}
+
+void PresentPacingSleepTests::farPastOutputTimeIsNotWalked() {
+    // One callback names a refresh days in the past. The reader must not step from it to now a period at a time.
+    auto pacer = std::make_shared<RefreshRateController>();
+    pacer->setRefreshRateLimitPeriod(100);
+    pacer->setDisplayRefreshRate(100);
+    feedRefresh(-10.0 * 24.0 * 3600.0, 1.0 / 100.0);
+    for (int i = 0; i < 5; i++) {
+        auto took = timedCall(pacer);
+        QVERIFY2(took >= milliseconds(0), "a call after a far-past output time did not return");
+        // a slot at most a period and a half away, and no long walk before it
+        QVERIFY2(took < milliseconds(40), qPrintable(QString("a call after a far-past output time took %1 us").arg(took.count())));
+    }
+    // the reader alone: well under a millisecond
+    int64_t refreshNs = 0;
+    int64_t periodNs = 0;
+    auto start = steady_clock::now();
+    int64_t nowNs = duration_cast<nanoseconds>(start.time_since_epoch()).count();
+    DisplayLink::instance().nextRefresh(nowNs, refreshNs, periodNs);
+    auto took = duration_cast<microseconds>(steady_clock::now() - start).count();
+    QVERIFY2(took < 1000, qPrintable(QString("reading the next refresh after a far-past output time took %1 us").arg(took)));
+}
+
+void PresentPacingSleepTests::badPeriodDoesNotSleepForever() {
+    // In phase at 60 Hz, then callbacks whose period is nonsense (an hour; a nanosecond) with a sane output time.
+    const double badPeriods[] = { 3600.0, 1.0e-9 };
+    for (double badPeriod : badPeriods) {
+        signalOff();
+        auto pacer = std::make_shared<RefreshRateController>();
+        pacer->setRefreshRateLimitPeriod(60);
+        pacer->setDisplayRefreshRate(60);
+        {
+            Feeder display(60.0);
+            std::this_thread::sleep_for(milliseconds(40));
+            for (int i = 0; i < 6; i++) {
+                auto took = timedCall(pacer);
+                QVERIFY2(took >= milliseconds(0) && took < BOUND, "a healthy 60 Hz call did not return in time");
+            }
+        }
+        feedRefresh(1.0 / 60.0, badPeriod);
+        for (int i = 0; i < 3; i++) {
+            auto took = timedCall(pacer);
+            QVERIFY2(took >= milliseconds(0),
+                qPrintable(QString("a call after a callback with a period of %1 s did not return").arg(badPeriod)));
+            QVERIFY2(took < BOUND,
+                qPrintable(QString("a call after a callback with a period of %1 s took %2 us").arg(badPeriod).arg(took.count())));
+        }
     }
 }

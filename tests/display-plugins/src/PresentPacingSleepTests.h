@@ -28,7 +28,12 @@ private slots:
     // the pacer carried from one thread to another across a change of the display's rate, and across a quiet signal
     void carriedStateAcrossRateChange();
     // one refresh callback with an output time far ahead (a display switching its mode): the sleep stays bounded
+    // and the presents are back at one a refresh once good callbacks return
     void farOutputTimeDoesNotSleepForever();
+    // one callback with an output time far in the past: the reader does not walk from it to now
+    void farPastOutputTimeIsNotWalked();
+    // a callback whose period is nonsense
+    void badPeriodDoesNotSleepForever();
 };
 
 #endif // hifi_PresentPacingSleepTests_h
