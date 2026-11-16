@@ -25,7 +25,7 @@
 #                                    `open -g -n -W` with Qt's activation switched off: a binary run straight from a
 #                                    shell is brought to the front by macOS at launch and by Qt when it has launched,
 #                                    and takes the keyboard. open passes on only the environment it's given, so the
-#                                    TIVOLI_, HIFI_, DARKRIDE_, QT_, XDG_, DYLD_ and CFFIXED_ variables are handed
+#                                    TIVOLI_, HIFI_, DARKRIDE_, QT_, QSG_, XDG_, DYLD_ and CFFIXED_ variables are handed
 #                                    over; the client's exit status isn't, so once it has gone the system log's
 #                                    record of its end is read instead (client_exit_line).
 #                                    A release build (bundle id com.tivolicloud.interface: 1.0.x, PRODUCTION builds)
@@ -333,7 +333,7 @@ client_start() {
     # the bundle claims the scheme
     [ -z "${CLIENT_OPEN_URL:-}" ] || set -- "$CLIENT_OPEN_URL" "$@"
     set -- -a "$_app" "$@"
-    for _var in $(env | grep -E '^(TIVOLI|HIFI|DARKRIDE|QT|XDG|DYLD|CFFIXED)_[A-Za-z0-9_]*=' | cut -d= -f1); do
+    for _var in $(env | grep -E '^(TIVOLI|HIFI|DARKRIDE|QT|QSG|XDG|DYLD|CFFIXED)_[A-Za-z0-9_]*=' | cut -d= -f1); do
         eval "_value=\${$_var}"
         set -- --env "$_var=$_value" "$@"
     done
