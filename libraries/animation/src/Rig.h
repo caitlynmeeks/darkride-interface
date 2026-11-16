@@ -101,6 +101,14 @@ public:
         // face tracking's head turn (controller::Action::HEAD_TURN) in rig space, put on top of the animation while
         // the head has no IK target (desktop mode); none is the identity
         glm::quat headTurn;
+        // face tracking's chest turn (controller::Action::CHEST_TURN) in rig space, put into the animation under the
+        // IK while the head has no IK target (desktop mode); none is the identity
+        glm::quat chestTurn;
+        // face tracking's elbows (controller::Action::LEFT_HAND_POLE_VECTOR and RIGHT_HAND_POLE_VECTOR): the direction
+        // each elbow points, in rig space, used instead of the guessed one while the head has no IK target (desktop
+        // mode); none is zero
+        glm::vec3 leftHandPoleVector { 0.0f };
+        glm::vec3 rightHandPoleVector { 0.0f };
     };
 
     struct EyeParameters {
@@ -495,6 +503,8 @@ protected:
     int _rigId;
     bool _headEnabled { false };
     glm::quat _headTurn;  // ControllerParameters::headTurn, while the head has no IK target
+    // ControllerParameters::leftHandPoleVector and rightHandPoleVector, while the head has no IK target; none is zero
+    glm::vec3 _handPoleVectors[2] { glm::vec3(0.0f), glm::vec3(0.0f) };
     bool _computeNetworkAnimation { false };
     bool _sendNetworkNode { false };
 

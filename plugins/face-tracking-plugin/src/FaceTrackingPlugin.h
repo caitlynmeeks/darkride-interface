@@ -11,6 +11,8 @@
 //    enabled        whether it's on (saved)
 //    camera         the camera's id, "" for the system's default (saved)
 //    mouthStrength  how strongly the jaw and lips follow, 1 as tracked; small mouths want 2 to 3 (saved)
+//    hands          whether the camera moves your avatar's hands and fingers too, while face tracking is on, and
+//                   leans its chest as your shoulders tilt (saved)
 //    cameras        (read only) [{ id, name }] the cameras there are
 //    status         (read only) off, starting, askingPermission, blocked, noCamera, cameraFailed, modelFailed,
 //                   lookingForFace, tracking or pausedInVR (a headset hides the face: the camera is off meanwhile);
@@ -27,6 +29,7 @@
 #include <array>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonArray>
@@ -78,14 +81,29 @@ private:
     void stopTracking(bool wait);
     void onOutput(quint64 generation, const FaceTracker::Output& output);
     void releaseFace();
+    void trackArms(const FaceTracker::Output& output);
+    void trackHands(const FaceTracker::Output& output, const controller::InputCalibrationData& inputCalibrationData);
+    void updateHands(float deltaTime, const controller::InputCalibrationData& inputCalibrationData);
+    void releaseHand(int side);
+    void trackChest(const FaceTracker::Output& output);
+    void updateChest(float deltaTime);
+    void releaseChest();
+    float chestLean() const;  // the chest's lean as the avatar has it now (as sent), degrees
 
     std::shared_ptr<InputDevice> _inputDevice { std::make_shared<InputDevice>() };
 
     bool _enabled { false };
     QString _camera;
     float _mouthStrength { 1.0f };
+    bool _hands { false };
 
     bool _stillTest { false };  // DARKRIDE_FACE_TRACKING_STILL
+    bool _armsOn { true };      // DARKRIDE_FACE_TRACKING_ARMS=0: no arms from the body model (a measurement's A side)
+    bool _swapSidesTest { false };  // DARKRIDE_FACE_TRACKING_SWAP_HANDS=1 with a still: the hand model's left and right
+                                    // swapped, as it can get them on a live camera, so a test shows the body model's fix
+    // DARKRIDE_FACE_TRACKING_HIDE_WRISTS=1 with a still: the body model's wrists unseen, as a hand behind the head's
+    // is, so only the elbows can say which hand is which
+    bool _hideWristsTest { false };
     bool _inVR { false };
     QJsonArray _cameras;
     QElapsedTimer _camerasListed;
@@ -106,4 +124,87 @@ private:
     glm::vec3 _head;
     glm::vec3 _straightAhead;  // the first second's average: that posture counts as straight ahead
     int _straightAheadFrames { 0 };
+
+    // the main thread's: each hand (left, right) as given to the avatar, eased toward the tracker's latest; in the
+    // avatar's frame, each joint's frame as OpenXrInputPlugin gives it
+    struct HandTarget {
+        glm::vec3 position;  // the wrist
+        glm::quat rotation;
+        std::array<std::array<glm::quat, 4>, 5> fingers;  // thumb to little finger, each from its base
+        std::array<glm::vec3, HandLandmarker::NUM_LANDMARKS> shape;  // the landmarks from the wrist
+        glm::vec3 pole { 0.0f, -1.0f, 0.0f };  // where the elbow points (the IK's pole vector), a direction
+    };
+    // the One Euro filter's speeds for a hand (FaceTrackingPlugin.cpp): across and up and down, nearer and farther, its
+    // turn and each finger joint's
+    struct HandSpeeds {
+        float across { 0.0f };
+        float depth { 0.0f };
+        float turn { 0.0f };
+        float pole { 0.0f };
+        std::array<std::array<float, 4>, 5> fingers {};
+    };
+    std::array<HandTarget, 2> _handTargets;  // the tracker's, filtered
+    std::array<HandTarget, 2> _handPoses;    // eased toward those at the display's rate
+    std::array<HandSpeeds, 2> _handSpeeds;
+    std::array<HandTarget, 2> _handSent;  // as last given to the avatar, fingers relative to the joint before each
+    std::array<bool, 2> _handSentValid { { false, false } };
+    std::array<bool, 2> _handShown { { false, false } };
+    std::array<float, 2> _sinceHand { { 0.0f, 0.0f } };
+    std::array<float, 2> _handIn { { 0.0f, 0.0f } };  // 0 at the arm's rest, 1 where the camera sees the hand
+    float _sinceHandsFrame { 0.0f };  // since the tracker's last frame with the hands, for the filter
+    // the main thread's: each arm (left, right) as the body model last saw it, in the avatar's frame
+    struct ArmShape {
+        glm::vec3 upper;       // from the shoulder toward the elbow, a direction
+        glm::vec3 fore;        // from the elbow toward the wrist, a direction
+        float split { 0.5f };  // the upper arm's share of the arm's length
+        glm::vec2 wristPixel;  // the wrist in the frame's pixels: whether the hand seen is this arm's
+        float wristVisibility { 0.0f };  // and how well the body model sees it
+        float elbowInView { 0.0f };  // 1 with the elbow well inside the frame, 0 at or past its edge (ARM_ELBOW_EDGE)
+        quint64 frame { 0 };   // the camera frame it was seen on
+        bool seen { false };
+    };
+    std::array<ArmShape, 2> _arms;
+    // and each elbow as it last saw it, whether or not the rest of the arm was: in the frame's pixels, how well seen,
+    // and how far an arm reaches there (the shoulders' width or the upper arm's length, the longer), for which hand is
+    // which where no arm's wrist is at a hand
+    struct ElbowSeen {
+        glm::vec2 pixel;
+        float visibility { 0.0f };
+        float reach { 0.0f };
+        quint64 frame { 0 };
+        bool seen { false };
+    };
+    std::array<ElbowSeen, 2> _elbows;
+    // the hands followed on the last hand frame, by the tracker's number: the side each was shown as, whether the body
+    // model said it, and the frames in a row the body model has said the other side since
+    struct TrackSide {
+        int track;
+        int side;
+        bool byBody;
+        int against;
+    };
+    std::vector<TrackSide> _trackSides;
+    std::array<int, 2> _handFrames { { 0, 0 } };     // since the last log line: frames each hand was seen on,
+    std::array<int, 2> _armFrames { { 0, 0 } };      // and of those, the ones its arm placed it, or helped to,
+    std::array<int, 2> _elbowOutFrames { { 0, 0 } };  // and the ones its arm ended at but the face placed (elbow out)
+    std::array<int, 2> _nearFaceFrames { { 0, 0 } };  // and the ones near the face, which the face placed, or helped to
+    std::array<int, 3> _bodySides { { 0, 0, 0 } };   // and hands the body model said were the other hand, the same,
+                                                     // or couldn't say (both arms end near it)
+    int _elbowSides { 0 };  // and hands whose side the elbows said, no arm's wrist at them
+    QElapsedTimer _sinceArmsLogged;
+    glm::vec2 _faceCenter;   // the last face seen: the point between the eyes, and its width, in the frame's pixels
+    float _faceWidth { 0.0f };
+
+    // the main thread's, while hands are on: the chest's lean, the shoulder line's tilt (degrees, as the camera sees
+    // it) from the person's resting posture, eased toward the tracker's latest; the avatar's chest turns by it
+    bool _chestShown { false };
+    float _chestTarget { 0.0f };  // the tracker's, filtered
+    float _chestSpeed { 0.0f };   // the One Euro filter's
+    float _chest { 0.0f };        // eased toward that at the display's rate
+    float _chestIn { 0.0f };      // 0 upright, 1 leaning as seen
+    float _chestSent { 0.0f };    // as the avatar has it: changed only once it's moved more than a little
+    float _sinceChest { 0.0f };   // since the shoulders were last seen
+    float _sinceChestFrame { 0.0f };  // since the shoulders were last measured, for the filter
+    float _chestRest { 0.0f };    // the first frames' average: that posture counts as upright
+    int _chestRestFrames { 0 };
 };

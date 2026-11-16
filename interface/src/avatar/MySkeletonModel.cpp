@@ -153,9 +153,24 @@ void MySkeletonModel::updateRig(float deltaTime, glm::mat4 parentTransform) {
         params.primaryControllerFlags[Rig::PrimaryControllerType_Head] = 0;
 
         // face tracking turns the head on top of the animation (in the avatar's frame; the rig's is turned 180)
-        auto headTurn = DependencyManager::get<UserInputMapper>()->getPoseState(controller::Action::HEAD_TURN);
+        auto inputMapper = DependencyManager::get<UserInputMapper>();
+        auto headTurn = inputMapper->getPoseState(controller::Action::HEAD_TURN);
         if (headTurn.isValid()) {
             params.headTurn = avatarToRigPose.rot() * headTurn.getRotation() * glm::inverse(avatarToRigPose.rot());
+        }
+        // and the chest, inside the animation under the arms' IK
+        auto chestTurn = inputMapper->getPoseState(controller::Action::CHEST_TURN);
+        if (chestTurn.isValid()) {
+            params.chestTurn = avatarToRigPose.rot() * chestTurn.getRotation() * glm::inverse(avatarToRigPose.rot());
+        }
+        // and where its elbows point, for the arms' IK
+        auto leftPole = inputMapper->getPoseState(controller::Action::LEFT_HAND_POLE_VECTOR);
+        if (leftPole.isValid()) {
+            params.leftHandPoleVector = avatarToRigPose.rot() * leftPole.getTranslation();
+        }
+        auto rightPole = inputMapper->getPoseState(controller::Action::RIGHT_HAND_POLE_VECTOR);
+        if (rightPole.isValid()) {
+            params.rightHandPoleVector = avatarToRigPose.rot() * rightPole.getTranslation();
         }
     }
 

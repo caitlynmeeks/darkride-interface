@@ -350,6 +350,9 @@ namespace controller {
             makePosePair(Action::LEFT_EYE, "LeftEye"),
             makePosePair(Action::RIGHT_EYE, "RightEye"),
             makePosePair(Action::HEAD_TURN, "HeadTurn"),
+            makePosePair(Action::CHEST_TURN, "ChestTurn"),
+            makePosePair(Action::LEFT_HAND_POLE_VECTOR, "LeftHandPoleVector"),
+            makePosePair(Action::RIGHT_HAND_POLE_VECTOR, "RightHandPoleVector"),
 
             // blendshapes
             makeAxisPair(Action::EYEBLINK_L, "EyeBlink_L"),

@@ -137,16 +137,22 @@ Page {
 
         // Face tracking (avatars' input plugin "Face Tracking"; Caity's go 10-25 18:33): off unless turned on, the camera
         // running only while it's on. InputConfiguration has no change signal, so the page asks once a second while it
-        // shows. The section hides where the plugin isn't (no answer from it).
+        // shows. The section hides where the plugin isn't (no answer from it). Hands (avatars' "hands" setting, Caity's
+        // "start hands" 10-29): the same camera drives the avatar's hands and fingers; off by default, as it runs a
+        // second model each frame; the row hides where the plugin has no such setting.
         Section {
             id: face
             title: "Face tracking"
-            footer: "Your camera moves your avatar's face. The picture never leaves this computer; only your expressions "
-                  + "are shared, like your voice is. Off unless you turn it on; the camera runs only while it's on."
+            footer: (face.hasHands ? "Your camera moves your avatar's face, and its hands and shoulders if you turn on Hands. "
+                                   : "Your camera moves your avatar's face. ")
+                  + "The picture never leaves this computer; only your "
+                  + (face.hasHands ? "expressions and your hand and shoulder movements are " : "expressions are ")
+                  + "shared, the way your voice is. Off unless you turn it on; the camera runs only while it's on."
             visible: face.settings.status !== undefined
 
             property var settings: ({})
             readonly property bool isOn: !!face.settings.enabled
+            readonly property bool hasHands: face.settings.hands !== undefined
             readonly property string privacyPage: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"
 
             function refresh() {
@@ -213,6 +219,18 @@ Page {
                 ResetButton {
                     needed: Math.abs((face.settings.mouthStrength || 1) - 1) > 0.01
                     onClicked: face.change({ mouthStrength: 1 })
+                }
+            }
+            ListRow {
+                visible: face.isOn && face.hasHands
+                label: "Hands"
+                // while on: how many hands the camera sees, in the plugin's words ("" while it isn't tracking)
+                // (short: a longer detail than the row has room for stacks the switch under it)
+                detail: !face.settings.hands ? "Your hands, fingers and shoulders too; uses more power"
+                      : (face.settings.handsText || "Your hands, fingers and shoulders too")
+                Toggle {
+                    checked: !!face.settings.hands
+                    onToggled: face.change({ hands: checked })
                 }
             }
         }

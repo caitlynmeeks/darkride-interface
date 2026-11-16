@@ -231,6 +231,10 @@ static const QString MAIN_STATE_MACHINE_RIGHT_HAND_POSITION("mainStateMachineRig
  *       in rig coordinates.</td></tr>
  *     <tr><td><code>spine2Rotation</code></td><td>{@link Quat}</td><td>The desired orientation of the <code>Spine2</code> 
  *       joint in rig coordinates.</td></tr>
+ *     <tr><td><code>chestTurn</code></td><td>{@link Quat}</td><td>A turn of the chest in rig coordinates, from face
+ *       tracking's body in desktop mode: the IK spreads it over <code>Spine</code>, <code>Spine1</code> and
+ *       <code>Spine2</code> on top of the animation before it solves, and turns <code>Neck</code> and <code>Head</code>
+ *       back so the head keeps its direction. <code>Quat.IDENTITY</code> when there is none.</td></tr>
  *
  *     <tr><td><code>leftFootIKAlpha</code></td><td>number</td><td>Blends between full IK for the leg and the underlying
  *       animation.</td></tr>
@@ -1929,12 +1933,19 @@ void Rig::updateHands(bool leftHandEnabled, bool rightHandEnabled, bool hipsEnab
         int oppositeArmJointIndex = _animSkeleton->nameToJointIndex("RightArm");
         if (ENABLE_POLE_VECTORS && handJointIndex >= 0 && armJointIndex >= 0 && elbowJointIndex >= 0 && oppositeArmJointIndex >= 0) {
             glm::vec3 poleVector;
-            bool usePoleVector = calculateElbowPoleVector(handJointIndex, elbowJointIndex, armJointIndex, oppositeArmJointIndex, poleVector);
+            // face tracking's elbow, where the camera sees it, or a guess from where the hand is
+            const bool trackedPole = glm::dot(_handPoleVectors[0], _handPoleVectors[0]) > 0.0f;
+            bool usePoleVector = trackedPole ||
+                calculateElbowPoleVector(handJointIndex, elbowJointIndex, armJointIndex, oppositeArmJointIndex, poleVector);
             if (usePoleVector) {
-                glm::vec3 sensorPoleVector = transformVectorFast(rigToSensorMatrix, poleVector);
                 _animVars.set("leftHandPoleVectorEnabled", true);
                 _animVars.set("leftHandPoleReferenceVector", Vectors::UNIT_X);
-                _animVars.set("leftHandPoleVector", transformVectorFast(sensorToRigMatrix, sensorPoleVector));
+                if (trackedPole) {
+                    _animVars.set("leftHandPoleVector", _handPoleVectors[0]);
+                } else {
+                    glm::vec3 sensorPoleVector = transformVectorFast(rigToSensorMatrix, poleVector);
+                    _animVars.set("leftHandPoleVector", transformVectorFast(sensorToRigMatrix, sensorPoleVector));
+                }
             } else {
                 _animVars.set("leftHandPoleVectorEnabled", false);
             }
@@ -1984,12 +1995,19 @@ void Rig::updateHands(bool leftHandEnabled, bool rightHandEnabled, bool hipsEnab
 
         if (ENABLE_POLE_VECTORS && handJointIndex >= 0 && armJointIndex >= 0 && elbowJointIndex >= 0 && oppositeArmJointIndex >= 0) {
             glm::vec3 poleVector;
-            bool usePoleVector = calculateElbowPoleVector(handJointIndex, elbowJointIndex, armJointIndex, oppositeArmJointIndex, poleVector);
+            // face tracking's elbow, where the camera sees it, or a guess from where the hand is
+            const bool trackedPole = glm::dot(_handPoleVectors[1], _handPoleVectors[1]) > 0.0f;
+            bool usePoleVector = trackedPole ||
+                calculateElbowPoleVector(handJointIndex, elbowJointIndex, armJointIndex, oppositeArmJointIndex, poleVector);
             if (usePoleVector) {
-                glm::vec3 sensorPoleVector = transformVectorFast(rigToSensorMatrix, poleVector);
                 _animVars.set("rightHandPoleVectorEnabled", true);
                 _animVars.set("rightHandPoleReferenceVector", -Vectors::UNIT_X);
-                _animVars.set("rightHandPoleVector", transformVectorFast(sensorToRigMatrix, sensorPoleVector));
+                if (trackedPole) {
+                    _animVars.set("rightHandPoleVector", _handPoleVectors[1]);
+                } else {
+                    glm::vec3 sensorPoleVector = transformVectorFast(rigToSensorMatrix, poleVector);
+                    _animVars.set("rightHandPoleVector", transformVectorFast(sensorToRigMatrix, sensorPoleVector));
+                }
             } else {
                 _animVars.set("rightHandPoleVectorEnabled", false);
             }
@@ -2352,6 +2370,12 @@ void Rig::updateFromControllerParameters(const ControllerParameters& params, flo
 
     _headEnabled = params.primaryControllerFlags[PrimaryControllerType_Head] & (uint8_t)ControllerFlags::Enabled;
     _headTurn = _headEnabled ? glm::quat() : params.headTurn;
+    // face tracking's chest turn goes into the animation inside the IK node, under the arms' targets
+    static const QString chestTurnVar(AnimInverseKinematics::CHEST_TURN_VAR);  // no new string each frame
+    _animVars.set(chestTurnVar, _headEnabled ? glm::quat() : params.chestTurn);
+    // and where its elbows point (updateHands uses them instead of the guessed ones)
+    _handPoleVectors[0] = _headEnabled ? glm::vec3(0.0f) : params.leftHandPoleVector;
+    _handPoleVectors[1] = _headEnabled ? glm::vec3(0.0f) : params.rightHandPoleVector;
     bool leftHandEnabled = params.primaryControllerFlags[PrimaryControllerType_LeftHand] & (uint8_t)ControllerFlags::Enabled;
     bool rightHandEnabled = params.primaryControllerFlags[PrimaryControllerType_RightHand] & (uint8_t)ControllerFlags::Enabled;
     bool hipsEnabled = params.primaryControllerFlags[PrimaryControllerType_Hips] & (uint8_t)ControllerFlags::Enabled;

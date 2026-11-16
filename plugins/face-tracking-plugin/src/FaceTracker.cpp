@@ -10,10 +10,13 @@
 
 #include "FaceTracker.h"
 
+#include <algorithm>
 #include <climits>
 #include <cstring>
 
+#include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QLoggingCategory>
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #include <QtMultimedia/QAbstractVideoSurface>
@@ -32,16 +35,29 @@
 #endif
 
 #include "CameraPermission.h"
+#include "LowPowerMode.h"
 
 Q_LOGGING_CATEGORY(faceTracking, "darkride.facetracking")
 
 namespace {
 
 const char* MODEL_RESOURCE = ":/face-tracking/face_landmarker.task";
+const char* HAND_MODEL_RESOURCE = ":/face-tracking/hand_landmarker.task";
+const char* POSE_MODEL_RESOURCE = ":/face-tracking/pose_landmarker_lite.task";
+// the body model looks at every this many frames (about 15 a second): a chest moves slower than a hand
+const quint64 BODY_EVERY = 2;
 const int MODEL_THREADS = 2;
+const char* MODEL_THREADS_VARIABLE = "DARKRIDE_FACE_TRACKING_MODEL_THREADS";  // another count, for measurements
 const int MIN_FRAME_INTERVAL_MS = 25;  // about 30 frames a second, at most, whatever the camera gives
 const int PERMISSION_CHECK_MS = 500;
 const char* STILL_VARIABLE = "DARKRIDE_FACE_TRACKING_STILL";
+const char* LOW_POWER_VARIABLE = "DARKRIDE_FACE_TRACKING_LOW_POWER";  // 1: as in Low Power Mode, for tests
+// 0: the chest doesn't lean (the body model isn't loaded), for measurements of what the lean costs
+const char* LEAN_VARIABLE = "DARKRIDE_FACE_TRACKING_LEAN";
+const size_t TRACKER_TIMES_LOG_EVERY = 300;  // frames (about 10 s): the tracker's time a frame, for measurements
+const char* ARMS_VARIABLE = "DARKRIDE_FACE_TRACKING_ARMS";  // 0: no arms from the body model (a measurement's A side)
+const size_t MODEL_TIMES_LOG_EVERY = 150;  // runs of the body model (about 10 s): their times' median and 95th percentile
+const quint64 LOW_POWER_CHECK_EVERY = 30;  // frames, about a second
 const int STILL_FRAME_MS = 33;
 // the face needs no more than this, and a smaller frame costs less to copy
 const QSize WANTED_RESOLUTION(640, 480);
@@ -61,6 +77,11 @@ bool isVirtualCamera(const QCameraDevice& camera) {
     return id.startsWith("\\\\?\\swd#", Qt::CaseInsensitive) || id.startsWith("\\\\?\\root#", Qt::CaseInsensitive);
 }
 #endif
+
+int modelThreads() {
+    const int threads = qEnvironmentVariableIntValue(MODEL_THREADS_VARIABLE);
+    return threads > 0 ? threads : MODEL_THREADS;
+}
 
 }  // namespace
 
@@ -127,6 +148,12 @@ void FaceTracker::start(const QString& cameraId) {
     closeCamera();
     _cameraId = cameraId;
     _frames = 0;
+    _handsFrames = {};
+    _handsFound = 0;
+    _handsLost = 0;
+    _bodyLooked = 0;
+    _bodyFound = 0;
+    _bodySearched = 0;
     report(Status::Starting);
 
     // the models load only while tracking is on, and are freed when it stops
@@ -137,20 +164,41 @@ void FaceTracker::start(const QString& cameraId) {
     }
     auto landmarker = std::make_unique<FaceLandmarker>();
     QString error;
-    if (!landmarker->load(file.readAll(), MODEL_THREADS, error)) {
+    if (!landmarker->load(file.readAll(), modelThreads(), error)) {
         qCWarning(faceTracking) << "the face model didn't load:" << error;
         report(Status::ModelFailed, error);
         return;
     }
     _landmarker = std::move(landmarker);
+    if (_handsWanted) {
+        loadHands();
+        loadBody();
+    }
 
     const QString still = qEnvironmentVariable(STILL_VARIABLE);
     if (!still.isEmpty()) {
-        _still = QImage(still);
-        if (_still.isNull()) {
-            report(Status::CameraFailed, "DARKRIDE_FACE_TRACKING_STILL isn't a picture: " + still);
+        QStringList paths { still };
+        if (QFileInfo(still).isDir()) {
+            const QDir folder(still);
+            paths.clear();
+            for (const QString& name : folder.entryList(QDir::Files, QDir::Name)) {
+                paths << folder.filePath(name);
+            }
+        }
+        for (const QString& path : paths) {
+            QImage picture(path);
+            if (picture.isNull()) {
+                report(Status::CameraFailed, "DARKRIDE_FACE_TRACKING_STILL isn't a picture: " + path);
+                _still.clear();
+                return;
+            }
+            _still.push_back(picture.convertToFormat(QImage::Format_RGB32));
+        }
+        if (_still.empty()) {
+            report(Status::CameraFailed, "DARKRIDE_FACE_TRACKING_STILL has no pictures: " + still);
             return;
         }
+        _stillNext = 0;
         qCInfo(faceTracking) << "a still picture in place of the camera:" << still;
         _stillFrames = new QTimer(this);
         connect(_stillFrames, &QTimer::timeout, this, &FaceTracker::processStill);
@@ -356,6 +404,9 @@ void FaceTracker::openCamera() {
 
 void FaceTracker::onFrame(const QVideoFrame& frame, bool bottomToTop) {
     // the latest frame only: one that comes while another is processed replaces the one waiting
+    if (_processQueued) {
+        _framesReplaced++;
+    }
     _latest = frame;
     _latestBottomToTop = bottomToTop;
     if (!_processQueued) {
@@ -390,26 +441,286 @@ void FaceTracker::processLatest() {
         image = image.flipped(Qt::Vertical);
 #endif
     }
-    Output output;
-    output.result = _landmarker->process(image);
-    output.frame = ++_frames;
-    output.status = output.result.face ? Status::Tracking : Status::LookingForFace;
-    logFrame(output);
-    _listener(output);
+    process(image);
 }
 
 void FaceTracker::processStill() {
+    if (!_still.empty()) {
+        process(_still[_stillNext++ % _still.size()]);
+    }
+}
+
+void FaceTracker::process(const QImage& image) {
+    // both models read RGB32 as it is: any other format is converted once, here. A camera's frame comes as
+    // premultiplied ARGB, which for an opaque picture is RGB32 byte for byte, so it's only looked at as that
+    QImage frame;
+    if (image.format() == QImage::Format_RGB32 || image.format() == QImage::Format_ARGB32) {
+        frame = image;
+    } else if (image.format() == QImage::Format_ARGB32_Premultiplied) {
+        frame = QImage(image.constBits(), image.width(), image.height(), image.bytesPerLine(), QImage::Format_RGB32);
+    } else {
+        frame = image.convertToFormat(QImage::Format_RGB32);
+    }
+    if (_frames == 0) {
+        const bool asTheyAre = frame.constBits() == image.constBits();
+        qCDebug(faceTracking) << "frames arrive as" << image.format()
+                              << (asTheyAre ? "and are used as they are" : "and are converted");
+    }
+    QElapsedTimer frameTime;
+    frameTime.start();
     Output output;
-    output.result = _landmarker->process(_still);
+    output.result = _landmarker->process(frame);
+    if (_handLandmarker) {
+        if (_frames % LOW_POWER_CHECK_EVERY == 0) {
+            const bool lowPower = lowPowerMode() || qEnvironmentVariableIntValue(LOW_POWER_VARIABLE) == 1;
+            if (lowPower != _lowPower) {
+                _lowPower = lowPower;
+                qCInfo(faceTracking)
+                    << (lowPower ? "Low Power Mode: the hand model skips every other frame while the hands move slowly"
+                                 : "Low Power Mode off: the hand model skips frames only while the hands hold still");
+            }
+            _handLandmarker->setLowPower(_lowPower);
+        }
+        output.hands = _handLandmarker->process(frame);
+    }
+    if (_poseLandmarker && _frames % BODY_EVERY == 0) {
+        QElapsedTimer bodyTime;
+        bodyTime.start();
+        output.body = _poseLandmarker->process(frame);
+        output.bodyFresh = true;
+        // a wrist the body model sees in the frame that no followed hand is on is likely a hand coming into view (lifted
+        // from below the frame): the hand model looks for it on the next frame
+        static const bool ARMS = qEnvironmentVariable(ARMS_VARIABLE) != "0";
+        if (ARMS && _handLandmarker && output.body.found) {
+            const float NEAR = 0.1f * std::max(frame.width(), frame.height());
+            for (int wrist : { PoseLandmarker::LEFT_WRIST, PoseLandmarker::RIGHT_WRIST }) {
+                const glm::vec2 at(output.body.landmarks[wrist]);
+                if (output.body.visibility[wrist] < 0.5f || at.x < 0.0f || at.y < 0.0f || at.x > frame.width() ||
+                    at.y > frame.height()) {
+                    continue;
+                }
+                const bool followed = std::any_of(output.hands.hands.begin(), output.hands.hands.end(),
+                                                  [&](const HandLandmarker::Hand& hand) {
+                    return glm::distance(at, glm::vec2(hand.landmarks[HandLandmarker::WRIST])) < NEAR;
+                });
+                _wristsInView++;
+                _wristsMissed += followed ? 0 : 1;
+                if (!followed && _handLandmarker->searchSoon()) {
+                    _searchesBrought++;
+                }
+            }
+        }
+        _bodyTimes.push_back(bodyTime.nsecsElapsed() / 1.0e6f);
+        _frameTimes.push_back(frameTime.nsecsElapsed() / 1.0e6f);
+        if (_bodyTimes.size() >= MODEL_TIMES_LOG_EVERY) {
+            // for measurements: what the body model costs on this tracker's thread, and the whole frame with it
+            auto percentiles = [](std::vector<float>& times) {
+                std::sort(times.begin(), times.end());
+                return QString("median %1 p95 %2").arg(times[times.size() / 2], 0, 'f', 2)
+                                                  .arg(times[times.size() * 95 / 100], 0, 'f', 2);
+            };
+            qCDebug(faceTracking).noquote() << "body model ms over" << _bodyTimes.size() << "runs:"
+                                            << percentiles(_bodyTimes) << "; the frame's models with it:"
+                                            << percentiles(_frameTimes);
+            _bodyTimes.clear();
+            _frameTimes.clear();
+        }
+    }
+    _trackerTimes.push_back(frameTime.nsecsElapsed() / 1.0e6f);
+    if (_trackerTimes.size() >= TRACKER_TIMES_LOG_EVERY) {
+        // for measurements: every frame's models on this tracker's thread, and whether the camera's pace was kept (a
+        // played folder of frames waits instead of dropping: the frames over a camera frame's time say it)
+        std::vector<float>& times = _trackerTimes;
+        std::sort(times.begin(), times.end());
+        const float CAMERA_FRAME_MS = 1000.0f / 30.0f;
+        const long over = times.end() - std::upper_bound(times.begin(), times.end(), CAMERA_FRAME_MS);
+        qCInfo(faceTracking).noquote()
+            << QString("tracker ms a frame over %1 frames: median %2 p95 %3 max %4; over a camera frame (33.3 ms): %5;"
+                       " camera frames replaced before they were processed: %6; palm searches brought forward: %7")
+                   .arg(times.size()).arg(times[times.size() / 2], 0, 'f', 2).arg(times[times.size() * 95 / 100], 0, 'f', 2)
+                   .arg(times.back(), 0, 'f', 2).arg(over).arg(_framesReplaced).arg(_searchesBrought);
+        times.clear();
+        _framesReplaced = 0;
+        _searchesBrought = 0;
+    }
+    output.frameSize = image.size();
     output.frame = ++_frames;
     output.status = output.result.face ? Status::Tracking : Status::LookingForFace;
-    logFrame(output);
+    logFrame(output, frame);
     _listener(output);
 }
 
-void FaceTracker::logFrame(const Output& output) {
-    // the first frame and every 900th (about 30 s): whether there's a face, and a few of its weights, for the log
+void FaceTracker::setHands(bool on) {
+    _handsWanted = on;
+    if (!on) {
+        _handLandmarker.reset();
+        _poseLandmarker.reset();
+    } else if (_landmarker) {
+        if (!_handLandmarker) {
+            loadHands();
+        }
+        if (!_poseLandmarker) {
+            loadBody();
+        }
+    }
+}
+
+void FaceTracker::loadHands() {
+    // without it the face goes on as before: the hands just aren't tracked
+    QFile file(HAND_MODEL_RESOURCE);
+    if (!file.open(QIODevice::ReadOnly)) {
+        qCWarning(faceTracking) << "the hand model isn't in this build";
+        return;
+    }
+    auto landmarker = std::make_unique<HandLandmarker>();
+    QString error;
+    if (!landmarker->load(file.readAll(), modelThreads(), error)) {
+        qCWarning(faceTracking) << "the hand model didn't load:" << error;
+        return;
+    }
+    _handLandmarker = std::move(landmarker);
+    _handLandmarker->setLowPower(_lowPower);
+    _handsSince = _frames;
+}
+
+void FaceTracker::loadBody() {
+    // without it the hands and the face go on as before: the avatar's chest just doesn't lean
+    if (qEnvironmentVariable(LEAN_VARIABLE) == "0") {
+        qCInfo(faceTracking) << "the chest's lean is off:" << LEAN_VARIABLE << "is 0";
+        return;
+    }
+    QFile file(POSE_MODEL_RESOURCE);
+    if (!file.open(QIODevice::ReadOnly)) {
+        qCWarning(faceTracking) << "the body model isn't in this build";
+        return;
+    }
+    auto landmarker = std::make_unique<PoseLandmarker>();
+    QString error;
+    if (!landmarker->load(file.readAll(), modelThreads(), error)) {
+        qCWarning(faceTracking) << "the body model didn't load:" << error;
+        return;
+    }
+    _poseLandmarker = std::move(landmarker);
+}
+
+namespace {
+
+// how readable a frame is, for the log: the face's brightness and contrast (0 to 255: the mean and the spread of its
+// grey), the rest of the frame's brightness (a bright window behind the person is backlight), and the shares of the
+// frame blown out to white and lost to black. A grid of samples, not every pixel: 1,200 pixels a hands line
+QString lightOf(const QImage& frame, const FaceLandmarker::Result& face) {
+    const int COLUMNS = 40;
+    const int ROWS = 30;
+    if (frame.isNull() || (frame.format() != QImage::Format_RGB32 && frame.format() != QImage::Format_ARGB32)) {
+        return "light: not measured";
+    }
+    const glm::vec2 half = face.face ? glm::vec2(0.5f * face.width, 0.65f * face.width) : glm::vec2(-1.0f);
+    float faceSum = 0.0f;
+    float faceSquares = 0.0f;
+    int faceCount = 0;
+    float restSum = 0.0f;
+    int restCount = 0;
+    int blown = 0;
+    int black = 0;
+    for (int row = 0; row < ROWS; row++) {
+        const int y = (2 * row + 1) * frame.height() / (2 * ROWS);
+        const QRgb* line = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+        for (int column = 0; column < COLUMNS; column++) {
+            const int x = (2 * column + 1) * frame.width() / (2 * COLUMNS);
+            const float grey = (float)qGray(line[x]);
+            blown += grey >= 250.0f ? 1 : 0;
+            black += grey <= 5.0f ? 1 : 0;
+            if (std::abs(x - face.center.x) < half.x && std::abs(y - face.center.y) < half.y) {
+                faceSum += grey;
+                faceSquares += grey * grey;
+                faceCount++;
+            } else {
+                restSum += grey;
+                restCount++;
+            }
+        }
+    }
+    const int all = COLUMNS * ROWS;
+    QString text = "light: face ";
+    if (faceCount > 0) {
+        const float mean = faceSum / faceCount;
+        text += QString("%1 contrast %2").arg(mean, 0, 'f', 0)
+                    .arg(std::sqrt(std::max(faceSquares / faceCount - mean * mean, 0.0f)), 0, 'f', 0);
+    } else {
+        text += "none";
+    }
+    return text + QString(", the rest %1, blown out %2%, black %3%")
+                      .arg(restCount > 0 ? restSum / restCount : 0.0f, 0, 'f', 0)
+                      .arg(100 * blown / all).arg(100 * black / all);
+}
+
+}  // namespace
+
+void FaceTracker::logFrame(const Output& output, const QImage& frame) {
+    // the first frame and every 900th (about 30 s): whether there's a face, and a few of its weights, for the log; and
+    // while hands are on, every 300th (about 10 s): how steadily they and the body were followed over those frames,
+    // the shoulder line's last tilt, and how readable the camera's picture is. Every 30th (about a second) with a
+    // still or footage in place of the camera, and in the first 1,800 frames (about a minute) after hands go on
     const quint64 LOG_EVERY = 900;
+    const quint64 HANDS_LOG_EVERY = 300;
+    const quint64 HANDS_LOG_EVERY_AT_FIRST = 30;
+    const quint64 HANDS_FIRST_FRAMES = 1800;
+    if (_handLandmarker) {
+        const quint64 handsLogEvery = (!_still.empty() || output.frame - _handsSince <= HANDS_FIRST_FRAMES)
+                                          ? HANDS_LOG_EVERY_AT_FIRST : HANDS_LOG_EVERY;
+        _handsFrames[std::min((int)output.hands.hands.size(), 2)]++;
+        _handsFound += output.hands.found;
+        _handsLost += output.hands.lost;
+        _handsSkipped += output.hands.skipped ? 1 : 0;
+        if (!output.hands.skipped) {
+            for (const HandLandmarker::Hand& hand : output.hands.hands) {
+                _handsPresence += hand.presence;
+                _handsSureness += hand.handednessScore;
+                _handsCounted++;
+            }
+        }
+        if (output.bodyFresh) {
+            _bodyLooked++;
+            _bodyFound += output.body.found ? 1 : 0;
+            _bodySearched += output.body.searched ? 1 : 0;
+            PoseLandmarker::shoulderRoll(output.body, _bodyRoll);
+            if (output.body.found) {
+                for (int elbow : { PoseLandmarker::LEFT_ELBOW, PoseLandmarker::RIGHT_ELBOW }) {
+                    const glm::vec3& at = output.body.landmarks[elbow];
+                    _elbowsLooked++;
+                    _elbowsOut += (at.x < 0.0f || at.y < 0.0f || at.x > output.frameSize.width() ||
+                                   at.y > output.frameSize.height()) ? 1 : 0;
+                }
+            }
+        }
+        if (output.frame % handsLogEvery == 0) {
+            qCDebug(faceTracking).noquote()
+                << "frame" << output.frame << "hands: frames with 0/1/2" << _handsFrames[0] << _handsFrames[1]
+                << _handsFrames[2] << "found" << _handsFound << "lost" << _handsLost << "skipped" << _handsSkipped
+                << "body: found on" << _bodyFound << "of" << _bodyLooked << "searched" << _bodySearched
+                << "shoulders' roll" << _bodyRoll << ";" << lightOf(frame, output.result) << "; hands' sureness:"
+                << (_handsCounted > 0 ? QString("presence %1 which hand %2")
+                                            .arg(_handsPresence / _handsCounted, 0, 'f', 2)
+                                            .arg(_handsSureness / _handsCounted, 0, 'f', 2)
+                                      : QString("none"))
+                << "; wrists in view with no hand there" << _wristsMissed << "of" << _wristsInView
+                << "; elbows outside the frame" << _elbowsOut << "of" << _elbowsLooked;
+            _handsPresence = 0.0f;
+            _handsSureness = 0.0f;
+            _handsCounted = 0;
+            _wristsInView = 0;
+            _wristsMissed = 0;
+            _elbowsLooked = 0;
+            _elbowsOut = 0;
+            _handsFrames = {};
+            _handsFound = 0;
+            _handsLost = 0;
+            _handsSkipped = 0;
+            _bodyLooked = 0;
+            _bodyFound = 0;
+            _bodySearched = 0;
+        }
+    }
     if (output.frame % LOG_EVERY != 1) {
         return;
     }
@@ -424,7 +735,8 @@ void FaceTracker::logFrame(const Output& output) {
     };
     qCDebug(faceTracking) << "frame" << output.frame << (output.result.face ? "a face:" : "no face")
                           << "smile" << weight("mouthSmileLeft") << weight("mouthSmileRight") << "jaw" << weight("jawOpen")
-                          << "blink" << weight("eyeBlinkLeft") << weight("eyeBlinkRight");
+                          << "blink" << weight("eyeBlinkLeft") << weight("eyeBlinkRight")
+                          << (_handLandmarker ? "hands" : "hands off") << output.hands.hands.size();
 }
 
 void FaceTracker::closeCamera() {
@@ -432,7 +744,7 @@ void FaceTracker::closeCamera() {
         delete _stillFrames;
         _stillFrames = nullptr;
     }
-    _still = QImage();
+    _still.clear();
     if (_permissionCheck) {
         delete _permissionCheck;
         _permissionCheck = nullptr;
@@ -466,4 +778,6 @@ void FaceTracker::closeCamera() {
     _processQueued = false;
     _sinceProcessed.invalidate();
     _landmarker.reset();
+    _handLandmarker.reset();
+    _poseLandmarker.reset();
 }

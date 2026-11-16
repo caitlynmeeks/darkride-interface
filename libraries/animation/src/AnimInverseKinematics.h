@@ -116,6 +116,10 @@ public:
     void setSolutionSource(SolutionSource solutionSource) { _solutionSource = solutionSource; }
     void setSolutionSourceVar(const QString& solutionSourceVar) { _solutionSourceVar = solutionSourceVar; }
 
+    // the anim var holding face tracking's chest turn (a glm::quat in the rig's frame; the identity or unset is none),
+    // put into the poses under the IK before it solves (Rig sets it in desktop mode)
+    static constexpr const char* CHEST_TURN_VAR = "chestTurn";
+
 protected:
     void computeTargets(const AnimVariantMap& animVars, std::vector<IKTarget>& targets, const AnimPoseVec& underPoses);
     void solve(const AnimContext& context, const std::vector<IKTarget>& targets, float dt, JointChainInfoVec& jointChainInfoVec);
@@ -132,6 +136,8 @@ protected:
     void blendToPoses(const AnimPoseVec& targetPoses, const AnimPoseVec& underPose, float blendFactor);
     void preconditionRelativePosesToAvoidLimbLock(const AnimContext& context, const std::vector<IKTarget>& targets);
     void setSecondaryTargets(const AnimContext& context);
+    // the poses under the IK with the chest turned by turn (rig frame), in _turnedUnderPoses
+    const AnimPoseVec& turnChest(const AnimContext& context, const glm::quat& turn, const AnimPoseVec& underPoses);
 
     // used to pre-compute information about each joint influeced by a spline IK target.
     struct SplineJointInfo {
@@ -196,6 +202,15 @@ protected:
     int _hipsTargetIndex { -1 };
     int _leftHandIndex { -1 };
     int _rightHandIndex { -1 };
+
+    // the joints the chest turn moves, each with its share of the turn: the spine's add up to the whole turn, the neck's
+    // and the head's to the whole turn back; joints the skeleton lacks are left out and the rest share their part
+    struct TurnShare {
+        int index;
+        float share;
+    };
+    std::vector<TurnShare> _chestTurnShares;
+    AnimPoseVec _turnedUnderPoses;
 
     float _maxErrorOnLastSolve { FLT_MAX };
     bool _previousEnableDebugIKTargets { false };
