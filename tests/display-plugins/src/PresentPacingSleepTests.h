@@ -36,6 +36,9 @@ private slots:
     void badPeriodDoesNotSleepForever();
     // a signal that sends only bad callbacks reads quiet: the presents go on at the target rate
     void onlyBadCallbacksReadAsQuietSignal();
+    // the pacer's own bound, with far values written into the link round its callback's check: the call returns,
+    // counts as one slot for the paced clock, and the next presents are at one a refresh
+    void farSlotPastTheLinkCheckIsBounded();
 };
 
 #endif // hifi_PresentPacingSleepTests_h

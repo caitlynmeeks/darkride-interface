@@ -219,10 +219,12 @@ void PresentPacingSleepTests::farOutputTimeDoesNotSleepForever() {
             QVERIFY2(took >= milliseconds(0) && took < BOUND, "a healthy 60 Hz call did not return in time");
         }
     }
+    uint64_t slotBefore = pacer->getSlotIndex();
     feedRefresh(3600.0, 1.0 / 60.0);
     auto took = timedCall(pacer);
     QVERIFY2(took >= milliseconds(0),
         "the pacer slept towards a refresh an hour ahead and did not return (given up after 2 s)");
+    QVERIFY2(pacer->getSlotIndex() - slotBefore <= 2, "the call after a far output time advanced the slot index by more than 2");
     QVERIFY2(took < BOUND, qPrintable(QString("the call after a far output time took %1 us").arg(took.count())));
     // good callbacks follow: the presents are back at one a refresh within a few presents, not one per bound (the
     // far slot must not stay behind as "the last slot taken")
@@ -325,4 +327,62 @@ void PresentPacingSleepTests::onlyBadCallbacksReadAsQuietSignal() {
     auto total = duration_cast<milliseconds>(steady_clock::now() - start).count();
     QVERIFY2(total >= 170 && total <= 260,
         qPrintable(QString("12 free-schedule slots at 60 Hz under bad callbacks took %1 ms, 200 expected").arg(total)));
+}
+
+void PresentPacingSleepTests::farSlotPastTheLinkCheckIsBounded() {
+    // The pacer's own bound, whatever the link lets through: the link's stored values are written directly here (a
+    // refresh an hour ahead; then a period of an hour), round any check the callback makes. The call must return
+    // inside the bound, count as ONE slot for the paced clock (not the far slot's thousands), and leave nothing
+    // behind: the next presents are back at one a refresh.
+    for (int variant = 0; variant < 2; variant++) {
+        signalOff();
+        auto pacer = std::make_shared<RefreshRateController>();
+        pacer->setRefreshRateLimitPeriod(60);
+        pacer->setDisplayRefreshRate(60);
+        {
+            Feeder display(60.0);
+            std::this_thread::sleep_for(milliseconds(40));
+            for (int i = 0; i < 6; i++) {
+                auto took = timedCall(pacer);
+                QVERIFY2(took >= milliseconds(0) && took < BOUND, "a healthy 60 Hz call did not return in time");
+            }
+        }
+        const int64_t HOUR_NS = 3600LL * 1000000000LL;
+        int64_t nowNs = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+        DisplayLink::instance()._running = true;
+        DisplayLink::instance()._lastCallbackNs = nowNs;
+        if (variant == 0) {
+            DisplayLink::instance()._periodNs = 1000000000LL / 60;
+            DisplayLink::instance()._nextRefreshNs = nowNs + HOUR_NS;
+        } else {
+            DisplayLink::instance()._periodNs = HOUR_NS;
+            DisplayLink::instance()._nextRefreshNs = nowNs + 1000000000LL / 60;
+        }
+        uint64_t slotBefore = pacer->getSlotIndex();
+        auto took = timedCall(pacer);
+        QVERIFY2(took >= milliseconds(0),
+            qPrintable(QString("variant %1: the pacer slept towards a far slot and did not return").arg(variant)));
+        QVERIFY2(took < BOUND, qPrintable(QString("variant %1: the call took %2 us").arg(variant).arg(took.count())));
+        uint64_t advanced = pacer->getSlotIndex() - slotBefore;
+        QVERIFY2(advanced <= 2,
+            qPrintable(QString("variant %1: the bounded call advanced the slot index by %2").arg(variant).arg(advanced)));
+        Feeder display(60.0);
+        std::this_thread::sleep_for(milliseconds(40));
+        for (int i = 0; i < 4; i++) {
+            auto after = timedCall(pacer);
+            QVERIFY2(after >= milliseconds(0) && after < BOUND, "a call after the far slot did not return in time");
+        }
+        auto start = steady_clock::now();
+        slotBefore = pacer->getSlotIndex();
+        for (int i = 0; i < 12; i++) {
+            auto after = timedCall(pacer);
+            QVERIFY2(after >= milliseconds(0) && after < BOUND, "a call after the far slot did not return in time");
+        }
+        auto total = duration_cast<milliseconds>(steady_clock::now() - start).count();
+        QVERIFY2(total >= 170 && total <= 260,
+            qPrintable(QString("variant %1: 12 slots at 60 Hz after the far slot took %2 ms, 200 expected").arg(variant).arg(total)));
+        advanced = pacer->getSlotIndex() - slotBefore;
+        QVERIFY2(advanced >= 11 && advanced <= 14,
+            qPrintable(QString("variant %1: 12 presents advanced the slot index by %2").arg(variant).arg(advanced)));
+    }
 }
