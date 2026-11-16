@@ -222,7 +222,7 @@ void PresentPacingSleepTests::farOutputTimeDoesNotSleepForever() {
     auto took = timedCall(pacer);
     QVERIFY2(took >= milliseconds(0),
         "the pacer slept towards a refresh an hour ahead and did not return (given up after 2 s)");
-    QVERIFY2(took < BOUND, qPrintable(QString("the call after a far output time took %1 ms").arg(took.count())));
+    QVERIFY2(took < BOUND, qPrintable(QString("the call after a far output time took %1 us").arg(took.count())));
     // good callbacks follow: the presents are back at one a refresh within a few presents, not one per bound (the
     // far slot must not stay behind as "the last slot taken")
     Feeder display(60.0);
