@@ -1108,6 +1108,22 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
             }
         }
 
+        if (_stillTest) {
+            // a test's log, every frame: what the filter is given for the hand's turn and the elbow's direction, and the
+            // palm's points it's measured from, so a test can try the filter on them afterwards
+            auto text = [](const glm::vec3& v) { return QString("%1,%2,%3").arg(v.x, 0, 'f', 5).arg(v.y, 0, 'f', 5)
+                                                                           .arg(v.z, 0, 'f', 5); };
+            const glm::quat& turn = measured.rotation;
+            qCInfo(faceTracking).noquote()
+                << "hand raw: frame" << output.frame << (side ? "right" : "left") << "dt"
+                << QString::number(deltaTime, 'f', 5) << "turn"
+                << QString("%1,%2,%3,%4").arg(turn.w, 0, 'f', 5).arg(turn.x, 0, 'f', 5).arg(turn.y, 0, 'f', 5)
+                                          .arg(turn.z, 0, 'f', 5)
+                << "pole" << text(measured.pole) << "elbow" << QString::number(elbowShare, 'f', 3) << "palm"
+                << text(points[HandLandmarker::WRIST]) << text(points[HandLandmarker::INDEX_FINGER_MCP])
+                << text(points[HandLandmarker::MIDDLE_FINGER_MCP]) << text(points[HandLandmarker::RING_FINGER_MCP])
+                << text(points[HandLandmarker::PINKY_MCP]);
+        }
         HandTarget& target = _handTargets[side];
         HandSpeeds& speeds = _handSpeeds[side];
         if (!_handShown[side]) {
