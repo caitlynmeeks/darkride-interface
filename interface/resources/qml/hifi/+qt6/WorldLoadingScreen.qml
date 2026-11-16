@@ -15,9 +15,9 @@
 //  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
 //
 
-import QtQuick 2.15
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
-import QtQuick.Effects
+import QtQuick           // versionless: the vignette's PlanarTransform is a Qt 6.8 type
+import QtQuick.Effects   // Qt 6: the backdrop's blur, the card's mask (MultiEffect) and its shadow (RectangularShadow)
+import QtQuick.Shapes    // Qt 6: the vignette (the Qt 5 file is beside this +qt6 folder)
 
 Item {
     id: root
@@ -62,34 +62,69 @@ Item {
         color: root.night
     }
 
-    // the world's own colours: its picture, blurred and darkened, filling the window
-    Image {
-        id: backdrop
+    // the world's own colours: its picture, blurred and darkened, filling the window. Qt 6: drawn once into one layer
+    // and reused while the screen is up (nothing in it animates); the layer goes with the screen
+    Item {
         anchors.fill: parent
-        source: root.picture
-        fillMode: Image.PreserveAspectCrop
-        sourceSize.width: 256
-        asynchronous: true
-        visible: false
-    }
-    FastBlur {
-        anchors.fill: parent
-        source: backdrop
-        radius: 64
-        visible: backdrop.status === Image.Ready
-    }
-    Rectangle {
-        anchors.fill: parent
-        color: root.night
-        opacity: 0.55
-    }
-    RadialGradient {
-        anchors.fill: parent
-        horizontalRadius: width * 0.75
-        verticalRadius: height * 0.85
-        gradient: Gradient {
-            GradientStop { position: 0.45; color: "transparent" }
-            GradientStop { position: 1.0; color: "#8c000000" }
+        layer.enabled: root.visible
+
+        // FastBlur's look by MultiEffect's blur on the picture at its own 256 px width, the result stretched to the
+        // window, so the blur runs on 256 px instead of the whole window
+        Item {
+            width: 256
+            height: parent.height * 256 / Math.max(1, parent.width)
+            scale: parent.width / 256
+            transformOrigin: Item.TopLeft
+            visible: backdrop.status === Image.Ready
+            Image {
+                id: backdrop
+                anchors.fill: parent
+                source: root.picture
+                fillMode: Image.PreserveAspectCrop
+                sourceSize.width: 256
+                asynchronous: true
+                visible: false
+            }
+            MultiEffect {
+                anchors.fill: parent
+                source: backdrop
+                blurEnabled: true
+                blur: 0.75
+                blurMax: 32
+                blurMultiplier: 0
+                autoPaddingEnabled: false   // edges clamp, as FastBlur's did (no see-through fringe)
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            color: root.night
+            opacity: 0.55
+        }
+        // the vignette: Qt5Compat's elliptical RadialGradient by a Shapes gradient, a circle squashed to the ellipse
+        Shape {
+            id: vignette
+            anchors.fill: parent
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: -1
+                fillGradient: RadialGradient {
+                    centerX: vignette.width / 2
+                    centerY: vignette.height / 2
+                    centerRadius: vignette.width * 0.75
+                    focalX: vignette.width / 2
+                    focalY: vignette.height / 2
+                    focalRadius: 0
+                    GradientStop { position: 0.45; color: "transparent" }
+                    GradientStop { position: 1.0; color: "#8c000000" }
+                }
+                fillTransform: PlanarTransform.fromScale(1, (vignette.height * 0.85) / Math.max(1, vignette.width * 0.75),
+                                                         vignette.width / 2, vignette.height / 2)
+                startX: 0; startY: 0
+                PathLine { x: vignette.width; y: 0 }
+                PathLine { x: vignette.width; y: vignette.height }
+                PathLine { x: 0; y: vignette.height }
+                PathLine { x: 0; y: 0 }
+            }
         }
     }
 
