@@ -121,8 +121,9 @@ private:
     bool _processQueued { false };
     QElapsedTimer _sinceProcessed;
     quint64 _frames { 0 };
-    // logFrame's, while hands are on: over the last second's frames, how many had 0, 1 and 2 hands, and the hands found
-    // and lost
+    quint64 _handsSince { 0 };  // the frame the hand model loaded on: logFrame's hands line is every second at first
+    // logFrame's, while hands are on: over the frames since its last hands line, how many had 0, 1 and 2 hands, and the
+    // hands found and lost
     std::array<int, 3> _handsFrames {};
     int _handsFound { 0 };
     int _handsLost { 0 };

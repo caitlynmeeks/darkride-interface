@@ -580,6 +580,7 @@ void FaceTracker::loadHands() {
     }
     _handLandmarker = std::move(landmarker);
     _handLandmarker->setLowPower(_lowPower);
+    _handsSince = _frames;
 }
 
 void FaceTracker::loadBody() {
@@ -606,7 +607,7 @@ namespace {
 
 // how readable a frame is, for the log: the face's brightness and contrast (0 to 255: the mean and the spread of its
 // grey), the rest of the frame's brightness (a bright window behind the person is backlight), and the shares of the
-// frame blown out to white and lost to black. A grid of samples, not every pixel: 1,200 pixels once a second
+// frame blown out to white and lost to black. A grid of samples, not every pixel: 1,200 pixels a hands line
 QString lightOf(const QImage& frame, const FaceLandmarker::Result& face) {
     const int COLUMNS = 40;
     const int ROWS = 30;
@@ -657,11 +658,16 @@ QString lightOf(const QImage& frame, const FaceLandmarker::Result& face) {
 
 void FaceTracker::logFrame(const Output& output, const QImage& frame) {
     // the first frame and every 900th (about 30 s): whether there's a face, and a few of its weights, for the log; and
-    // while hands are on, every 30th (about a second): how steadily they and the body were followed over those frames,
-    // the shoulder line's last tilt, and how readable the camera's picture is
+    // while hands are on, every 300th (about 10 s): how steadily they and the body were followed over those frames,
+    // the shoulder line's last tilt, and how readable the camera's picture is. Every 30th (about a second) with a
+    // still or footage in place of the camera, and in the first 1,800 frames (about a minute) after hands go on
     const quint64 LOG_EVERY = 900;
-    const quint64 HANDS_LOG_EVERY = 30;
+    const quint64 HANDS_LOG_EVERY = 300;
+    const quint64 HANDS_LOG_EVERY_AT_FIRST = 30;
+    const quint64 HANDS_FIRST_FRAMES = 1800;
     if (_handLandmarker) {
+        const quint64 handsLogEvery = (!_still.empty() || output.frame - _handsSince <= HANDS_FIRST_FRAMES)
+                                          ? HANDS_LOG_EVERY_AT_FIRST : HANDS_LOG_EVERY;
         _handsFrames[std::min((int)output.hands.hands.size(), 2)]++;
         _handsFound += output.hands.found;
         _handsLost += output.hands.lost;
@@ -687,7 +693,7 @@ void FaceTracker::logFrame(const Output& output, const QImage& frame) {
                 }
             }
         }
-        if (output.frame % HANDS_LOG_EVERY == 0) {
+        if (output.frame % handsLogEvery == 0) {
             qCDebug(faceTracking).noquote()
                 << "frame" << output.frame << "hands: frames with 0/1/2" << _handsFrames[0] << _handsFrames[1]
                 << _handsFrames[2] << "found" << _handsFound << "lost" << _handsLost << "skipped" << _handsSkipped
