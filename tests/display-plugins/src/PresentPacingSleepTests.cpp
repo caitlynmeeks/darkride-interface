@@ -363,8 +363,9 @@ void PresentPacingSleepTests::farSlotPastTheLinkCheckIsBounded() {
         QVERIFY2(took >= milliseconds(0),
             qPrintable(QString("variant %1: the pacer slept towards a far slot and did not return").arg(variant)));
         QVERIFY2(took < BOUND, qPrintable(QString("variant %1: the call took %2 us").arg(variant).arg(took.count())));
+        // one slot exactly: the far slot is never counted (the game loop steps the ride by the slots it sees)
         uint64_t advanced = pacer->getSlotIndex() - slotBefore;
-        QVERIFY2(advanced <= 2,
+        QVERIFY2(advanced == 1,
             qPrintable(QString("variant %1: the bounded call advanced the slot index by %2").arg(variant).arg(advanced)));
         Feeder display(60.0);
         std::this_thread::sleep_for(milliseconds(40));
