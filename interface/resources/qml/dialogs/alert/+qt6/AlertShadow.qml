@@ -9,20 +9,22 @@
 //
 
 import QtQuick 2.12
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects
 
 // A desktop alert's window frame: no decoration, only the soft shadow that lifts the panel off the world behind it.
 Item {
     anchors.fill: parent
 
-    RectangularGlow {
+    // Qt 6: RectangularGlow's look by RectangularShadow (a rounded rectangle's shadow drawn in one pass, no blur pass);
+    // blur 40 with spread 4 is the closest match in editor-ui's picture kit (test-kit/multieffect run3.sh, 11-16)
+    RectangularShadow {
         anchors.fill: parent
         anchors.topMargin: 16
         anchors.bottomMargin: -16
-        glowRadius: 28
-        spread: 0.05
-        cornerRadius: 12 + glowRadius
+        radius: 12
         color: Qt.rgba(0, 0, 0, 0.5)
+        blur: 40
+        spread: 4
         cached: true
     }
 }

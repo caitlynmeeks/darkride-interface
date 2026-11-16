@@ -1,5 +1,5 @@
 import QtQuick 2.0
-import Qt5Compat.GraphicalEffects   // Qt 6: QtGraphicalEffects lives in the Qt5Compat module (the Qt 5 file is beside this +qt6 folder)
+import QtQuick.Effects
 import TabletScriptingInterface 1.0
 
 Item {
@@ -93,17 +93,22 @@ Item {
         anchors.topMargin: 0
     }
 
-    DropShadow {
+    // Qt 6: DropShadow's white glow by MultiEffect's shadow (the states below show it); blurMax 48 with shadowBlur 0.7 is
+    // the closest match to radius 20 in editor-ui's picture kit (test-kit/multieffect run3.sh, 11-16)
+    MultiEffect {
         id: glow
         visible: false
         anchors.fill: parent
-        horizontalOffset: 0
-        verticalOffset: 0
-        color: "#ffffff"
-        radius: 20
-        z: -1
-        samples: 41
         source: buttonOutline
+        z: -1
+        shadowEnabled: true
+        shadowColor: "#ffffff"
+        shadowHorizontalOffset: 0
+        shadowVerticalOffset: 0
+        shadowBlur: 0.7
+        blurMax: 48
+        blurMultiplier: 0
+        autoPaddingEnabled: true
     }
 
     function urlHelper(src) {

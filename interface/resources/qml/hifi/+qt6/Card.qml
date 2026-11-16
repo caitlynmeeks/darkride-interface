@@ -13,8 +13,7 @@
 
 import Hifi 1.0
 import QtQuick 2.5
-import Qt5Compat.GraphicalEffects   // Qt 6: the DropShadows, until they move to MultiEffect too (the Qt 5 file is beside this +qt6 folder)
-import QtQuick.Effects   // the badge's tint (MultiEffect)
+import QtQuick.Effects   // Qt 6: the badge's tint and the place name's shadow (MultiEffect), the card's shadows (RectangularShadow)
 import TabletScriptingInterface 1.0
 
 import "qrc:///qml/hifi/toolbars"
@@ -83,14 +82,16 @@ Item {
         return (count === 1) ? singular : (optionalPlural || (singular + "s"));
     }
 
-    DropShadow {
+    // Qt 6: DropShadow's look by RectangularShadow: the shadows' sources are plain rectangles, so each is drawn in one
+    // pass with no offscreen copy of its source (a Feed shows many cards)
+    RectangularShadow {
         visible: isStacked;
         anchors.fill: shadow1;
-        source: shadow1;
-        verticalOffset: 2;
-        radius: 4;
-        samples: 9;
+        offset: Qt.vector2d(0, 2);
         color: hifi.colors.baseGrayShadow;
+        blur: 3;
+        spread: 1;
+        cached: true;
     }
     Rectangle {
         id: shadow1;
@@ -102,13 +103,13 @@ Item {
             horizontalCenter: parent.horizontalCenter;
         }
     }
-    DropShadow {
+    RectangularShadow {
         anchors.fill: base;
-        source: base;
-        verticalOffset: 2;
-        radius: 4;
-        samples: 9;
+        offset: Qt.vector2d(0, 2);
         color: hifi.colors.baseGrayShadow;
+        blur: 3;
+        spread: 1;
+        cached: true;
     }
     Rectangle {
         id: base;
@@ -147,16 +148,20 @@ Item {
     property int dropRadius: 2;
     property int dropSamples: 9;
     property int dropSpread: 0;
-    DropShadow {
+    // Qt 6: DropShadow's look (radius 2) by MultiEffect's shadow at its smallest blur; dropRadius, dropSamples and
+    // dropSpread are DropShadow's and no longer read
+    MultiEffect {
         visible: showPlace; // Do we have to check for whatever the modern equivalent is for desktop.gradientsSupported?
         source: place;
         anchors.fill: place;
-        horizontalOffset: dropHorizontalOffset;
-        verticalOffset: dropVerticalOffset;
-        radius: dropRadius;
-        samples: dropSamples;
-        color: hifi.colors.black;
-        spread: dropSpread;
+        shadowEnabled: true;
+        shadowColor: hifi.colors.black;
+        shadowHorizontalOffset: dropHorizontalOffset;
+        shadowVerticalOffset: dropVerticalOffset;
+        shadowBlur: 0.5;
+        blurMax: 2;
+        blurMultiplier: 0;
+        autoPaddingEnabled: true;
     }
     RobotoMedium {
         id: place;
