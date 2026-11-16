@@ -89,7 +89,7 @@ Item {
                 anchors.fill: parent
                 source: backdrop
                 blurEnabled: true
-                blur: 0.75
+                blur: 0.6   // matched to main at a laptop's full screen (1512 px wide)
                 blurMax: 32
                 blurMultiplier: 0
                 autoPaddingEnabled: false   // edges clamp, as FastBlur's did (no see-through fringe)
