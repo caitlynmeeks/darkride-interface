@@ -121,11 +121,15 @@ void HttpRequestObject::send(const QVariant& data) {
 }
 
 void HttpRequestObject::refuse(const QString& reason) {
+    fail(QNetworkReply::ContentAccessDenied, ScriptNetworkPolicy::refusalLine(_origin, _url, reason));
+}
+
+void HttpRequestObject::fail(int errorCode, const QString& line) {
     _timer.stop();
-    if (_logger) {
-        _logger(ScriptNetworkPolicy::refusalLine(_origin, _url, reason));
+    if (_logger && !line.isEmpty()) {
+        _logger(line);
     }
-    _errorCode = QNetworkReply::ContentAccessDenied;
+    _errorCode = errorCode;
     _lastStatus = 0;
     _lastStatusText.clear();
     _headers.clear();
@@ -134,8 +138,65 @@ void HttpRequestObject::refuse(const QString& reason) {
     emit requestComplete();
 }
 
+bool HttpRequestObject::isAssetHop() const {
+    return _hopUrl.scheme().compare(URL_SCHEME_ATP, Qt::CaseInsensitive) == 0;
+}
+
+namespace {
+
+// where a request went, for a line in the script's log: the scheme and the host, never the path or the query (a key
+// in an address stays out of the log)
+QString whereShown(const QUrl& url) {
+    return url.adjusted(QUrl::RemoveUserInfo | QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment).toDisplayString();
+}
+
+// why a request that got no answer failed, in plain words (errorString() would carry the whole address)
+QString failureShown(QNetworkReply::NetworkError error) {
+    switch (error) {
+        case QNetworkReply::ConnectionRefusedError: return "the connection was refused";
+        case QNetworkReply::RemoteHostClosedError: return "the server closed the connection";
+        case QNetworkReply::HostNotFoundError: return "the host was not found";
+        case QNetworkReply::TimeoutError: return "it timed out";
+        case QNetworkReply::SslHandshakeFailedError: return "the secure connection failed";
+        case QNetworkReply::TemporaryNetworkFailureError:
+        case QNetworkReply::NetworkSessionFailedError: return "the network is not available";
+        case QNetworkReply::ServiceUnavailableError: return "the service is not available";
+        case QNetworkReply::ProtocolUnknownError: return "the address type is not supported";
+        case QNetworkReply::TooManyRedirectsError: return "too many redirects";
+        default: return "network error " + QString::number(int(error));
+    }
+}
+
+// an atp: reply has no HTTP status; it gets the one a web server would give, so a script that checks for 200 works
+// the same with the world's asset server. Anything else stays 0: no answer.
+void assetStatus(QNetworkReply::NetworkError error, int& status, QString& statusText) {
+    switch (error) {
+        case QNetworkReply::NoError: status = 200; statusText = "OK"; break;
+        case QNetworkReply::ContentNotFoundError: status = 404; statusText = "Not Found"; break;
+        case QNetworkReply::ContentAccessDenied: status = 403; statusText = "Forbidden"; break;
+        default: break;
+    }
+}
+
+}  // namespace
+
 void HttpRequestObject::doSend() {
     DependencyManager::get<ResourceRequestObserver>()->update(_url, -1, "HttpRequestObject::doSend");
+    const QByteArray verb = _method.trimmed().toUpper().toLatin1();
+    if (isAssetHop() && verb != "GET") {
+        // the world's asset server is only read through a request; ends as a failed request does, after send() has
+        // returned (no second send meanwhile)
+        _deciding = true;
+        const int generation = _generation;
+        QMetaObject::invokeMethod(this, [this, generation] {
+            if (generation == _generation) {
+                _deciding = false;
+                fail(QNetworkReply::ProtocolInvalidOperationError,
+                     "XMLHttpRequest: an atp: address can only be read (GET); other methods are not supported.");
+            }
+        }, Qt::QueuedConnection);
+        return;
+    }
     _byHand = _ruled && ScriptNetworkPolicy::applies(_origin, _worldIsLocal);
     QNetworkRequest request = _request;
     request.setUrl(_hopUrl);
@@ -145,7 +206,13 @@ void HttpRequestObject::doSend() {
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         ScriptNetworkPolicy::pin(request, _decision);
     }
-    _reply = NetworkAccessManager::getInstance().sendCustomRequest(request, _method.toLatin1(), _sendData);
+    if (isAssetHop()) {
+        // the asset server answers a GET operation only (NetworkAccessManager::createRequest); a custom request named
+        // "GET" went to Qt, which has no atp:, and failed with no line
+        _reply = NetworkAccessManager::getInstance().get(request);
+    } else {
+        _reply = NetworkAccessManager::getInstance().sendCustomRequest(request, _method.toLatin1(), _sendData);
+    }
     connect(_reply, &QNetworkReply::finished, this, &HttpRequestObject::onFinished);
     connect(_reply, &QNetworkReply::downloadProgress, this, &HttpRequestObject::onDownloadProgress);
     if (_timeout > 0) {
@@ -186,6 +253,16 @@ void HttpRequestObject::onFinished() {
     _errorCode = _reply->error();
     _lastStatus = _reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     _lastStatusText = _reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
+    if (_lastStatus == 0 && isAssetHop()) {
+        assetStatus(QNetworkReply::NetworkError(_errorCode), _lastStatus, _lastStatusText);
+    }
+    if (_lastStatus == 0 && _errorCode != QNetworkReply::NoError && _errorCode != QNetworkReply::OperationCanceledError &&
+        _logger && !isEnding()) {
+        // no answer at all (an HTTP error status is an answer, and the script reads it): one line, as a browser's
+        // console shows a failed request
+        _logger(QString("XMLHttpRequest to %1 failed: %2.")
+                    .arg(whereShown(_hopUrl), failureShown(QNetworkReply::NetworkError(_errorCode))));
+    }
     _headers = _reply->rawHeaderPairs();
     if (_errorCode == QNetworkReply::NoError) {
         _rawResponse = _reply->readAll();

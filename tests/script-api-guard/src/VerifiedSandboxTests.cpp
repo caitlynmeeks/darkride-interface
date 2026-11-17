@@ -316,6 +316,84 @@ void VerifiedSandboxTests::testHttpRequest() {
     }
 }
 
+void VerifiedSandboxTests::testHttpRequestAssetMethodAndFailureLine() {
+    // in a world on this machine, so the network rule keeps every address and only the request's own outcome shows;
+    // back to the internet world however the test ends
+    setWorld(THIS_MACHINE_WORLD);
+    struct BackToPublicWorld {
+        ~BackToPublicWorld() { setWorld(PUBLIC_WORLD); }
+    } backToPublicWorld;
+    EntitiesEngine engine;
+    engine.addEntityScript(NETWORK_SCRIPT, EntityScriptStatus::RUNNING);
+    Warnings warnings(engine);
+    HttpRequestFactory factory(&engine);
+    const QString local = "file:///x.js";
+
+    int errorCode = 0;
+    int status = 0;
+    bool completedInSend = false;
+    auto run = [&](const QString& method, const QString& target) {
+        warnings.lines.clear();
+        HttpRequestObject* request = factory.createRequest(local);
+        bool completed = false;
+        QObject guard;
+        QObject::connect(request, &HttpRequestObject::requestComplete, &guard, [&completed] { completed = true; });
+        request->open(method, target);
+        request->send();
+        completedInSend = completed;
+        QTRY_VERIFY_WITH_TIMEOUT(completed, 10000);
+        errorCode = request->errorCode();
+        status = request->status();
+        factory.dispose(request);
+    };
+
+    // an atp: file is only read: another method fails after send() has returned, with one line that says so
+    // (before: it went to Qt, which has no atp:, and failed with no line)
+    run("POST", "atp:/folder/file.txt");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QVERIFY(!completedInSend);
+    QCOMPARE(errorCode, int(QNetworkReply::ProtocolInvalidOperationError));
+    QCOMPARE(warnings.lines.size(), 1);
+    QCOMPARE(warnings.lines[0], QString("XMLHttpRequest: an atp: address can only be read (GET); other methods are not "
+                                        "supported."));
+
+    // no answer at all: one line with the scheme and the host only (the path and the query stay out of the log)
+    QTcpServer closed;
+    QVERIFY(closed.listen(QHostAddress::LocalHost));
+    const quint16 closedPort = closed.serverPort();
+    closed.close();
+    run("GET", QString("http://127.0.0.1:%1/private/path?key=secret").arg(closedPort));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(errorCode, int(QNetworkReply::ConnectionRefusedError));
+    QCOMPARE(status, 0);
+    QCOMPARE(warnings.lines.size(), 1);
+    QCOMPARE(warnings.lines[0], QString("XMLHttpRequest to http://127.0.0.1:%1 failed: the connection was refused.").arg(closedPort));
+
+    // an HTTP error is an answer the script reads: no line
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    connect(&server, &QTcpServer::newConnection, &server, [&server] {
+        while (QTcpSocket* socket = server.nextPendingConnection()) {
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                socket->readAll();
+                socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    run("GET", QString("http://127.0.0.1:%1/missing.json").arg(server.serverPort()));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(status, 404);
+    QCOMPARE(warnings.lines.size(), 0);
+}
+
 void VerifiedSandboxTests::testWebSocket() {
     EntitiesEngine engine;
     engine.addEntityScript(NETWORK_SCRIPT, EntityScriptStatus::RUNNING);

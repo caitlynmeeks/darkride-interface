@@ -32,6 +32,7 @@ private slots:
     void testRequire();
     void testFetch();
     void testHttpRequest();
+    void testHttpRequestAssetMethodAndFailureLine();
     void testWebSocket();
     void testWorldRule();
     void testWorldRuleOnRequests();
