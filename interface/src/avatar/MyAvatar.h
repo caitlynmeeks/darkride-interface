@@ -785,8 +785,7 @@ public:
     /**jsdoc
      * Sets one of the avatar's parameters (as the menu does), and the avatar follows: clothes shown or
      * hidden, shape keys and bones set by its effects layer. Others see the change too, in worlds whose avatar
-     * mixer passes avatar menus on. Only the visitor's own scripts and the worn avatar's own scripts may set it; a
-     * world's scripts may read the parameters but not set them.
+     * mixer passes avatar menus on.
      * @function MyAvatar.setAvatarParameter
      * @param {string} name - The parameter's name.
      * @param {number} value - Its value; a bool takes 0 or 1.
