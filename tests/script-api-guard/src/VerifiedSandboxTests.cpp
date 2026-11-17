@@ -20,6 +20,7 @@
 
 #include <QtNetwork/QHostInfo>
 #include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkProxy>
 #include <QtNetwork/QNetworkReply>
 #include <QtCore/QEventLoop>
 #include <QtCore/QTimer>
@@ -314,6 +315,133 @@ void VerifiedSandboxTests::testHttpRequest() {
         QVERIFY2(warnings.lines[0].startsWith(refusedFrom(c.origin, QUrl(c.target).toDisplayString())), qPrintable(warnings.lines[0]));
         factory.dispose(request);
     }
+}
+
+void VerifiedSandboxTests::testHttpRequestAssetMethodAndFailureLine() {
+    // in a world on this machine, so the network rule keeps every address and only the request's own outcome shows;
+    // back to the internet world however the test ends
+    setWorld(THIS_MACHINE_WORLD);
+    struct BackToPublicWorld {
+        ~BackToPublicWorld() { setWorld(PUBLIC_WORLD); }
+    } backToPublicWorld;
+    EntitiesEngine engine;
+    engine.addEntityScript(NETWORK_SCRIPT, EntityScriptStatus::RUNNING);
+    Warnings warnings(engine);
+    HttpRequestFactory factory(&engine);
+    const QString local = "file:///x.js";
+
+    int errorCode = 0;
+    int status = 0;
+    bool completedInSend = false;
+    auto run = [&](const QString& method, const QString& target) {
+        warnings.lines.clear();
+        HttpRequestObject* request = factory.createRequest(local);
+        bool completed = false;
+        QObject guard;
+        QObject::connect(request, &HttpRequestObject::requestComplete, &guard, [&completed] { completed = true; });
+        request->open(method, target);
+        request->send();
+        completedInSend = completed;
+        QTRY_VERIFY_WITH_TIMEOUT(completed, 10000);
+        errorCode = request->errorCode();
+        status = request->status();
+        factory.dispose(request);
+    };
+
+    // an atp: file is only read: another method fails after send() has returned, with one line that says so
+    // (before: it went to Qt, which has no atp:, and failed with no line)
+    run("POST", "atp:/folder/file.txt");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QVERIFY(!completedInSend);
+    QCOMPARE(errorCode, int(QNetworkReply::ProtocolInvalidOperationError));
+    QCOMPARE(warnings.lines.size(), 1);
+    QCOMPARE(warnings.lines[0], QString("XMLHttpRequest: an atp: address can only be read (GET); other methods are not "
+                                        "supported."));
+
+    // no answer at all: one line with the scheme and the host only (the path and the query stay out of the log)
+    QTcpServer closed;
+    QVERIFY(closed.listen(QHostAddress::LocalHost));
+    const quint16 closedPort = closed.serverPort();
+    closed.close();
+    run("GET", QString("http://127.0.0.1:%1/private/path?key=secret").arg(closedPort));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(errorCode, int(QNetworkReply::ConnectionRefusedError));
+    QCOMPARE(status, 0);
+    QCOMPARE(warnings.lines.size(), 1);
+    QCOMPARE(warnings.lines[0], QString("XMLHttpRequest to http://127.0.0.1:%1 failed: the connection was refused.").arg(closedPort));
+
+    // an HTTP error is an answer the script reads: no line
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    connect(&server, &QTcpServer::newConnection, &server, [&server] {
+        while (QTcpSocket* socket = server.nextPendingConnection()) {
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                socket->readAll();
+                socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    run("GET", QString("http://127.0.0.1:%1/missing.json").arg(server.serverPort()));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(status, 404);
+    QCOMPARE(warnings.lines.size(), 0);
+}
+
+void VerifiedSandboxTests::testHttpRequestRedirectStaysOnTheWeb() {
+    // a world on the internet, its script's request to a public address (reached through a stand-in web proxy on this
+    // machine, so nothing leaves it): the redirect onto atp: is refused before it is followed, and the asset server
+    // is never asked (the test's resource manager has no atp:, so a request that got there would fail)
+    EntitiesEngine engine;
+    engine.addEntityScript(NETWORK_SCRIPT, EntityScriptStatus::RUNNING);
+    Warnings warnings(engine);
+    HttpRequestFactory factory(&engine);
+    QTcpServer proxy;
+    QVERIFY(proxy.listen(QHostAddress::LocalHost));
+    int asked = 0;
+    connect(&proxy, &QTcpServer::newConnection, &proxy, [&proxy, &asked] {
+        while (QTcpSocket* socket = proxy.nextPendingConnection()) {
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            auto head = std::make_shared<QByteArray>();
+            connect(socket, &QTcpSocket::readyRead, socket, [socket, head, &asked] {
+                head->append(socket->readAll());
+                if (head->indexOf("\r\n\r\n") < 0) {
+                    return;
+                }
+                ++asked;
+                socket->write("HTTP/1.1 302 Found\r\nLocation: atp:/folder/file.txt\r\nContent-Length: 0\r\n"
+                              "Connection: close\r\n\r\n");
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", proxy.serverPort()));
+    struct NoProxyAfter {
+        ~NoProxyAfter() { QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy); }
+    } noProxyAfter;
+
+    const QString target = "http://203.0.113.10/start";
+    HttpRequestObject* request = factory.createRequest(NETWORK_SCRIPT.toString());
+    bool completed = false;
+    QObject guard;
+    QObject::connect(request, &HttpRequestObject::requestComplete, &guard, [&completed] { completed = true; });
+    request->open("GET", target);
+    request->send();
+    QTRY_VERIFY_WITH_TIMEOUT(completed, 10000);
+    QCOMPARE(asked, 1);
+    QCOMPARE(request->errorCode(), int(QNetworkReply::ContentAccessDenied));
+    QCOMPARE(warnings.lines.size(), 1);
+    QVERIFY2(warnings.lines[0].startsWith(refusedFrom(NETWORK_SCRIPT, QUrl(target).toDisplayString())),
+             qPrintable(warnings.lines[0]));
+    QVERIFY2(warnings.lines[0].contains("a redirect to an address that is not a web address"), qPrintable(warnings.lines[0]));
+    factory.dispose(request);
 }
 
 void VerifiedSandboxTests::testWebSocket() {

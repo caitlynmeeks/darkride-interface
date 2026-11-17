@@ -111,6 +111,10 @@ private:
     void abortRequest();
     /// Ends the request as refused by the network rule: a failed request, with the reason in the log.
     void refuse(const QString& reason);
+    /// Ends the request as failed with this error, after one line in the script's log.
+    void fail(int errorCode, const QString& line);
+    /// Whether the hop goes to the world's asset server (an atp: address).
+    bool isAssetHop() const;
     /// A ruled request's redirect: the next hop judged and pinned as the first was.
     void followRedirect(int status);
 
