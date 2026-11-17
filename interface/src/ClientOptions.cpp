@@ -25,6 +25,17 @@ namespace {
 ClientOptions parsedOptions;
 bool parsed = false;
 
+// a link the system hands the client (hifi:, tivoli:, darkride:); the schemes of NetworkingConstants.h, named here so
+// that this file needs QtCore only
+bool isLink(const QString& word) {
+    for (const char* scheme : { "hifi:", "tivoli:", "darkride:" }) {
+        if (word.startsWith(QLatin1String(scheme), Qt::CaseInsensitive)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QStringList commaSeparated(const QString& value) {
     return value.split(',', Qt::SkipEmptyParts);
 }
@@ -34,6 +45,15 @@ QStringList commaSeparated(const QString& value) {
 const ClientOptions& ClientOptions::get() {
     Q_ASSERT_X(parsed, "ClientOptions::get", "the command line is read before main() parsed it");
     return parsedOptions;
+}
+
+int ClientOptions::optionWordCount(int argc, const char* const argv[]) {
+    for (int i = 1; i < argc; ++i) {
+        if (argv[i] && argv[i][0] == '-' && argv[i][1] == '-' && argv[i][2] == '\0') {
+            return i;
+        }
+    }
+    return argc;
 }
 
 void ClientOptions::parse(int argc, const char* argv[]) {
@@ -97,6 +117,13 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     ClientOptions options;
     options.hasUrl = parser.isSet(urlOption);
     options.url = parser.value(urlOption);
+    // The system's link handler starts the client as: Darkride -- "<link>". After "--" no word is an option, whatever
+    // the link holds; only the first bare word counts, and only when it is a link.
+    const QStringList bareWords = parser.positionalArguments();
+    if (!options.hasUrl && !bareWords.isEmpty() && isLink(bareWords.first())) {
+        options.hasUrl = true;
+        options.url = bareWords.first();
+    }
     options.allowMultipleInstances = parser.isSet(allowMultipleInstancesOption) ||
         QProcessEnvironment::systemEnvironment().contains("HIFI_ALLOW_MULTIPLE_INSTANCES");
     options.cacheDirectory = parser.value(cacheOption);
@@ -132,16 +159,18 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     options.noAudioInput = parser.isSet(noAudioInputOption);
 
     // the two-word forms: the word after the option's value, where it has always stood
-    int at = arguments.indexOf("--traceFile");
-    if (at >= 0 && at + 2 < arguments.size()) {
+    // (only among the words before a "--": after it nothing is an option, these forms included)
+    const QStringList optionWords = arguments.mid(0, optionWordCount(argc, argv));
+    int at = optionWords.indexOf("--traceFile");
+    if (at >= 0 && at + 2 < optionWords.size()) {
         bool ok = false;
-        float seconds = arguments.at(at + 2).toFloat(&ok);
+        float seconds = optionWords.at(at + 2).toFloat(&ok);
         if (ok) {
             options.traceDuration = seconds;
         }
     }
-    at = arguments.indexOf("--testScript");
-    if (at >= 0 && at + 2 < arguments.size() && arguments.at(at + 2) == "quitWhenFinished") {
+    at = optionWords.indexOf("--testScript");
+    if (at >= 0 && at + 2 < optionWords.size() && optionWords.at(at + 2) == "quitWhenFinished") {
         options.testQuitWhenFinished = true;
     }
 
