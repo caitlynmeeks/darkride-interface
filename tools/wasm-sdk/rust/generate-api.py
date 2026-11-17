@@ -362,9 +362,20 @@ class Enums:
         return self.by_global.get((global_name, cpp)) or self.by_name.get(cpp)
 
 
+def qt5_spelling(cpp):
+    """The name a Qt 5 app's list gives a type, from a Qt 6 app's: Qt 6 lists QVector<T> as QList<T> (one class
+    there), QVariantList and QVariantMap by what they stand for, size_t as ulong (macOS) and glm::vec3 by its
+    template (glm::vec<3,float>)."""
+    cpp = cpp.strip()
+    if cpp.startswith("QList<"):
+        cpp = "QVector<" + cpp[len("QList<"):]
+    cpp = cpp.replace("glm::vec<3,float>", "glm::vec3").replace("glm::qua<float>", "glm::quat")
+    return {"ulong": "size_t", "QVector<QVariant>": "QVariantList", "QMap<QString,QVariant>": "QVariantMap"}.get(cpp, cpp)
+
+
 def type_of(enums, global_name, cpp):
     """(Rust argument type, argument-to-Value pattern, Rust result type, TypeScript type) of a C++ type."""
-    cpp = cpp.strip()
+    cpp = qt5_spelling(cpp)
     if cpp in TYPES:
         return TYPES[cpp]
     enum = enums.named(global_name, cpp)
