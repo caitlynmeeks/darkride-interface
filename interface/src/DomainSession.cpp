@@ -22,6 +22,7 @@
 #include <AccountManager.h>
 #include <AddressManager.h>
 #include <ContentAddresses.h>
+#include <ScriptNetworkPolicy.h>
 #include <AssetClient.h>
 #include <EntityNodeData.h>
 #include <OctreeSceneStats.h>
@@ -167,12 +168,15 @@ std::map<QString, QString> DomainSession::prepareServerlessDomainContents(QUrl d
     tmpTree->setIsServerlessMode(true);
     tmpTree->createRootElement();
     // a world file from a link (http, atp) isn't local: an address in it that names a file on this computer is
-    // emptied as it is read; a world file on this computer is the visitor's own and keeps every address
+    // emptied as it is read; a world file on this computer is the visitor's own and keeps every address. Under the
+    // strict network rule (DARKRIDE_SCRIPT_NETWORK_STRICT=1) every world counts as remote, this one too
     const bool ownFile = ContentAddresses::isOnThisComputer(domainURL.toString());
-    tmpTree->setRefusesContentFromThisComputer(!ownFile);
+    const bool strict = ScriptNetworkPolicy::isStrict();
+    tmpTree->setRefusesContentFromThisComputer(!ownFile || strict);
     qCDebug(interfaceapp) << "Serverless world" << domainURL.toString(QUrl::RemoveQuery)
                           << ": content addresses naming a file on this computer"
-                          << (ownFile ? "allowed (the world is a file here)" : "refused (the world is a link)");
+                          << (!ownFile ? "refused (the world is a link)"
+                              : strict ? "refused (the strict network rule)" : "allowed (the world is a file here)");
     auto myAvatar = getMyAvatar();
     tmpTree->setMyAvatar(myAvatar);
     bool success = tmpTree->readFromByteArray(domainURL.toString(), data);
