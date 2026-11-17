@@ -218,6 +218,10 @@ const float ARM_NEARER = 0.5f;        // where both arms end at a hand, the near
 const float ARM_SIDE_MATCH = 0.75f;
 const float ARM_SIDE_VISIBILITY = 0.5f;
 const int ARM_SIDE_VOTES = 3;         // hand frames in a row the body model says a hand followed is the other (0.1 s)
+// and a hand can't be the side whose arm the body model sees well ending this far from it (palm lengths): a right hand
+// seen from its back reads as a left palm, and a second look at one hand, taken for the other, rose the other arm to it
+// for a moment (Caity's hand test, 11-16). A well-seen arm's wrist sits within 0.2 of its hand in test photos
+const float ARM_ELSEWHERE = 3.0f;
 // where no arm's wrist is at a hand (a hand behind the head: its wrist hidden, and the hand model, seeing its back or a
 // few fingers, can call it the other), the elbows say: the hand is the arm's whose elbow is up beside it, well seen
 // (a raised elbow can be just past the frame's side), while the other elbow is far from it (an arm hanging at the
@@ -870,6 +874,7 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
         int said;         // the hand model's word, and the arms' gaps (a test's log)
         float ownGap;
         float otherGap;
+        float pixels;     // its palm's size
     };
     std::vector<Seen> seen;
     // the palm's size in the frame's pixels and in meters, measured both ways; the landmarks' z (pixels from the wrist's
@@ -898,6 +903,20 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
     // whether the body model's arm on that side is fresh and ends at this hand's wrist (its fingers' side of it)
     auto armFor = [&](int side, const HandLandmarker::Hand& hand, float pixels) {
         return armGap(side, hand, pixels) < ARM_WRIST_MATCH;
+    };
+    // whether the body model's latest look sees that side's wrist well, and far from this hand (ARM_ELSEWHERE): it isn't
+    // that arm's hand
+    auto armElsewhere = [&](int side, const HandLandmarker::Hand& hand, float pixels) {
+        const ArmShape& arm = _arms[side];
+        return arm.seen && output.frame - arm.frame <= ARM_SIDE_FRAMES && arm.wristVisibility >= ARM_SIDE_VISIBILITY &&
+               armGap(side, hand, pixels, ARM_SIDE_FRAMES) >= ARM_ELSEWHERE;
+    };
+    // a test's log: a hand the arms turned to the other side or left out
+    auto logElsewhere = [&](const HandLandmarker::Hand& hand, int side, const char* what) {
+        if (_stillTest) {
+            qCInfo(faceTracking).nospace() << "hand side: frame " << output.frame << " hand " << hand.track << " taken as "
+                                           << (side ? "right" : "left") << ", its arm well seen elsewhere: " << what;
+        }
     };
     auto isPalmCut = [&](const HandLandmarker::Hand& hand) {
         return std::any_of(std::begin(PALM_LANDMARKS), std::end(PALM_LANDMARKS), [&](int landmark) {
@@ -973,20 +992,38 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
                 sides.against = last->against + 1;
             }
         }
+        if (!sides.byBody && armElsewhere(sides.side, hand, pixels)) {
+            if (armElsewhere(1 - sides.side, hand, pixels)) {
+                logElsewhere(hand, sides.side, "left out, the other arm's is too");
+                _armsElsewhere[1]++;
+                continue;  // neither arm ends at it: it isn't one of the person's hands
+            }
+            logElsewhere(hand, sides.side, "the other side's");
+            sides.side = 1 - sides.side;
+            sides.against = 0;
+            _armsElsewhere[0]++;
+        }
         if (cut && !armFor(sides.side, hand, pixels)) {
             continue;  // a cut palm no arm of its side ends at can't be measured
         }
         if (sides.byBody) {
             _bodySides[sides.side == said ? 1 : 0]++;
         }
-        seen.push_back({ &hand, sides, said, ownGap, otherGap });
+        seen.push_back({ &hand, sides, said, ownGap, otherGap, pixels });
     }
     if (seen.size() == 2 && seen[0].sides.side == seen[1].sides.side) {
         // the one the body model didn't say, or else the less sure, is the other hand
         Seen& change = seen[0].sides.byBody != seen[1].sides.byBody
                            ? (seen[0].sides.byBody ? seen[1] : seen[0])
                            : (seen[0].hand->handednessScore < seen[1].hand->handednessScore ? seen[0] : seen[1]);
-        change.sides.side = 1 - change.sides.side;
+        if (armElsewhere(1 - change.sides.side, *change.hand, change.pixels)) {
+            // the other arm, well seen, ends far from it: a second look at the same hand, not the other one
+            logElsewhere(*change.hand, 1 - change.sides.side, "left out, a second look at the other hand");
+            _armsElsewhere[1]++;
+            seen.erase(seen.begin() + (&change - seen.data()));
+        } else {
+            change.sides.side = 1 - change.sides.side;
+        }
     } else if (seen.size() == 1 && !seen[0].sides.byBody && seen[0].hand->handednessScore < SURE_HANDEDNESS &&
                _handShown[0] != _handShown[1]) {
         seen[0].sides.side = _handShown[0] ? 0 : 1;
@@ -1175,7 +1212,8 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
                                            << _nearFaceFrames[0] << ", right " << _nearFaceFrames[1]
                                            << "; which hand, by the body: the other " << _bodySides[0] << ", the same "
                                            << _bodySides[1] << ", unsure " << _bodySides[2] << "; by the elbows "
-                                           << _elbowSides;
+                                           << _elbowSides << "; the arm well seen elsewhere: to the other side "
+                                           << _armsElsewhere[0] << ", left out " << _armsElsewhere[1];
         }
         _handFrames = { { 0, 0 } };
         _armFrames = { { 0, 0 } };
@@ -1183,6 +1221,7 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
         _nearFaceFrames = { { 0, 0 } };
         _bodySides = { { 0, 0, 0 } };
         _elbowSides = 0;
+        _armsElsewhere = { { 0, 0 } };
         _sinceArmsLogged.restart();
     }
 }

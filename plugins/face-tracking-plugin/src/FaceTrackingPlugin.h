@@ -191,6 +191,8 @@ private:
     std::array<int, 3> _bodySides { { 0, 0, 0 } };   // and hands the body model said were the other hand, the same,
                                                      // or couldn't say (both arms end near it)
     int _elbowSides { 0 };  // and hands whose side the elbows said, no arm's wrist at them
+    std::array<int, 2> _armsElsewhere { { 0, 0 } };  // and hands their side's arm, well seen, ended far from: given the
+                                                     // other side, or left out (ARM_ELSEWHERE)
     QElapsedTimer _sinceArmsLogged;
     glm::vec2 _faceCenter;   // the last face seen: the point between the eyes, and its width, in the frame's pixels
     float _faceWidth { 0.0f };
