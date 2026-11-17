@@ -19,6 +19,7 @@
 class ClientOptionsTests : public QObject {
     Q_OBJECT
 private slots:
+    void init();
     void testALinkAsABareWord();
     void testUrlOptionWins();
     void testOnlyALinkIsTakenAsABareWord();
@@ -28,6 +29,10 @@ private slots:
     void testTheTestHarnessLaunch();
     void testIgnoredStartWordsAreCounted();
     void testOptionWordCount();
+    void testNothingAsked();
+    void testOptionAndEnvironment();
+    void testALinkCannotCarryTheOption_data();
+    void testALinkCannotCarryTheOption();
 };
 
 #endif // hifi_ClientOptionsTests_h

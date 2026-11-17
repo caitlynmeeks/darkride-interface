@@ -175,3 +175,45 @@ void ClientOptionsTests::testOptionWordCount() {
     // only the word "--" itself ends the options
     QCOMPARE(count({ "--url", "hifi://plaza", "---", "-", "--x" }), 6);
 }
+
+// Vulkan step (c): the graphics backend choice (--graphics-backend, DARKRIDE_GRAPHICS_BACKEND)
+
+void ClientOptionsTests::init() {
+    qunsetenv("DARKRIDE_GRAPHICS_BACKEND");
+}
+
+void ClientOptionsTests::testNothingAsked() {
+    QVERIFY(parsed({}).graphicsBackend.isEmpty());
+    QVERIFY(parsed({ "--url", "darkride://plaza" }).graphicsBackend.isEmpty());
+}
+
+void ClientOptionsTests::testOptionAndEnvironment() {
+    QCOMPARE(parsed({ "--graphics-backend", "vulkan" }).graphicsBackend, QString("vulkan"));
+    QCOMPARE(parsed({ "--graphics-backend=opengl" }).graphicsBackend, QString("opengl"));
+    qputenv("DARKRIDE_GRAPHICS_BACKEND", "vulkan");
+    QCOMPARE(parsed({}).graphicsBackend, QString("vulkan"));
+    // the option wins over the environment
+    QCOMPARE(parsed({ "--graphics-backend", "opengl" }).graphicsBackend, QString("opengl"));
+}
+
+void ClientOptionsTests::testALinkCannotCarryTheOption_data() {
+    QTest::addColumn<QByteArray>("link");
+    QTest::newRow("words after a space") << QByteArray("darkride://plaza --graphics-backend vulkan");
+    QTest::newRow("with an equals sign") << QByteArray("darkride://plaza --graphics-backend=vulkan");
+    QTest::newRow("in the path") << QByteArray("darkride://plaza/--graphics-backend/vulkan");
+    QTest::newRow("in the query") << QByteArray("darkride://plaza?--graphics-backend=vulkan");
+    QTest::newRow("percent-encoded") << QByteArray("darkride://plaza%20--graphics-backend%20vulkan");
+    QTest::newRow("quotes closed early") << QByteArray("darkride://plaza\" --graphics-backend \"vulkan");
+    QTest::newRow("a tab and a new line") << QByteArray("darkride://plaza\t--graphics-backend\nvulkan");
+}
+
+// A link reaches the parser as ONE word: the value of --url (the launcher, the system's handler line with its
+// quoted "%1"), or a bare word. Whatever that word holds, it is an address and never an option.
+void ClientOptionsTests::testALinkCannotCarryTheOption() {
+    QFETCH(QByteArray, link);
+    const ClientOptions& asValue = parsed({ "--url", link });
+    QVERIFY(asValue.graphicsBackend.isEmpty());
+    QCOMPARE(asValue.url, QString::fromUtf8(link));
+    QVERIFY(parsed({ link }).graphicsBackend.isEmpty());
+    QVERIFY(parsed({ "--url=" + link }).graphicsBackend.isEmpty());
+}
