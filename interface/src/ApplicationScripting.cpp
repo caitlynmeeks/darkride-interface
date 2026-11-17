@@ -337,7 +337,7 @@ void Application::registerScriptEngineWithApplicationServices(const ScriptEngine
 
     scriptEngine->registerGlobalObject("Camera", &_viewState.camera());
 
-    ClipboardScriptingInterface* clipboardScriptable = new ClipboardScriptingInterface();
+    ClipboardScriptingInterface* clipboardScriptable = new ClipboardScriptingInterface(scriptEngine.data());
     scriptEngine->registerGlobalObject("Clipboard", clipboardScriptable);
     connect(scriptEngine.data(), &ScriptEngine::finished, clipboardScriptable, &ClipboardScriptingInterface::deleteLater);
 

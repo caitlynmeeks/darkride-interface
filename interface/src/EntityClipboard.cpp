@@ -13,6 +13,8 @@
 
 #include "EntityClipboard.h"
 
+#include <AddressManager.h>
+#include <ContentAddresses.h>
 #include <MainWindow.h>
 
 #include "Application.h"
@@ -22,6 +24,14 @@
 // Application's getMyAvatar is private; this is the same call
 static std::shared_ptr<MyAvatar> getMyAvatar() {
     return DependencyManager::get<AvatarManager>()->getMyAvatar();
+}
+
+// The world is a file on this computer opened as a world of its own (no domain server, never a domain world): the
+// visitor's own, as its file's addresses are (DomainSession::prepareServerlessDomainContents). A world from a link
+// (http, atp) isn't.
+static bool worldIsAFileHere() {
+    return qApp->isServerlessMode() &&
+           ContentAddresses::isOnThisComputer(DependencyManager::get<AddressManager>()->getDomainURL().toString());
 }
 
 EntityClipboard::EntityClipboard() : _tree(new EntityTree()) {
@@ -123,8 +133,18 @@ bool EntityClipboard::importEntities(const QString& urlOrFilename, const bool is
         _tree->eraseAllOctreeElements();
 
         // an import follows the world's rule: into a world that isn't local, an address naming a file on this
-        // computer is emptied with a warning (it would show to no one else); a local world keeps it
-        _tree->setRefusesContentFromThisComputer(qApp->getEntities()->getTree()->refusesContentFromThisComputer());
+        // computer is emptied with a warning (it would show to no one else); a local world keeps it. So does a world
+        // that is a file here, for a file from this computer: both are the visitor's own, as the world file's own
+        // addresses are. Only the visitor imports: a world's scripts have no Clipboard (ScriptApiPolicy).
+        bool refuses = qApp->getEntities()->getTree()->refusesContentFromThisComputer();
+        const bool fromHere = ContentAddresses::isOnThisComputer(urlOrFilename);
+        const bool worldHere = refuses && worldIsAFileHere();
+        if (worldHere && fromHere) {
+            refuses = false;
+        }
+        _lastImportFromLink = worldHere && !fromHere;
+        _tree->setRefusesContentFromThisComputer(refuses);
+        _tree->takeRefusedAddressesCount();   // counted for this import only
 
         // FIXME: readFromURL() can take over the main event loop which may cause problems, especially if downloading the JSON 
         // from the Web.
@@ -132,8 +152,26 @@ bool EntityClipboard::importEntities(const QString& urlOrFilename, const bool is
         if (success) {
             _tree->reaverageOctreeElements();
         }
+        _lastImportLeftOut = _tree->takeRefusedAddressesCount();
     });
     return success;
+}
+
+QString EntityClipboard::leftOutWords(const QString& name) const {
+    const int count = _lastImportLeftOut;
+    if (count <= 0) {
+        return QString();
+    }
+    // what happened, why, what to do next (team/mary/brand/ui-language/ERROR-MESSAGES.md, for builders)
+    const QString what = QString("%1: %2 left out, as %3 a file on a computer, not an address online")
+        .arg(name, count == 1 ? QString("1 address was") : QString("%1 addresses were").arg(count),
+             count == 1 ? QString("it names") : QString("each names"));
+    if (_lastImportFromLink) {
+        return what + QString(" and %1 came from a link. Import a copy saved on this computer, or put the files online "
+                              "(Assets, or a web address) and use those addresses.").arg(name);
+    }
+    return what + ", and this world isn't opened from a file on this computer. Put the files online (Assets, or a web "
+                  "address) and use those addresses.";
 }
 
 QVector<EntityItemID> EntityClipboard::pasteEntities(const QString& entityHostType, float x, float y, float z) {

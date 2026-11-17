@@ -10,11 +10,14 @@
 
 #include "ClipboardScriptingInterface.h"
 
+#include <QtCore/QUrl>
+
+#include <ScriptEngine.h>
 #include <shared/QtHelpers.h>
 
 #include "Application.h"
 
-ClipboardScriptingInterface::ClipboardScriptingInterface() {
+ClipboardScriptingInterface::ClipboardScriptingInterface(ScriptEngine* engine) : _engine(engine) {
 }
 
 glm::vec3 ClipboardScriptingInterface::getContentsDimensions() {
@@ -42,7 +45,21 @@ bool ClipboardScriptingInterface::importEntities(
     const qint64 callerId
 ) {
     auto& clipboard = qApp->getEntityClipboard();
-    return BLOCKING_INVOKE(qApp, [&] { return clipboard.importEntities(filename, isObservable, callerId); });
+    QString name = QUrl(filename).fileName();
+    if (name.isEmpty()) {
+        name = filename;
+    }
+    QString leftOut;
+    bool imported = BLOCKING_INVOKE(qApp, [&] {
+        bool read = clipboard.importEntities(filename, isObservable, callerId);
+        leftOut = clipboard.leftOutWords(name);
+        return read;
+    });
+    // addresses left out tell the builder why, where a script's builder looks: its log
+    if (!leftOut.isEmpty() && _engine) {
+        _engine->scriptWarningMessage("Clipboard.importEntities: " + leftOut);
+    }
+    return imported;
 }
 
 QVector<EntityItemID> ClipboardScriptingInterface::pasteEntities(glm::vec3 position, const QString& entityHostType) {
