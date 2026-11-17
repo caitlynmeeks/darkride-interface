@@ -209,6 +209,7 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_SIGNALS {
 struct DeliveryRule {
     QVector<int> ids;          // the arguments that are entity ids
     bool worldsOwnOnly { false };  // only from an entity the world may change, not one it only reads
+    int worldArgument { -1 };  // the argument naming the world the signal is for: only that world's scripts hear it
 };
 const QHash<QByteArray, QHash<QByteArray, DeliveryRule>> CHECKED_DELIVERIES {
     { "EntityScriptingInterface", {
@@ -229,7 +230,10 @@ const QHash<QByteArray, QHash<QByteArray, DeliveryRule>> CHECKED_DELIVERIES {
     // the entity the app or the visitor's own scripts turned hand touch off for (MyAvatar is the app's own class)
     { "MyAvatar", { { "disableHandTouchForIDChanged", { { 0 } } } } },
     // an entity script finished loading in this engine: the visitor's own entities' scripts share the world's engine
-    { "ScriptEngine", { { "entityScriptPreloadFinished", { { 0 } } } } }
+    { "ScriptEngine", { { "entityScriptPreloadFinished", { { 0 } } } } },
+    // a selection list changed: a world's script hears only its own lists (Selection is the app's own class, listed
+    // by name)
+    { "SelectionScriptingInterface", { { "selectedItemsListChanged", { {}, false, 1 } } } }
 };
 // Checked and left as they are: the domain's id (AddressManager.possibleDomainChangeRequired*), the sender's session
 // id (Chat.messageReceived, Messages.messageReceived/dataReceived), the visitor's worn entities (addingWearable,
@@ -331,6 +335,13 @@ bool ScriptApiPolicy::checksDelivery(const QMetaObject* meta, const QByteArray& 
 
 bool ScriptApiPolicy::holdsBackDelivery(const QMetaObject* meta, const QByteArray& name, const QVariantList& arguments) {
     const DeliveryRule* rule = deliveryRuleFor(meta, name);
+    if (rule && rule->worldArgument >= 0) {
+        // for one world: asked as the world's script the delivery is for, on its thread
+        ScriptCaller::WorldScope world(true);
+        bool ok = false;
+        const int forWorld = arguments.value(rule->worldArgument).toInt(&ok);
+        return ScriptCaller::isRetired() || !ok || forWorld != ScriptCaller::world();
+    }
     auto entities = DependencyManager::get<EntityScriptingInterface>();
     if (!rule || !entities) {
         return false;

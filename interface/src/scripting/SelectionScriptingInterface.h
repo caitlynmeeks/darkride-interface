@@ -21,6 +21,7 @@
 #include "RenderableEntityItem.h"
 #include <avatar/AvatarManager.h>
 #include <render/HighlightStyle.h>
+#include <WorldListNames.h>
 
 class GameplayObjects {
 public:
@@ -247,14 +248,22 @@ public:
 
     void onSelectedItemsListChanged(const QString& listName);
 
+    /// The lists the world `world`'s scripts made go, with their highlights: the world was left
+    /// (EntityTreeRenderer::worldLeft). Main thread.
+    void removeWorldLists(int world);
+
 signals:
     /**jsdoc
      * Triggered when a selection list's content changes or the list is deleted.
      * @function Selection.selectedItemsListChanged
      * @param {string} listName - The name of the selection list that changed.
+     * @param {number} world - <code>0</code> for a list of the visitor's own scripts or the app, otherwise the world
+     *     whose scripts made the list. A world's script hears only its own lists' changes. The visitor's own scripts
+     *     hear every list's changes, a world's list of the same name too, so they check <code>world === 0</code> for
+     *     their own lists.
      * @returns {Signal}
      */
-    void selectedItemsListChanged(const QString& listName);
+    void selectedItemsListChanged(const QString& listName, int world);
 
 private:
     mutable QReadWriteLock _selectionListsLock;
@@ -271,6 +280,12 @@ private:
 
     void setupHandler(const QString& selectionName);
     void removeHandler(const QString& selectionName);
+
+    // a world's scripts keep their lists in a namespace of their own (WorldListNames), see and hear only those, and
+    // highlight at most MAX_WORLD_HIGHLIGHTS of them at once (the highlight passes are few, and the app's); the
+    // visitor's own scripts and the app are unchanged
+    static constexpr int MAX_WORLD_HIGHLIGHTS = 2;
+    QStringList callersNames(const QStringList& keys) const;
 
 };
 
