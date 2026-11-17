@@ -7,7 +7,7 @@
 //  Parameters the avatar marks as saved are remembered per avatar and put back the next time it's worn, and a
 //  parameter that starts one of the avatar's emotes plays it. The menu itself is drawn by the Avatar panel
 //  (qml/darkride/AvatarPanel.qml, its Menu tab), which sends each choice here on the local channel
-//  io.darkride.avatarMenu as {type: "set", name, value}; a script of this client's may send the same.
+//  io.darkride.avatarMenu as {type: "set", name, value}; the visitor's own scripts may send the same.
 //
 //  Created on 2026-10-14 for Darkride's import of avatars from Unity packages.
 //
@@ -159,9 +159,11 @@
         }
     }
 
-    function onMessageReceived(channel, message, senderID, localOnly) {
-        if (channel !== CHANNEL || !localOnly) {
-            return;  // only this client's own panel and scripts choose for its avatar
+    // only the visitor's own panel and scripts choose for their avatar (fromOwnScripts: false for a world's scripts on
+    // this computer; a viewer without it gives none)
+    function onMessageReceived(channel, message, senderID, localOnly, fromOwnScripts) {
+        if (channel !== CHANNEL || !localOnly || fromOwnScripts === false) {
+            return;
         }
         var event;
         try {
