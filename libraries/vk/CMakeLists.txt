@@ -10,6 +10,10 @@ target_vulkan()
 # volk's one source, compiled into this library (no target of its own). The platform's surface define is given to
 # the whole library, volk.c included, so the table holds that platform's surface function.
 target_sources(${TARGET_NAME} PRIVATE "${VOLK_INCLUDE_DIRS}/volk.c")
+# volk.c hides its function pointers unless told otherwise. Where our libraries are separate shared libraries (Mac,
+# Linux) the backend library (gpu-vk) calls through them, so they are exported from this one. Only volk.c reads the
+# define; a static build (Windows) is unchanged by it.
+target_compile_definitions(${TARGET_NAME} PRIVATE VOLK_DEFAULT_VISIBILITY)
 if (WIN32)
   target_compile_definitions(${TARGET_NAME} PRIVATE VK_USE_PLATFORM_WIN32_KHR)
 elseif (APPLE)
