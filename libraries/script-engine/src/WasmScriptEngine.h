@@ -184,8 +184,13 @@ protected:
     /// Http and Sockets (what the guest's XMLHttpRequest and WebSocket are built on), WebSocketServers for an agent
     /// alone, AudioEffectOptions, Resource and TREE_SCALE. run() calls it on the engine's thread.
     void registerEngineGlobals();
+    /// Called on the engine's thread just before a module's script start, after it was compiled and instantiated:
+    /// nothing here. A test overrides it to leave the world at that moment.
+    virtual void beforeScriptStart() {}
 
 private:
+    /// Whether this is a world's script whose world was left (a world change): it does nothing more.
+    bool worldWasLeft() const;
     bool fetchModuleBytes();
     ModuleInstancePointer makeInstance(const QString& name, const std::shared_ptr<WasmModule>& module,
                                        const WasmInstance::Limits& limits, QString& error);

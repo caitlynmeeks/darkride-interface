@@ -53,7 +53,10 @@ void stopFromAnotherThread(ScriptEngine* engine) {
 class RunningScript {
 public:
     explicit RunningScript(const QString& source) :
-        engine(new WasmScriptEngine(ScriptEngine::CLIENT_SCRIPT, source, "about:stop-test"), &QObject::deleteLater) {
+        RunningScript(new WasmScriptEngine(ScriptEngine::CLIENT_SCRIPT, source, "about:stop-test")) {}
+
+    // an engine the test made (a subclass of its own), run the same way
+    explicit RunningScript(WasmScriptEngine* made) : engine(made, &QObject::deleteLater) {
         auto scriptEngines = DependencyManager::get<ScriptEngines>();
         engine->setScriptEngines(scriptEngines);
         _connections.push_back(QObject::connect(engine.data(), &ScriptEngine::printedMessage, engine.data(),
@@ -218,6 +221,38 @@ void ScriptStopTests::testAScriptOfALeftWorldDoesntStart() {
     script.engine->runInThread();
     QTRY_VERIFY2_WITH_TIMEOUT(script.isDone(), qPrintable(script.report()), SCRIPT_WAIT_MS);
     script.engine->waitTillDoneRunning();
+    QVERIFY2(!script.hasLine("started"), qPrintable(script.report()));
+    QVERIFY2(script.errors().isEmpty(), qPrintable(script.report()));
+}
+
+namespace {
+
+// leaves its world after the script was compiled and made, just before its start: a world change while the guest
+// compiled (qa 11-15, after the check above was in)
+class LeavesWorldBeforeStart : public WasmScriptEngine {
+public:
+    LeavesWorldBeforeStart(const QString& source, int world) :
+        WasmScriptEngine(ScriptEngine::CLIENT_SCRIPT, source, "about:stop-test"), _world(world) {}
+protected:
+    void beforeScriptStart() override { ScriptCaller::retireWorld(_world); }
+private:
+    const int _world;
+};
+
+} // namespace
+
+// The same for a world left after run() looked, while the guest was compiled and made: it doesn't start, and the
+// guest's start doesn't fail on the source it can't have (a TypeError before).
+void ScriptStopTests::testAScriptOfAWorldLeftWhileItWasMadeDoesntStart() {
+    const int world = ScriptCaller::newWorld();
+    RunningScript script(new LeavesWorldBeforeStart(R"(
+        print("started");
+    )", world));
+    script.engine->setWorldId(world);
+    script.engine->runInThread();
+    QTRY_VERIFY2_WITH_TIMEOUT(script.isDone(), qPrintable(script.report()), SCRIPT_WAIT_MS);
+    script.engine->waitTillDoneRunning();
+    QVERIFY(ScriptCaller::isRetired(world));
     QVERIFY2(!script.hasLine("started"), qPrintable(script.report()));
     QVERIFY2(script.errors().isEmpty(), qPrintable(script.report()));
 }

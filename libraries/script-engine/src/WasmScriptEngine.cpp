@@ -441,6 +441,10 @@ bool WasmScriptEngine::fetchModuleBytes() {
 
 // --- running ----------------------------------------------------------------------------------------------------
 
+bool WasmScriptEngine::worldWasLeft() const {
+    return holdsWorldRules() && ScriptCaller::isRetired(_worldId);
+}
+
 void WasmScriptEngine::run() {
     if (QThread::currentThread() != qApp->thread() && _context == Context::CLIENT_SCRIPT && !holdsWorldRules()) {
         hifi::scripting::setLocalAccessSafeThread(true);
@@ -472,7 +476,7 @@ void WasmScriptEngine::run() {
     // a world's script whose world was left before it could start (a world change at that very moment) would get
     // nothing done: its start would only meet refusals (qa 11-14: the guest's start then read an answer that never
     // came). It doesn't start, and ends as any script does.
-    const bool worldLeft = holdsWorldRules() && ScriptCaller::isRetired(_worldId);
+    const bool worldLeft = worldWasLeft();
     if (worldLeft) {
         qCDebug(scriptengine) << "not started, its world was left:" << getFilename();
     }
@@ -655,6 +659,14 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
             return nullptr;
         }
     }
+    // the world may have been left while the module was compiled and made (qa 11-15: 8 of 10 starts at a world change,
+    // after run()'s own check): its start would meet only refusals (the guest's start asks for its source first), so
+    // it doesn't start
+    beforeScriptStart();
+    if (worldWasLeft()) {
+        error = "its world was left before it started";
+        return nullptr;
+    }
     instance->running = true;
     ++_callDepth;
     bool started = instance->host->callScriptStart(error);
@@ -700,7 +712,9 @@ bool WasmScriptEngine::startMain() {
     }
     ModuleInstancePointer main = makeInstance(getFilename(), module, _limits, error);
     if (!main) {
-        if (!error.contains("the script was stopped")) {
+        if (worldWasLeft()) {
+            qCDebug(scriptengine) << "not started, its world was left:" << getFilename();
+        } else if (!error.contains("the script was stopped")) {
             scriptErrorMessage(error);  // a stop while it started is what was asked for, not a failure
         }
         return false;
