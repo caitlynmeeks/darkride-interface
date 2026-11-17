@@ -17,6 +17,8 @@
 
 #include <EntityItemID.h>
 
+class ScriptEngine;
+
 /**jsdoc
  * The <code>Clipboard</code> API enables you to export and import entities to and from JSON files.
  *
@@ -29,7 +31,7 @@
 class ClipboardScriptingInterface : public QObject {
     Q_OBJECT
 public:
-    ClipboardScriptingInterface();
+    explicit ClipboardScriptingInterface(ScriptEngine* engine = nullptr);   // the engine whose log hears an import's words
 
 public:
     /**jsdoc
@@ -60,7 +62,9 @@ public:
      * @param {boolean} [isObservable=true] - <code>true</code> if the {@link ResourceRequestObserver} can observe this 
      *     request, <code>false</code> if it can't.
      * @param {number} [callerID=-1] - An integer ID that is passed through to the {@link ResourceRequestObserver}.
-     * @returns {boolean} <code>true</code> if the import was successful, otherwise <code>false</code>.
+     * @returns {boolean} <code>true</code> if the import was successful, otherwise <code>false</code>. An address in the
+     *     file that names a file on a computer is kept only in a world opened from a file on this computer, for a file
+     *     imported from this computer; otherwise it is left out, and the script's log says how many and why.
      * @example <caption>Import entities and paste into the domain.</caption>
      * var filename = Window.browse("Import entities to clipboard", "", "*.json");
      * if (filename) {
@@ -122,6 +126,9 @@ public:
      *     be created then an empty array is returned.
      */
     Q_INVOKABLE QVector<EntityItemID> pasteEntities(glm::vec3 position, const QString& entityHostType = "domain");
+
+private:
+    ScriptEngine* _engine { nullptr };
 };
 
 #endif // hifi_ClipboardScriptingInterface_h

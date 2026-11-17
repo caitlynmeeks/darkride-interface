@@ -3757,8 +3757,19 @@ bool Editor::importEntities(const QString& url) {
     }
     stack->endMacro();
     int skipped = found - ids.size();
-    setStatus(QString("Imported %1 entit%2 from %3%4").arg(ids.size()).arg(ids.size() == 1 ? "y" : "ies").arg(name)
-        .arg(skipped > 0 ? QString(" (%1 in a parent loop left out)").arg(skipped) : QString()), STATUS_CLEAR_MS);
+    const QString importedNote = QString("Imported %1 entit%2 from %3%4").arg(ids.size()).arg(ids.size() == 1 ? "y" : "ies")
+        .arg(name).arg(skipped > 0 ? QString(" (%1 in a parent loop left out)").arg(skipped) : QString());
+    // file addresses the import left out (a model or picture that names a file on a computer): one short sentence
+    // on the bar, the why and what to do in its tooltip, in the clipboard's words (team/mary/brand/ui-language/
+    // ERROR-MESSAGES.md). That note stays until the next one: the things it is about show up empty.
+    const int leftOut = qApp->getEntityClipboard().lastImportLeftOut();
+    if (leftOut <= 0) {
+        setStatus(importedNote, STATUS_CLEAR_MS);
+    } else {
+        setStatusWithDetail(importedNote + (leftOut == 1 ? QString(". 1 file address was left out.")
+            : QString(". %1 file addresses were left out.").arg(leftOut)),
+            qApp->getEntityClipboard().leftOutWords(name));
+    }
     return !created.isEmpty();
 }
 
@@ -4572,6 +4583,13 @@ void Editor::showViewportMenu(const QPoint& viewportPos, const QPoint& globalPos
     addSelectionActions(menu, &point);
     addScriptActions(menu);
     menu.exec(globalPos);
+}
+
+void Editor::setStatusWithDetail(const QString& text, const QString& detail) {
+    setStatus(text);
+    if (_statusLabel && !detail.isEmpty()) {
+        _statusLabel->setToolTip(detail);
+    }
 }
 
 void Editor::setStatus(const QString& text, int clearAfterMs) {

@@ -37,12 +37,21 @@ public:
     bool exportEntities(const QString& filename, const QVector<QUuid>& entityIDs, const glm::vec3* givenOffset = nullptr);
     bool exportEntities(const QString& filename, float x, float y, float z, float scale);   // the entities within the cube
     bool importEntities(const QString& url, const bool isObservable = true, const qint64 callerId = -1);
+    // how many addresses the last import left out (each names a file on this computer, and the world isn't one here),
+    // for the words its caller shows: the script's log, Build mode's status line
+    int lastImportLeftOut() const { return _lastImportLeftOut; }
+    QString leftOutWords(const QString& name) const;   // those words, plain, for a builder; empty when none
     QVector<EntityItemID> pasteEntities(const QString& entityHostType, float x, float y, float z);
 
     void shutdown();   // the tree emptied and released, before the octree processor terminates
 
 private:
     EntityTreePointer _tree;
+    int _lastImportLeftOut { 0 };
+    // why the last import left addresses out: the world isn't a file here; the import came from a link into one that
+    // is; or the strict network rule counts every world as remote
+    enum class LeftOutWhy { WorldElsewhere, FromLink, Strict };
+    LeftOutWhy _lastImportWhy { LeftOutWhy::WorldElsewhere };
 };
 
 #endif // hifi_EntityClipboard_h
