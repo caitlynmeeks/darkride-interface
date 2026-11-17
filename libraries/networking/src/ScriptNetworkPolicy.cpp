@@ -280,19 +280,34 @@ QList<QHostAddress> ScriptNetworkPolicy::lanWorldAllowList() {
         return list;
     }();
     QList<QHostAddress> list = fromEnvironment;
-    if (DependencyManager::isSet<Setting::Manager>()) {
-        Settings settings;
-        QStringList refused;
-        // a list, or one text with commas or spaces (what a console line gives)
-        for (const QHostAddress& address :
-             parseLanWorldAllowList(settings.value(LAN_WORLD_ALLOW_LIST_SETTING).toStringList(), &refused)) {
+    if (!DependencyManager::isSet<Setting::Manager>()) {
+        return list;
+    }
+    // the setting is read at every call (a computer taken off the list counts at the next decision), but parsed again
+    // only when it changed: a script that reads its settings every frame in a world of the network pays a compare
+    static QMutex cacheMutex;
+    static bool cached = false;
+    static QStringList cachedEntries;
+    static QList<QHostAddress> cachedList;   // the environment's and the setting's
+    Settings settings;
+    const QStringList entries = settings.value(LAN_WORLD_ALLOW_LIST_SETTING).toStringList();   // a list, or one text
+    QStringList refused;
+    {
+        QMutexLocker locker(&cacheMutex);
+        if (cached && entries == cachedEntries) {
+            return cachedList;
+        }
+        cached = true;
+        cachedEntries = entries;
+        for (const QHostAddress& address : parseLanWorldAllowList(entries, &refused)) {
             if (!list.contains(address)) {
                 list.append(address);
             }
         }
-        for (const QString& line : refused) {
-            logOnce(QString("%1: %2").arg(LAN_WORLD_ALLOW_LIST_SETTING, line));
-        }
+        cachedList = list;
+    }
+    for (const QString& line : refused) {
+        logOnce(QString("%1: %2").arg(LAN_WORLD_ALLOW_LIST_SETTING, line));
     }
     return list;
 }
