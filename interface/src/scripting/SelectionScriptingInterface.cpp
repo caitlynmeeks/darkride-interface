@@ -12,6 +12,7 @@
 #include "SelectionScriptingInterface.h"
 #include <QDebug>
 #include "Application.h"
+#include <ScriptCaller.h>
 
 GameplayObjects::GameplayObjects() {
 }
@@ -57,6 +58,9 @@ SelectionScriptingInterface::SelectionScriptingInterface() {
  * @typedef {string} Selection.ItemType
  */
 bool SelectionScriptingInterface::addToSelectedItemsList(const QString& listName, const QString& itemType, const QUuid& id) {
+    if (!worldMayUse(listName, true)) {
+        return false;
+    }
     if (itemType == "avatar") {
         return addToGameplayObjects(listName, (QUuid)id);
     } else if (itemType == "entity" || itemType == "overlay") {
@@ -65,6 +69,9 @@ bool SelectionScriptingInterface::addToSelectedItemsList(const QString& listName
     return false;
 }
 bool SelectionScriptingInterface::removeFromSelectedItemsList(const QString& listName, const QString& itemType, const QUuid& id) {
+    if (!worldMayUse(listName, false)) {
+        return false;
+    }
     if (itemType == "avatar") {
         return removeFromGameplayObjects(listName, (QUuid)id);
     } else if (itemType == "entity" || itemType == "overlay") {
@@ -74,14 +81,20 @@ bool SelectionScriptingInterface::removeFromSelectedItemsList(const QString& lis
 }
 
 bool SelectionScriptingInterface::clearSelectedItemsList(const QString& listName) {
+    if (!worldMayUse(listName, true)) {
+        return false;
+    }
     {
         QWriteLocker lock(&_selectionListsLock);
         _selectedItemsListMap.insert(listName, GameplayObjects());
     }
     onSelectedItemsListChanged(listName);
 
-    auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
-    entityTreeRenderer->clearEntitySelections();
+    if (ScriptCaller::world() == 0) {
+        // the app's own selection of entities: not a world's to clear
+        auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
+        entityTreeRenderer->clearEntitySelections();
+    }
 
     return true;
 }
@@ -90,17 +103,34 @@ QStringList SelectionScriptingInterface::getListNames() const {
     QStringList list;
     QReadLocker lock(&_selectionListsLock);
     list = _selectedItemsListMap.keys();
-    return list;
+    return _worldLists.visible(list, ScriptCaller::world());
 }
 
 QStringList SelectionScriptingInterface::getHighlightedListNames() const {
     QStringList list;
     QReadLocker lock(&_highlightStylesLock);
     list = _highlightStyleMap.keys();
-    return list;
+    return _worldLists.visible(list, ScriptCaller::world());
 }
 
 bool SelectionScriptingInterface::enableListHighlight(const QString& listName, const QVariantMap& highlightStyleValues) {
+    if (const int world = ScriptCaller::world()) {
+        bool highlighted = false;
+        QStringList highlightedNames;
+        {
+            QReadLocker lock(&_highlightStylesLock);
+            highlighted = _highlightStyleMap.contains(listName);
+            highlightedNames = _highlightStyleMap.keys();
+        }
+        if (!highlighted && _worldLists.countOwned(highlightedNames, world) >= MAX_WORLD_HIGHLIGHTS) {
+            qWarning() << "Selection.enableListHighlight: a world's scripts highlight at most" << MAX_WORLD_HIGHLIGHTS
+                       << "lists at once; refused for" << listName.left(100);
+            return false;
+        }
+    }
+    if (!worldMayUse(listName, true)) {
+        return false;
+    }
     QWriteLocker lock(&_highlightStylesLock);
 
     auto highlightStyle = _highlightStyleMap.find(listName);
@@ -110,7 +140,7 @@ bool SelectionScriptingInterface::enableListHighlight(const QString& listName, c
     }
 
     if (!(*highlightStyle).isBoundToList()) {
-        enableListToScene(listName);
+        setupHandler(listName);   // enableListToScene's work, without its check (this lock is held)
         (*highlightStyle).setBoundToList(true);
     }
 
@@ -130,11 +160,14 @@ bool SelectionScriptingInterface::enableListHighlight(const QString& listName, c
 }
 
 bool SelectionScriptingInterface::disableListHighlight(const QString& listName) {
+    if (!worldMayUse(listName, false)) {
+        return false;
+    }
     QWriteLocker lock(&_highlightStylesLock);
     auto highlightStyle = _highlightStyleMap.find(listName);
     if (highlightStyle != _highlightStyleMap.end()) {
         if ((*highlightStyle).isBoundToList()) {
-            disableListToScene(listName);
+            removeHandler(listName);   // disableListToScene's work, without its check (this lock is held)
         }
 
         _highlightStyleMap.erase(highlightStyle);
@@ -154,6 +187,9 @@ bool SelectionScriptingInterface::disableListHighlight(const QString& listName) 
 }
 
 QVariantMap SelectionScriptingInterface::getListHighlightStyle(const QString& listName) const {
+    if (!worldMayUse(listName, false)) {
+        return QVariantMap();
+    }
     QReadLocker lock(&_highlightStylesLock);
     auto highlightStyle = _highlightStyleMap.find(listName);
     if (highlightStyle == _highlightStyleMap.end()) {
@@ -174,12 +210,18 @@ render::HighlightStyle SelectionScriptingInterface::getHighlightStyle(const QStr
 }
 
 bool SelectionScriptingInterface::enableListToScene(const QString& listName) {
+    if (!worldMayUse(listName, true)) {
+        return false;
+    }
     setupHandler(listName);
 
     return true;
 }
 
 bool SelectionScriptingInterface::disableListToScene(const QString& listName) {
+    if (!worldMayUse(listName, false)) {
+        return false;
+    }
     removeHandler(listName);
 
     return true;
@@ -223,6 +265,9 @@ GameplayObjects SelectionScriptingInterface::getList(const QString& listName) {
 }
 
 void SelectionScriptingInterface::printList(const QString& listName) {
+    if (!worldMayUse(listName, false)) {
+        return;
+    }
     QReadLocker lock(&_selectionListsLock);
     auto currentList = _selectedItemsListMap.find(listName);
     if (currentList != _selectedItemsListMap.end()) {
@@ -256,6 +301,9 @@ void SelectionScriptingInterface::printList(const QString& listName) {
  * @property {Uuid[]} entities - The IDs of the entities in the selection list.
  */
 QVariantMap SelectionScriptingInterface::getSelectedItemsList(const QString& listName) const {
+    if (!worldMayUse(listName, false)) {
+        return QVariantMap();
+    }
     QReadLocker lock(&_selectionListsLock);
     QVariantMap list;
     auto currentList = _selectedItemsListMap.find(listName);
@@ -286,6 +334,9 @@ QVariantMap SelectionScriptingInterface::getSelectedItemsList(const QString& lis
 }
 
 bool SelectionScriptingInterface::removeListFromMap(const QString& listName) {
+    if (!worldMayUse(listName, false)) {
+        return false;
+    }
     bool removed = false;
     {
         QWriteLocker lock(&_selectionListsLock);
@@ -296,6 +347,35 @@ bool SelectionScriptingInterface::removeListFromMap(const QString& listName) {
         return true;
     } else {
         return false;
+    }
+}
+
+bool SelectionScriptingInterface::worldMayUse(const QString& listName, bool creating) const {
+    const int world = ScriptCaller::world();
+    if (world == 0) {
+        return true;
+    }
+    bool exists = false;
+    {
+        QReadLocker lock(&_selectionListsLock);
+        exists = _selectedItemsListMap.contains(listName);
+    }
+    if (!exists) {
+        QReadLocker lock(&_highlightStylesLock);
+        exists = _highlightStyleMap.contains(listName);
+    }
+    if (!exists) {
+        QReadLocker lock(&_selectionHandlersLock);
+        exists = _handlerMap.contains(listName);
+    }
+    return _worldLists.mayUse(listName, world, exists, creating);
+}
+
+void SelectionScriptingInterface::removeWorldLists(int world) {
+    for (const QString& listName : _worldLists.takeWorld(world)) {
+        disableListHighlight(listName);
+        disableListToScene(listName);
+        removeListFromMap(listName);
     }
 }
 

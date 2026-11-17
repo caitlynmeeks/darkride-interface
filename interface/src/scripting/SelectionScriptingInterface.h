@@ -21,6 +21,7 @@
 #include "RenderableEntityItem.h"
 #include <avatar/AvatarManager.h>
 #include <render/HighlightStyle.h>
+#include <WorldListOwners.h>
 
 class GameplayObjects {
 public:
@@ -247,6 +248,10 @@ public:
 
     void onSelectedItemsListChanged(const QString& listName);
 
+    /// The lists the world `world`'s scripts made go, with their highlights: the world was left
+    /// (EntityTreeRenderer::worldLeft). Main thread.
+    void removeWorldLists(int world);
+
 signals:
     /**jsdoc
      * Triggered when a selection list's content changes or the list is deleted.
@@ -271,6 +276,13 @@ private:
 
     void setupHandler(const QString& selectionName);
     void removeHandler(const QString& selectionName);
+
+    // a world's script sees and touches only the lists it made (any other reads as absent), and highlights at most
+    // MAX_WORLD_HIGHLIGHTS of them at once (the highlight passes are few, and the app's); the visitor's own scripts and
+    // the app are unchanged
+    static constexpr int MAX_WORLD_HIGHLIGHTS = 2;
+    bool worldMayUse(const QString& listName, bool creating) const;
+    mutable WorldListOwners _worldLists;
 
 };
 
