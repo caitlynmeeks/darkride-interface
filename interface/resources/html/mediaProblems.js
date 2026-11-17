@@ -9,9 +9,9 @@
 //
 //  For visitors: plain words over the video's box, never a technical term (mary's design, team/mary/brand/
 //  ui-language/ERROR-MESSAGES.md, example 1).
-//  For builders: one fixed line to the app's log, "darkride-media-problem:<mp4|hls|aac>", which the web view matches
-//  whole and turns into a code of its own; Build mode shows the reason on the entity. No text of the page ever goes
-//  to the app, only one of those three codes.
+//  For builders: one fixed line to the page's console, "darkride-media-problem:<mp4|hls|aac>[:<file name>]", which
+//  the web view matches whole; Build mode shows the reason on the entity. Nothing else of the page goes to the app:
+//  one of those three codes and, when it is 1 to 40 plain characters (A-Z a-z 0-9 . _ -), the file's name.
 //
 //  Copyright 2026 Darkride.
 //
@@ -26,6 +26,7 @@
 
     var MARK = "darkride-media-problem:";
     var MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+    var NETWORK_EMPTY = 0;
     var NETWORK_NO_SOURCE = 3;
     var SOURCES_SETTLE_MS = 250;   // a <source> list fails one entry at a time: judge once the list is through
 
@@ -33,6 +34,7 @@
     // and the Graphite colours (tokens.css). Everything scales with the box's width.
     var TITLE_VIDEO = "This video can\u2019t play here";
     var TITLE_STREAM = "This live stream can\u2019t play here";
+    var TITLE_SOUND = "This sound can\u2019t play here";
     var WHAT_NEXT = "This world\u2019s owner can fix it.";
     var BACKGROUND = "#1c1c1f";            // --dr-background: a box with no poster (never black)
     var SCRIM = "rgba(0, 0, 0, 0.6)";      // --dr-scrim: over the video's own poster
@@ -41,7 +43,7 @@
     var TITLE_ONLY_WIDTH = 240;            // under this width or height: the mark and the title
     var TITLE_ONLY_HEIGHT = 135;
     var MARK_ONLY_WIDTH = 120;             // under this: the mark alone
-    var NOTHING_BELOW = 24;                // a box smaller than the mark's smallest size gets nothing
+    var FILL_ONLY_BELOW = 24;              // smaller than the mark's smallest size: the background alone
 
     var told = {};        // the codes already sent to the app from this document
     var covers = [];      // { media, host }
@@ -72,12 +74,21 @@
         return "";
     }
 
-    function tell(kind) {
+    // the file's name for the builder's line: the source's last path segment exactly as written (nothing decoded),
+    // and only when it is 1 to 40 of A-Z a-z 0-9 . _ - ; any other name is left out whole, never cut short
+    function nameOf(url) {
+        var path = String(url || "").split("#")[0].split("?")[0];
+        var name = path.substring(path.lastIndexOf("/") + 1);
+        return /^[A-Za-z0-9._-]{1,40}$/.test(name) ? name : "";
+    }
+
+    function tell(kind, url) {
         if (told[kind]) {
             return;
         }
         told[kind] = true;
-        console.log(MARK + kind);
+        var name = nameOf(url);
+        console.log(MARK + kind + (name ? ":" + name : ""));
     }
 
     function clamp(low, value, high) {
@@ -86,7 +97,7 @@
 
     function place(cover) {
         var box = cover.media.getBoundingClientRect();
-        var show = cover.media.isConnected && box.width >= NOTHING_BELOW && box.height >= NOTHING_BELOW;
+        var show = cover.media.isConnected && box.width > 0 && box.height > 0;
         var style = cover.host.style;
         style.display = show ? "block" : "none";
         if (!show) {
@@ -99,13 +110,24 @@
 
         var title = clamp(13, box.width * 0.045, 40);
         var mark = clamp(24, box.width * 0.12, 96);
+        var fillOnly = box.width < FILL_ONLY_BELOW || box.height < FILL_ONLY_BELOW;
         var markOnly = box.width < MARK_ONLY_WIDTH;
         var titleOnly = markOnly || box.width < TITLE_ONLY_WIDTH || box.height < TITLE_ONLY_HEIGHT;
+        if (cover.sound) {
+            // a sound player's bar: its title alone, sized to fit the bar's height
+            title = clamp(11, Math.min(title, box.height * 0.3), 40);
+            cover.mark.style.display = "none";
+            cover.title.style.display = fillOnly || markOnly ? "none" : "block";
+            cover.title.style.fontSize = title + "px";
+            cover.next.style.display = "none";
+            return;
+        }
+        cover.mark.style.display = fillOnly ? "none" : "block";
         cover.mark.style.width = cover.mark.style.height = mark + "px";
         cover.mark.style.marginBottom = markOnly ? "0" : (title * 0.5) + "px";
-        cover.title.style.display = markOnly ? "none" : "block";
+        cover.title.style.display = fillOnly || markOnly ? "none" : "block";
         cover.title.style.fontSize = title + "px";
-        cover.next.style.display = titleOnly ? "none" : "block";
+        cover.next.style.display = fillOnly || titleOnly ? "none" : "block";
         cover.next.style.fontSize = (title * 0.8) + "px";
         cover.next.style.marginTop = (title * 0.25) + "px";
     }
@@ -172,10 +194,20 @@
         return media.autoplay && media.muted && !media.controls;
     }
 
+    // a sound player gets words only when the page shows its controls (a play button that does nothing is a silent
+    // failure); background sound with no controls stays quiet
+    function wantsCover(media) {
+        return media.tagName === "VIDEO" ? !isDecoration(media) : media.controls;
+    }
+
+    function sourceOf(media) {
+        return media.currentSrc || media.getAttribute("src") || "";
+    }
+
     // the message sits over the video's own box, in a closed shadow tree so the page's styles don't reach it; clicks
     // pass through to the page. It appears at once and never moves.
     function cover(media, kind) {
-        if (media.tagName !== "VIDEO" || isDecoration(media) || coverOf(media) || !document.documentElement) {
+        if (!wantsCover(media) || coverOf(media) || !document.documentElement) {
             return;
         }
         var host = document.createElement("div");
@@ -193,12 +225,13 @@
         var box = document.createElement("div");
         box.className = "box";
         // the video's own poster stays in view under the scrim; with no poster the box takes the card background
-        box.style.background = media.getAttribute("poster") ? SCRIM : BACKGROUND;
+        var sound = media.tagName === "AUDIO";
+        box.style.background = !sound && media.getAttribute("poster") ? SCRIM : BACKGROUND;
         var mark = noPlayMark();
         mark.setAttribute("class", "mark");
         var title = document.createElement("div");
         title.className = "title";
-        title.textContent = kind === "hls" ? TITLE_STREAM : TITLE_VIDEO;
+        title.textContent = kind === "hls" ? TITLE_STREAM : sound ? TITLE_SOUND : TITLE_VIDEO;
         var next = document.createElement("div");
         next.className = "next";
         next.textContent = WHAT_NEXT;
@@ -209,7 +242,8 @@
         root.appendChild(box);
 
         document.documentElement.appendChild(host);
-        var entry = { media: media, host: host, mark: mark, title: title, next: next, watch: null };
+        var entry = { media: media, host: host, mark: mark, title: title, next: next, watch: null,
+                      sound: sound, source: sourceOf(media) };
         if (typeof ResizeObserver === "function") {
             entry.watch = new ResizeObserver(function () { place(entry); });
             entry.watch.observe(media);
@@ -218,18 +252,19 @@
         place(entry);
     }
 
-    function report(media, kind) {
+    function report(media, kind, url) {
         if (!kind) {
             return;
         }
-        tell(kind);
+        tell(kind, url);
         cover(media, kind);
     }
 
     // a player whose own src was refused
     function judgeMedia(media) {
         if (media.error && media.error.code === MEDIA_ERR_SRC_NOT_SUPPORTED) {
-            report(media, kindOf(media.currentSrc || media.getAttribute("src"), ""));
+            var url = sourceOf(media);
+            report(media, kindOf(url, ""), url);
         }
     }
 
@@ -240,9 +275,10 @@
         }
         var sources = media.querySelectorAll("source");
         for (var i = 0; i < sources.length; i++) {
-            var kind = kindOf(sources[i].getAttribute("src"), sources[i].getAttribute("type"));
+            var url = sources[i].src || sources[i].getAttribute("src");
+            var kind = kindOf(url, sources[i].getAttribute("type"));
             if (kind) {
-                report(media, kind);
+                report(media, kind, url);
                 return;
             }
         }
@@ -263,14 +299,33 @@
         }
     }, true);
 
-    // the page gave the player something else, or it plays after all: the words go
-    ["emptied", "loadeddata", "playing"].forEach(function (name) {
+    // it plays after all: the words go
+    ["loadeddata", "playing"].forEach(function (name) {
         document.addEventListener(name, function (event) {
             if (isMedia(event.target)) {
                 uncover(event.target);
             }
         }, true);
     });
+
+    // the page gave the player something else: the words go. A player that tries the same file again keeps them
+    // (each try empties the player and fails again: taking the words off and on would repaint a still page per try).
+    document.addEventListener("loadstart", function (event) {
+        var entry = isMedia(event.target) ? coverOf(event.target) : null;
+        if (entry && sourceOf(event.target) !== entry.source) {
+            uncover(event.target);
+        }
+    }, true);
+    document.addEventListener("emptied", function (event) {
+        var media = event.target;
+        if (isMedia(media) && coverOf(media)) {
+            setTimeout(function () {
+                if (media.networkState === NETWORK_EMPTY) {   // emptied and given nothing new
+                    uncover(media);
+                }
+            }, 0);
+        }
+    }, true);
 
     window.addEventListener("resize", placeAll);
     document.addEventListener("scroll", placeAll, true);

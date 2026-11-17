@@ -44,16 +44,23 @@ Item {
     // The page runs and talks to nothing.
     property bool worldPage: false
 
-    // why a video or sound on this page can't play, as one of three fixed codes ("mp4", "hls", "aac"; "" for none):
-    // html/mediaProblems.js, injected below, writes one fixed line to the page's console when the engine refuses a
-    // format it carries no codec for, and only that whole line is matched here; no text of the page comes through.
-    // Build mode shows the reason on a Web entity (WebEntityRenderer::loadFailures). Cleared at each new page.
+    // why a video or sound on this page can't play: "" for none, or one of three fixed codes ("mp4", "hls", "aac"),
+    // with the file's name after a colon when it is 1 to 40 plain characters ("mp4:intro.mp4"). html/mediaProblems.js,
+    // injected below, writes one fixed line to the page's console when the engine refuses a format it carries no
+    // codec for, and only that whole line is matched here: anything else matches nothing (a longer or odder name is
+    // never cut to fit). Build mode shows the reason on a Web entity (WebEntityRenderer::loadFailures), to builders
+    // only. Cleared at each new page.
     property string mediaProblem: ""
 
     function noteConsoleMessage(message) {
-        var found = /^darkride-media-problem:(mp4|hls|aac)$/.exec(message);
-        if (found) {
-            flick.mediaProblem = found[1];
+        var found = /^darkride-media-problem:(mp4|hls|aac)(?::([A-Za-z0-9._-]{1,40}))?$/.exec(message);
+        if (!found) {
+            return;
+        }
+        var problem = found[1] + (found[2] ? ":" + found[2] : "");
+        if (flick.mediaProblem !== problem) {
+            flick.mediaProblem = problem;
+            console.log("FlickableWebViewCore: a page's media can't play here (" + problem + "): " + webViewCore.url);
         }
     }
 

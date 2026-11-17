@@ -10,6 +10,7 @@
 #include <atomic>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtGui/QOpenGLContext>
@@ -400,9 +401,11 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
     batch.setResourceTexture(0, nullptr);
 }
 
-// The page's web view names a format the engine refused as one of three fixed codes (controls/FlickableWebViewCore.qml,
-// mediaProblem; html/mediaProblems.js finds it); the words are ours, none of the page's text comes through. The page
-// itself tells visitors in plain words, over the video's box.
+// The page's web view names a format the engine refused as one of three fixed codes, with the file's name when it is
+// 1 to 40 plain characters (controls/FlickableWebViewCore.qml, mediaProblem; html/mediaProblems.js finds it). The
+// words are ours; nothing else of the page comes through, and the name is checked again here (no character that
+// could start markup reaches a tooltip). For builders only: the page itself tells visitors in plain words, over the
+// video's box.
 QStringList WebEntityRenderer::loadFailures() const {
     if (QThread::currentThread() != qApp->thread()) {
         return QStringList();   // the surface's root item lives on the main thread
@@ -412,20 +415,23 @@ QStringList WebEntityRenderer::loadFailures() const {
     if (!root) {
         return QStringList();
     }
-    const QString code = root->property("mediaProblem").toString();
+    static const QRegularExpression PROBLEM("^(mp4|hls|aac)(?::([A-Za-z0-9._-]{1,40}))?$");
+    const auto found = PROBLEM.match(root->property("mediaProblem").toString());
+    if (!found.hasMatch()) {
+        return QStringList();
+    }
+    const QString code = found.captured(1);
+    const QString name = found.captured(2);
     if (code == "mp4") {
-        return { "Couldn't play a video on this page: it's an MP4 file, which Darkride can't play. "
-                 "Convert it to WebM (VP9 or AV1)." };
+        return { (name.isEmpty() ? QString("Couldn't play a video on this page") : "Couldn't play video " + name)
+                 + ": it's an MP4 file, which Darkride can't play. Convert it to WebM (VP9 or AV1)." };
     }
     if (code == "hls") {
-        return { "Couldn't play a live stream on this page: it's HLS, which Darkride can't play. "
-                 "Stream in VP9 or AV1 instead." };
+        return { (name.isEmpty() ? QString("Couldn't play a live stream on this page") : "Couldn't play live stream " + name)
+                 + ": it's HLS, which Darkride can't play. Stream in VP9 or AV1 instead." };
     }
-    if (code == "aac") {
-        return { "Couldn't play a sound on this page: it's an AAC file, which Darkride can't play. "
-                 "Convert it to MP3 or Ogg." };
-    }
-    return QStringList();
+    return { (name.isEmpty() ? QString("Couldn't play a sound on this page") : "Couldn't play sound " + name)
+             + ": it's an AAC file, which Darkride can't play. Convert it to MP3 or Ogg." };
 }
 
 void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const QString& newSourceURL) {
