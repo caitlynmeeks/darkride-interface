@@ -8,6 +8,8 @@
 //  panels are not the view, and a panel, card or popup the app draws in the view is let through. A right-button press
 //  goes through too (a camera drag starts at once). Moving inside the app (from Chat, a panel or a text field to the
 //  view) is not coming to the front: those clicks act. The same on every system, no setting, nothing shown.
+//  A window a world put in the view (a world's script's box, a page a world's script opened in the desktop tablet) waits
+//  like the world. A tap on a touchscreen isn't covered yet.
 //
 //  Costs nothing per frame: one line at each change of the app's state, and a look at each mouse press on the view.
 //

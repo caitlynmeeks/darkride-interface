@@ -80,6 +80,11 @@ Windows.ScrollingWindow {
         });
     }
 
+    // the page shown now is one a world's script opened (the desktop asks: Desktop.qml, isPointOnWorldWindow)
+    function showsWorldPage() {
+        return !!(loader.item && loader.item.hasOwnProperty("worldPage") && loader.item.worldPage);
+    }
+
     function loadWebBase(url, injectJavaScriptUrl, worldPage) {
         loadWebContent("hifi/tablet/TabletWebView.qml", url, injectJavaScriptUrl, worldPage);
     }
