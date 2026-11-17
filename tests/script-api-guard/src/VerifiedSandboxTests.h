@@ -22,6 +22,10 @@ class TabletProxy : public QObject {
     Q_OBJECT
 };
 
+class SelectionScriptingInterface : public QObject {
+    Q_OBJECT
+};
+
 class VerifiedSandboxTests : public QObject {
     Q_OBJECT
 private slots:
@@ -44,6 +48,7 @@ private slots:
     void testRecordingNotForWorlds();
     void testInputAndPrivacyNotForWorlds();
     void testSignalsNotForWorlds();
+    void testSelectionChangesOnlyForTheirWorld();
     void testWorldScriptStartsNoScript();
     void testWorldScriptKeepsTheScriptLog();
     void testServerEnginesAreRuled();

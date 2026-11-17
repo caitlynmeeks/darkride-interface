@@ -57,8 +57,9 @@ SelectionScriptingInterface::SelectionScriptingInterface() {
  * </table>
  * @typedef {string} Selection.ItemType
  */
-bool SelectionScriptingInterface::addToSelectedItemsList(const QString& listName, const QString& itemType, const QUuid& id) {
-    if (!worldMayUse(listName, true)) {
+bool SelectionScriptingInterface::addToSelectedItemsList(const QString& name, const QString& itemType, const QUuid& id) {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return false;
     }
     if (itemType == "avatar") {
@@ -68,8 +69,9 @@ bool SelectionScriptingInterface::addToSelectedItemsList(const QString& listName
     }
     return false;
 }
-bool SelectionScriptingInterface::removeFromSelectedItemsList(const QString& listName, const QString& itemType, const QUuid& id) {
-    if (!worldMayUse(listName, false)) {
+bool SelectionScriptingInterface::removeFromSelectedItemsList(const QString& name, const QString& itemType, const QUuid& id) {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return false;
     }
     if (itemType == "avatar") {
@@ -80,8 +82,9 @@ bool SelectionScriptingInterface::removeFromSelectedItemsList(const QString& lis
     return false;
 }
 
-bool SelectionScriptingInterface::clearSelectedItemsList(const QString& listName) {
-    if (!worldMayUse(listName, true)) {
+bool SelectionScriptingInterface::clearSelectedItemsList(const QString& name) {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return false;
     }
     {
@@ -103,33 +106,35 @@ QStringList SelectionScriptingInterface::getListNames() const {
     QStringList list;
     QReadLocker lock(&_selectionListsLock);
     list = _selectedItemsListMap.keys();
-    return _worldLists.visible(list, ScriptCaller::world());
+    return callersNames(list);
 }
 
 QStringList SelectionScriptingInterface::getHighlightedListNames() const {
     QStringList list;
     QReadLocker lock(&_highlightStylesLock);
     list = _highlightStyleMap.keys();
-    return _worldLists.visible(list, ScriptCaller::world());
+    return callersNames(list);
 }
 
-bool SelectionScriptingInterface::enableListHighlight(const QString& listName, const QVariantMap& highlightStyleValues) {
-    if (const int world = ScriptCaller::world()) {
-        bool highlighted = false;
-        QStringList highlightedNames;
-        {
-            QReadLocker lock(&_highlightStylesLock);
-            highlighted = _highlightStyleMap.contains(listName);
-            highlightedNames = _highlightStyleMap.keys();
-        }
-        if (!highlighted && _worldLists.countOwned(highlightedNames, world) >= MAX_WORLD_HIGHLIGHTS) {
-            qWarning() << "Selection.enableListHighlight: a world's scripts highlight at most" << MAX_WORLD_HIGHLIGHTS
-                       << "lists at once; refused for" << listName.left(100);
-            return false;
-        }
-    }
-    if (!worldMayUse(listName, true)) {
+bool SelectionScriptingInterface::enableListHighlight(const QString& name, const QVariantMap& highlightStyleValues) {
+    const int world = ScriptCaller::world();
+    const QString listName = WorldListNames::key(world, name);
+    if (listName.isNull()) {
         return false;
+    }
+    if (world != 0) {
+        QReadLocker lock(&_highlightStylesLock);
+        if (!_highlightStyleMap.contains(listName)) {
+            int highlighted = 0;
+            for (const QString& key : _highlightStyleMap.keys()) {
+                highlighted += WorldListNames::world(key) == world ? 1 : 0;
+            }
+            if (highlighted >= MAX_WORLD_HIGHLIGHTS) {
+                qWarning() << "Selection.enableListHighlight: a world's scripts highlight at most" << MAX_WORLD_HIGHLIGHTS
+                           << "lists at once; refused for" << name.left(100);
+                return false;
+            }
+        }
     }
     QWriteLocker lock(&_highlightStylesLock);
 
@@ -140,7 +145,7 @@ bool SelectionScriptingInterface::enableListHighlight(const QString& listName, c
     }
 
     if (!(*highlightStyle).isBoundToList()) {
-        setupHandler(listName);   // enableListToScene's work, without its check (this lock is held)
+        setupHandler(listName);   // enableListToScene's work: listName is already the kept name
         (*highlightStyle).setBoundToList(true);
     }
 
@@ -159,15 +164,16 @@ bool SelectionScriptingInterface::enableListHighlight(const QString& listName, c
     return true;
 }
 
-bool SelectionScriptingInterface::disableListHighlight(const QString& listName) {
-    if (!worldMayUse(listName, false)) {
+bool SelectionScriptingInterface::disableListHighlight(const QString& name) {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return false;
     }
     QWriteLocker lock(&_highlightStylesLock);
     auto highlightStyle = _highlightStyleMap.find(listName);
     if (highlightStyle != _highlightStyleMap.end()) {
         if ((*highlightStyle).isBoundToList()) {
-            removeHandler(listName);   // disableListToScene's work, without its check (this lock is held)
+            removeHandler(listName);   // disableListToScene's work: listName is already the kept name
         }
 
         _highlightStyleMap.erase(highlightStyle);
@@ -186,8 +192,9 @@ bool SelectionScriptingInterface::disableListHighlight(const QString& listName) 
     return true;
 }
 
-QVariantMap SelectionScriptingInterface::getListHighlightStyle(const QString& listName) const {
-    if (!worldMayUse(listName, false)) {
+QVariantMap SelectionScriptingInterface::getListHighlightStyle(const QString& name) const {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return QVariantMap();
     }
     QReadLocker lock(&_highlightStylesLock);
@@ -209,8 +216,9 @@ render::HighlightStyle SelectionScriptingInterface::getHighlightStyle(const QStr
     }
 }
 
-bool SelectionScriptingInterface::enableListToScene(const QString& listName) {
-    if (!worldMayUse(listName, true)) {
+bool SelectionScriptingInterface::enableListToScene(const QString& name) {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return false;
     }
     setupHandler(listName);
@@ -218,8 +226,9 @@ bool SelectionScriptingInterface::enableListToScene(const QString& listName) {
     return true;
 }
 
-bool SelectionScriptingInterface::disableListToScene(const QString& listName) {
-    if (!worldMayUse(listName, false)) {
+bool SelectionScriptingInterface::disableListToScene(const QString& name) {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return false;
     }
     removeHandler(listName);
@@ -264,8 +273,9 @@ GameplayObjects SelectionScriptingInterface::getList(const QString& listName) {
     return _selectedItemsListMap.value(listName);
 }
 
-void SelectionScriptingInterface::printList(const QString& listName) {
-    if (!worldMayUse(listName, false)) {
+void SelectionScriptingInterface::printList(const QString& name) {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return;
     }
     QReadLocker lock(&_selectionListsLock);
@@ -300,8 +310,9 @@ void SelectionScriptingInterface::printList(const QString& listName) {
  * @property {Uuid[]} avatars - The IDs of the avatars in the selection list.
  * @property {Uuid[]} entities - The IDs of the entities in the selection list.
  */
-QVariantMap SelectionScriptingInterface::getSelectedItemsList(const QString& listName) const {
-    if (!worldMayUse(listName, false)) {
+QVariantMap SelectionScriptingInterface::getSelectedItemsList(const QString& name) const {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return QVariantMap();
     }
     QReadLocker lock(&_selectionListsLock);
@@ -333,8 +344,9 @@ QVariantMap SelectionScriptingInterface::getSelectedItemsList(const QString& lis
     }
 }
 
-bool SelectionScriptingInterface::removeListFromMap(const QString& listName) {
-    if (!worldMayUse(listName, false)) {
+bool SelectionScriptingInterface::removeListFromMap(const QString& name) {
+    const QString listName = WorldListNames::key(ScriptCaller::world(), name);
+    if (listName.isNull()) {
         return false;
     }
     bool removed = false;
@@ -350,32 +362,43 @@ bool SelectionScriptingInterface::removeListFromMap(const QString& listName) {
     }
 }
 
-bool SelectionScriptingInterface::worldMayUse(const QString& listName, bool creating) const {
-    const int world = ScriptCaller::world();
-    if (world == 0) {
-        return true;
+QStringList SelectionScriptingInterface::callersNames(const QStringList& keys) const {
+    const int caller = ScriptCaller::world();
+    QStringList names;
+    if (caller < 0) {
+        return names;
     }
-    bool exists = false;
-    {
-        QReadLocker lock(&_selectionListsLock);
-        exists = _selectedItemsListMap.contains(listName);
+    for (const QString& key : keys) {
+        QString name;
+        if (WorldListNames::world(key, &name) == caller) {
+            names << name;
+        }
     }
-    if (!exists) {
-        QReadLocker lock(&_highlightStylesLock);
-        exists = _highlightStyleMap.contains(listName);
-    }
-    if (!exists) {
-        QReadLocker lock(&_selectionHandlersLock);
-        exists = _handlerMap.contains(listName);
-    }
-    return _worldLists.mayUse(listName, world, exists, creating);
+    return names;
 }
 
 void SelectionScriptingInterface::removeWorldLists(int world) {
-    for (const QString& listName : _worldLists.takeWorld(world)) {
-        disableListHighlight(listName);
-        disableListToScene(listName);
-        removeListFromMap(listName);
+    // on the main thread, as the app: the kept names are used as they are
+    QStringList keys;
+    {
+        QReadLocker lock(&_selectionListsLock);
+        keys += _selectedItemsListMap.keys();
+    }
+    {
+        QReadLocker lock(&_highlightStylesLock);
+        keys += _highlightStyleMap.keys();
+    }
+    {
+        QReadLocker lock(&_selectionHandlersLock);
+        keys += _handlerMap.keys();
+    }
+    keys.removeDuplicates();
+    for (const QString& key : keys) {
+        if (WorldListNames::world(key) == world) {
+            disableListHighlight(key);
+            disableListToScene(key);
+            removeListFromMap(key);
+        }
     }
 }
 
@@ -417,7 +440,9 @@ void SelectionScriptingInterface::onSelectedItemsListChanged(const QString& list
        //     qDebug() << j << ';';
        // }
     }
-    emit selectedItemsListChanged(listName);
+    QString name;
+    const int world = WorldListNames::world(listName, &name);
+    emit selectedItemsListChanged(name, world);
 }
 
 

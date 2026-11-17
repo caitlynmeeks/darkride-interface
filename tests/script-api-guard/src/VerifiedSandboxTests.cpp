@@ -724,6 +724,35 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
     QVERIFY(ScriptApiPolicy::deniesSignal(&QObject::staticMetaObject, "destroyed"));
 }
 
+// Selection's list changes: a world's script hears only its own lists' (the signal names the world each is for); the
+// app's lists (the editor's selection, hover lists) and another world's, never. Selection is the app's class, by name.
+void VerifiedSandboxTests::testSelectionChangesOnlyForTheirWorld() {
+    const QMetaObject* selection = &SelectionScriptingInterface::staticMetaObject;
+    const QByteArray changed = "selectedItemsListChanged";
+    QVERIFY(ScriptApiPolicy::allowsClass(selection));
+    QVERIFY(ScriptApiPolicy::checksDelivery(selection, changed));
+    const int world = ScriptCaller::newWorld();
+    const int other = ScriptCaller::newWorld();
+    {
+        ScriptCaller::WorldScope scope(world);     // delivered to this world's script
+        QVERIFY(!ScriptApiPolicy::holdsBackDelivery(selection, changed, { "game", world }));
+        QVERIFY(ScriptApiPolicy::holdsBackDelivery(selection, changed, { "editorSelection", 0 }));
+        QVERIFY(ScriptApiPolicy::holdsBackDelivery(selection, changed, { "game", other }));
+        QVERIFY(ScriptApiPolicy::holdsBackDelivery(selection, changed, { "game" }));   // no world named: held back
+    }
+    {
+        ScriptCaller::WorldScope scope(other);
+        QVERIFY(!ScriptApiPolicy::holdsBackDelivery(selection, changed, { "game", other }));
+        QVERIFY(ScriptApiPolicy::holdsBackDelivery(selection, changed, { "game", world }));
+    }
+    // a world that was left hears not even its own
+    ScriptCaller::retireWorld(world);
+    {
+        ScriptCaller::WorldScope scope(world);
+        QVERIFY(ScriptApiPolicy::holdsBackDelivery(selection, changed, { "game", world }));
+    }
+}
+
 void VerifiedSandboxTests::testWorldScriptStartsNoScript() {
     // Script.load starts another script; Script.include and the rest of Script stay (an imported avatar's gesture
     // script uses resolvePath and scriptEnding). The policy is asked with the engine's own class, WasmScriptEngine

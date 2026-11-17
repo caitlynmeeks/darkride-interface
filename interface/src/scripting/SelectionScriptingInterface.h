@@ -21,7 +21,7 @@
 #include "RenderableEntityItem.h"
 #include <avatar/AvatarManager.h>
 #include <render/HighlightStyle.h>
-#include <WorldListOwners.h>
+#include <WorldListNames.h>
 
 class GameplayObjects {
 public:
@@ -257,9 +257,11 @@ signals:
      * Triggered when a selection list's content changes or the list is deleted.
      * @function Selection.selectedItemsListChanged
      * @param {string} listName - The name of the selection list that changed.
+     * @param {number} world - <code>0</code> for a list of the visitor's own scripts or the app; a world's script hears
+     *     only its own lists' changes.
      * @returns {Signal}
      */
-    void selectedItemsListChanged(const QString& listName);
+    void selectedItemsListChanged(const QString& listName, int world);
 
 private:
     mutable QReadWriteLock _selectionListsLock;
@@ -277,12 +279,11 @@ private:
     void setupHandler(const QString& selectionName);
     void removeHandler(const QString& selectionName);
 
-    // a world's script sees and touches only the lists it made (any other reads as absent), and highlights at most
-    // MAX_WORLD_HIGHLIGHTS of them at once (the highlight passes are few, and the app's); the visitor's own scripts and
-    // the app are unchanged
+    // a world's scripts keep their lists in a namespace of their own (WorldListNames), see and hear only those, and
+    // highlight at most MAX_WORLD_HIGHLIGHTS of them at once (the highlight passes are few, and the app's); the
+    // visitor's own scripts and the app are unchanged
     static constexpr int MAX_WORLD_HIGHLIGHTS = 2;
-    bool worldMayUse(const QString& listName, bool creating) const;
-    mutable WorldListOwners _worldLists;
+    QStringList callersNames(const QStringList& keys) const;
 
 };
 
