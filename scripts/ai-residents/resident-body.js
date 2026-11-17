@@ -292,11 +292,22 @@
                 refuse(id, INVALID_PARAMS, "no gesture named " + params.name);
                 return;
             }
-            gesture = { clip: g[0], until: Date.now() + g[1] * 1000 };
+            // play: false comes only from the service, for a gesture or animation the touch rules refused: the same
+            // checks, the same reply and events, nothing shown (so a program can't tell a refusal from a play)
+            if (params.play !== false) {
+                gesture = { clip: g[0], until: Date.now() + g[1] * 1000 };
+            }
             reply(id);
         } else if (method === "animate") {
-            custom = { re: id, url: params.url, loop: params.loop !== false, fps: params.fps || 30 };
-            currentClip = null;
+            // a refused animation (play: false) still ends the one before it, as a new one would, and shows nothing:
+            // the clip that's on stays on (no restart of idle or walk); animate() leaves an ended one by itself, as
+            // its key is its url (scripting's nit, 11-17)
+            if (params.play === false) {
+                custom = null;
+            } else {
+                custom = { re: id, url: params.url, loop: params.loop !== false, fps: params.fps || 30 };
+                currentClip = null;
+            }
             reply(id);
         } else if (method === "stop_animation") {
             custom = null;
