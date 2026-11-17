@@ -44,6 +44,19 @@ Item {
     // The page runs and talks to nothing.
     property bool worldPage: false
 
+    // why a video or sound on this page can't play, as one of three fixed codes ("mp4", "hls", "aac"; "" for none):
+    // html/mediaProblems.js, injected below, writes one fixed line to the page's console when the engine refuses a
+    // format it carries no codec for, and only that whole line is matched here; no text of the page comes through.
+    // Build mode shows the reason on a Web entity (WebEntityRenderer::loadFailures). Cleared at each new page.
+    property string mediaProblem: ""
+
+    function noteConsoleMessage(message) {
+        var found = /^darkride-media-problem:(mp4|hls|aac)$/.exec(message);
+        if (found) {
+            flick.mediaProblem = found[1];
+        }
+    }
+
     function unwireEventBridge() {
         webViewCore.webChannel = null;
         console.log("FlickableWebViewCore: a world's page, no EventBridge (security finding #54): " + webViewCore.url);
@@ -144,7 +157,14 @@ Item {
           name: "userScript",
           sourceUrl: flick.userScriptUrl,
           injectionPoint: WebEngineScript.DocumentReady,   // DOM ready but page load may not be finished.
-          worldId: WebEngineScript.MainWorld }
+          worldId: WebEngineScript.MainWorld },
+        {
+          // says why a video can't play (see mediaProblem above); in its own script world, frames included
+          name: "mediaProblems",
+          sourceUrl: resourceDirectoryUrl + "/html/mediaProblems.js",
+          injectionPoint: WebEngineScript.DocumentCreation,
+          runsOnSubFrames: true,
+          worldId: WebEngineScript.ApplicationWorld }
         ]
 
         Component.onCompleted: {
@@ -155,6 +175,7 @@ Item {
             // Ensure the JS from the web-engine makes it to our logging
             webViewCore.javaScriptConsoleMessage.connect(function(level, message, lineNumber, sourceID) {
                 console.log("Web Entity JS message: " + sourceID + " " + lineNumber + " " +  message);
+                flick.noteConsoleMessage(message);
             });
         }
 
@@ -192,6 +213,7 @@ Item {
         onLoadingChanged: function (loadRequest) {   // our own name for the parameter: Qt 6 calls it loadingInfo
             if (WebEngineView.LoadStartedStatus === loadRequest.status) {
                 permissionPopupBackground.withdraw();
+                flick.mediaProblem = "";   // a new page: the last one's video problem goes with it
             }
             webViewCore.loadingRequest = loadRequest;
             webViewCore.safeLoading = webViewCore.loading && !loadingLatched;

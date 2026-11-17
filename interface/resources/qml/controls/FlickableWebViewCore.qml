@@ -15,6 +15,7 @@ Item {
     property string webViewCoreUserAgent
 
     property string userScriptUrl: ""
+    property string mediaProblem: ""   // the web engine twins set it; without a web engine nothing does
     property string urlTag: "noDownload=false";
 
     signal newViewRequestedCallback(var request)

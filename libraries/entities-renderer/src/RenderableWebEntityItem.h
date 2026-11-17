@@ -61,6 +61,10 @@ public:
     virtual void setProxyWindow(QWindow* proxyWindow) override;
     virtual QObject* getEventHandler() override;
 
+    // why a video or sound on the page can't play (the web engine carries no licensed codecs), for Build mode's red
+    // row and Inspector line; asked on the main thread
+    QStringList loadFailures() const override;
+
 protected:
     virtual bool needsRenderUpdate() const override;
     virtual bool needsRenderUpdateFromTypedEntity(const TypedEntityPointer& entity) const override;

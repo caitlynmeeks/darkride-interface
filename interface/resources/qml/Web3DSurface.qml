@@ -45,6 +45,10 @@ Item {
 
     property var item: null
 
+    // why a video on the page can't play: "" or a fixed code from the web view (controls/FlickableWebViewCore.qml);
+    // the Web entity's renderer reads it for Build mode's red row
+    property string mediaProblem: (root.item && root.item.mediaProblem) ? root.item.mediaProblem : ""
+
     function load() {
         // Ensure we reset any existing item to "about:blank" to ensure web audio stops: DEV-2375
         if (root.item != null) {

@@ -9,6 +9,8 @@
 #include "RenderableWebEntityItem.h"
 #include <atomic>
 
+#include <QtCore/QCoreApplication>
+#include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtGui/QOpenGLContext>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -396,6 +398,34 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
     DependencyManager::get<GeometryCache>()->renderQuad(batch, topLeft, bottomRight, texMin, texMax, color, _geometryId);
     batch.popProjectionJitter();
     batch.setResourceTexture(0, nullptr);
+}
+
+// The page's web view names a format the engine refused as one of three fixed codes (controls/FlickableWebViewCore.qml,
+// mediaProblem; html/mediaProblems.js finds it); the words are ours, none of the page's text comes through. The page
+// itself tells visitors in plain words, over the video's box.
+QStringList WebEntityRenderer::loadFailures() const {
+    if (QThread::currentThread() != qApp->thread()) {
+        return QStringList();   // the surface's root item lives on the main thread
+    }
+    auto webSurface = resultWithReadLock<QSharedPointer<OffscreenQmlSurface>>([&] { return _webSurface; });
+    QQuickItem* root = webSurface ? webSurface->getRootItem() : nullptr;
+    if (!root) {
+        return QStringList();
+    }
+    const QString code = root->property("mediaProblem").toString();
+    if (code == "mp4") {
+        return { "Couldn't play a video on this page: it's an MP4 file, which Darkride can't play. "
+                 "Convert it to WebM (VP9 or AV1)." };
+    }
+    if (code == "hls") {
+        return { "Couldn't play a live stream on this page: it's HLS, which Darkride can't play. "
+                 "Stream in VP9 or AV1 instead." };
+    }
+    if (code == "aac") {
+        return { "Couldn't play a sound on this page: it's an AAC file, which Darkride can't play. "
+                 "Convert it to MP3 or Ogg." };
+    }
+    return QStringList();
 }
 
 void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const QString& newSourceURL) {
