@@ -299,10 +299,15 @@
             }
             reply(id);
         } else if (method === "animate") {
-            // a refused animation (play: false) still ends the one before it, as a new one would, and shows nothing
-            custom = params.play === false ? null :
-                { re: id, url: params.url, loop: params.loop !== false, fps: params.fps || 30 };
-            currentClip = null;
+            // a refused animation (play: false) still ends the one before it, as a new one would, and shows nothing:
+            // the clip that's on stays on (no restart of idle or walk); animate() leaves an ended one by itself, as
+            // its key is its url (scripting's nit, 11-17)
+            if (params.play === false) {
+                custom = null;
+            } else {
+                custom = { re: id, url: params.url, loop: params.loop !== false, fps: params.fps || 30 };
+                currentClip = null;
+            }
             reply(id);
         } else if (method === "stop_animation") {
             custom = null;
