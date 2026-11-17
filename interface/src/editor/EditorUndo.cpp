@@ -526,9 +526,12 @@ QList<QUuid> EditorUndo::createEntities(const QVector<EntityItemProperties>& pro
         QVector<Repoint> repoints;
         auto tree = entityTree();
         if (tree && !replaced.isEmpty()) {
+            int scanned = 0;
+            const quint64 scanStart = usecTimestampNow();
             tree->withReadLock([&] {
                 tree->recurseTreeWithOperation([&](const OctreeElementPointer& element, void*) {
                     std::static_pointer_cast<EntityTreeElement>(element)->forEachEntity([&](const EntityItemPointer& entity) {
+                        ++scanned;
                         if (made.contains(entity->getID())) {
                             return;
                         }
@@ -545,6 +548,10 @@ QList<QUuid> EditorUndo::createEntities(const QVector<EntityItemProperties>& pro
                     return true;
                 }, nullptr);
             });
+            // performance's line (11-17): at most 5 ms in a heavy world; over that, an index of holders by target
+            qCDebug(::entities).nospace() << "Undo: entities still naming a restored entity: " << scanned << " looked at in "
+                                        << (usecTimestampNow() - scanStart) / 1000.0 << " ms, " << repoints.size()
+                                        << " pointed at the new one";
         }
         for (const auto& repoint : repoints) {
             EntityItemProperties edit;
