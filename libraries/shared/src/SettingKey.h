@@ -23,6 +23,10 @@ namespace Setting {
     /// no change signal. Matched on the stored form (normalizedKey), in any case.
     bool neverToScripts(const QString& key);
 
+    /// A protected setting: one a world's script never reads, writes or hears change, and a script held to the
+    /// network rule neither (refusedProtected). Matched on the stored form (normalizedKey), in any case.
+    bool isProtected(const QString& key);
+
     /// Whether a script is refused a protected setting: a world's script (an entity script, on a visitor's client or
     /// on a server) always, whatever its world; any other script only while the network rule holds it.
     bool refusedProtected(bool worldScript, bool heldToNetworkRule);

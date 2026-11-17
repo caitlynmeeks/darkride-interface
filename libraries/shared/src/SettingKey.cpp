@@ -15,6 +15,17 @@
 namespace {
 // a tracking key no script needs
 const QStringList NEVER_TO_SCRIPTS { "private/domainIdSecret" };
+
+// The settings a script from the network may not write: the scripts the client runs at start (a world's script
+// would install itself for good), where the client goes, whose avatar it wears, what scripting and development
+// allow, the client's own options, where its files are, and what the input plugins keep (which devices are on and
+// how they are set up: the camera for face tracking, game controllers, VR controllers). Everything under "private/"
+// too (what the app keeps for itself, such as which computers of the network the person trusts).
+const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keepMeLoggedIn", "address" };
+const QStringList PROTECTED_PREFIXES { "RunningScripts/", "AddressManager/", "Start-Up Location/", "Avatar/", "Scripting/",
+                                       "Settings/", "Developer/", "Darkride Options/", "private/", "Networking/",
+                                       "Account/", "AccountManager/", "FaceTracking/", "SDL2/", "OpenVR/" };
+const QStringList PROTECTED_SUFFIXES { "Location" };
 }
 
 QString Setting::normalizedKey(const QString& key) {
@@ -39,6 +50,28 @@ bool Setting::neverToScripts(const QString& key) {
     const QString stored = normalizedKey(key);
     for (const QString& never : NEVER_TO_SCRIPTS) {
         if (stored.compare(never, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Setting::isProtected(const QString& key) {
+    // the key as it is stored: QSettings drops the slashes at either end, joins doubled ones, and Windows reads '\\'
+    // as '/'
+    const QString setting = normalizedKey(key);
+    for (const QString& exact : PROTECTED_EXACT) {
+        if (setting.compare(exact, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    for (const QString& prefix : PROTECTED_PREFIXES) {
+        if (setting.startsWith(prefix, Qt::CaseInsensitive)) {
+            return true;
+        }
+    }
+    for (const QString& suffix : PROTECTED_SUFFIXES) {
+        if (setting.endsWith(suffix, Qt::CaseInsensitive)) {
             return true;
         }
     }

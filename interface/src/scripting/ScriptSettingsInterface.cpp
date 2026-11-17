@@ -17,19 +17,6 @@
 
 #include "SettingsScriptingInterface.h"
 
-namespace {
-
-// The settings a script from the network may not write: the scripts the client runs at start (a world's script
-// would install itself for good), where the client goes, whose avatar it wears, what scripting and development
-// allow, the client's own options, where its files are, and what the input plugins keep (which devices are on and
-// how they are set up: the camera for face tracking, game controllers, VR controllers).
-const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keepMeLoggedIn", "address" };
-const QStringList PROTECTED_PREFIXES { "RunningScripts/", "AddressManager/", "Start-Up Location/", "Avatar/", "Scripting/",
-                                       "Settings/", "Developer/", "Darkride Options/", "private/", "Networking/",
-                                       "Account/", "AccountManager/", "FaceTracking/", "SDL2/", "OpenVR/" };
-const QStringList PROTECTED_SUFFIXES { "Location" };
-
-}  // namespace
 
 ScriptSettingsInterface::ScriptSettingsInterface(ScriptEngine* engine) : QObject(engine), _engine(engine) {
     connect(SettingsScriptingInterface::getInstance(), &SettingsScriptingInterface::valueChanged, this,
@@ -42,25 +29,7 @@ ScriptSettingsInterface::ScriptSettingsInterface(ScriptEngine* engine) : QObject
 }
 
 bool ScriptSettingsInterface::isProtected(const QString& written) {
-    // the key as it is stored: QSettings drops the slashes at either end, joins doubled ones, and Windows reads '\\'
-    // as '/'
-    const QString setting = Setting::normalizedKey(written);
-    for (const QString& exact : PROTECTED_EXACT) {
-        if (setting.compare(exact, Qt::CaseInsensitive) == 0) {
-            return true;
-        }
-    }
-    for (const QString& prefix : PROTECTED_PREFIXES) {
-        if (setting.startsWith(prefix, Qt::CaseInsensitive)) {
-            return true;
-        }
-    }
-    for (const QString& suffix : PROTECTED_SUFFIXES) {
-        if (setting.endsWith(suffix, Qt::CaseInsensitive)) {
-            return true;
-        }
-    }
-    return false;
+    return Setting::isProtected(written);
 }
 
 QString ScriptSettingsInterface::ruledKey(const QString& setting) const {
@@ -97,8 +66,8 @@ bool ScriptSettingsInterface::refusesRead(const QString& setting) {
         const QUrl origin = _engine->currentScriptOrigin();
         _engine->scriptWarningMessage(QString("%1 may not read the setting \"%2\": a script from the network does not read "
                                               "what the client runs, where it has been, whose avatar it wears or where its "
-                                              "files are; a script loaded from this machine, or a world served from it or its "
-                                              "network, keeps every setting.")
+                                              "files are; a script loaded from this machine, or a world served from it or from a "
+                                              "computer of your network you trust, keeps every setting.")
                                           .arg(origin.isEmpty() ? QString("a script") : origin.toDisplayString().left(200), setting));
     }
     return true;

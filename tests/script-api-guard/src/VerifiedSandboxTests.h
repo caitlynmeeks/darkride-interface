@@ -71,6 +71,9 @@ private slots:
     void testServerEnginesAreRuled();
     void testAvatarScriptsAreRuledInEveryWorld();
     void testWorldMappingDestinations();
+    void testLanWorlds();
+    void testWorldScriptReadsNoFiles();
+    void testStrictWinsOverTheAllowList();
 
 private:
     QTemporaryDir _dir;

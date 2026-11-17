@@ -26,6 +26,7 @@
 #include <memory>
 
 #include <AccountManager.h>
+#include <SettingKey.h>
 #include <DependencyManager.h>
 #include <HTTPResourceRequest.h>
 #include <OAuthAccessToken.h>
@@ -445,4 +446,87 @@ void ScriptNetworkPolicyTests::ruledDownloadNeverCarriesTheLogin() {
     QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
     qunsetenv("HIFI_METAVERSE_URL");
     DependencyManager::destroy<AccountManager>();
+}
+
+// The LAN world allow list: the addresses of computers of the person's own network whose worlds count as local.
+void ScriptNetworkPolicyTests::lanWorldAllowListEntries_data() {
+    QTest::addColumn<QString>("entry");
+    QTest::addColumn<QStringList>("kept");      // the addresses the list holds, as QHostAddress writes them
+    QTest::newRow("one IPv4 address") << "192.168.1.20" << QStringList { "192.168.1.20" };
+    QTest::newRow("10/8, 172.16/12, 100.64/10") << "10.0.0.5, 172.20.1.2 100.100.1.1"
+                                                << QStringList { "10.0.0.5", "172.20.1.2", "100.100.1.1" };
+    QTest::newRow("IPv6 unique-local") << "fd12:3456::5" << QStringList { "fd12:3456::5" };
+    QTest::newRow("IPv6 unique-local, a scope dropped") << "fd12:3456::5%en0" << QStringList { "fd12:3456::5" };
+    QTest::newRow("IPv4 carried in IPv6") << "::ffff:192.168.1.20" << QStringList { "192.168.1.20" };
+    QTest::newRow("twice, kept once") << "192.168.1.20,192.168.1.20" << QStringList { "192.168.1.20" };
+    QTest::newRow("loopback: local anyway") << "127.0.0.1 ::1" << QStringList {};
+    QTest::newRow("IPv6 link-local") << "fe80::1%en0" << QStringList {};
+    QTest::newRow("IPv4 link-local") << "169.254.10.20" << QStringList {};
+    QTest::newRow("public") << "203.0.113.5" << QStringList {};
+    QTest::newRow("public IPv6") << "2001:db8::5" << QStringList {};
+    QTest::newRow("unspecified") << "0.0.0.0" << QStringList {};
+    QTest::newRow("broadcast") << "255.255.255.255" << QStringList {};
+    QTest::newRow("multicast") << "224.0.0.1" << QStringList {};
+    QTest::newRow("benchmarking") << "198.18.0.1" << QStringList {};
+    QTest::newRow("a name") << "nas.local" << QStringList {};
+    QTest::newRow("localhost") << "localhost" << QStringList {};
+    QTest::newRow("a range") << "192.168.1.0/24" << QStringList {};
+    QTest::newRow("a pattern") << "192.168.*.*" << QStringList {};
+    QTest::newRow("short IPv4") << "10.1" << QStringList {};
+    QTest::newRow("hex IPv4") << "0xC0.0xA8.1.20" << QStringList {};
+    QTest::newRow("with a port") << "192.168.1.20:40102" << QStringList {};
+    QTest::newRow("all of the network") << "all" << QStringList {};
+    QTest::newRow("empty") << "  ,, " << QStringList {};
+    QTest::newRow("one good among bad") << "nas.local 192.168.1.20 203.0.113.5" << QStringList { "192.168.1.20" };
+}
+
+void ScriptNetworkPolicyTests::lanWorldAllowListEntries() {
+    QFETCH(QString, entry);
+    QFETCH(QStringList, kept);
+    QStringList shown;
+    for (const QHostAddress& address : ScriptNetworkPolicy::parseLanWorldAllowList({ entry })) {
+        shown.append(address.toString());
+    }
+    QCOMPARE(shown, kept);
+}
+
+void ScriptNetworkPolicyTests::lanWorldAllowListRefusals() {
+    // a list from the setting (several entries, as the console gives an array), and a line for each entry left out
+    // (none for loopback, which needs no place on the list)
+    QStringList refused;
+    const QList<QHostAddress> list = ScriptNetworkPolicy::parseLanWorldAllowList(
+        { "192.168.1.20", "fe80::1%en0", "nas.local", "203.0.113.5", "127.0.0.1" }, &refused);
+    QCOMPARE(list, QList<QHostAddress> { QHostAddress("192.168.1.20") });
+    QCOMPARE(refused.size(), 3);
+    QVERIFY2(refused[0].startsWith("\"fe80::1%en0\" left out: a link-local address"), qPrintable(refused[0]));
+    QVERIFY2(refused[1].startsWith("\"nas.local\" left out: it isn't one computer's address"), qPrintable(refused[1]));
+    QVERIFY2(refused[2].startsWith("\"203.0.113.5\" left out: only an address on a private network"), qPrintable(refused[2]));
+}
+
+void ScriptNetworkPolicyTests::worldAddresses() {
+    const QList<QHostAddress> none;
+    const QList<QHostAddress> trusted { QHostAddress("192.168.1.20"), QHostAddress("fd12:3456::5") };
+    // this computer: local with no list
+    for (const char* address : { "127.0.0.1", "127.3.4.5", "::1", "::ffff:127.0.0.1" }) {
+        QVERIFY2(ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(address), none), address);
+    }
+    // a computer of the network: local only when the person put it on the list (matched to the address, an IPv4
+    // address carried in IPv6 as the IPv4 one)
+    for (const char* address : { "192.168.1.20", "::ffff:192.168.1.20", "fd12:3456::5" }) {
+        QVERIFY2(!ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(address), none), address);
+        QVERIFY2(ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(address), trusted), address);
+    }
+    // another of the network, the network's other kinds, and the internet: not local, whatever the list holds
+    for (const char* address : { "192.168.1.21", "10.0.0.5", "100.64.0.1", "169.254.169.254", "fe80::1", "fd12:3456::6",
+                                 "203.0.113.5", "0.0.0.0" }) {
+        QVERIFY2(!ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(address), trusted), address);
+    }
+    QVERIFY(!ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(), trusted));
+}
+
+void ScriptNetworkPolicyTests::lanWorldAllowListSettingIsProtected() {
+    // kept where no world's script reads or writes it (SettingKeyTests::protectedKeys: any spelling)
+    QVERIFY(Setting::normalizedKey(ScriptNetworkPolicy::LAN_WORLD_ALLOW_LIST_SETTING).startsWith("private/"));
+    QVERIFY(Setting::isProtected(ScriptNetworkPolicy::LAN_WORLD_ALLOW_LIST_SETTING));
+    QCOMPARE(QString(ScriptNetworkPolicy::LAN_WORLD_ALLOW_LIST_ENV), QString("DARKRIDE_LAN_WORLD_ALLOW_LIST"));
 }

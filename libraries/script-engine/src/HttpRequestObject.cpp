@@ -184,6 +184,22 @@ void assetStatus(QNetworkReply::NetworkError error, int& status, QString& status
 void HttpRequestObject::doSend() {
     DependencyManager::get<ResourceRequestObserver>()->update(_url, -1, "HttpRequestObject::doSend");
     const QByteArray verb = _method.trimmed().toUpper().toLatin1();
+    if (_worldScript && (_hopUrl.isLocalFile() || _hopUrl.scheme().toLower() == "file")) {
+        // a world's script reads no files of this computer through a request, in any world (one served from this
+        // computer too); ends as a refused request does, after send() has returned
+        _deciding = true;
+        const int generation = _generation;
+        QMetaObject::invokeMethod(this, [this, generation] {
+            if (generation == _generation) {
+                _deciding = false;
+                fail(QNetworkReply::ContentAccessDenied,
+                     QString("%1 may not read %2: a world's script reads no files of this computer through a request.")
+                         .arg(_origin.isEmpty() ? QString("a script") : _origin.toDisplayString().left(200),
+                              _hopUrl.toDisplayString().left(200)));
+            }
+        }, Qt::QueuedConnection);
+        return;
+    }
     if (isAssetHop() && verb != "GET") {
         // the world's asset server is only read through a request; ends as a failed request does, after send() has
         // returned (no second send meanwhile)
@@ -389,6 +405,7 @@ HttpRequestObject* HttpRequestFactory::createRequest(const QString& origin) {
     auto request = new HttpRequestObject(this);
     if (_engine) {
         request->setOrigin(_engine->ruledOrigin(_engine->verifiedScriptOrigin(origin)), _engine->networkRuled(), _engine->worldIsLocal());
+        request->setWorldScript(_engine->holdsWorldRules() || _engine->isEntityServerScript());
         QPointer<ScriptEngine> engine(_engine);
         request->setLogger([engine](const QString& line) {
             if (engine) {

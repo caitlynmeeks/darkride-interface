@@ -71,6 +71,9 @@ public:
         _ruled = ruled;
         _worldIsLocal = worldIsLocal;
     }
+    /// Whether the requesting script is a world's (an entity script, an avatar's, a server entity script): it never
+    /// reads a file: address, whatever its world; set by the factory.
+    void setWorldScript(bool worldScript) { _worldScript = worldScript; }
     /// Where a refusal is logged (the script's own log).
     void setLogger(std::function<void(const QString&)> logger) { _logger = std::move(logger); }
     /// Whether the requesting script is a world's whose engine is stopping or whose world was left
@@ -137,6 +140,7 @@ private:
     QUrl _origin;
     bool _ruled { false };
     bool _worldIsLocal { false };   // the world the script is judged in (ScriptEngine::worldIsLocal), when it made the request
+    bool _worldScript { false };    // a world's script: no file: address, whatever its world
     bool _deciding { false };    // the network rule is still judging (a name lookup)
     // a ruled request goes to the address the rule checked, each hop judged again: the hop's address by its name, the
     // judgement it went out under, and how many redirects it has followed
@@ -177,7 +181,8 @@ private:
  * <p>On a person's client, a script that came over the network (a world's script) may use web addresses only (http, https,
  * atp), to public hosts: not the files on that computer, not services on it or on its network. A refused request ends as a
  * failed one (status 0, error 201), with the reason in the script's log. A script loaded from the computer itself, or any
- * script of a world served from that computer or its network, keeps every address.</p>
+ * script of a world served from that computer or from a computer of its network the person trusts, keeps every address;
+ * even then, a world's script reads no files of the computer through a request (file: is refused).</p>
  *
  * <p>Create using <code>new XMLHttpRequest(...)</code>.</p>
  *

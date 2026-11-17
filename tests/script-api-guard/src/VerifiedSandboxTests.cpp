@@ -28,6 +28,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMetaMethod>
+#include <QtCore/QProcess>
 
 #include <AccountManager.h>
 #include <AddressManager.h>
@@ -91,13 +92,23 @@ private:
     QObject _context;
 };
 
-// the world the client is in, by its server's address: on the internet, on this machine, on the home network
+// the world the client is in, by its server's address: on the internet, on this machine, on another computer of the
+// home network, and on one the person trusts (on the LAN world allow list, given by the environment in initTestCase)
 const char* PUBLIC_WORLD = "203.0.113.5";
 const char* THIS_MACHINE_WORLD = "127.0.0.1";
 const char* HOME_NETWORK_WORLD = "192.168.1.20";
+const char* TRUSTED_NETWORK_WORLD = "192.168.1.30";
 
+// the world's server, at a port of the scripting sandbox's (nothing of a world that runs on this computer); no name, so
+// the connection asks the server for nothing
+void setWorldAddress(const char* address) {
+    DependencyManager::get<NodeList>()->getDomainHandler().setSockAddr(HifiSockAddr(QHostAddress(address), 43102), QString());
+}
+
+// a world counts as local only once its server answered: connected, as the client is once it is in
 void setWorld(const char* address) {
-    DependencyManager::get<NodeList>()->getDomainHandler().setSockAddr(HifiSockAddr(QHostAddress(address), 40102), address);
+    setWorldAddress(address);
+    DependencyManager::get<NodeList>()->getDomainHandler().setIsConnected(true);
 }
 
 bool writeFile(const QString& path, const QByteArray& contents) {
@@ -133,6 +144,8 @@ void VerifiedSandboxTests::initTestCase() {
     // platform description when it tries the world's domain server (its connect timer fires inside a test's wait on
     // a slow, unoptimized build), so both exist before it, as in the client
     platform::create();
+    // read once, at the first world of the network the rule judges
+    qputenv(ScriptNetworkPolicy::LAN_WORLD_ALLOW_LIST_ENV, TRUSTED_NETWORK_WORLD);
     DependencyManager::set<AccountManager>();
     DependencyManager::set<AddressManager>();
     DependencyManager::set<NodeList>(NodeType::Agent, INVALID_PORT);
@@ -526,8 +539,14 @@ void VerifiedSandboxTests::testWorldRule() {
         QVERIFY(!engine.entityScriptsMayBeLocal());
         QVERIFY(!engine.worldIsLocal());
     }
-    // a world on the home network counts as local (the rule as it stands)
+    // a world on another computer of the home network counts as local only when the person trusts that computer
     setWorld(HOME_NETWORK_WORLD);
+    {
+        EntitiesEngine engine;
+        QVERIFY(!engine.entityScriptsMayBeLocal());
+        QCOMPARE(engine.verifiedSandbox(localScript.toString()), ENTITIES);
+    }
+    setWorld(TRUSTED_NETWORK_WORLD);
     {
         EntitiesEngine engine;
         QVERIFY(engine.entityScriptsMayBeLocal());
@@ -681,12 +700,20 @@ void VerifiedSandboxTests::testEntityScriptDownloadIsRuled() {
             QVERIFY2(engine.ruleEntityScriptFetch(script).isEmpty(), qPrintable(script));
         }
     }
-    // a world on this machine or its network: its scripts keep every address, as before
-    for (const char* world : { THIS_MACHINE_WORLD, HOME_NETWORK_WORLD }) {
+    // a world on this machine, or on a computer of its network the person trusts: its scripts keep every address
+    for (const char* world : { THIS_MACHINE_WORLD, TRUSTED_NETWORK_WORLD }) {
         setWorld(world);
         EntitiesEngine engine;
         for (const QString& script : privateAddresses) {
             QVERIFY2(engine.ruleEntityScriptFetch(script).isEmpty(), qPrintable(script));
+        }
+    }
+    // a world on another computer of the network: as one on the internet
+    setWorld(HOME_NETWORK_WORLD);
+    {
+        EntitiesEngine engine;
+        for (const QString& script : privateAddresses) {
+            QVERIFY2(!engine.ruleEntityScriptFetch(script).isEmpty(), qPrintable(script));
         }
     }
     setWorld(PUBLIC_WORLD);
@@ -1023,7 +1050,7 @@ void VerifiedSandboxTests::testAvatarScriptsAreRuledInEveryWorld() {
         QUrl("http://127.0.0.1:8000/status"), QUrl("http://localhost:8000/status"), QUrl("http://192.168.1.1/"),
         QUrl("http://printer.local/"), QUrl::fromLocalFile(_root + "/world/lib.js"), QUrl("ws://127.0.0.1:9000/"),
     };
-    for (const char* world : { PUBLIC_WORLD, THIS_MACHINE_WORLD, HOME_NETWORK_WORLD }) {
+    for (const char* world : { PUBLIC_WORLD, THIS_MACHINE_WORLD, HOME_NETWORK_WORLD, TRUSTED_NETWORK_WORLD }) {
         setWorld(world);
         for (const QUrl& script : scripts) {
             WasmScriptEngine avatar(ScriptEngine::CLIENT_SCRIPT, NO_SCRIPT, script.toString());
@@ -1142,4 +1169,157 @@ void VerifiedSandboxTests::testWorldMappingDestinations() {
         QVERIFY(ScriptCaller::isWorld());
     }
     QVERIFY(!ScriptCaller::isWorld());
+}
+
+void VerifiedSandboxTests::testLanWorlds() {
+    struct BackToPublicWorld {
+        ~BackToPublicWorld() { setWorld(PUBLIC_WORLD); }
+    } backToPublicWorld;
+    const QUrl localScript = QUrl::fromLocalFile(_root + "/world/entity.js");
+
+    // before its server answers, a world is only what its link says: an address of this computer isn't local yet
+    setWorld(PUBLIC_WORLD);
+    setWorldAddress(THIS_MACHINE_WORLD);
+    QVERIFY(!ScriptNetworkPolicy::isWorldLocal());
+    {
+        EntitiesEngine engine;
+        QVERIFY(!engine.entityScriptsMayBeLocal());
+    }
+    setWorld(THIS_MACHINE_WORLD);
+    QVERIFY(ScriptNetworkPolicy::isWorldLocal());
+    QVERIFY(ScriptNetworkPolicy::untrustedLanWorldAddress().isNull());
+    QVERIFY(ScriptNetworkPolicy::untrustedLanWorldHint().isEmpty());
+
+    // another computer of the network: judged as a world from the internet, and the builder's line says what
+    // happened, why, and how to trust it
+    setWorld(HOME_NETWORK_WORLD);
+    QVERIFY(!ScriptNetworkPolicy::isWorldLocal());
+    QCOMPARE(ScriptNetworkPolicy::untrustedLanWorldAddress(), QHostAddress(HOME_NETWORK_WORLD));
+    const QString hint = "This world runs on another computer of your network (192.168.1.20), not on this one, so it's "
+                         "treated like a world from the internet. If that computer is yours, trust it: start Darkride "
+                         "with the environment variable DARKRIDE_LAN_WORLD_ALLOW_LIST=192.168.1.20.";
+    QCOMPARE(ScriptNetworkPolicy::untrustedLanWorldHint(), hint);
+    {
+        EntitiesEngine engine;
+        engine.addEntityScript(NETWORK_SCRIPT, EntityScriptStatus::RUNNING);
+        Warnings warnings(engine);
+        HttpRequestFactory factory(&engine);
+        HttpRequestObject* request = factory.createRequest(NETWORK_SCRIPT.toString());
+        bool completed = false;
+        QObject guard;
+        QObject::connect(request, &HttpRequestObject::requestComplete, &guard, [&completed] { completed = true; });
+        request->open("GET", "http://192.168.1.1:9/");
+        request->send();
+        QTRY_VERIFY(completed);
+        QCOMPARE(request->errorCode(), int(QNetworkReply::ContentAccessDenied));
+        QCOMPARE(warnings.lines.size(), 1);
+        QVERIFY2(warnings.lines[0].endsWith(" " + hint), qPrintable(warnings.lines[0]));
+        factory.dispose(request);
+        // an entity script that is a file of this computer is refused with the same sentences
+        const QString refusal = engine.entityScriptRefusal(localScript.toString());
+        QVERIFY2(refusal.endsWith(". " + hint), qPrintable(refusal));
+    }
+
+    // a computer of the network the person trusts: local, and no line
+    setWorld(TRUSTED_NETWORK_WORLD);
+    QVERIFY(ScriptNetworkPolicy::isWorldLocal());
+    QVERIFY(ScriptNetworkPolicy::untrustedLanWorldAddress().isNull());
+    {
+        EntitiesEngine engine;
+        QVERIFY(engine.entityScriptsMayBeLocal());
+        QVERIFY(engine.entityScriptRefusal(localScript.toString()).isEmpty());
+    }
+
+    // a world on the internet: no line (trusting is for computers of the person's own network)
+    setWorld(PUBLIC_WORLD);
+    QVERIFY(ScriptNetworkPolicy::untrustedLanWorldHint().isEmpty());
+    QVERIFY(!ScriptNetworkPolicy::refusalLine(NETWORK_SCRIPT, QUrl("http://192.168.1.1/"), "x")
+                 .contains(ScriptNetworkPolicy::LAN_WORLD_ALLOW_LIST_ENV));
+}
+
+void VerifiedSandboxTests::testWorldScriptReadsNoFiles() {
+    // in a world on this computer, where the network rule keeps every address: a world's script still reads no file
+    // through a request (before, only the network library's lack of file: for such a request stopped it)
+    setWorld(THIS_MACHINE_WORLD);
+    struct BackToPublicWorld {
+        ~BackToPublicWorld() { setWorld(PUBLIC_WORLD); }
+    } backToPublicWorld;
+    const QUrl localScript = QUrl::fromLocalFile(_root + "/world/entity.js");
+    const QUrl file = QUrl::fromLocalFile(_root + "/world/lib.js");
+
+    auto run = [&](ScriptEngine& engine, HttpRequestFactory& factory, const QString& claim, int& errorCode) {
+        HttpRequestObject* request = factory.createRequest(claim);
+        bool completed = false;
+        QObject guard;
+        QObject::connect(request, &HttpRequestObject::requestComplete, &guard, [&completed] { completed = true; });
+        request->open("GET", file.toString());
+        request->send();
+        QVERIFY(!completed);    // ends after send() has returned, as a refused request does
+        QTRY_VERIFY_WITH_TIMEOUT(completed, 10000);
+        errorCode = request->errorCode();
+        factory.dispose(request);
+        Q_UNUSED(engine);
+    };
+    {
+        EntitiesEngine engine;
+        engine.addEntityScript(localScript, EntityScriptStatus::RUNNING);
+        QVERIFY(engine.worldIsLocal());
+        Warnings warnings(engine);
+        HttpRequestFactory factory(&engine);
+        int errorCode = 0;
+        run(engine, factory, localScript.toString(), errorCode);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(errorCode, int(QNetworkReply::ContentAccessDenied));
+        QCOMPARE(warnings.lines.size(), 1);
+        QCOMPARE(warnings.lines[0], localScript.toDisplayString() + " may not read " + file.toDisplayString() +
+                                        ": a world's script reads no files of this computer through a request.");
+    }
+    // the control: the visitor's own script isn't a world's, and this rule doesn't speak for it
+    {
+        WasmScriptEngine engine(ScriptEngine::CLIENT_SCRIPT, NO_SCRIPT, localScript.toString());
+        Warnings warnings(engine);
+        HttpRequestFactory factory(&engine);
+        int errorCode = 0;
+        run(engine, factory, localScript.toString(), errorCode);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(errorCode != int(QNetworkReply::ContentAccessDenied));
+        QVERIFY2(!warnings.lines.join("\n").contains("reads no files"), qPrintable(warnings.lines.join("\n")));
+    }
+}
+
+void VerifiedSandboxTests::testStrictWinsOverTheAllowList() {
+    if (!ScriptNetworkPolicy::isStrict()) {
+        // the strict switch is read once, at start: this test runs again in a process of its own with it on
+        QProcess child;
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("DARKRIDE_SCRIPT_NETWORK_STRICT", "1");
+        child.setProcessEnvironment(environment);
+        child.setProcessChannelMode(QProcess::MergedChannels);
+        child.start(QCoreApplication::applicationFilePath(), { "testStrictWinsOverTheAllowList" });
+        QVERIFY(child.waitForStarted(30000));
+        QVERIFY(child.waitForFinished(300000));
+        const QByteArray output = child.readAll();
+        QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0, output.right(4000).constData());
+        QVERIFY2(output.contains("PASS   : VerifiedSandboxTests::testStrictWinsOverTheAllowList()"),
+                 output.right(4000).constData());
+        return;
+    }
+    // every world counts as remote, the trusted computer's and this computer's too: nothing loosens the switch
+    struct BackToPublicWorld {
+        ~BackToPublicWorld() { setWorld(PUBLIC_WORLD); }
+    } backToPublicWorld;
+    QVERIFY(ScriptNetworkPolicy::lanWorldAllowList().contains(QHostAddress(TRUSTED_NETWORK_WORLD)));
+    for (const char* world : { TRUSTED_NETWORK_WORLD, THIS_MACHINE_WORLD }) {
+        setWorld(world);
+        QVERIFY2(!ScriptNetworkPolicy::isWorldLocal(), world);
+        QVERIFY2(ScriptNetworkPolicy::applies(ENTITIES), world);
+        QVERIFY2(ScriptNetworkPolicy::untrustedLanWorldHint().isEmpty(), world);
+        EntitiesEngine engine;
+        QVERIFY2(!engine.entityScriptsMayBeLocal(), world);
+        QVERIFY2(!engine.worldIsLocal(), world);
+    }
 }
