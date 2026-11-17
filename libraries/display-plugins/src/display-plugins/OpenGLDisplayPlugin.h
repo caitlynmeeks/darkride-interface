@@ -60,12 +60,6 @@ public:
     // These must be final to ensure proper ordering of operations
     // between the main thread and the presentation thread
 
-    // FROZEN (vehicle path): see the note at the top of this file.
-    // (the target rate, the display's own rate)
-    static std::function<void(int, int)> getRefreshRateOperator();
-    // FROZEN (vehicle path): see the note at the top of this file.
-    // the present cadence's last whole second, for the refresh governor and the Stats line (any thread)
-    static std::function<RefreshRateController::CadenceCounters()> getCadenceCountersOperator();
     // A test knob: every present costs this many microseconds more, busy-waited, as a heavy scene's would (the
     // pacing's overrun cases, 10-21 review). TIVOLI_PRESENT_LOAD_US in the environment sets it at start, Test.setPresentLoad
     // while running; 0, the default, is no load.

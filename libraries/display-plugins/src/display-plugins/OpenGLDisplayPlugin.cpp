@@ -8,7 +8,8 @@
 // FROZEN: DARKRIDE VEHICLE PATH (2026-10-31). DO NOT EDIT WITHOUT THE MASTER PLAN.
 // Frozen here: the present thread's loop (PresentThread::run, with the GL lock's handoff), the display link's start and
 // watch in activate, present, vsyncApplies and applyVsync (the Vsync setting inert while the display link paces),
-// getPresentPeriod (the paced clock physics steps by), the refresh-rate and cadence operators, and the rate counters.
+// getPresentPeriod (the paced clock physics steps by), and the rate counters. The refresh-rate and cadence operators
+// and the pacer's ownership are in PresentPacing.cpp, frozen there.
 // This code is tuned to the millisecond. The monorail, karts and every ride depend on it, and small "harmless"
 // changes here have broken the ride before (strobing, judder, frame drops). Before changing anything frozen:
 //   1. the physics, performance and rendering owners work on it together, all three on Claude Fable (not a
@@ -70,6 +71,7 @@
 #include "CompositorHelper.h"
 #include "Logging.h"
 #include "RefreshRateController.h"
+#include "PresentPacing.h"
 #include "DisplayLink.h"
 #include <FrameTrace.h>
 
@@ -123,11 +125,13 @@ public:
         });
         setObjectName("Present");
 
-        _refreshRateController = std::make_shared<RefreshRateController>();
+        _refreshRateController = PresentPacing::controller();
+        PresentPacing::attach();
     }
 
     ~PresentThread() {
         shutdown();
+        PresentPacing::detach();
     }
 
     auto getRefreshRateController() { return _refreshRateController; }
@@ -1260,25 +1264,6 @@ float OpenGLDisplayPlugin::getPresentPeriod() const {
         return 0.0f;
     }
     return DependencyManager::get<PresentThread>()->getRefreshRateController()->getPacedPeriodSeconds();
-}
-
-// FROZEN (vehicle path): see the note at the top of this file.
-std::function<void(int, int)> OpenGLDisplayPlugin::getRefreshRateOperator() {
-    return [](int targetRefreshRate, int displayRefreshRate) {
-        auto refreshRateController = DependencyManager::get<PresentThread>()->getRefreshRateController();
-        refreshRateController->setRefreshRateLimitPeriod(targetRefreshRate);
-        refreshRateController->setDisplayRefreshRate(displayRefreshRate);
-    };
-}
-
-// FROZEN (vehicle path): see the note at the top of this file.
-std::function<RefreshRateController::CadenceCounters()> OpenGLDisplayPlugin::getCadenceCountersOperator() {
-    return []() -> RefreshRateController::CadenceCounters {
-        if (!DependencyManager::isSet<PresentThread>()) {
-            return RefreshRateController::CadenceCounters();
-        }
-        return DependencyManager::get<PresentThread>()->getRefreshRateController()->getCadenceCounters();
-    };
 }
 
 // FROZEN (vehicle path): see the note at the top of this file.
