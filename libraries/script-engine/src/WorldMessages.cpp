@@ -19,8 +19,10 @@
 
 namespace {
 
+// "chat-to:" is a person's private chat channel (chat-to:<session id>, the messages mixer delivers it to that person
+// only): a world's script neither sends on it, subscribes to it nor hears it
 const QStringList APP_CHANNEL_PREFIXES { "io.darkride.", "io.highfidelity.", "com.tivolicloud.", "com.highfidelity.",
-                                         "tivoli.", "snap." };
+                                         "tivoli.", "snap.", "chat-to:" };
 const QStringList APP_CHANNELS { "hifi-notifications", "darkride-panels", "entitytoolupdates", "chat" };
 
 } // namespace

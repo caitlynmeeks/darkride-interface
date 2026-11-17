@@ -27,8 +27,9 @@ public:
     explicit WorldMessages(QObject* parent);
 
     /// The app's own channels: io.darkride.*, io.highfidelity.*, com.tivolicloud.*, com.highfidelity.*, tivoli.*,
-    /// Snap.*, and Hifi-Notifications, Darkride-Panels, entityToolUpdates, chat. High Fidelity's game channels
-    /// (Hifi-Teleport-*, Hifi-Hand-*, Hifi-Object-Manipulation...) and Darkride-Hop stay open to worlds (Caity, 10-30).
+    /// Snap.*, chat-to:* (a person's private chat), and Hifi-Notifications, Darkride-Panels, entityToolUpdates, chat.
+    /// High Fidelity's game channels (Hifi-Teleport-*, Hifi-Hand-*, Hifi-Object-Manipulation...) and Darkride-Hop
+    /// stay open to worlds (Caity, 10-30).
     static bool isAppChannel(const QString& channel);
 
     Q_INVOKABLE void sendMessage(QString channel, QString message, bool localOnly = false);
