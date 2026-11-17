@@ -547,77 +547,99 @@ const char* const PARAMETER_SCRIPT = R"(
     } catch (e) {
         print("refused: " + e.message);
     }
+    // the host by name: another object's method of that name, called on MyAvatar
+    try {
+        print("by name " + About.setAvatarParameter.call(MyAvatar, "GestureLeft", 3));
+    } catch (e) {
+        print("by name refused: " + e.message);
+    }
     Script.stop();
 )";
 
-// runs the parameter script to its end with the stand-in as its MyAvatar; the reads must have gone through
-void runParameterScript(RunningScript& script, MyAvatar& avatar) {
+// runs the parameter script to its end with the stand-ins as its MyAvatar and About; the reads must have gone through,
+// and nothing may land on About itself
+void runParameterScript(RunningScript& script, MyAvatar& avatar, AboutUtil& about) {
     script.engine->registerGlobalObject("MyAvatar", &avatar);
+    script.engine->registerGlobalObject("About", &about);
     script.engine->runInThread();
     QTRY_VERIFY2_WITH_TIMEOUT(script.isDone(), qPrintable(script.report()), SCRIPT_WAIT_MS);
     script.engine->waitTillDoneRunning();
     QVERIFY2(script.hasLine("menu object"), qPrintable(script.report()));
     QVERIFY2(script.hasLine("read 2"), qPrintable(script.report()));
+    QCOMPARE(about.calls(), 0);
+}
+
+QString byNameRefusal() {
+    return "by name refused: " + ScriptApiPolicy::refusalLine("MyAvatar", "setAvatarParameter");
 }
 
 } // namespace
 
-// The visitor's own script (no world): it sets the parameter.
+// The visitor's own script (no world): it sets the parameter, directly and by name.
 void ScriptStopTests::testTheVisitorsScriptSetsAvatarParameters() {
     MyAvatar avatar;
+    AboutUtil about;   // both outlive the script's engine
     RunningScript script(PARAMETER_SCRIPT);
-    runParameterScript(script, avatar);
+    runParameterScript(script, avatar, about);
     if (QTest::currentTestFailed()) {
         return;
     }
-    QCOMPARE(avatar.sets(), 1);
+    QCOMPARE(avatar.sets(), 2);
     QVERIFY2(script.hasLine("setter function"), qPrintable(script.report()));
     QVERIFY2(script.hasLine("set true"), qPrintable(script.report()));
+    QVERIFY2(script.hasLine("by name true"), qPrintable(script.report()));
 }
 
 // The worn avatar's own script: an engine of the AVATAR type, run as a world (as ScriptEngines::loadAvatarScript makes
 // it) sets its avatar's parameter, as an imported avatar's gesture script does.
 void ScriptStopTests::testTheWornAvatarsScriptSetsAvatarParameters() {
     MyAvatar avatar;
+    AboutUtil about;   // both outlive the script's engine
     RunningScript script(PARAMETER_SCRIPT);
     script.engine->setType(ScriptEngine::Type::AVATAR);
     script.engine->setWorldId(ScriptCaller::newWorld());
-    runParameterScript(script, avatar);
+    runParameterScript(script, avatar, about);
     if (QTest::currentTestFailed()) {
         return;
     }
-    QCOMPARE(avatar.sets(), 1);
+    QCOMPARE(avatar.sets(), 2);
     QVERIFY2(script.hasLine("setter function"), qPrintable(script.report()));
     QVERIFY2(script.hasLine("set true"), qPrintable(script.report()));
+    QVERIFY2(script.hasLine("by name true"), qPrintable(script.report()));
 }
 
-// A world's entity script: the setter isn't there and nothing reaches the avatar; the reads stay.
+// A world's entity script: the setter isn't there, a call by name gets the host's refusal, nothing reaches the avatar;
+// the reads stay.
 void ScriptStopTests::testAWorldsEntityScriptCantSetAvatarParameters() {
     MyAvatar avatar;
+    AboutUtil about;   // both outlive the script's engine
     RunningScript script(new WasmScriptEngine(ScriptEngine::ENTITY_CLIENT_SCRIPT, PARAMETER_SCRIPT, "about:parameter-test"));
     script.engine->setWorldId(ScriptCaller::newWorld());
-    runParameterScript(script, avatar);
+    runParameterScript(script, avatar, about);
     if (QTest::currentTestFailed()) {
         return;
     }
     QCOMPARE(avatar.sets(), 0);
     QVERIFY2(script.hasLine("setter undefined"), qPrintable(script.report()));
     QVERIFY2(!script.hasLine("set true"), qPrintable(script.report()));
+    QCOMPARE(script.lines().filter(byNameRefusal()).size(), 1);
 }
 
 // Any other client engine run as a world (not the worn avatar's: Make's link is one) is refused as a world's script is.
 void ScriptStopTests::testAnotherEngineOfAWorldCantSetAvatarParameters() {
     MyAvatar avatar;
+    AboutUtil about;   // both outlive the script's engine
     RunningScript script(PARAMETER_SCRIPT);
     script.engine->setWorldId(ScriptCaller::newWorld());
     QVERIFY(script.engine->getType() != ScriptEngine::Type::AVATAR);
-    runParameterScript(script, avatar);
+    runParameterScript(script, avatar, about);
     if (QTest::currentTestFailed()) {
         return;
     }
     QCOMPARE(avatar.sets(), 0);
     QVERIFY2(script.hasLine("setter undefined"), qPrintable(script.report()));
     QVERIFY2(!script.hasLine("set true"), qPrintable(script.report()));
+    QCOMPARE(script.lines().filter(byNameRefusal()).size(), 1);
 }
 
 // The engine's gate is made as it starts running and reads its type then, so the app types an avatar's engine before

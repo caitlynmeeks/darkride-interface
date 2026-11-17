@@ -66,6 +66,22 @@ private:
     std::atomic<int> _sets { 0 };
 };
 
+/// The app's About under its class name (a kept class with no method list; the test doesn't link the app) with a
+/// method of the same name: a script can take that method and call it on MyAvatar, which reaches the host by name, as
+/// a WebAssembly module's own call does. Counts the calls that land on itself (none should).
+class AboutUtil : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE bool setAvatarParameter(const QString&, float) {
+        ++_calls;
+        return true;
+    }
+    int calls() const { return _calls; }
+
+private:
+    std::atomic<int> _calls { 0 };
+};
+
 /// A signal for a script to connect to: a call that reaches it through a connected signal, as Messages and Controller
 /// events do, not through one of the engine's own calls.
 class StopTestPoker : public QObject {
