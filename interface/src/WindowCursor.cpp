@@ -68,7 +68,6 @@ void WindowCursor::apply(QWidget* window, QWidget* glWidget) {
     QMutexLocker locker(&_lock);
     if (_needsChange) {
 #ifdef Q_OS_MACOS
-        Q_UNUSED(glWidget);
         auto cursorTarget = window; // macOS doesn't seem to provide for hiding the cursor only on the GL widget
 #else
         Q_UNUSED(window);
@@ -77,6 +76,15 @@ void WindowCursor::apply(QWidget* window, QWidget* glWidget) {
         auto cursorTarget = glWidget;
 #endif
         cursorTarget->setCursor(_desiredShape);
+#ifdef Q_OS_MACOS
+        // The 3D view is a native view of its own inside the window. Qt puts a new shape on screen at once only for
+        // the view the pointer is over; a shape set on the window alone waits for the system's next cursor update,
+        // which doesn't come while a mouse button is held (a camera drag kept the pointing hand) and can come late
+        // (a page's text bar after a link's hand). So the view gets the shape as well.
+        if (glWidget) {
+            glWidget->setCursor(_desiredShape);
+        }
+#endif
 
         _needsChange = false;
     }

@@ -14,12 +14,14 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QEvent>
+#include <QtCore/QMetaObject>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
 #include <QtGui/QCursor>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QMouseEvent>
+#include <QtQuick/QQuickItem>
 #include <QtWidgets/QWidget>
 
 #include <DependencyManager.h>
@@ -122,8 +124,13 @@ protected:
 private:
     // one of the app's panels drawn in the view (a card, a popup, a window) is under this point of the view
     static bool overPanel(const QPointF& point) {
+        // asked directly: this is the desktop's own thread (the main thread), where OffscreenUi's blocking call
+        // refuses to run and answers "no"
         auto offscreenUi = DependencyManager::get<OffscreenUi>();
-        return offscreenUi && offscreenUi->getDesktop() && offscreenUi->isPointOnDesktopWindow(QVariant(point));
+        QObject* desktop = offscreenUi ? offscreenUi->getDesktop() : nullptr;
+        QVariant result;
+        return desktop && QMetaObject::invokeMethod(desktop, "isPointOnWindow", Qt::DirectConnection,
+            Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, QVariant(point))) && result.toBool();
     }
 
     QPointer<QWidget> _view;
