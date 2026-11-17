@@ -24,6 +24,7 @@
 #include "ApplicationServices.h"
 #include "ApplicationConstants.h"
 #include "ClientOptions.h"
+#include "graphics/GraphicsBackendChoice.h"
 #include "DeadlockWatchdog.h"
 #include <thread>
 #include <glm/glm.hpp>
@@ -581,6 +582,8 @@ void Application::startServices() {
     qCDebug(interfaceapp) << "[VERSION] VERSION:" << BuildInfo::VERSION;
     qCDebug(interfaceapp) << "[VERSION] BUILD_TYPE_STRING:" << BuildInfo::BUILD_TYPE_STRING;
     qCDebug(interfaceapp) << "[VERSION] BUILD_GLOBAL_SERVICES:" << BuildInfo::BUILD_GLOBAL_SERVICES;
+    // the backend this run draws with, in the log file too (main() chose before the file logger existed)
+    qCInfo(interfaceapp).noquote() << graphics::backendChoiceLine();
 #if USE_STABLE_GLOBAL_SERVICES
     qCDebug(interfaceapp) << "[VERSION] We will use STABLE global services.";
 #else

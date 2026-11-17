@@ -90,6 +90,7 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     QCommandLineOption displayOption("display", "preferred display plug-ins, in order", "a,b");
     QCommandLineOption disableDisplaysOption("disable-displays", "display plug-ins to leave out", "a,b");
     QCommandLineOption disableInputsOption("disable-inputs", "input plug-ins to leave out", "a,b");
+    QCommandLineOption graphicsBackendOption("graphics-backend", "opengl (the default) or vulkan: for support and testing; vulkan only looks for a GPU and says what it found", "name");
     QCommandLineOption noAudioInputOption("noAudioInput", "open no microphone (no permission prompt): silence is sent");
 
     for (const auto& option : { urlOption, allowMultipleInstancesOption, cacheOption, scriptsOption, tokensOption,
@@ -97,7 +98,8 @@ void ClientOptions::parse(int argc, const char* argv[]) {
                                 traceFileOption, protocolVersionOption, listenPortOption, standaloneOption,
                                 testScriptOption, testResultsLocationOption, disableWatchdogOption,
                                 concurrentDownloadsOption, avatarUrlOption, replaceAvatarUrlOption, systemCursorOption,
-                                displayOption, disableDisplaysOption, disableInputsOption, noAudioInputOption }) {
+                                displayOption, disableDisplaysOption, disableInputsOption, graphicsBackendOption,
+                                noAudioInputOption }) {
         parser.addOption(option);
     }
 
@@ -158,6 +160,8 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     options.displays = commaSeparated(parser.value(displayOption));
     options.disabledDisplays = commaSeparated(parser.value(disableDisplaysOption));
     options.disabledInputs = commaSeparated(parser.value(disableInputsOption));
+    options.graphicsBackend = parser.isSet(graphicsBackendOption) ? parser.value(graphicsBackendOption)
+                                                                  : qEnvironmentVariable("DARKRIDE_GRAPHICS_BACKEND");
     options.noAudioInput = parser.isSet(noAudioInputOption);
 
     // the two-word forms: the word after the option's value, where it has always stood

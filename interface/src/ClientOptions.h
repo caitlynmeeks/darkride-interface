@@ -60,6 +60,7 @@ public:
     QStringList displays;                  // --display a,b: preferred display plug-ins, in order
     QStringList disabledDisplays;          // --disable-displays a,b
     QStringList disabledInputs;            // --disable-inputs a,b
+    QString graphicsBackend;               // --graphics-backend vulkan|opengl, or DARKRIDE_GRAPHICS_BACKEND in the environment (the option wins); empty = not asked (see graphics/GraphicsBackendChoice.h)
     bool noAudioInput { false };           // --noAudioInput: no microphone is opened, so macOS asks no permission (test clients)
 };
 

@@ -1,0 +1,72 @@
+//
+//  GraphicsBackendChoice.cpp
+//  interface/src/graphics
+//
+//  Created by rendering (Darkride) on 2026-11-17.
+//  Copyright 2026 Darkride contributors.
+//
+//  Distributed under the MIT License.
+//
+//  See GraphicsBackendChoice.h.
+//
+#include "GraphicsBackendChoice.h"
+
+#include <QtCore/QDebug>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QStringList>
+
+#include <vk/Loader.h>
+
+namespace {
+
+QString& choiceLine() {
+    static QString line = QStringLiteral("Graphics backend: OpenGL");   // made at the first call, never at launch
+    return line;
+}
+
+}   // namespace
+
+QString graphics::backendChoiceLine() {
+    return choiceLine();
+}
+
+void graphics::chooseBackend(const QString& asked) {
+    if (asked.isEmpty()) {
+        return;   // nothing asked: OpenGL, and nothing of Vulkan is touched
+    }
+    if (asked.compare(QLatin1String("opengl"), Qt::CaseInsensitive) == 0) {
+        return;
+    }
+    if (asked.compare(QLatin1String("vulkan"), Qt::CaseInsensitive) != 0) {
+        choiceLine() = QStringLiteral("Graphics backend: OpenGL (the backend asked for is not one this client knows: opengl or vulkan)");
+        qInfo().noquote() << choiceLine();
+        return;
+    }
+
+    // Vulkan asked. This step's whole answer: is there a Vulkan library, and which GPU would it be. No device is
+    // created and no window is touched; the instance is destroyed again inside the probe.
+    QElapsedTimer timer;
+    timer.start();
+    const vkutil::ProbeResult found = vkutil::probeVulkan("Darkride");
+    const QString took = QString::number(timer.nsecsElapsed() / 1.0e6, 'f', 1);
+
+    QString line;
+    if (!found.library) {
+        line = QStringLiteral("Graphics backend: Vulkan asked, no Vulkan library, probe %1 ms; OpenGL").arg(took);
+    } else {
+        QStringList layers;
+        for (const std::string& layer : found.layers) {
+            layers << QString::fromStdString(layer);
+        }
+        const QString layerNames = layers.isEmpty() ? QStringLiteral("none") : layers.join(QLatin1Char(' '));
+        if (!found.instance || found.gpuName.empty()) {
+            line = QStringLiteral("Graphics backend: Vulkan asked, a Vulkan library and no usable GPU (%1), layers %2, probe %3 ms; OpenGL")
+                .arg(QString::fromStdString(found.error), layerNames, took);
+        } else {
+            line = QStringLiteral("Graphics backend: Vulkan asked, %1, driver %2, layers %3, probe %4 ms; not yet drawable, OpenGL")
+                .arg(QString::fromStdString(found.gpuName), QString::fromStdString(found.driverVersion), layerNames, took);
+        }
+    }
+    choiceLine() = line;
+    qInfo().noquote() << line;
+}
