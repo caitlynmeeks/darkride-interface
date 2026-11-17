@@ -12,7 +12,17 @@
 
 // every Vulkan function is a pointer in volk's table (VK_NO_PROTOTYPES): null until vkutil::loadVulkan (Loader.h)
 #include <volk.h>
+// the allocator's header (2.3.0) is not ours to tidy: its warnings are left out here, ours stay on
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-copy"
+#pragma clang diagnostic ignored "-Wmissing-field-initializers"
+#pragma clang diagnostic ignored "-Wunused-variable"
+#endif
 #include <vk_mem_alloc.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 
 #include <string>
 #include <vector>

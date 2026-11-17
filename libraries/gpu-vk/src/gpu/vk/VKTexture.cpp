@@ -236,17 +236,6 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
         }
         return refuse(why);
     };
-    if (!texture.hasStorage()) {
-        if (!noZeroed) {
-            if (VKTexture* zeroed = syncCleared(context, texture)) {
-                ++_storedStats.zeroed;
-                return zeroed;
-            }
-        }
-        refused.insert(&texture);
-        ++_storedStats.refused;
-        return nullptr;   // nothing stored (a saved frame keeps no texels for it)
-    }
     const Element texel = texture.getTexelFormat();
     // a stored format nobody set (a captured texture whose KTX header names a format the reader has no entry for, as a
     // one-channel float): the texels are in the format the texture is read in
