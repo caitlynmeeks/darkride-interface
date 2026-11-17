@@ -175,9 +175,9 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_WRITES {
 
 // Properties a world's script may not read.
 const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_READS {
-    // the visitor's audio devices, and the microphone's volume setting (the visitor's own; a change of it can hint at a
-    // Bluetooth headset)
-    { "scripting::Audio", { "devices", "inputVolume" } },
+    // the visitor's audio devices, the microphone's volume setting (the visitor's own; a change of it can hint at a
+    // Bluetooth headset), and the microphone's level and clipping, as their signals (DENIED_SIGNALS)
+    { "scripting::Audio", { "devices", "inputVolume", "inputLevel", "clipping" } },
     { "TabletProxy", { "buttons" } }          // the visitor's buttons
 };
 

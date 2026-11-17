@@ -690,7 +690,7 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
     for (const char* member : { "inputLevelChanged", "clippingChanged", "inputVolumeChanged" }) {
         QVERIFY2(ScriptApiPolicy::deniesSignal(appAudio, member), member);
     }
-    for (const char* member : { "devices", "inputVolume" }) {
+    for (const char* member : { "devices", "inputVolume", "inputLevel", "clipping" }) {
         QVERIFY2(ScriptApiPolicy::deniesPropertyRead(appAudio, member), member);
     }
     QVERIFY(!ScriptApiPolicy::deniesSignal(appAudio, "mutedByMixer"));
