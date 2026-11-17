@@ -228,10 +228,10 @@
         box.className = "box";
         // the video's own poster stays in view under the scrim; with no poster the box takes the card background
         var sound = media.tagName === "AUDIO";
-        // over a poster: the scrim down to 72% of the height, then fading to the solid background by 86%, so the
+        // over a poster: the scrim down to 68% of the height, then fading to the solid background by 80%, so the
         // player's control bar at the bottom doesn't show (a vignette over the poster, not a band)
         box.style.background = !sound && media.getAttribute("poster")
-            ? "linear-gradient(to bottom, " + SCRIM + " 0%, " + SCRIM + " 72%, " + BACKGROUND + " 86%, " + BACKGROUND + " 100%)"
+            ? "linear-gradient(to bottom, " + SCRIM + " 0%, " + SCRIM + " 68%, " + BACKGROUND + " 80%, " + BACKGROUND + " 100%)"
             : BACKGROUND;
         var mark = noPlayMark();
         mark.setAttribute("class", "mark");
