@@ -145,9 +145,10 @@ bool HttpRequestObject::isAssetHop() const {
 namespace {
 
 // where a request went, for a line in the script's log: the scheme and the host, never the path or the query (a key
-// in an address stays out of the log)
+// in an address stays out of the log). Encoded, so a host in another script shows as the name actually contacted
 QString whereShown(const QUrl& url) {
-    return url.adjusted(QUrl::RemoveUserInfo | QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment).toDisplayString();
+    return QString::fromLatin1(
+        url.adjusted(QUrl::RemoveUserInfo | QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment).toEncoded());
 }
 
 // why a request that got no answer failed, in plain words (errorString() would carry the whole address)
@@ -298,6 +299,9 @@ void HttpRequestObject::followRedirect(int status) {
         reason = "too many redirects";
     } else if (_hopUrl.scheme().toLower() == "https" && next.scheme().toLower() != "https") {
         reason = "a redirect from https to a plain address";   // a secure request stays secure
+    } else if (next.scheme().toLower() != "http" && next.scheme().toLower() != "https") {
+        // as browsers do: a redirect stays on the web (an atp: address is reached only when the script asks for it)
+        reason = "a redirect to an address that is not a web address";
     }
     if (!reason.isEmpty()) {
         _hopUrl = next;

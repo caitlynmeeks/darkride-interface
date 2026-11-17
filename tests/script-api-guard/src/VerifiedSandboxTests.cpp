@@ -20,6 +20,7 @@
 
 #include <QtNetwork/QHostInfo>
 #include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkProxy>
 #include <QtNetwork/QNetworkReply>
 #include <QtCore/QEventLoop>
 #include <QtCore/QTimer>
@@ -392,6 +393,55 @@ void VerifiedSandboxTests::testHttpRequestAssetMethodAndFailureLine() {
     }
     QCOMPARE(status, 404);
     QCOMPARE(warnings.lines.size(), 0);
+}
+
+void VerifiedSandboxTests::testHttpRequestRedirectStaysOnTheWeb() {
+    // a world on the internet, its script's request to a public address (reached through a stand-in web proxy on this
+    // machine, so nothing leaves it): the redirect onto atp: is refused before it is followed, and the asset server
+    // is never asked (the test's resource manager has no atp:, so a request that got there would fail)
+    EntitiesEngine engine;
+    engine.addEntityScript(NETWORK_SCRIPT, EntityScriptStatus::RUNNING);
+    Warnings warnings(engine);
+    HttpRequestFactory factory(&engine);
+    QTcpServer proxy;
+    QVERIFY(proxy.listen(QHostAddress::LocalHost));
+    int asked = 0;
+    connect(&proxy, &QTcpServer::newConnection, &proxy, [&proxy, &asked] {
+        while (QTcpSocket* socket = proxy.nextPendingConnection()) {
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            auto head = std::make_shared<QByteArray>();
+            connect(socket, &QTcpSocket::readyRead, socket, [socket, head, &asked] {
+                head->append(socket->readAll());
+                if (head->indexOf("\r\n\r\n") < 0) {
+                    return;
+                }
+                ++asked;
+                socket->write("HTTP/1.1 302 Found\r\nLocation: atp:/folder/file.txt\r\nContent-Length: 0\r\n"
+                              "Connection: close\r\n\r\n");
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", proxy.serverPort()));
+    struct NoProxyAfter {
+        ~NoProxyAfter() { QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy); }
+    } noProxyAfter;
+
+    const QString target = "http://203.0.113.10/start";
+    HttpRequestObject* request = factory.createRequest(NETWORK_SCRIPT.toString());
+    bool completed = false;
+    QObject guard;
+    QObject::connect(request, &HttpRequestObject::requestComplete, &guard, [&completed] { completed = true; });
+    request->open("GET", target);
+    request->send();
+    QTRY_VERIFY_WITH_TIMEOUT(completed, 10000);
+    QCOMPARE(asked, 1);
+    QCOMPARE(request->errorCode(), int(QNetworkReply::ContentAccessDenied));
+    QCOMPARE(warnings.lines.size(), 1);
+    QVERIFY2(warnings.lines[0].startsWith(refusedFrom(NETWORK_SCRIPT, QUrl(target).toDisplayString())),
+             qPrintable(warnings.lines[0]));
+    QVERIFY2(warnings.lines[0].contains("a redirect to an address that is not a web address"), qPrintable(warnings.lines[0]));
+    factory.dispose(request);
 }
 
 void VerifiedSandboxTests::testWebSocket() {

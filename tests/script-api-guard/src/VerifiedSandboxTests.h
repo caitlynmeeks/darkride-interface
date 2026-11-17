@@ -33,6 +33,7 @@ private slots:
     void testFetch();
     void testHttpRequest();
     void testHttpRequestAssetMethodAndFailureLine();
+    void testHttpRequestRedirectStaysOnTheWeb();
     void testWebSocket();
     void testWorldRule();
     void testWorldRuleOnRequests();
