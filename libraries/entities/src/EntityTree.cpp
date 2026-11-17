@@ -11,6 +11,7 @@
 
 #include "EntityTree.h"
 #include "EntityContentAddresses.h"
+#include "EntityReferences.h"
 #include <QtCore/QDateTime>
 #include <QtCore/QQueue>
 
@@ -3154,6 +3155,12 @@ bool EntityTree::sendEntitiesOperation(const OctreeElementPointer& element, void
                 item->globalizeProperties(properties, "Cannot find %3 parent of %2 %1", args->root);
             }
         }
+        // the other entity references (a car's Track): to the target's copy when it is copied too, whichever of the two
+        // comes first here; a target outside the copy is kept
+        EntityReferences::remapCopied(properties, [&args, &getMapped](const QUuid& target) {
+            return args->ourTree->findEntityByEntityItemID(EntityItemID(target)) ? QUuid(getMapped(EntityItemID(target)))
+                                                                                 : QUuid();
+        });
 
         QByteArray actionData = properties.getActionData();
         properties.setActionData(remapActionDataIDs(actionData, *args->map));
