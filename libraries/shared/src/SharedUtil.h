@@ -30,7 +30,9 @@
 
 // When writing out avatarEntities to a QByteArray, if the parentID is the ID of MyAvatar, use this ID instead.  This allows
 // the value to be reset when the sessionID changes.
-const QUuid AVATAR_SELF_ID = QUuid("{00000000-0000-0000-0000-000000000001}");
+// {00000000-0000-0000-0000-000000000001}, from its numbers: a constant of the compiled file, so no file that includes
+// this header builds it when the program starts.
+constexpr QUuid AVATAR_SELF_ID { 0x00000000, 0x0000, 0x0000, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 };
 
 // Access to the global instance pointer to enable setting / unsetting
 template <typename T>
@@ -227,7 +229,8 @@ const QString& getInterfaceSharedMemoryName();
 
 void setMaxCores(uint8_t maxCores);
 
-const QString PARENT_PID_OPTION = "parent-pid";
+// plain characters for the same reason as AVATAR_SELF_ID above: nothing is built at start-up
+constexpr char PARENT_PID_OPTION[] = "parent-pid";
 void watchParentProcess(int parentPID);
 
 bool processIsRunning(int64_t pid);
