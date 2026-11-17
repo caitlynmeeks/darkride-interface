@@ -564,7 +564,9 @@ void Rig::overrideRoleAnimation(const QString& role, const QString& url, float f
     if (_animNode) {
         AnimNode::Pointer node = _animNode->findByName(role);
         if (node) {
-            _origRoleAnimations[role] = node;
+            // the role's own animation, kept from its first override: a second override would otherwise keep the
+            // first's clip as the one to go back to, and the role could never be restored
+            _origRoleAnimations.emplace(role, node);
             const float REFERENCE_FRAMES_PER_SECOND = 30.0f;
             float timeScale = fps / REFERENCE_FRAMES_PER_SECOND;
             auto clipNode = std::make_shared<AnimClip>(role, url, firstFrame, lastFrame, timeScale, loop, false, AnimBlendType_Normal, "", 0.0f);
@@ -599,6 +601,20 @@ void Rig::restoreRoleAnimation(const QString& role) {
     } else {
         qCWarning(animation) << "Rig::overrideRoleAnimation avatar not ready yet";
     }
+}
+
+QString Rig::getOverrideAnimationURL() const {
+    return _userAnimState.clipNodeEnum != UserAnimState::None ? _userAnimState.url : QString();
+}
+
+QString Rig::getHandAnimationURL(bool isLeft) const {
+    const HandAnimState& state = isLeft ? _leftHandAnimState : _rightHandAnimState;
+    return state.clipNodeEnum != HandAnimState::None ? state.url : QString();
+}
+
+QString Rig::getRoleAnimationURL(const QString& role) const {
+    auto state = _roleAnimStates.find(role);
+    return state != _roleAnimStates.end() ? state->second.url : QString();
 }
 
 void Rig::destroyAnimGraph() {
@@ -2530,7 +2546,10 @@ void Rig::initAnimGraph(const QUrl& url) {
                 overrideHandAnimation(true, origState.url, origState.fps, origState.loop, origState.firstFrame, origState.lastFrame);
             }
 
-            // restore the role animations we had before reset.
+            // restore the role animations we had before reset. The roles' own animations kept from the old graph are
+            // gone with it: each is taken again from the new graph as its override goes back on (overrideRoleAnimation
+            // keeps the first it's given)
+            _origRoleAnimations.clear();
             for (auto& roleAnimState : _roleAnimStates) {
                 auto roleState = roleAnimState.second;
                 overrideRoleAnimation(roleState.role, roleState.url, roleState.fps, roleState.loop, roleState.firstFrame, roleState.lastFrame);
