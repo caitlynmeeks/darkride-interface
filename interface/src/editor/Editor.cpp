@@ -3757,8 +3757,17 @@ bool Editor::importEntities(const QString& url) {
     }
     stack->endMacro();
     int skipped = found - ids.size();
-    setStatus(QString("Imported %1 entit%2 from %3%4").arg(ids.size()).arg(ids.size() == 1 ? "y" : "ies").arg(name)
-        .arg(skipped > 0 ? QString(" (%1 in a parent loop left out)").arg(skipped) : QString()), STATUS_CLEAR_MS);
+    const QString importedNote = QString("Imported %1 entit%2 from %3%4").arg(ids.size()).arg(ids.size() == 1 ? "y" : "ies")
+        .arg(name).arg(skipped > 0 ? QString(" (%1 in a parent loop left out)").arg(skipped) : QString());
+    // file addresses the import left out (a model or picture that names a file on a computer): what happened, why
+    // and what to do, in the clipboard's words. That note stays until the next one (the bar's tooltip holds all of it
+    // should the bar cut it): the things it is about show up empty, and six seconds are too few to read why.
+    const QString leftOut = qApp->getEntityClipboard().leftOutWords(name);
+    if (leftOut.isEmpty()) {
+        setStatus(importedNote, STATUS_CLEAR_MS);
+    } else {
+        setStatus(importedNote + ". " + leftOut);
+    }
     return !created.isEmpty();
 }
 
