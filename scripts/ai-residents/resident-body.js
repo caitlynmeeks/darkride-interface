@@ -76,6 +76,7 @@
     var lines = [];                // the ids of the recorded lines asked for, oldest first: the engine reports each
                                    // one's end (Agent.avatarSoundFinished) in that order, a cut-short one included
     var custom = null;             // {re, url, loop, fps}: an animation that replaces walk and idle
+    var fetches = [];              // the animations' clips being fetched: [{re, resource, check}]
     var gesture = null;            // {clip, until}
     var currentClip = null;
     var perceiveEvery = 0;         // ms; 0: the service doesn't want perception now
@@ -309,6 +310,8 @@
                 currentClip = null;
             }
             reply(id);
+            // played or refused alike, the clip is fetched and one that can't be is reported (failed fetch_failed)
+            fetchClip(id, params.url);
         } else if (method === "stop_animation") {
             custom = null;
             currentClip = null;
@@ -486,6 +489,61 @@
         } else {
             Avatar.startAnimation(url || ANIM + clip + ".fbx", fps || 30, 1, loop, !loop);
         }
+    }
+
+    // An address for the log: its scheme and host only (a path or a query can carry a key; the user part too).
+    function shownAddress(url) {
+        var parts = /^([a-z][a-z0-9+.\-]*):\/\/([^\/?#]*)/i.exec(String(url));
+        if (!parts) {
+            return "(not a web address)";
+        }
+        return parts[1].toLowerCase() + "://" + parts[2].slice(parts[2].lastIndexOf("@") + 1);
+    }
+
+    // An animation's clip, fetched as it starts (the engine's own load of it shares this fetch): when it can't be
+    // fetched, the service hears failed {re, code: "fetch_failed"} and the body goes back to walk or idle, for a
+    // played animation; a refused one (play: false) is fetched and reported the same way, and shows nothing.
+    function fetchClip(re, url) {
+        var resource;
+        try {
+            resource = AnimationCache.prefetch(url);
+        } catch (e) {
+            resource = null;
+        }
+        var fetch = { re: re, resource: resource, check: null };
+        function done(failed) {
+            var index = fetches.indexOf(fetch);
+            if (index === -1) {
+                return;     // decided already
+            }
+            fetches.splice(index, 1);
+            if (resource) {
+                resource.stateChanged.disconnect(fetch.check);
+                resource.release();
+            }
+            if (failed) {
+                log("an animation's clip can't be fetched: " + shownAddress(url));
+                notify("failed", { re: re, code: "fetch_failed" });
+                if (custom && custom.re === re) {
+                    custom = null;
+                    currentClip = null;
+                }
+            }
+        }
+        fetches.push(fetch);
+        if (!resource) {
+            done(true);     // not an address the cache can fetch
+            return;
+        }
+        fetch.check = function (state) {
+            if (state === Resource.State.FAILED) {
+                done(true);
+            } else if (state === Resource.State.FINISHED) {
+                done(false);
+            }
+        };
+        resource.stateChanged.connect(fetch.check);
+        fetch.check(resource.state);
     }
 
     function animate(speed) {
