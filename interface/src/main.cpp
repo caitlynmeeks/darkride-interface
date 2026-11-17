@@ -260,6 +260,10 @@ int main(int argc, const char* argv[]) {
 
         printSystemInformation();
 
+        if (options.ignoredStartWords > 0) {
+            // the count only: a start word can hold anything (a path, a token), so its text never reaches the log
+            qCInfo(interfaceapp, "A start word that is not a link was ignored (%d words)", options.ignoredStartWords);
+        }
         if (options.hasUrl) {
             app.overrideEntry();
         }

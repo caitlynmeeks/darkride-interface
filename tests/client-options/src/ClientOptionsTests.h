@@ -26,6 +26,7 @@ private slots:
     void testWordsAfterTheLinkAreNotOptions();
     void testOptionsStillWorkWithUrl();
     void testTheTestHarnessLaunch();
+    void testIgnoredStartWordsAreCounted();
     void testOptionWordCount();
 };
 
