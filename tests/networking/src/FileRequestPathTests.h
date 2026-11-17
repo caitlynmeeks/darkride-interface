@@ -12,12 +12,18 @@
 
 #include <QtTest/QtTest>
 
-// Which file URLs name another machine, in the forms a world could write them.
+// Which file URLs name another machine, in the forms a world could write them; and what an address with no scheme
+// becomes on its way to a file request (ResourceManager::normalizeURL).
 class FileRequestPathTests : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase();
     void networkPaths_data();
     void networkPaths();
+    void pathsWithoutScheme_data();
+    void pathsWithoutScheme();
+    void aPathStaysRefusedToANetworkScript();
+    void inStepWithContentAddresses();
 };
 
 #endif // hifi_FileRequestPathTests_h
