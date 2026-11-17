@@ -579,14 +579,18 @@ void HostInterfaceTests::testCallNote() {
     QVERIFY(HostInterface::isErrorRecord(f.call(probe, "noSuchMethod", {})));
     QVERIFY(HostInterface::isErrorRecord(f.call(probe, "add", { 1 })));   // too few arguments
     QCOMPARE(noted.size(), 1);
-    // refused by a gate: not noted
+    // refused by a gate (set before any call, as an engine sets it): not noted
+    Fixture gated;
+    QVERIFY2(gated.start(error), qPrintable(error));
     HostInterface::MemberGate gate;
     gate.allowsClass = [](const QMetaObject* meta) { return QByteArray(meta->className()) == "Probe"; };
     gate.deniesMethod = [](const QMetaObject*, const QByteArray& name) { return name == "add"; };
-    f.host->setMemberGate(gate);
-    QVERIFY(HostInterface::isErrorRecord(f.call(probe, "add", { 2, 3 })));
+    gated.host->setMemberGate(gate);
+    gated.host->setCallNote(note);
+    const int32_t gatedProbe = gated.probeHandle();
+    QVERIFY(HostInterface::isErrorRecord(gated.call(gatedProbe, "add", { 2, 3 })));
     QCOMPARE(noted.size(), 1);
-    QCOMPARE(f.call(probe, "echo", { "text" }), QVariant("text"));
+    QCOMPARE(gated.call(gatedProbe, "echo", { "text" }), QVariant("text"));
     QCOMPARE(noted.size(), 2);
     QCOMPARE(noted[1].method, QByteArray("echo"));
 }
