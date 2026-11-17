@@ -14,19 +14,116 @@
 
 #include "KeyboardFocus.h"
 
+#include <algorithm>
+#include <cfloat>
+
 #include <QtCore/QCoreApplication>
 #include <QtCore/QEvent>
 #include <QtCore/QThread>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QInputMethod>
+#include <QtGui/QInputMethodQueryEvent>
+#include <QtQuick/QQuickItem>
+#include <QtQuick/QQuickWindow>
 
 #include <EntityScriptingInterface.h>
 #include <MainWindow.h>
 #include <RenderableEntityItem.h>
 #include <SharedUtil.h>
+#include <ViewFrustum.h>
 #include <input-plugins/KeyboardMouseDevice.h>
+#include <qml/OffscreenSurface.h>
 
 #include "Application.h"
+#include "ui/LoginDialog.h"
 
 static const float HIGHLIGHT_EXPANSION_FACTOR = 1.05f;   // the highlight's size relative to the entity's
+
+namespace {
+    // the GL view's filter for the input method's events (KeyboardFocus::installInputMethodFilter); the view owns it
+    class InputMethodFilter : public QObject {
+    public:
+        InputMethodFilter(KeyboardFocus& focus, QObject* view) : QObject(view), _focus(focus) {}
+
+        bool eventFilter(QObject*, QEvent* event) override {
+            if (event->type() == QEvent::InputMethod || event->type() == QEvent::InputMethodQuery) {
+                return _focus.deliverInputMethodEvent(event);
+            }
+            return false;
+        }
+
+    private:
+        KeyboardFocus& _focus;
+    };
+}
+
+void KeyboardFocus::installInputMethodFilter(QObject* view) {
+    view->installEventFilter(new InputMethodFilter(*this, view));
+}
+
+// The page's field answers the system's questions (does it take text, its hints, its caret) and gets what was
+// composed. Not while a sign-in page is shown, as for the keys (Application::event). Only on the main thread, where
+// the system sends them.
+bool KeyboardFocus::deliverInputMethodEvent(QEvent* event) {
+    if (_focused.get() == UNKNOWN_ENTITY_ID || LoginDialog::isShown()) {
+        return false;
+    }
+    auto page = qobject_cast<QQuickWindow*>(qApp->getEntities()->getEventHandler(_focused.get()));
+    QQuickItem* field = page ? page->activeFocusItem() : nullptr;
+    if (!field || !field->inputMethodQuery(Qt::ImEnabled).toBool()) {
+        return false;
+    }
+    QCoreApplication::sendEvent(field, event);
+    if (event->type() == QEvent::InputMethodQuery) {
+        hifi::qml::OffscreenSurface::mapInputMethodRectangles(static_cast<QInputMethodQueryEvent*>(event),
+            [&](const QRectF& rect) { return pageToView(field->mapRectToScene(rect), page); });
+    } else {
+        _lastAcceptedKeyPress = usecTimestampNow();   // composing is typing: the page keeps the keyboard (update())
+    }
+    return true;
+}
+
+// A rectangle on the focused entity's page (its window's coordinates) to the GL view's: through the entity's face in
+// the world and the camera, the inverse of a click's way in (RayPick::projectOntoXYPlane, ViewState::computePickRay).
+// It is where the system draws its accent chooser, under the caret. Empty in a headset or with any corner behind the
+// camera (the system then places the chooser itself). Asked only while a page's field is in use.
+QRectF KeyboardFocus::pageToView(const QRectF& rect, QQuickWindow* page) const {
+    auto entity = qApp->getEntities()->getTree()->findEntityByID(_focused.get());
+    const glm::vec2 canvas(qApp->getCanvasSize());   // the view's size, as the mouse measures it
+    if (!entity || qApp->isHMDMode() || page->width() <= 0 || page->height() <= 0 || canvas.x <= 0 || canvas.y <= 0) {
+        return QRectF();
+    }
+    const glm::vec3 dimensions = entity->getScaledDimensions();
+    const glm::vec3 registration = entity->getRegistrationPoint();
+    const glm::vec3 position = entity->getWorldPosition();
+    const glm::quat rotation = entity->getWorldOrientation();
+    const bool mirrored = qApp->getViewState().mirrored();
+    ViewFrustum frustum;
+    qApp->getViewState().copyViewFrustum(frustum);
+
+    float left = FLT_MAX, top = FLT_MAX, right = -FLT_MAX, bottom = -FLT_MAX;
+    for (const QPointF& corner : { rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight() }) {
+        // the page point on the entity's face: across from its left, down from its top
+        glm::vec3 normalized((float)(corner.x() / page->width()), 1.0f - (float)(corner.y() / page->height()), 0.5f);
+        glm::vec3 world = position + rotation * ((normalized - registration) * dimensions);
+        bool inView = false;
+        glm::vec2 projected = frustum.projectPoint(world, inView);
+        if (!inView) {
+            return QRectF();
+        }
+        float x = (projected.x + 1.0f) * 0.5f;
+        if (mirrored) {   // the picture is flipped left to right (the selfie view, the mirror camera)
+            x = 1.0f - x;
+        }
+        x *= canvas.x;
+        float y = (1.0f - projected.y) * 0.5f * canvas.y;
+        left = std::min(left, x);
+        right = std::max(right, x);
+        top = std::min(top, y);
+        bottom = std::max(bottom, y);
+    }
+    return QRectF(QPointF(left, top), QPointF(right, bottom));
+}
 
 void KeyboardFocus::highlight(const glm::vec3& position, const glm::quat& rotation, const glm::vec3& dimensions) {
     if (qApp->getLoginDialogPoppedUp()) {
@@ -89,6 +186,11 @@ void KeyboardFocus::setFocusedEntity(const QUuid& id) {
             }
         }
 
+        // a word half composed (a dead key pressed) in the page that had the keyboard is dropped there, before the
+        // focus moves, so it can't finish in the next page
+        if (QGuiApplication::focusObject() == qApp->getPrimaryWidget()) {
+            QGuiApplication::inputMethod()->reset();
+        }
         _focused.set(id);
 
         auto entityScriptingInterface = DependencyManager::get<EntityScriptingInterface>();

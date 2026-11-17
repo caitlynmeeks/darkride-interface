@@ -23,6 +23,8 @@
 #include <QtQml/QJSValue>
 
 class QWindow;
+class QInputMethodQueryEvent;
+class QRectF;
 class QOpenGLContext;
 class QQmlContext;
 class QQmlEngine;
@@ -88,6 +90,9 @@ public:
     static std::function<void(uint32_t, void*)> getDiscardLambda();
     static size_t getUsedTextureMemory();
     QPointF mapToVirtualScreen(const QPointF& originalPoint);
+    // an input method query a surface's field answered: its rectangles (the caret, the selection's anchor, the field's
+    // clip) mapped from the field's own coordinates to the view's, where the system draws its accent chooser
+    static void mapInputMethodRectangles(QInputMethodQueryEvent* query, const std::function<QRectF(const QRectF&)>& map);
 
     // For use from QML/JS
     Q_INVOKABLE void load(const QUrl& qmlSource, QQuickItem* parent, const QJSValue& callback);

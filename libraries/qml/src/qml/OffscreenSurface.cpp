@@ -15,6 +15,7 @@
 #include <unordered_map>
 
 #include <QtCore/QThread>
+#include <QtGui/QInputMethodQueryEvent>
 #include <QtQml/QtQml>
 #include <QtQml/QQmlEngine>
 #include <QtQml/QQmlComponent>
@@ -268,12 +269,47 @@ bool OffscreenSurface::eventFilter(QObject* originalDestination, QEvent* event) 
             }
             break;
         }
+#else
+        // The input method: macOS's dead keys (Option-e, then e, makes é) and its press-and-hold accents, and other
+        // systems' composing. The system asks the view whether it takes text, and sends it what was composed; the view
+        // itself takes none. The answer is yes only while a text field here has the keyboard: the field answers, gets
+        // the composed text, and its caret is where the system shows its accent chooser. With none, the view's next
+        // filter answers (a focused Web entity's page, interface's KeyboardFocus) or the view says no, so a key held
+        // to walk stays a held key and never opens the chooser. The same order as the keys: this surface first.
+        case QEvent::InputMethod:
+        case QEvent::InputMethodQuery: {
+            auto window = getWindow();
+            QQuickItem* item = window ? window->activeFocusItem() : nullptr;
+            if (!item || !item->inputMethodQuery(Qt::ImEnabled).toBool()) {
+                break;
+            }
+            QCoreApplication::sendEvent(item, event);
+            if (event->type() == QEvent::InputMethodQuery) {
+                // the field's rectangles are its own; the system wants the view's, which on a desktop are this
+                // surface's (the mouse comes in unmapped, mapToVirtualScreen)
+                mapInputMethodRectangles(static_cast<QInputMethodQueryEvent*>(event),
+                                         [item](const QRectF& rect) { return item->mapRectToScene(rect); });
+            }
+            return true;   // answered or delivered here, so never to a page as well
+        }
 #endif
         default:
             break;
     }
 
     return false;
+}
+
+void OffscreenSurface::mapInputMethodRectangles(QInputMethodQueryEvent* query,
+                                                const std::function<QRectF(const QRectF&)>& map) {
+    for (auto which : { Qt::ImCursorRectangle, Qt::ImAnchorRectangle, Qt::ImInputItemClipRectangle }) {
+        if (query->queries() & which) {
+            QVariant value = query->value(which);
+            if (value.isValid()) {
+                query->setValue(which, map(value.toRectF()));
+            }
+        }
+    }
 }
 
 void OffscreenSurface::pause() {

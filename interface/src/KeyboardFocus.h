@@ -31,6 +31,9 @@
 #include <ThreadSafeValueCache.h>
 
 class QEvent;
+class QObject;
+class QQuickWindow;
+class QRectF;
 
 class KeyboardFocus {
 public:
@@ -41,7 +44,16 @@ public:
     void update();                          // once a frame
     void deleteHighlight();                 // at shutdown
 
+    // The input method's events to the GL view (macOS's dead keys and press-and-hold accents, other systems'
+    // composing): to the focused entity's page while one of its text fields has the keyboard, else left to the view,
+    // which takes no text. installInputMethodFilter() puts the filter on the view, BEFORE the overlay's filter is
+    // installed, so the overlay answers first for its own fields, as it takes the keys first (OffscreenSurface).
+    void installInputMethodFilter(QObject* view);
+    bool deliverInputMethodEvent(QEvent* event);   // true when the page's field answered it or took it
+
 private:
+    QRectF pageToView(const QRectF& rect, QQuickWindow* page) const;   // a page rectangle to the view's, or empty
+
     ThreadSafeValueCache<EntityItemID> _focused;
     quint64 _lastAcceptedKeyPress{ 0 };
     bool _waitingOnRenderable{ false };
