@@ -35,6 +35,10 @@ class SelectionScriptingInterface : public QObject {
     Q_OBJECT
 };
 
+class MyAvatar : public QObject {
+    Q_OBJECT
+};
+
 class VerifiedSandboxTests : public QObject {
     Q_OBJECT
 private slots:
@@ -60,6 +64,8 @@ private slots:
     void testInputAndPrivacyNotForWorlds();
     void testSignalsNotForWorlds();
     void testSelectionChangesOnlyForTheirWorld();
+    void testAnimationOverridesAreNotedWithTheirWorld();
+    void testAvatarMenuParametersAreNotAWorlds();
     void testWorldScriptStartsNoScript();
     void testWorldScriptKeepsTheScriptLog();
     void testServerEnginesAreRuled();

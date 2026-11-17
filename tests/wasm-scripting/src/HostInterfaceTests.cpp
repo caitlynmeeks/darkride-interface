@@ -551,6 +551,50 @@ void HostInterfaceTests::testCheckedDeliveries() {
     QCOMPARE(f.i32("events"), 3);
 }
 
+void HostInterfaceTests::testCallNote() {
+    // a noted class's call that went through is noted with its class, method and converted arguments; a refused or
+    // failed one isn't
+    Fixture f;
+    QString error;
+    QVERIFY2(f.start(error), qPrintable(error));
+    struct Noted { QByteArray className; QByteArray method; QVariantList arguments; };
+    QVector<Noted> noted;
+    int asked = 0;
+    HostInterface::CallNote note;
+    note.notesClass = [&asked](const QMetaObject* meta) { ++asked; return QByteArray(meta->className()) == "Probe"; };
+    note.note = [&noted](const QMetaObject* meta, const QByteArray& method, const QVariantList& arguments) {
+        noted.push_back({ meta->className(), method, arguments });
+    };
+    f.host->setCallNote(note);
+    const int32_t probe = f.probeHandle();
+    QCOMPARE(f.call(probe, "add", { 2, 3 }), QVariant(5));
+    QCOMPARE(f.call(probe, "add", { 4, 5 }), QVariant(9));
+    QCOMPARE(asked, 1);   // a class is asked once
+    QCOMPARE(noted.size(), 2);
+    noted.removeLast();
+    QCOMPARE(noted[0].className, QByteArray("Probe"));
+    QCOMPARE(noted[0].method, QByteArray("add"));
+    QCOMPARE(noted[0].arguments.size(), 2);
+    QCOMPARE(noted[0].arguments.value(0).toInt(), 2);
+    QVERIFY(HostInterface::isErrorRecord(f.call(probe, "noSuchMethod", {})));
+    QVERIFY(HostInterface::isErrorRecord(f.call(probe, "add", { 1 })));   // too few arguments
+    QCOMPARE(noted.size(), 1);
+    // refused by a gate (set before any call, as an engine sets it): not noted
+    Fixture gated;
+    QVERIFY2(gated.start(error), qPrintable(error));
+    HostInterface::MemberGate gate;
+    gate.allowsClass = [](const QMetaObject* meta) { return QByteArray(meta->className()) == "Probe"; };
+    gate.deniesMethod = [](const QMetaObject*, const QByteArray& name) { return name == "add"; };
+    gated.host->setMemberGate(gate);
+    gated.host->setCallNote(note);
+    const int32_t gatedProbe = gated.probeHandle();
+    QVERIFY(HostInterface::isErrorRecord(gated.call(gatedProbe, "add", { 2, 3 })));
+    QCOMPARE(noted.size(), 1);
+    QCOMPARE(gated.call(gatedProbe, "echo", { "text" }), QVariant("text"));
+    QCOMPARE(noted.size(), 2);
+    QCOMPARE(noted[1].method, QByteArray("echo"));
+}
+
 void HostInterfaceTests::testMemberGate() {
     Fixture f;
     QString error;

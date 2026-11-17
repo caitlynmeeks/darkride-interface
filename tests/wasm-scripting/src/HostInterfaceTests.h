@@ -29,6 +29,7 @@ private slots:
     void testLog();
     void testCheckedDeliveries();
     void testMemberGate();
+    void testCallNote();
     void testWorldLeft();
     void testDeliveriesAfterWorldLeft();
     void testDeliveryCost();

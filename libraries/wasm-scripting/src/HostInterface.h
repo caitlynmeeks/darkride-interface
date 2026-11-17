@@ -136,6 +136,15 @@ public:
         std::function<bool(const QMetaObject*, const QByteArray&)> keepsDeliveryAfterWorldLeft;
     };
     void setMemberGate(MemberGate gate) { _gate = std::move(gate); }
+    /// The calls that went through, for the app's records of calls whose effect it may undo later
+    /// (ScriptApiPolicy::notesClass and noteCall); gated or not. notesClass is asked once per class (kept beside the
+    /// gate's answers); note gets a noted class's calls (the class, the method, the arguments as converted for it).
+    /// Unset: nothing is noted.
+    struct CallNote {
+        std::function<bool(const QMetaObject*)> notesClass;
+        std::function<void(const QMetaObject*, const QByteArray&, const QVariantList&)> note;
+    };
+    void setCallNote(CallNote note) { _callNote = std::move(note); _classNoted.clear(); }
     bool hasMemberGate() const { return bool(_gate.allowsClass); }
 
     /// Defines the imports on the instance. Before instantiate().
@@ -246,6 +255,9 @@ private:
     FailureHandler _failureHandler;
     TimeLimitHandler _timeLimitHandler;
     MemberGate _gate;
+    CallNote _callNote;
+    mutable QHash<const QMetaObject*, bool> _classNoted;   // CallNote::notesClass's answer per class
+    bool notesClass(const QMetaObject* meta) const;
     mutable QHash<const QMetaObject*, bool> _classAllowed;
     bool _timeLimitHit { false };   // the call that just failed ended at the time limit, not by a stop or a trap
     // The JavaScript error type of the last failed call, as QtScript names the same failure: SyntaxError when every

@@ -114,7 +114,9 @@ const QHash<QByteArray, QSet<QByteArray>> ALLOWED_METHODS {
 
 // Kept classes with a DENY-list of methods instead: too large and too much of them content's to allow-list, so a
 // member added later is reachable until it is judged. MyAvatar: what persists the visitor's avatar identity and
-// points the loaders at a world's content on every start. Controller: the recordings on the visitor's disk, and taking
+// points the loaders at a world's content on every start, and the avatar's menu parameters (its clothes shown or
+// hidden, shape keys, emotes), which everyone sees and which stay after a world is left (the worn avatar's own
+// scripts keep those: ALLOWED_FOR_WORN_AVATAR_SCRIPTS). Controller: the recordings on the visitor's disk, and taking
 // the visitor's input for itself (keys, mouse, wheel, touch, joysticks, clicks on entities, the avatar's actions); a
 // world's script may still hear the 3D view's keys and use mappings.
 const QHash<QByteArray, QSet<QByteArray>> DENIED_METHODS {
@@ -122,7 +124,7 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_METHODS {
         "setSkeletonModelURL", "setSkeletonModelURLFromScript", "useFullAvatarURL", "setAnimGraphUrl",
         "setAnimGraphOverrideUrl", "setCollisionSoundURL", "attach", "detachOne", "detachAll", "setAttachmentData",
         "setAttachmentsVariant", "setAvatarEntityData", "updateAvatarEntity", "clearAvatarEntity", "saveData",
-        "loadData", "setDisplayName" } },
+        "loadData", "setDisplayName", "setAvatarParameter" } },
     { "controller::ScriptingInterface", {
         "startInputRecording", "stopInputRecording", "startInputPlayback", "stopInputPlayback", "saveInputRecording",
         "loadInputRecording", "getInputRecorderSaveDirectory", "captureMouseEvents", "releaseMouseEvents",
@@ -142,6 +144,14 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_METHODS {
     { "ConsoleScriptingInterface", { "clear" } }
 };
 
+// What the scripts of the avatar the visitor wears may still do of DENIED_METHODS (their engine is
+// ScriptEngine::Type::AVATAR, made only for that avatar's own scripts). The avatar file is the visitor's choice, and a
+// world can't change which avatar the visitor wears or its scripts (the setters above), so these reach only that
+// avatar's own settings: its menu parameters (an imported avatar's gesture script sets them for its faces).
+const QHash<QByteArray, QSet<QByteArray>> ALLOWED_FOR_WORN_AVATAR_SCRIPTS {
+    { "MyAvatar", { "setAvatarParameter" } }
+};
+
 // Properties a world's script may write on an allow-listed class (every other write on such a class is refused).
 const QHash<QByteArray, QSet<QByteArray>> ALLOWED_PROPERTY_WRITES {
     { "AddressManager", { "href" } }    // a teleport
@@ -158,6 +168,19 @@ const QHash<QByteArray, QSet<QByteArray>> ALLOWED_AFTER_WORLD_LEFT {
     // writes to the visitor's own log only, where a creator sees that the ending code ran
     { "ConsoleScriptingInterface", {} }
 };
+
+// Calls the app records with their caller's world, the visitor's own scripts included (setCallNoter), so that it undoes
+// a world's when the world is left.
+const QHash<QByteArray, QSet<QByteArray>> NOTED_CALLS {
+    // the avatar's animation overrides and their restores (the last setter of each slot)
+    { "MyAvatar", { "overrideAnimation", "overrideRoleAnimation", "overrideHandAnimation",
+                    "restoreAnimation", "restoreRoleAnimation", "restoreHandAnimation" } }
+};
+
+ScriptApiPolicy::CallNoter& callNoter() {
+    static ScriptApiPolicy::CallNoter noter;
+    return noter;
+}
 
 // The signals a script of a world that was left still hears; every other signal of every class stops reaching it the
 // moment its world is left. Add an entry only with its reason.
@@ -311,6 +334,10 @@ bool ScriptApiPolicy::deniesMethod(const QMetaObject* meta, const QByteArray& na
     return listed(DENIED_METHODS, meta, name);
 }
 
+bool ScriptApiPolicy::allowsForWornAvatarScripts(const QMetaObject* meta, const QByteArray& name) {
+    return listed(ALLOWED_FOR_WORN_AVATAR_SCRIPTS, meta, name);
+}
+
 bool ScriptApiPolicy::deniesPropertyWrite(const QMetaObject* meta, const QByteArray& name) {
     if (!allowsClass(meta)) {
         return true;
@@ -375,6 +402,30 @@ bool ScriptApiPolicy::allowsAfterWorldLeft(const QMetaObject* meta, const QByteA
 
 bool ScriptApiPolicy::keepsDeliveryAfterWorldLeft(const QMetaObject* meta, const QByteArray& name) {
     return listed(KEPT_DELIVERIES_AFTER_WORLD_LEFT, meta, name);
+}
+
+bool ScriptApiPolicy::notesClass(const QMetaObject* meta) {
+    for (const QMetaObject* cls = meta; cls; cls = cls->superClass()) {
+        if (NOTED_CALLS.contains(QByteArray(cls->className()))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void ScriptApiPolicy::noteCall(const QMetaObject* meta, const QByteArray& method, const QVariantList& arguments) {
+    if (!listed(NOTED_CALLS, meta, method)) {
+        return;
+    }
+    const CallNoter& noter = callNoter();
+    if (noter) {
+        noter(ScriptCaller::world(), method, arguments);
+    }
+}
+
+void ScriptApiPolicy::setCallNoter(CallNoter noter) {
+    // once, at the app's start, before any script runs
+    callNoter() = std::move(noter);
 }
 
 QString ScriptApiPolicy::refusalLine(const QString& object, const QString& member) {
