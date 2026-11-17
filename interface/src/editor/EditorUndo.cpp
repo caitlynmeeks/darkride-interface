@@ -14,8 +14,10 @@
 
 #include <EntitiesLogging.h>
 #include <EntityItem.h>
+#include <EntityReferences.h>
 #include <EntityScriptingInterface.h>
 #include <EntityTree.h>
+#include <EntityTreeElement.h>
 #include <EntityTreeRenderer.h>
 #include <RenderableTerrainEntityItem.h>
 #include <SharedUtil.h>
@@ -409,17 +411,37 @@ QList<QUuid> EditorUndo::createEntities(const QVector<EntityItemProperties>& pro
     auto entities = DependencyManager::get<EntityScriptingInterface>();
     QHash<QUuid, QUuid> batch;   // source id to new id, within this batch
     QList<QUuid> newIds;
+    const auto& references = EntityReferences::all();   // parentID, trackID...: the properties that name another entity
+    // what a reference to this target must name now: its copy in this batch, or the entity undo made in its place
+    auto currentTarget = [&](const QUuid& target) { return batch.contains(target) ? batch.value(target) : resolve(target); };
+    QVector<QVector<QUuid>> sent;   // per entity, each reference as it was sent with the add
+    // made again by undo or redo: the ids the sources go by now, before this batch remaps them
+    QHash<QUuid, QUuid> stale;
+    if (remapSources) {
+        for (const auto& sourceId : sourceIds) {
+            if (!sourceId.isNull()) {
+                stale[sourceId] = resolve(sourceId);
+            }
+        }
+    }
     for (int i = 0; i < properties.size(); ++i) {
         EntityItemProperties copy = properties[i];
         QUuid parentID = copy.getParentID();
         if (!parentID.isNull()) {
             copy.setParentID(batch.contains(parentID) ? batch.value(parentID) : resolve(parentID));
         }
-        // a car made with its Track (Create's Rail, a paste of both) rides the new Track, not the one it was copied from
-        QUuid trackID = copy.getTrackID();
-        if (!trackID.isNull() && batch.contains(trackID)) {
-            copy.setTrackID(batch.value(trackID));
+        // a car made with its Track (Create's Rail, a paste of both) rides the new Track, not the one it was copied
+        // from; so does every other reference (EntityReferences, scripting's table), by one rule. A target made
+        // later in this batch is put right in the pass after the loop
+        EntityReferences::remapCopied(copy, [&](const QUuid& target) {
+            const QUuid current = currentTarget(target);
+            return current == target ? QUuid() : current;
+        });
+        QVector<QUuid> sentReferences;
+        for (const auto& reference : references) {
+            sentReferences << reference.get(copy);
         }
+        sent << sentReferences;
         // a vehicle is made in two steps, as physics' rigs make theirs (tests-manual/physics-baseline): first static
         // and of type "none", then its type and dynamic a moment later. The physics server builds a vehicle's model
         // when it first sees the type, and a big entity can reach it in two packets: a model built from the first
@@ -456,6 +478,78 @@ QList<QUuid> EditorUndo::createEntities(const QVector<EntityItemProperties>& pro
             if (remapSources) {
                 remap(sourceId, newId);
             }
+        }
+    }
+
+    // Second pass: a reference whose target was made after its holder in this batch (a car listed before its Track)
+    // was sent naming the source; now every copy exists, it gets its target's copy
+    for (int i = 0; i < newIds.size(); ++i) {
+        if (newIds[i].isNull()) {
+            continue;
+        }
+        EntityItemProperties edit;
+        bool changed = false;
+        for (int r = 0; r < (int)references.size(); ++r) {
+            const auto& reference = references[r];
+            if (reference.ownCopyRules) {
+                continue;   // parentID: set above, parents come before their children in every list we are given
+            }
+            const QUuid target = reference.get(properties[i]);
+            if (target.isNull()) {
+                continue;
+            }
+            const QUuid current = currentTarget(target);
+            if (current != sent[i][r]) {
+                reference.set(edit, current);
+                changed = true;
+            }
+        }
+        if (changed) {
+            entities->editEntity(newIds[i], edit);
+        }
+    }
+
+    // Made again by undo or redo: the entities that were left in the world still name the old ids (a Track deleted and
+    // brought back: its cars), so they are pointed at the new ones. The world is asked now, not at the delete: an ID
+    // whose target is gone stays stored
+    if (remapSources && !stale.isEmpty()) {
+        QHash<QUuid, QUuid> replaced;   // an old id (as first recorded, and as it went by until now) to the new one
+        for (int i = 0; i < newIds.size() && i < sourceIds.size(); ++i) {
+            if (sourceIds[i].isNull() || newIds[i].isNull()) {
+                continue;
+            }
+            replaced[sourceIds[i]] = newIds[i];
+            replaced[stale.value(sourceIds[i])] = newIds[i];
+        }
+        const QSet<QUuid> made(newIds.begin(), newIds.end());
+        struct Repoint { QUuid holder; int reference; QUuid target; };
+        QVector<Repoint> repoints;
+        auto tree = entityTree();
+        if (tree && !replaced.isEmpty()) {
+            tree->withReadLock([&] {
+                tree->recurseTreeWithOperation([&](const OctreeElementPointer& element, void*) {
+                    std::static_pointer_cast<EntityTreeElement>(element)->forEachEntity([&](const EntityItemPointer& entity) {
+                        if (made.contains(entity->getID())) {
+                            return;
+                        }
+                        for (int r = 0; r < (int)references.size(); ++r) {
+                            if (references[r].ownCopyRules) {
+                                continue;   // children are deleted and made again with their parent
+                            }
+                            auto it = replaced.constFind(references[r].getFromEntity(*entity));
+                            if (it != replaced.constEnd() && it.key() != it.value()) {
+                                repoints.push_back({ entity->getID(), r, it.value() });
+                            }
+                        }
+                    });
+                    return true;
+                }, nullptr);
+            });
+        }
+        for (const auto& repoint : repoints) {
+            EntityItemProperties edit;
+            references[repoint.reference].set(edit, repoint.target);
+            entities->editEntity(repoint.holder, edit);
         }
     }
     return newIds;
@@ -520,6 +614,8 @@ QList<QUuid> EditorUndo::pushAdd(const QString& text, const QVector<EntityItemPr
         if (parent != made.constEnd()) {
             entry.setParentID(parent.value());
         }
+        // and every other reference inside the batch (a pasted car's Track): or a redo rode the ORIGINAL Track
+        EntityReferences::remapCopied(entry, made);
     }
     _stack.push(new AddEntitiesCommand(this, text, newIds, recorded));
     return newIds;
