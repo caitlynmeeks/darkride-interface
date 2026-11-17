@@ -163,3 +163,9 @@ void AvatarEntityOwnerTests::testNoAvatarRemovesNothing() {
     }
     QVERIFY(visitor.simulation->erased.empty());
 }
+
+// The id is written into saved avatar entities, so its value must never change; SharedUtil.h gives it as numbers.
+void AvatarEntityOwnerTests::testSelfIdValue() {
+    QCOMPARE(AVATAR_SELF_ID, QUuid("{00000000-0000-0000-0000-000000000001}"));
+    QCOMPARE(AVATAR_SELF_ID.toString(), QString("{00000000-0000-0000-0000-000000000001}"));
+}
