@@ -615,6 +615,9 @@ type AntialiasingMethod = number;
 /** MyAvatar.DriveKeys: TRANSLATE_X = 0, TRANSLATE_Y = 1, TRANSLATE_Z = 2, YAW = 3, STEP_TRANSLATE_X = 4, STEP_TRANSLATE_Y = 5, STEP_TRANSLATE_Z = 6, STEP_YAW = 7, PITCH = 8, ZOOM = 9, DELTA_YAW = 10, DELTA_PITCH = 11, MAX_DRIVE_KEYS = 12. */
 type DriveKeys = number;
 
+/** Stats.ItemChange: ItemChildAddedChange = 0, ItemChildRemovedChange = 1, ItemSceneChange = 2, ItemVisibleHasChanged = 3, ItemParentHasChanged = 4, ItemOpacityHasChanged = 5, ItemActiveFocusHasChanged = 6, ItemRotationHasChanged = 7, ItemAntialiasingHasChanged = 8, ItemDevicePixelRatioHasChanged = 9, ItemEnabledHasChanged = 10, ItemScaleHasChanged = 11, ItemTransformHasChanged = 12. */
+type ItemChange = number;
+
 /** Performance.PerformancePreset: UNKNOWN = 0, POTATO = 1, LOW = 2, MID = 3, HIGH = 4. */
 type PerformancePreset = number;
 
@@ -639,7 +642,7 @@ type ScriptType = number;
 /** MyAvatar.SitStandModelType: ForceSit = 0, ForceStand = 1, Auto = 2, DisableHMDLean = 3, NumSitStandTypes = 4. */
 type SitStandModelType = number;
 
-/** Stats.Flags: ItemClipsChildrenToShape = 1, ItemAcceptsInputMethod = 2, ItemIsFocusScope = 4, ItemHasContents = 8, ItemAcceptsDrops = 16. */
+/** Stats.Flags: ItemClipsChildrenToShape = 1, ItemAcceptsInputMethod = 2, ItemIsFocusScope = 4, ItemHasContents = 8, ItemAcceptsDrops = 16, ItemIsViewport = 32, ItemObservesViewport = 64. */
 type StatsFlags = number;
 
 /** Tablet.TabletAudioEvents, tabletInterface.TabletAudioEvents: ButtonClick = 0, ButtonHover = 1, TabletOpen = 2, TabletHandsIn = 3, TabletHandsOut = 4, Last = 5. */
@@ -834,7 +837,6 @@ interface AssetsApi {
     downloadData(url: string, callback: (...args: any[]) => void): any;
     setMapping(path: string, hash: string, callback: (...args: any[]) => void): any;
     getMapping(path: string, callback: (...args: any[]) => void): any;
-    sendFakedHandshake(): void;
     getAsset(options: any, callback: (...args: any[]) => void): any;
     putAsset(options: any, callback: (...args: any[]) => void): any;
     deleteAsset(options: any, callback: (...args: any[]) => void): any;
@@ -928,6 +930,7 @@ interface AudioApi {
     readonly noiseReductionChanged: Signal<(isEnabled: boolean) => void>;
     readonly warnWhenMutedChanged: Signal<(isEnabled: boolean) => void>;
     readonly acousticEchoCancellationChanged: Signal<(isEnabled: boolean) => void>;
+    /** Not for a world's script: only a script the visitor runs themselves has it. */
     readonly inputVolumeChanged: Signal<(volume: number) => void>;
     /** Not for a world's script: only a script the visitor runs themselves has it. */
     readonly inputLevelChanged: Signal<(level: number) => void>;
@@ -946,8 +949,11 @@ interface AudioApi {
     noiseReduction: boolean;
     warnWhenMuted: boolean;
     acousticEchoCancellation: boolean;
+    /** Not for a world's script: only a script the visitor runs themselves has it. */
     inputVolume: number;
+    /** Not for a world's script: only a script the visitor runs themselves has it. */
     readonly inputLevel: number;
+    /** Not for a world's script: only a script the visitor runs themselves has it. */
     readonly clipping: boolean;
     readonly context: string;
     /** Not for a world's script: only a script the visitor runs themselves has it. */
@@ -3514,43 +3520,37 @@ interface SoundCacheApi {
 /** `SoundCache` (SoundCacheScriptingInterface). */
 declare const SoundCache: SoundCacheApi;
 
-interface StackTestApi {
-    /** Not for a world's script: only a script the visitor runs themselves has it. */
-    pass(message: string): void;
-    /** Not for a world's script: only a script the visitor runs themselves has it. */
-    pass(): void;
-    /** Not for a world's script: only a script the visitor runs themselves has it. */
-    fail(message: string): void;
-    /** Not for a world's script: only a script the visitor runs themselves has it. */
-    fail(): void;
-    /** Not for a world's script: only a script the visitor runs themselves has it. */
-    exit(message: string): void;
-    /** Not for a world's script: only a script the visitor runs themselves has it. */
-    exit(): void;
-}
-/** `StackTest` (StackTestScriptingInterface). */
-declare const StackTest: StackTestApi;
-
 interface StatsApi {
     update(): void;
     grabToImage(callback: any, targetSize: any): boolean;
     grabToImage(callback: any): boolean;
     contains(point: any): boolean;
-    mapFromItem(arg1: object): void;
-    mapToItem(arg1: object): void;
-    mapFromGlobal(arg1: object): void;
-    mapToGlobal(arg1: object): void;
+    mapFromItem(item: object, point: any): any;
+    mapFromItem(item: object, x: number, y: number): any;
+    mapFromItem(item: object, rect: any): any;
+    mapFromItem(item: object, x: number, y: number, width: number, height: number): any;
+    mapToItem(item: object, point: any): any;
+    mapToItem(item: object, x: number, y: number): any;
+    mapToItem(item: object, rect: any): any;
+    mapToItem(item: object, x: number, y: number, width: number, height: number): any;
+    mapFromGlobal(x: number, y: number): any;
+    mapFromGlobal(point: any): any;
+    mapToGlobal(x: number, y: number): any;
+    mapToGlobal(point: any): any;
     forceActiveFocus(): void;
     forceActiveFocus(reason: any): void;
     nextItemInFocusChain(forward: boolean): object;
     nextItemInFocusChain(): object;
     childAt(x: number, y: number): object;
+    ensurePolished(): void;
+    dumpItemTree(): void;
     forceUpdateStats(): void;
     readonly childrenRectChanged: Signal<(arg1: any) => void>;
     readonly baselineOffsetChanged: Signal<(arg1: number) => void>;
     readonly stateChanged: Signal<(arg1: string) => void>;
     readonly focusChanged: Signal<(arg1: boolean) => void>;
     readonly activeFocusChanged: Signal<(arg1: boolean) => void>;
+    readonly focusPolicyChanged: Signal<(arg1: any) => void>;
     readonly activeFocusOnTabChanged: Signal<(arg1: boolean) => void>;
     readonly parentChanged: Signal<(arg1: object) => void>;
     readonly transformOriginChanged: Signal<(arg1: TransformOrigin) => void>;
@@ -3573,6 +3573,8 @@ interface StatsApi {
     readonly implicitWidthChanged: Signal<() => void>;
     readonly implicitHeightChanged: Signal<() => void>;
     readonly containmentMaskChanged: Signal<() => void>;
+    readonly paletteChanged: Signal<() => void>;
+    readonly paletteCreated: Signal<() => void>;
     readonly expandedChanged: Signal<() => void>;
     readonly timingExpandedChanged: Signal<() => void>;
     readonly serverCountChanged: Signal<() => void>;
@@ -3723,6 +3725,7 @@ interface StatsApi {
     opacity: number;
     enabled: boolean;
     visible: boolean;
+    palette: object;
     readonly visibleChildren: any;
     readonly states: any;
     readonly transitions: any;
@@ -3741,6 +3744,7 @@ interface StatsApi {
     focus: boolean;
     readonly activeFocus: boolean;
     activeFocusOnTab: boolean;
+    focusPolicy: any;
     rotation: number;
     scale: number;
     transformOrigin: TransformOrigin;
@@ -3892,7 +3896,7 @@ interface StatsApi {
     readonly eventQueueDebuggingOn: boolean;
     readonly bgColor: string;
 }
-/** `Stats` (Stats_QML_173). */
+/** `Stats` (Stats_QML_153). */
 declare const Stats: StatsApi;
 
 interface TabletApi {
@@ -4033,6 +4037,10 @@ interface TestApi {
     /** Not for a world's script: only a script the visitor runs themselves has it. */
     codePanel(): { [key: string]: any };
     /** Not for a world's script: only a script the visitor runs themselves has it. */
+    myFiles(change: { [key: string]: any }): { [key: string]: any };
+    /** Not for a world's script: only a script the visitor runs themselves has it. */
+    myFiles(): { [key: string]: any };
+    /** Not for a world's script: only a script the visitor runs themselves has it. */
     codePageRun(source: string): number;
     /** Not for a world's script: only a script the visitor runs themselves has it. */
     codePageAnswer(run: number): any;
@@ -4066,6 +4074,8 @@ interface TestApi {
     makeDockConnect(route: string): boolean;
     /** Not for a world's script: only a script the visitor runs themselves has it. */
     makeDockSend(text: string): number;
+    /** Not for a world's script: only a script the visitor runs themselves has it. */
+    makeDockQueue(text: string): number;
     /** Not for a world's script: only a script the visitor runs themselves has it. */
     makeDockUndo(request: number): boolean;
     /** Not for a world's script: only a script the visitor runs themselves has it. */

@@ -130,6 +130,75 @@ impl FromHost for Option<DriveKeys> {
     }
 }
 
+/// `Stats.ItemChange`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum ItemChange {
+    /// `ItemChildAddedChange`
+    ItemChildAddedChange = 0,
+    /// `ItemChildRemovedChange`
+    ItemChildRemovedChange = 1,
+    /// `ItemSceneChange`
+    ItemSceneChange = 2,
+    /// `ItemVisibleHasChanged`
+    ItemVisibleHasChanged = 3,
+    /// `ItemParentHasChanged`
+    ItemParentHasChanged = 4,
+    /// `ItemOpacityHasChanged`
+    ItemOpacityHasChanged = 5,
+    /// `ItemActiveFocusHasChanged`
+    ItemActiveFocusHasChanged = 6,
+    /// `ItemRotationHasChanged`
+    ItemRotationHasChanged = 7,
+    /// `ItemAntialiasingHasChanged`
+    ItemAntialiasingHasChanged = 8,
+    /// `ItemDevicePixelRatioHasChanged`
+    ItemDevicePixelRatioHasChanged = 9,
+    /// `ItemEnabledHasChanged`
+    ItemEnabledHasChanged = 10,
+    /// `ItemScaleHasChanged`
+    ItemScaleHasChanged = 11,
+    /// `ItemTransformHasChanged`
+    ItemTransformHasChanged = 12,
+}
+
+impl ItemChange {
+    /// The value by its number; None when the enum has no such number.
+    pub fn from_number(number: i32) -> Option<ItemChange> {
+        match number {
+            0 => Some(ItemChange::ItemChildAddedChange),
+            1 => Some(ItemChange::ItemChildRemovedChange),
+            2 => Some(ItemChange::ItemSceneChange),
+            3 => Some(ItemChange::ItemVisibleHasChanged),
+            4 => Some(ItemChange::ItemParentHasChanged),
+            5 => Some(ItemChange::ItemOpacityHasChanged),
+            6 => Some(ItemChange::ItemActiveFocusHasChanged),
+            7 => Some(ItemChange::ItemRotationHasChanged),
+            8 => Some(ItemChange::ItemAntialiasingHasChanged),
+            9 => Some(ItemChange::ItemDevicePixelRatioHasChanged),
+            10 => Some(ItemChange::ItemEnabledHasChanged),
+            11 => Some(ItemChange::ItemScaleHasChanged),
+            12 => Some(ItemChange::ItemTransformHasChanged),
+            _ => None,
+        }
+    }
+}
+
+impl From<ItemChange> for Value {
+    fn from(value: ItemChange) -> Value {
+        Value::Int(value as i64)
+    }
+}
+
+impl FromHost for Option<ItemChange> {
+    fn from_host(value: Value) -> Option<ItemChange> {
+        match value {
+            Value::Int(_) | Value::Float(_) => ItemChange::from_number(value.number() as i32),
+            _ => None,
+        }
+    }
+}
+
 /// `Performance.PerformancePreset`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(i32)]
@@ -486,6 +555,10 @@ pub enum StatsFlags {
     ItemHasContents = 8,
     /// `ItemAcceptsDrops`
     ItemAcceptsDrops = 16,
+    /// `ItemIsViewport`
+    ItemIsViewport = 32,
+    /// `ItemObservesViewport`
+    ItemObservesViewport = 64,
 }
 
 impl StatsFlags {
@@ -497,6 +570,8 @@ impl StatsFlags {
             4 => Some(StatsFlags::ItemIsFocusScope),
             8 => Some(StatsFlags::ItemHasContents),
             16 => Some(StatsFlags::ItemAcceptsDrops),
+            32 => Some(StatsFlags::ItemIsViewport),
+            64 => Some(StatsFlags::ItemObservesViewport),
             _ => None,
         }
     }
@@ -1344,11 +1419,6 @@ impl Assets {
         Ok(FromHost::from_host(Self::object()?.call("getMapping", &[path.into(), callback.into()])?))
     }
 
-    /// `Assets.sendFakedHandshake()`
-    pub fn send_faked_handshake() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("sendFakedHandshake", &[])?))
-    }
-
     /// `Assets.getAsset(QVariant,ScriptCallback)`
     pub fn get_asset(options: impl Into<Value>, callback: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getAsset", &[options.into(), callback.into()])?))
@@ -1424,13 +1494,13 @@ impl Audio {
         object("Audio")
     }
 
-    /// `Audio.addToSoloList(QVector<QUuid>)`
+    /// `Audio.addToSoloList(QList<QUuid>)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn add_to_solo_list(uuid_list: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("addToSoloList", &[Value::Array(uuid_list.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
-    /// `Audio.removeFromSoloList(QVector<QUuid>)`
+    /// `Audio.removeFromSoloList(QList<QUuid>)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn remove_from_solo_list(uuid_list: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("removeFromSoloList", &[Value::Array(uuid_list.iter().map(|text| text.as_ref().into()).collect())])?))
@@ -1666,21 +1736,25 @@ impl Audio {
     }
 
     /// Reads `Audio.inputVolume`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn input_volume() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("inputVolume")?))
     }
 
     /// Writes `Audio.inputVolume`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_input_volume(value: f64) -> Result<()> {
         Self::object()?.set("inputVolume", value)
     }
 
     /// Reads `Audio.inputLevel`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn input_level() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("inputLevel")?))
     }
 
     /// Reads `Audio.clipping`.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn clipping() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("clipping")?))
     }
@@ -1899,6 +1973,7 @@ impl Audio {
 
     /// Runs `handler` each time `Audio.inputVolumeChanged` fires, with its arguments (volume: f64).
     /// None when this script has no such global or signal.
+    /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn on_input_volume_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("inputVolumeChanged", move |args| handler(crate::argument(args, 0)))
     }
@@ -2614,12 +2689,12 @@ impl AvatarList {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarSimulationRate", &[session_id.into(), rate_name.into()])?))
     }
 
-    /// `AvatarList.findRayIntersectionVector(PickRay,QVector<EntityItemID>,QVector<EntityItemID>,bool)`
+    /// `AvatarList.findRayIntersectionVector(PickRay,QList<EntityItemID>,QList<EntityItemID>,bool)`
     pub fn find_ray_intersection_vector(ray: crate::PickRay, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>], pick_against_mesh: bool) -> Result<crate::RayToAvatarIntersectionResult> {
         Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect()), pick_against_mesh.into()])?))
     }
 
-    /// `AvatarList.findParabolaIntersectionVector(PickParabola,QVector<EntityItemID>,QVector<EntityItemID>)`
+    /// `AvatarList.findParabolaIntersectionVector(PickParabola,QList<EntityItemID>,QList<EntityItemID>)`
     pub fn find_parabola_intersection_vector(pick: impl Into<Value>, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>]) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("findParabolaIntersectionVector", &[pick.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect())])?))
     }
@@ -2762,12 +2837,12 @@ impl AvatarManager {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarSimulationRate", &[session_id.into(), rate_name.into()])?))
     }
 
-    /// `AvatarManager.findRayIntersectionVector(PickRay,QVector<EntityItemID>,QVector<EntityItemID>,bool)`
+    /// `AvatarManager.findRayIntersectionVector(PickRay,QList<EntityItemID>,QList<EntityItemID>,bool)`
     pub fn find_ray_intersection_vector(ray: crate::PickRay, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>], pick_against_mesh: bool) -> Result<crate::RayToAvatarIntersectionResult> {
         Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect()), pick_against_mesh.into()])?))
     }
 
-    /// `AvatarManager.findParabolaIntersectionVector(PickParabola,QVector<EntityItemID>,QVector<EntityItemID>)`
+    /// `AvatarManager.findParabolaIntersectionVector(PickParabola,QList<EntityItemID>,QList<EntityItemID>)`
     pub fn find_parabola_intersection_vector(pick: impl Into<Value>, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>]) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("findParabolaIntersectionVector", &[pick.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect())])?))
     }
@@ -2890,7 +2965,7 @@ impl Camera {
         Ok(FromHost::from_host(Self::object()?.call("setCameraEntity", &[entity_id.into()])?))
     }
 
-    /// `Camera.collideBoom(glm::vec3,glm::vec3,QVector<QUuid>)`
+    /// `Camera.collideBoom(glm::vec3,glm::vec3,QList<QUuid>)`
     pub fn collide_boom(pivot: crate::Vec3, wanted: crate::Vec3, ignore: &[impl AsRef<str>]) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("collideBoom", &[pivot.into(), wanted.into(), Value::Array(ignore.iter().map(|text| text.as_ref().into()).collect())])?))
     }
@@ -3124,7 +3199,7 @@ impl Clipboard {
         Ok(FromHost::from_host(Self::object()?.call("importEntities", &[filename.into(), is_observable.into(), caller_id.into()])?))
     }
 
-    /// `Clipboard.exportEntities(QString,QVector<QUuid>)`
+    /// `Clipboard.exportEntities(QString,QList<QUuid>)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn export_entities(filename: &str, entity_i_ds: &[impl AsRef<str>]) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("exportEntities", &[filename.into(), Value::Array(entity_i_ds.iter().map(|text| text.as_ref().into()).collect())])?))
@@ -3586,17 +3661,17 @@ impl DebugDraw {
         Ok(FromHost::from_host(Self::object()?.call("drawRay", &[start.into(), end.into(), color.into()])?))
     }
 
-    /// `DebugDraw.drawRays(std::vector<std::pair<glm::vec3,glm::vec3> >,glm::vec4)`
+    /// `DebugDraw.drawRays(std::vector<std::pair<glm::vec3,glm::vec3>>,glm::vec4)`
     pub fn draw_rays(lines: impl Into<Value>, color: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("drawRays", &[lines.into(), color.into()])?))
     }
 
-    /// `DebugDraw.drawRays(std::vector<std::pair<glm::vec3,glm::vec3> >,glm::vec4,glm::vec3)`
+    /// `DebugDraw.drawRays(std::vector<std::pair<glm::vec3,glm::vec3>>,glm::vec4,glm::vec3)`
     pub fn draw_rays_with_translation(lines: impl Into<Value>, color: impl Into<Value>, translation: crate::Vec3) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("drawRays", &[lines.into(), color.into(), translation.into()])?))
     }
 
-    /// `DebugDraw.drawRays(std::vector<std::pair<glm::vec3,glm::vec3> >,glm::vec4,glm::vec3,glm::quat)`
+    /// `DebugDraw.drawRays(std::vector<std::pair<glm::vec3,glm::vec3>>,glm::vec4,glm::vec3,glm::quat)`
     pub fn draw_rays_with_translation_rotation(lines: impl Into<Value>, color: impl Into<Value>, translation: crate::Vec3, rotation: crate::Quat) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("drawRays", &[lines.into(), color.into(), translation.into(), rotation.into()])?))
     }
@@ -4100,7 +4175,7 @@ impl Entities {
         Ok(FromHost::from_host(Self::object()?.call("findEntitiesByName", &[entity_name.into(), center.into(), radius.into(), case_sensitive_search.into()])?))
     }
 
-    /// `Entities.findRayIntersectionVector(PickRay,bool,QVector<QUuid>,QVector<QUuid>,bool,bool)`
+    /// `Entities.findRayIntersectionVector(PickRay,bool,QList<QUuid>,QList<QUuid>,bool,bool)`
     pub fn find_ray_intersection_vector(ray: crate::PickRay, precision_picking: bool, entity_ids_to_include: &[impl AsRef<str>], entity_ids_to_discard: &[impl AsRef<str>], visible_only: bool, collidable_only: bool) -> Result<crate::RayToEntityIntersectionResult> {
         Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), Value::Array(entity_ids_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(entity_ids_to_discard.iter().map(|text| text.as_ref().into()).collect()), visible_only.into(), collidable_only.into()])?))
     }
@@ -4150,7 +4225,7 @@ impl Entities {
         Ok(FromHost::from_host(Self::object()?.call("getDrawZoneBoundaries", &[])?))
     }
 
-    /// `Entities.setAllPoints(QUuid,QVector<glm::vec3>)`
+    /// `Entities.setAllPoints(QUuid,QList<glm::vec3>)`
     pub fn set_all_points(entity_id: &str, points: &[crate::Vec3]) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("setAllPoints", &[entity_id.into(), crate::list(points)])?))
     }
@@ -4250,17 +4325,17 @@ impl Entities {
         Ok(FromHost::from_host(Self::object()?.call("setLocalJointRotation", &[entity_id.into(), joint_index.into(), rotation.into()])?))
     }
 
-    /// `Entities.setLocalJointTranslations(QUuid,QVector<glm::vec3>)`
+    /// `Entities.setLocalJointTranslations(QUuid,QList<glm::vec3>)`
     pub fn set_local_joint_translations(entity_id: &str, translations: &[crate::Vec3]) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("setLocalJointTranslations", &[entity_id.into(), crate::list(translations)])?))
     }
 
-    /// `Entities.setLocalJointRotations(QUuid,QVector<glm::quat>)`
+    /// `Entities.setLocalJointRotations(QUuid,QList<glm::quat>)`
     pub fn set_local_joint_rotations(entity_id: &str, rotations: &[crate::Quat]) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("setLocalJointRotations", &[entity_id.into(), crate::list(rotations)])?))
     }
 
-    /// `Entities.setLocalJointsData(QUuid,QVector<glm::quat>,QVector<glm::vec3>)`
+    /// `Entities.setLocalJointsData(QUuid,QList<glm::quat>,QList<glm::vec3>)`
     pub fn set_local_joints_data(entity_id: &str, rotations: &[crate::Quat], translations: &[crate::Vec3]) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("setLocalJointsData", &[entity_id.into(), crate::list(rotations), crate::list(translations)])?))
     }
@@ -5667,12 +5742,12 @@ impl LaserPointers {
         Ok(FromHost::from_host(Self::object()?.call("setLaserLength", &[uid.into(), laser_length.into()])?))
     }
 
-    /// `LaserPointers.setIgnoreItemsVector(uint,QVector<QUuid>)`
+    /// `LaserPointers.setIgnoreItemsVector(uint,QList<QUuid>)`
     pub fn set_ignore_items_vector(uid: u32, ignore_entities: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), Value::Array(ignore_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
-    /// `LaserPointers.setIncludeItemsVector(uint,QVector<QUuid>)`
+    /// `LaserPointers.setIncludeItemsVector(uint,QList<QUuid>)`
     pub fn set_include_items_vector(uid: u32, include_entities: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), Value::Array(include_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
@@ -6461,7 +6536,7 @@ impl Mat4 {
         Ok(FromHost::from_host(Self::object()?.call("createFromColumns", &[col0.into(), col1.into(), col2.into(), col3.into()])?))
     }
 
-    /// `Mat4.createFromArray(QVector<float>)`
+    /// `Mat4.createFromArray(QList<float>)`
     pub fn create_from_array(floats: &[f64]) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("createFromArray", &[crate::list(floats)])?))
     }
@@ -6926,7 +7001,7 @@ impl Model {
         Ok(FromHost::from_host(Self::object()?.call("transformMesh", &[transform.into(), mesh_proxy.into()])?))
     }
 
-    /// `Model.newMesh(QVector<glm::vec3>,QVector<glm::vec3>,QVector<MeshFace>)`
+    /// `Model.newMesh(QList<glm::vec3>,QList<glm::vec3>,QList<MeshFace>)`
     pub fn new_mesh(vertices: &[crate::Vec3], normals: &[crate::Vec3], faces: impl Into<Value>) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("newMesh", &[crate::list(vertices), crate::list(normals), faces.into()])?))
     }
@@ -7087,7 +7162,7 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("getHandState", &[])?))
     }
 
-    /// `MyAvatar.setRawJointData(QVector<JointData>)`
+    /// `MyAvatar.setRawJointData(QList<JointData>)`
     pub fn set_raw_joint_data(data: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setRawJointData", &[data.into()])?))
     }
@@ -7172,12 +7247,12 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("getJointTranslations", &[])?))
     }
 
-    /// `MyAvatar.setJointRotations(QVector<glm::quat>)`
+    /// `MyAvatar.setJointRotations(QList<glm::quat>)`
     pub fn set_joint_rotations(joint_rotations: &[crate::Quat]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setJointRotations", &[crate::list(joint_rotations)])?))
     }
 
-    /// `MyAvatar.setJointTranslations(QVector<glm::vec3>)`
+    /// `MyAvatar.setJointTranslations(QList<glm::vec3>)`
     pub fn set_joint_translations(joint_translations: &[crate::Vec3]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setJointTranslations", &[crate::list(joint_translations)])?))
     }
@@ -7239,7 +7314,7 @@ impl MyAvatar {
         Ok(FromHost::from_host(Self::object()?.call("getAttachmentData", &[])?))
     }
 
-    /// `MyAvatar.setAttachmentData(QVector<AttachmentData>)`
+    /// `MyAvatar.setAttachmentData(QList<AttachmentData>)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn set_attachment_data(attachment_data: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAttachmentData", &[attachment_data.into()])?))
@@ -9673,17 +9748,17 @@ impl Overlays {
         Ok(FromHost::from_host(Self::object()?.call("setKeyboardFocusOverlay", &[id.into()])?))
     }
 
-    /// `Overlays.findRayIntersectionVector(PickRay,bool,QVector<EntityItemID>,QVector<EntityItemID>)`
+    /// `Overlays.findRayIntersectionVector(PickRay,bool,QList<EntityItemID>,QList<EntityItemID>)`
     pub fn find_ray_intersection_vector(ray: crate::PickRay, precision_picking: bool, include: &[impl AsRef<str>], discard: &[impl AsRef<str>]) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), Value::Array(include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(discard.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
-    /// `Overlays.findRayIntersectionVector(PickRay,bool,QVector<EntityItemID>,QVector<EntityItemID>,bool)`
+    /// `Overlays.findRayIntersectionVector(PickRay,bool,QList<EntityItemID>,QList<EntityItemID>,bool)`
     pub fn find_ray_intersection_vector_with_visible_only(ray: crate::PickRay, precision_picking: bool, include: &[impl AsRef<str>], discard: &[impl AsRef<str>], visible_only: bool) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), Value::Array(include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(discard.iter().map(|text| text.as_ref().into()).collect()), visible_only.into()])?))
     }
 
-    /// `Overlays.findRayIntersectionVector(PickRay,bool,QVector<EntityItemID>,QVector<EntityItemID>,bool,bool)`
+    /// `Overlays.findRayIntersectionVector(PickRay,bool,QList<EntityItemID>,QList<EntityItemID>,bool,bool)`
     pub fn find_ray_intersection_vector_with_visible_only_collidable_only(ray: crate::PickRay, precision_picking: bool, include: &[impl AsRef<str>], discard: &[impl AsRef<str>], visible_only: bool, collidable_only: bool) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), precision_picking.into(), Value::Array(include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(discard.iter().map(|text| text.as_ref().into()).collect()), visible_only.into(), collidable_only.into()])?))
     }
@@ -9998,102 +10073,102 @@ impl Picks {
     }
 
     /// `Picks.PICK_ENTITIES()`
-    pub fn pick_entities() -> Result<i32> {
+    pub fn pick_entities() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_ENTITIES", &[])?))
     }
 
     /// `Picks.PICK_OVERLAYS()`
-    pub fn pick_overlays() -> Result<i32> {
+    pub fn pick_overlays() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_OVERLAYS", &[])?))
     }
 
     /// `Picks.PICK_DOMAIN_ENTITIES()`
-    pub fn pick_domain_entities() -> Result<i32> {
+    pub fn pick_domain_entities() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_DOMAIN_ENTITIES", &[])?))
     }
 
     /// `Picks.PICK_AVATAR_ENTITIES()`
-    pub fn pick_avatar_entities() -> Result<i32> {
+    pub fn pick_avatar_entities() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_AVATAR_ENTITIES", &[])?))
     }
 
     /// `Picks.PICK_LOCAL_ENTITIES()`
-    pub fn pick_local_entities() -> Result<i32> {
+    pub fn pick_local_entities() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_LOCAL_ENTITIES", &[])?))
     }
 
     /// `Picks.PICK_AVATARS()`
-    pub fn pick_avatars() -> Result<i32> {
+    pub fn pick_avatars() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_AVATARS", &[])?))
     }
 
     /// `Picks.PICK_HUD()`
-    pub fn pick_hud() -> Result<i32> {
+    pub fn pick_hud() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_HUD", &[])?))
     }
 
     /// `Picks.PICK_INCLUDE_VISIBLE()`
-    pub fn pick_include_visible() -> Result<i32> {
+    pub fn pick_include_visible() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_INCLUDE_VISIBLE", &[])?))
     }
 
     /// `Picks.PICK_INCLUDE_INVISIBLE()`
-    pub fn pick_include_invisible() -> Result<i32> {
+    pub fn pick_include_invisible() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_INCLUDE_INVISIBLE", &[])?))
     }
 
     /// `Picks.PICK_INCLUDE_COLLIDABLE()`
-    pub fn pick_include_collidable() -> Result<i32> {
+    pub fn pick_include_collidable() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_INCLUDE_COLLIDABLE", &[])?))
     }
 
     /// `Picks.PICK_INCLUDE_NONCOLLIDABLE()`
-    pub fn pick_include_noncollidable() -> Result<i32> {
+    pub fn pick_include_noncollidable() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_INCLUDE_NONCOLLIDABLE", &[])?))
     }
 
     /// `Picks.PICK_PRECISE()`
-    pub fn pick_precise() -> Result<i32> {
+    pub fn pick_precise() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_PRECISE", &[])?))
     }
 
     /// `Picks.PICK_COARSE()`
-    pub fn pick_coarse() -> Result<i32> {
+    pub fn pick_coarse() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_COARSE", &[])?))
     }
 
     /// `Picks.PICK_ALL_INTERSECTIONS()`
-    pub fn pick_all_intersections() -> Result<i32> {
+    pub fn pick_all_intersections() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("PICK_ALL_INTERSECTIONS", &[])?))
     }
 
     /// `Picks.INTERSECTED_NONE()`
-    pub fn intersected_none() -> Result<i32> {
+    pub fn intersected_none() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("INTERSECTED_NONE", &[])?))
     }
 
     /// `Picks.INTERSECTED_ENTITY()`
-    pub fn intersected_entity() -> Result<i32> {
+    pub fn intersected_entity() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("INTERSECTED_ENTITY", &[])?))
     }
 
     /// `Picks.INTERSECTED_LOCAL_ENTITY()`
-    pub fn intersected_local_entity() -> Result<i32> {
+    pub fn intersected_local_entity() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("INTERSECTED_LOCAL_ENTITY", &[])?))
     }
 
     /// `Picks.INTERSECTED_OVERLAY()`
-    pub fn intersected_overlay() -> Result<i32> {
+    pub fn intersected_overlay() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("INTERSECTED_OVERLAY", &[])?))
     }
 
     /// `Picks.INTERSECTED_AVATAR()`
-    pub fn intersected_avatar() -> Result<i32> {
+    pub fn intersected_avatar() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("INTERSECTED_AVATAR", &[])?))
     }
 
     /// `Picks.INTERSECTED_HUD()`
-    pub fn intersected_hud() -> Result<i32> {
+    pub fn intersected_hud() -> Result<u32> {
         Ok(FromHost::from_host(Self::object()?.call("INTERSECTED_HUD", &[])?))
     }
 
@@ -10147,12 +10222,12 @@ impl Picks {
         Ok(FromHost::from_host(Self::object()?.call("setPrecisionPicking", &[uid.into(), precision_picking.into()])?))
     }
 
-    /// `Picks.setIgnoreItemsVector(uint,QVector<QUuid>)`
+    /// `Picks.setIgnoreItemsVector(uint,QList<QUuid>)`
     pub fn set_ignore_items_vector(uid: u32, ignore_items: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), Value::Array(ignore_items.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
-    /// `Picks.setIncludeItemsVector(uint,QVector<QUuid>)`
+    /// `Picks.setIncludeItemsVector(uint,QList<QUuid>)`
     pub fn set_include_items_vector(uid: u32, include_items: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), Value::Array(include_items.iter().map(|text| text.as_ref().into()).collect())])?))
     }
@@ -10392,12 +10467,12 @@ impl Pointers {
         Ok(FromHost::from_host(Self::object()?.call("setLength", &[uid.into(), length.into()])?))
     }
 
-    /// `Pointers.setIgnoreItemsVector(uint,QVector<QUuid>)`
+    /// `Pointers.setIgnoreItemsVector(uint,QList<QUuid>)`
     pub fn set_ignore_items_vector(uid: u32, ignore_entities: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), Value::Array(ignore_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
-    /// `Pointers.setIncludeItemsVector(uint,QVector<QUuid>)`
+    /// `Pointers.setIncludeItemsVector(uint,QList<QUuid>)`
     pub fn set_include_items_vector(uid: u32, include_entities: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), Value::Array(include_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
@@ -10732,12 +10807,12 @@ impl RayPick {
         Ok(FromHost::from_host(Self::object()?.call("setPrecisionPicking", &[uid.into(), precision_picking.into()])?))
     }
 
-    /// `RayPick.setIgnoreItemsVector(uint,QVector<QUuid>)`
+    /// `RayPick.setIgnoreItemsVector(uint,QList<QUuid>)`
     pub fn set_ignore_items_vector(uid: u32, ignore_entities: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIgnoreItemsVector", &[uid.into(), Value::Array(ignore_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
-    /// `RayPick.setIncludeItemsVector(uint,QVector<QUuid>)`
+    /// `RayPick.setIncludeItemsVector(uint,QList<QUuid>)`
     pub fn set_include_items_vector(uid: u32, include_entities: &[impl AsRef<str>]) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setIncludeItemsVector", &[uid.into(), Value::Array(include_entities.iter().map(|text| text.as_ref().into()).collect())])?))
     }
@@ -12342,53 +12417,7 @@ impl SoundCache {
     }
 }
 
-/// `StackTest` (StackTestScriptingInterface).
-pub struct StackTest;
-
-impl StackTest {
-    /// The engine's object behind `StackTest`.
-    pub fn object() -> Result<Object> {
-        object("StackTest")
-    }
-
-    /// `StackTest.pass()`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn pass() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("pass", &[])?))
-    }
-
-    /// `StackTest.pass(QString)`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn pass_with_message(message: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("pass", &[message.into()])?))
-    }
-
-    /// `StackTest.fail()`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn fail() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("fail", &[])?))
-    }
-
-    /// `StackTest.fail(QString)`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn fail_with_message(message: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("fail", &[message.into()])?))
-    }
-
-    /// `StackTest.exit()`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn exit() -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("exit", &[])?))
-    }
-
-    /// `StackTest.exit(QString)`
-    /// Not for a world's script: only a script the visitor runs themselves has it.
-    pub fn exit_with_message(message: &str) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("exit", &[message.into()])?))
-    }
-}
-
-/// `Stats` (Stats_QML_173).
+/// `Stats` (Stats_QML_153).
 pub struct Stats;
 
 impl Stats {
@@ -12417,24 +12446,64 @@ impl Stats {
         Ok(FromHost::from_host(Self::object()?.call("contains", &[point.into()])?))
     }
 
-    /// `Stats.mapFromItem(QQmlV4Function*)`
-    pub fn map_from_item(arg1: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("mapFromItem", &[arg1.into()])?))
+    /// `Stats.mapFromItem(const QQuickItem*,QPointF)`
+    pub fn map_from_item(item: impl Into<Value>, point: impl Into<Value>) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapFromItem", &[item.into(), point.into()])?))
     }
 
-    /// `Stats.mapToItem(QQmlV4Function*)`
-    pub fn map_to_item(arg1: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("mapToItem", &[arg1.into()])?))
+    /// `Stats.mapFromItem(const QQuickItem*,QRectF)`
+    pub fn map_from_item_with_rect(item: impl Into<Value>, rect: impl Into<Value>) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapFromItem", &[item.into(), rect.into()])?))
     }
 
-    /// `Stats.mapFromGlobal(QQmlV4Function*)`
-    pub fn map_from_global(arg1: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("mapFromGlobal", &[arg1.into()])?))
+    /// `Stats.mapFromItem(const QQuickItem*,double,double)`
+    pub fn map_from_item_with_x_y(item: impl Into<Value>, x: f64, y: f64) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapFromItem", &[item.into(), x.into(), y.into()])?))
     }
 
-    /// `Stats.mapToGlobal(QQmlV4Function*)`
-    pub fn map_to_global(arg1: impl Into<Value>) -> Result<()> {
-        Ok(FromHost::from_host(Self::object()?.call("mapToGlobal", &[arg1.into()])?))
+    /// `Stats.mapFromItem(const QQuickItem*,double,double,double,double)`
+    pub fn map_from_item_with_x_y_width_height(item: impl Into<Value>, x: f64, y: f64, width: f64, height: f64) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapFromItem", &[item.into(), x.into(), y.into(), width.into(), height.into()])?))
+    }
+
+    /// `Stats.mapToItem(const QQuickItem*,QPointF)`
+    pub fn map_to_item(item: impl Into<Value>, point: impl Into<Value>) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapToItem", &[item.into(), point.into()])?))
+    }
+
+    /// `Stats.mapToItem(const QQuickItem*,QRectF)`
+    pub fn map_to_item_with_rect(item: impl Into<Value>, rect: impl Into<Value>) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapToItem", &[item.into(), rect.into()])?))
+    }
+
+    /// `Stats.mapToItem(const QQuickItem*,double,double)`
+    pub fn map_to_item_with_x_y(item: impl Into<Value>, x: f64, y: f64) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapToItem", &[item.into(), x.into(), y.into()])?))
+    }
+
+    /// `Stats.mapToItem(const QQuickItem*,double,double,double,double)`
+    pub fn map_to_item_with_x_y_width_height(item: impl Into<Value>, x: f64, y: f64, width: f64, height: f64) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapToItem", &[item.into(), x.into(), y.into(), width.into(), height.into()])?))
+    }
+
+    /// `Stats.mapFromGlobal(QPointF)`
+    pub fn map_from_global(point: impl Into<Value>) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapFromGlobal", &[point.into()])?))
+    }
+
+    /// `Stats.mapFromGlobal(double,double)`
+    pub fn map_from_global_with_x_y(x: f64, y: f64) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapFromGlobal", &[x.into(), y.into()])?))
+    }
+
+    /// `Stats.mapToGlobal(QPointF)`
+    pub fn map_to_global(point: impl Into<Value>) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapToGlobal", &[point.into()])?))
+    }
+
+    /// `Stats.mapToGlobal(double,double)`
+    pub fn map_to_global_with_x_y(x: f64, y: f64) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("mapToGlobal", &[x.into(), y.into()])?))
     }
 
     /// `Stats.forceActiveFocus()`
@@ -12460,6 +12529,16 @@ impl Stats {
     /// `Stats.childAt(double,double)`
     pub fn child_at(x: f64, y: f64) -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.call("childAt", &[x.into(), y.into()])?))
+    }
+
+    /// `Stats.ensurePolished()`
+    pub fn ensure_polished() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("ensurePolished", &[])?))
+    }
+
+    /// `Stats.dumpItemTree()`
+    pub fn dump_item_tree() -> Result<()> {
+        Ok(FromHost::from_host(Self::object()?.call("dumpItemTree", &[])?))
     }
 
     /// `Stats.forceUpdateStats()`
@@ -12570,6 +12649,16 @@ impl Stats {
     /// Writes `Stats.visible`.
     pub fn set_visible(value: bool) -> Result<()> {
         Self::object()?.set("visible", value)
+    }
+
+    /// Reads `Stats.palette`.
+    pub fn palette() -> Result<Option<Object>> {
+        Ok(FromHost::from_host(Self::object()?.get("palette")?))
+    }
+
+    /// Writes `Stats.palette`.
+    pub fn set_palette(value: impl Into<Value>) -> Result<()> {
+        Self::object()?.set("palette", value)
     }
 
     /// Reads `Stats.visibleChildren`.
@@ -12685,6 +12774,16 @@ impl Stats {
     /// Writes `Stats.activeFocusOnTab`.
     pub fn set_active_focus_on_tab(value: bool) -> Result<()> {
         Self::object()?.set("activeFocusOnTab", value)
+    }
+
+    /// Reads `Stats.focusPolicy`.
+    pub fn focus_policy() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.get("focusPolicy")?))
+    }
+
+    /// Writes `Stats.focusPolicy`.
+    pub fn set_focus_policy(value: impl Into<Value>) -> Result<()> {
+        Self::object()?.set("focusPolicy", value)
     }
 
     /// Reads `Stats.rotation`.
@@ -13512,6 +13611,12 @@ impl Stats {
         Self::object().ok()?.connect("activeFocusChanged", move |args| handler(crate::argument(args, 0)))
     }
 
+    /// Runs `handler` each time `Stats.focusPolicyChanged` fires, with its arguments (arg1: Value).
+    /// None when this script has no such global or signal.
+    pub fn on_focus_policy_changed(mut handler: impl FnMut(Value) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("focusPolicyChanged", move |args| handler(crate::argument(args, 0)))
+    }
+
     /// Runs `handler` each time `Stats.activeFocusOnTabChanged` fires, with its arguments (arg1: bool).
     /// None when this script has no such global or signal.
     pub fn on_active_focus_on_tab_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
@@ -13642,6 +13747,18 @@ impl Stats {
     /// None when this script has no such global or signal.
     pub fn on_containment_mask_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("containmentMaskChanged", move |_| handler())
+    }
+
+    /// Runs `handler` each time `Stats.paletteChanged` fires.
+    /// None when this script has no such global or signal.
+    pub fn on_palette_changed(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("paletteChanged", move |_| handler())
+    }
+
+    /// Runs `handler` each time `Stats.paletteCreated` fires.
+    /// None when this script has no such global or signal.
+    pub fn on_palette_created(mut handler: impl FnMut() + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("paletteCreated", move |_| handler())
     }
 
     /// Runs `handler` each time `Stats.expandedChanged` fires.
@@ -14894,6 +15011,18 @@ impl Test {
         Ok(FromHost::from_host(Self::object()?.call("codePanel", &[])?))
     }
 
+    /// `Test.myFiles()`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn my_files() -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("myFiles", &[])?))
+    }
+
+    /// `Test.myFiles(QVariantMap)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn my_files_with_change(change: impl Into<Value>) -> Result<Value> {
+        Ok(FromHost::from_host(Self::object()?.call("myFiles", &[change.into()])?))
+    }
+
     /// `Test.codePageRun(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn code_page_run(source: &str) -> Result<i32> {
@@ -14994,6 +15123,12 @@ impl Test {
     /// Not for a world's script: only a script the visitor runs themselves has it.
     pub fn make_dock_send(text: &str) -> Result<i32> {
         Ok(FromHost::from_host(Self::object()?.call("makeDockSend", &[text.into()])?))
+    }
+
+    /// `Test.makeDockQueue(QString)`
+    /// Not for a world's script: only a script the visitor runs themselves has it.
+    pub fn make_dock_queue(text: &str) -> Result<i32> {
+        Ok(FromHost::from_host(Self::object()?.call("makeDockQueue", &[text.into()])?))
     }
 
     /// `Test.makeDockUndo(int)`
