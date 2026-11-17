@@ -26,6 +26,7 @@ private slots:
     void testHandlersRunAfterAStopEndedACall();
     void testALeftWorldRunsNoHandlers();
     void testAScriptOfALeftWorldDoesntStart();
+    void testAScriptOfAWorldLeftWhileItWasMadeDoesntStart();
     void testALeftWorldHearsNoSignals();
     void testAnEndlessHandlerEndsAtTheDeadline();
     void testStuckHandlersShareOneDeadline();
