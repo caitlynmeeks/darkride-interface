@@ -892,6 +892,42 @@ void VerifiedSandboxTests::testSelectionChangesOnlyForTheirWorld() {
     }
 }
 
+void VerifiedSandboxTests::testAnimationOverridesAreNotedWithTheirWorld() {
+    // MyAvatar's animation overrides and their restores reach the app's noter with the caller's world (0 for the
+    // visitor's own scripts), so that a world's are undone when it is left; any other call doesn't
+    struct Noted { int world; QByteArray method; QVariantList arguments; };
+    QVector<Noted> noted;
+    ScriptApiPolicy::setCallNoter([&noted](int world, const QByteArray& method, const QVariantList& arguments) {
+        noted.push_back({ world, method, arguments });
+    });
+    const QMetaObject* avatar = &MyAvatar::staticMetaObject;
+    const QString clip = "https://cdn.example.com/wave.fbx";
+    const int world = ScriptCaller::newWorld();
+    {
+        ScriptCaller::WorldScope scope(world);
+        ScriptApiPolicy::noteCall(avatar, "overrideAnimation", { clip, 30.0f, true, 0.0f, 50.0f });
+        ScriptApiPolicy::noteCall(avatar, "overrideRoleAnimation", { "idleStand", clip, 30.0f, true, 0.0f, 50.0f });
+        ScriptApiPolicy::noteCall(avatar, "overrideHandAnimation", { true, clip, 30.0f, false, 0.0f, 10.0f });
+        ScriptApiPolicy::noteCall(avatar, "goToLocation", { 0, 0, 0 });                 // not an override: not noted
+        ScriptApiPolicy::noteCall(&QObject::staticMetaObject, "overrideAnimation", { clip });   // not MyAvatar's
+    }
+    // the visitor's own script: world 0
+    ScriptApiPolicy::noteCall(avatar, "restoreRoleAnimation", { "idleStand" });
+    ScriptApiPolicy::setCallNoter(nullptr);
+    ScriptApiPolicy::noteCall(avatar, "restoreAnimation", {});                            // no noter: nothing
+    QCOMPARE(noted.size(), 4);
+    QCOMPARE(noted[0].world, world);
+    QCOMPARE(noted[0].method, QByteArray("overrideAnimation"));
+    QCOMPARE(noted[0].arguments.value(0).toString(), clip);
+    QCOMPARE(noted[1].method, QByteArray("overrideRoleAnimation"));
+    QCOMPARE(noted[1].arguments.value(0).toString(), QString("idleStand"));
+    QCOMPARE(noted[1].arguments.value(1).toString(), clip);
+    QCOMPARE(noted[2].method, QByteArray("overrideHandAnimation"));
+    QCOMPARE(noted[2].arguments.value(0).toBool(), true);
+    QCOMPARE(noted[3].world, 0);
+    QCOMPARE(noted[3].method, QByteArray("restoreRoleAnimation"));
+}
+
 void VerifiedSandboxTests::testWorldScriptStartsNoScript() {
     // Script.load starts another script; Script.include and the rest of Script stay (an imported avatar's gesture
     // script uses resolvePath and scriptEnding). The policy is asked with the engine's own class, WasmScriptEngine

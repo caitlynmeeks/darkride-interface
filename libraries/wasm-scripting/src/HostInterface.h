@@ -136,6 +136,10 @@ public:
         std::function<bool(const QMetaObject*, const QByteArray&)> keepsDeliveryAfterWorldLeft;
     };
     void setMemberGate(MemberGate gate) { _gate = std::move(gate); }
+    /// Every call that went through (its class, its method, the arguments as converted for it), for the app's records
+    /// of calls whose effect it may undo later (ScriptApiPolicy::noteCall); gated or not. Unset: nothing is noted.
+    using CallNote = std::function<void(const QMetaObject*, const QByteArray&, const QVariantList&)>;
+    void setCallNote(CallNote note) { _callNote = std::move(note); }
     bool hasMemberGate() const { return bool(_gate.allowsClass); }
 
     /// Defines the imports on the instance. Before instantiate().
@@ -246,6 +250,7 @@ private:
     FailureHandler _failureHandler;
     TimeLimitHandler _timeLimitHandler;
     MemberGate _gate;
+    CallNote _callNote;
     mutable QHash<const QMetaObject*, bool> _classAllowed;
     bool _timeLimitHit { false };   // the call that just failed ended at the time limit, not by a stop or a trap
     // The JavaScript error type of the last failed call, as QtScript names the same failure: SyntaxError when every

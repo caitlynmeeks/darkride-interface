@@ -965,7 +965,16 @@ QVariant HostInterface::callWithCbor(ObjectTable::Handle handle, const QByteArra
                                           .arg(QString::fromUtf8(meta->className()), QString::fromUtf8(methodName)).arg(arguments.size()).arg(firstError);
         return QVariant();
     }
-    return invoke(object, bestIndex, bestTypes, bestArguments, error);
+    QString invokeError;
+    QVariant result = invoke(object, bestIndex, bestTypes, bestArguments, invokeError);
+    if (!invokeError.isEmpty()) {
+        error = invokeError;
+        return result;
+    }
+    if (_callNote) {
+        _callNote(meta, meta->method(bestIndex).name(), bestArguments);
+    }
+    return result;
 }
 
 int HostInterface::propertyIndex(const QMetaObject* meta, const QByteArray& name) const {

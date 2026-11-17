@@ -28,6 +28,8 @@
 #ifndef hifi_ScriptApiPolicy_h
 #define hifi_ScriptApiPolicy_h
 
+#include <functional>
+
 #include <QtCore/QByteArray>
 #include <QtCore/QString>
 #include <QtCore/QVariantList>
@@ -77,6 +79,15 @@ namespace ScriptApiPolicy {
     /// The signals a script of a world that was left still hears (its own ending and its own sounds; its timers are the engine's own callbacks, not signals): every other
     /// delivery stops when its world is left.
     bool keepsDeliveryAfterWorldLeft(const QMetaObject* meta, const QByteArray& name);
+
+    /// A script's call that went through (HostInterface's call note, every engine). The calls the app undoes for a world
+    /// when the world is left (MyAvatar's animation overrides, and their restores) go to the noter, with the caller's
+    /// world (ScriptCaller::world(): 0 for the visitor's own scripts and the app's) and the arguments as the call
+    /// converted them. Any other call costs one lookup of its class.
+    void noteCall(const QMetaObject* meta, const QByteArray& method, const QVariantList& arguments);
+    using CallNoter = std::function<void(int world, const QByteArray& method, const QVariantList& arguments)>;
+    /// Set once by the app at startup. Called on the script's thread, so it is quick and doesn't wait on another thread.
+    void setCallNoter(CallNoter noter);
 
 }
 

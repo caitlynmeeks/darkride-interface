@@ -161,6 +161,28 @@ const QHash<QByteArray, QSet<QByteArray>> ALLOWED_AFTER_WORLD_LEFT {
 
 // The signals a script of a world that was left still hears; every other signal of every class stops reaching it the
 // moment its world is left. Add an entry only with its reason.
+// Calls the app records with their caller's world, the visitor's own scripts included (setCallNoter), so that it undoes
+// a world's when the world is left.
+const QHash<QByteArray, QSet<QByteArray>> NOTED_CALLS {
+    // the avatar's animation overrides and their restores (the last setter of each slot)
+    { "MyAvatar", { "overrideAnimation", "overrideRoleAnimation", "overrideHandAnimation",
+                    "restoreAnimation", "restoreRoleAnimation", "restoreHandAnimation" } }
+};
+
+bool notesClass(const QMetaObject* meta) {
+    for (const QMetaObject* cls = meta; cls; cls = cls->superClass()) {
+        if (NOTED_CALLS.contains(QByteArray(cls->className()))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+ScriptApiPolicy::CallNoter& callNoter() {
+    static ScriptApiPolicy::CallNoter noter;
+    return noter;
+}
+
 const QHash<QByteArray, QSet<QByteArray>> KEPT_DELIVERIES_AFTER_WORLD_LEFT {
     // the engine tells the script that it ends: where its ending code runs
     { "ScriptEngine", { "scriptEnding" } },
@@ -375,6 +397,27 @@ bool ScriptApiPolicy::allowsAfterWorldLeft(const QMetaObject* meta, const QByteA
 
 bool ScriptApiPolicy::keepsDeliveryAfterWorldLeft(const QMetaObject* meta, const QByteArray& name) {
     return listed(KEPT_DELIVERIES_AFTER_WORLD_LEFT, meta, name);
+}
+
+void ScriptApiPolicy::noteCall(const QMetaObject* meta, const QByteArray& method, const QVariantList& arguments) {
+    // a class's answer is kept on the script's thread: a call to any other class costs this one lookup
+    thread_local QHash<const QMetaObject*, bool> notedClasses;
+    auto found = notedClasses.constFind(meta);
+    if (found == notedClasses.constEnd()) {
+        found = notedClasses.insert(meta, notesClass(meta));
+    }
+    if (!found.value() || !listed(NOTED_CALLS, meta, method)) {
+        return;
+    }
+    const CallNoter& noter = callNoter();
+    if (noter) {
+        noter(ScriptCaller::world(), method, arguments);
+    }
+}
+
+void ScriptApiPolicy::setCallNoter(CallNoter noter) {
+    // once, at the app's start, before any script runs
+    callNoter() = std::move(noter);
 }
 
 QString ScriptApiPolicy::refusalLine(const QString& object, const QString& member) {
