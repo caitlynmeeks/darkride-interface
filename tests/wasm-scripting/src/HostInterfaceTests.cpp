@@ -552,18 +552,26 @@ void HostInterfaceTests::testCheckedDeliveries() {
 }
 
 void HostInterfaceTests::testCallNote() {
-    // a call that went through is noted with its class, method and converted arguments; a refused or failed one isn't
+    // a noted class's call that went through is noted with its class, method and converted arguments; a refused or
+    // failed one isn't
     Fixture f;
     QString error;
     QVERIFY2(f.start(error), qPrintable(error));
     struct Noted { QByteArray className; QByteArray method; QVariantList arguments; };
     QVector<Noted> noted;
-    f.host->setCallNote([&noted](const QMetaObject* meta, const QByteArray& method, const QVariantList& arguments) {
+    int asked = 0;
+    HostInterface::CallNote note;
+    note.notesClass = [&asked](const QMetaObject* meta) { ++asked; return QByteArray(meta->className()) == "Probe"; };
+    note.note = [&noted](const QMetaObject* meta, const QByteArray& method, const QVariantList& arguments) {
         noted.push_back({ meta->className(), method, arguments });
-    });
+    };
+    f.host->setCallNote(note);
     const int32_t probe = f.probeHandle();
     QCOMPARE(f.call(probe, "add", { 2, 3 }), QVariant(5));
-    QCOMPARE(noted.size(), 1);
+    QCOMPARE(f.call(probe, "add", { 4, 5 }), QVariant(9));
+    QCOMPARE(asked, 1);   // a class is asked once
+    QCOMPARE(noted.size(), 2);
+    noted.removeLast();
     QCOMPARE(noted[0].className, QByteArray("Probe"));
     QCOMPARE(noted[0].method, QByteArray("add"));
     QCOMPARE(noted[0].arguments.size(), 2);

@@ -600,6 +600,16 @@ bool HostInterface::gated(const QMetaObject* meta) const {
     return meta && bool(_gate.allowsClass);
 }
 
+bool HostInterface::notesClass(const QMetaObject* meta) const {
+    auto found = _classNoted.constFind(meta);
+    if (found != _classNoted.constEnd()) {
+        return found.value();
+    }
+    const bool noted = _callNote.notesClass && _callNote.notesClass(meta);
+    _classNoted.insert(meta, noted);
+    return noted;
+}
+
 bool HostInterface::classAllowed(const QMetaObject* meta) const {
     auto found = _classAllowed.constFind(meta);
     if (found != _classAllowed.constEnd()) {
@@ -971,8 +981,8 @@ QVariant HostInterface::callWithCbor(ObjectTable::Handle handle, const QByteArra
         error = invokeError;
         return result;
     }
-    if (_callNote) {
-        _callNote(meta, meta->method(bestIndex).name(), bestArguments);
+    if (_callNote.note && notesClass(meta)) {
+        _callNote.note(meta, meta->method(bestIndex).name(), bestArguments);   // the name built for a noted class only
     }
     return result;
 }

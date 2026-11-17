@@ -901,6 +901,9 @@ void VerifiedSandboxTests::testAnimationOverridesAreNotedWithTheirWorld() {
         noted.push_back({ world, method, arguments });
     });
     const QMetaObject* avatar = &MyAvatar::staticMetaObject;
+    QVERIFY(ScriptApiPolicy::notesClass(avatar));
+    QVERIFY(!ScriptApiPolicy::notesClass(&QObject::staticMetaObject));
+    QVERIFY(!ScriptApiPolicy::notesClass(&SelectionScriptingInterface::staticMetaObject));
     const QString clip = "https://cdn.example.com/wave.fbx";
     const int world = ScriptCaller::newWorld();
     {

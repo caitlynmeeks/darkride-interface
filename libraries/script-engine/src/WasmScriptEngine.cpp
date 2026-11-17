@@ -611,7 +611,10 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
         instance->host->setMemberGate(std::move(gate));
     }
     // the calls the app records with their caller's world (the avatar's animation overrides, undone for a world it leaves)
-    instance->host->setCallNote(&ScriptApiPolicy::noteCall);
+    HostInterface::CallNote note;
+    note.notesClass = &ScriptApiPolicy::notesClass;
+    note.note = &ScriptApiPolicy::noteCall;
+    instance->host->setCallNote(std::move(note));
     instance->host->setLogger([this](int level, const QString& text) {
         switch (level) {
             case HostInterface::Print:

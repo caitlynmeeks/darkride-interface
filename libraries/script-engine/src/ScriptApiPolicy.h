@@ -80,10 +80,12 @@ namespace ScriptApiPolicy {
     /// delivery stops when its world is left.
     bool keepsDeliveryAfterWorldLeft(const QMetaObject* meta, const QByteArray& name);
 
-    /// A script's call that went through (HostInterface's call note, every engine). The calls the app undoes for a world
-    /// when the world is left (MyAvatar's animation overrides, and their restores) go to the noter, with the caller's
-    /// world (ScriptCaller::world(): 0 for the visitor's own scripts and the app's) and the arguments as the call
-    /// converted them. Any other call costs one lookup of its class.
+    /// Whether a class's calls may be noted (HostInterface asks once per class): MyAvatar's.
+    bool notesClass(const QMetaObject* meta);
+    /// A script's call to such a class that went through (HostInterface's call note, every engine). The calls the app
+    /// undoes for a world when the world is left (MyAvatar's animation overrides, and their restores) go to the noter,
+    /// with the caller's world (ScriptCaller::world(): 0 for the visitor's own scripts and the app's) and the arguments
+    /// as the call converted them.
     void noteCall(const QMetaObject* meta, const QByteArray& method, const QVariantList& arguments);
     using CallNoter = std::function<void(int world, const QByteArray& method, const QVariantList& arguments)>;
     /// Set once by the app at startup. Called on the script's thread, so it is quick and doesn't wait on another thread.

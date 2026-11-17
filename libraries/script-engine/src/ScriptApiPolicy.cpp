@@ -169,15 +169,6 @@ const QHash<QByteArray, QSet<QByteArray>> NOTED_CALLS {
                     "restoreAnimation", "restoreRoleAnimation", "restoreHandAnimation" } }
 };
 
-bool notesClass(const QMetaObject* meta) {
-    for (const QMetaObject* cls = meta; cls; cls = cls->superClass()) {
-        if (NOTED_CALLS.contains(QByteArray(cls->className()))) {
-            return true;
-        }
-    }
-    return false;
-}
-
 ScriptApiPolicy::CallNoter& callNoter() {
     static ScriptApiPolicy::CallNoter noter;
     return noter;
@@ -399,14 +390,17 @@ bool ScriptApiPolicy::keepsDeliveryAfterWorldLeft(const QMetaObject* meta, const
     return listed(KEPT_DELIVERIES_AFTER_WORLD_LEFT, meta, name);
 }
 
-void ScriptApiPolicy::noteCall(const QMetaObject* meta, const QByteArray& method, const QVariantList& arguments) {
-    // a class's answer is kept on the script's thread: a call to any other class costs this one lookup
-    thread_local QHash<const QMetaObject*, bool> notedClasses;
-    auto found = notedClasses.constFind(meta);
-    if (found == notedClasses.constEnd()) {
-        found = notedClasses.insert(meta, notesClass(meta));
+bool ScriptApiPolicy::notesClass(const QMetaObject* meta) {
+    for (const QMetaObject* cls = meta; cls; cls = cls->superClass()) {
+        if (NOTED_CALLS.contains(QByteArray(cls->className()))) {
+            return true;
+        }
     }
-    if (!found.value() || !listed(NOTED_CALLS, meta, method)) {
+    return false;
+}
+
+void ScriptApiPolicy::noteCall(const QMetaObject* meta, const QByteArray& method, const QVariantList& arguments) {
+    if (!listed(NOTED_CALLS, meta, method)) {
         return;
     }
     const CallNoter& noter = callNoter();
