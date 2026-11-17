@@ -255,6 +255,18 @@ const float ARM_ELBOW_EDGE = 0.1f;
 // 0.8-0.95 away (test photos), hands at the chest about twice that; the arm takes over between the two
 const float FACE_NEAR = 1.2f;
 const float FACE_FAR = 1.8f;
+// a hand the camera sees over the face or the neck is in front of them, or they'd hide it. How near a hand is comes
+// from how big it looks against the face, and a person's hand and face sizes each differ from the average's: a hand
+// under the chin read 3 to 12 cm farther than the face on test photos, and the avatar's hand went behind its neck
+// (11-17). So such a hand's wrist is placed no farther than the face. Where the palm's middle counts as over them, in
+// the face's widths from the point between the eyes: the face, an oval tilted with the head, a little inside its
+// outline (the cheeks are one face width apart, the chin about 0.9 below the eyes, the hairline more than 0.7 above);
+// and the neck below it, upright in the frame, as the head tilts on it
+const float OVER_FACE_HALF_WIDTH = 0.45f;
+const float OVER_FACE_ABOVE = 0.7f;
+const float OVER_FACE_BELOW = 0.95f;
+const float OVER_NECK_HALF_WIDTH = 0.35f;
+const float OVER_NECK_BELOW = 1.6f;
 const float ARM_MIN_SPLIT = 0.45f;    // the upper arm's share of the arm, as measured, kept within a person's
 const float ARM_MAX_SPLIT = 0.62f;
 const qint64 ARMS_LOG_MS = 10000;     // a line in the log this often while hands are seen: how often the arms placed them
@@ -881,6 +893,14 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
     if (output.result.face && output.result.width > 0.0f) {
         _faceCenter = output.result.center;
         _faceWidth = output.result.width;
+        // the face's up in the camera's frame (y up), as the frame's (y down); a face tipped far forward or back keeps
+        // the last
+        const glm::vec3 up = output.result.rotation * glm::vec3(0.0f, 1.0f, 0.0f);
+        const glm::vec2 inFrame(up.x, -up.y);
+        const float MIN_UP = 0.3f;
+        if (glm::length(inFrame) > MIN_UP) {
+            _faceUp = glm::normalize(inFrame);
+        }
     }
     if (_faceWidth <= 0.0f || output.frameSize.isEmpty()) {
         return;
@@ -892,7 +912,20 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
     auto inCamera = [&](const glm::vec2& pixel, float depth) {
         return glm::vec3((pixel.x - frameCenter.x) * depth / focal, (frameCenter.y - pixel.y) * depth / focal, -depth);
     };
-    const glm::vec3 face = inCamera(_faceCenter, focal * FACE_WIDTH / _faceWidth);
+    const float faceDepth = focal * FACE_WIDTH / _faceWidth;
+    const glm::vec3 face = inCamera(_faceCenter, faceDepth);
+    // whether a point in the frame is over the face or the neck (OVER_FACE_*)
+    auto isOverFace = [&](const glm::vec2& pixel) {
+        const glm::vec2 from = (pixel - _faceCenter) / _faceWidth;
+        const glm::vec2 down = -_faceUp;
+        const float below = glm::dot(from, down);
+        const float across = glm::dot(from, glm::vec2(-down.y, down.x));
+        const float height = below > 0.0f ? OVER_FACE_BELOW : OVER_FACE_ABOVE;
+        const float inOval = (across * across) / (OVER_FACE_HALF_WIDTH * OVER_FACE_HALF_WIDTH) +
+                             (below * below) / (height * height);
+        return inOval <= 1.0f ||
+               (std::abs(from.x) <= OVER_NECK_HALF_WIDTH && from.y >= 0.0f && from.y <= OVER_NECK_BELOW);
+    };
     // the avatar's eyes in its own frame, from its default pose, carried by the chest's lean as yours are by yours; the
     // calibration has them at the sensor's scale, and the poses go out at the world's, as a headset's controllers do
     const float scale = extractUniformScale(inputCalibrationData.sensorToWorldMat);
@@ -1096,7 +1129,22 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
         if (pixels <= 0.0f) {
             continue;
         }
-        const glm::vec3 wrist = inCamera(glm::vec2(hand.landmarks[HandLandmarker::WRIST]), focal * meters / pixels);
+        glm::vec2 palm(0.0f);
+        for (int landmark : PALM_LANDMARKS) {
+            palm += glm::vec2(hand.landmarks[landmark]);
+        }
+        palm /= (float)std::size(PALM_LANDMARKS);
+        // its distance from its size; seen over the face or the neck, no farther than the face (OVER_FACE_*), along
+        // the line the camera sees it on
+        const float wristDepth = focal * meters / pixels;
+        const bool cut = isPalmCut(hand);
+        const bool overFace = !cut && isOverFace(palm);
+        const bool broughtIn = overFace && wristDepth > faceDepth;
+        if (broughtIn) {
+            _overFaceFrames[side]++;
+        }
+        const glm::vec3 wrist = inCamera(glm::vec2(hand.landmarks[HandLandmarker::WRIST]),
+                                         broughtIn ? faceDepth : wristDepth);
 
         std::array<glm::vec3, HandLandmarker::NUM_LANDMARKS> points;
         for (int i = 0; i < HandLandmarker::NUM_LANDMARKS; i++) {
@@ -1121,26 +1169,22 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
         const glm::vec3 shoulderToWrist = arm.split * arm.upper + (1.0f - arm.split) * arm.fore;
         const float MIN_REACH = 0.1f;  // of the arm's length: a wrist folded onto its shoulder has no direction
         const bool armEndsHere = armFor(side, hand, pixels) && glm::length(shoulderToWrist) > MIN_REACH;
-        const bool cut = isPalmCut(hand);
         if (!armEndsHere && cut) {
             continue;  // a cut palm's distance can't be measured (its side may have changed in the handedness vote)
         }
         const float elbowShare = armEndsHere ? (cut ? 1.0f : arm.elbowInView) : 0.0f;
         float faceShare = 0.0f;
         if (!cut) {
-            glm::vec2 palm(0.0f);
-            for (int landmark : PALM_LANDMARKS) {
-                palm += glm::vec2(hand.landmarks[landmark]);
-            }
-            palm /= (float)std::size(PALM_LANDMARKS);
             const float apart = glm::distance(palm, _faceCenter) / _faceWidth;
             faceShare = glm::clamp((FACE_FAR - apart) / (FACE_FAR - FACE_NEAR), 0.0f, 1.0f);
             if (_stillTest && output.frame % 30 == 1) {
-                // a test's log: how near the face each hand is, about once a second
+                // a test's log: how near the face each hand is, about once a second, and whether it's over it
                 qCInfo(faceTracking).nospace()
                     << "hand by the face: frame " << output.frame << (side ? " right" : " left") << " palm " << apart
                     << " face widths from the eyes, the face's share " << faceShare << ", the elbow in view "
-                    << elbowShare;
+                    << elbowShare << "; over the face or neck " << overFace << ", the wrist read "
+                    << 100.0f * (wristDepth - faceDepth) << " cm farther than the face"
+                    << (broughtIn ? ", placed at the face's" : "");
             }
         }
         const float armShare = elbowShare * (1.0f - faceShare);
@@ -1267,7 +1311,9 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
                                            << "; which hand, by the body: the other " << _bodySides[0] << ", the same "
                                            << _bodySides[1] << ", unsure " << _bodySides[2] << "; by the elbows "
                                            << _elbowSides << "; the arm well seen elsewhere: to the other side "
-                                           << _armsElsewhere[0] << ", left out " << _armsElsewhere[1];
+                                           << _armsElsewhere[0] << ", left out " << _armsElsewhere[1]
+                                           << "; over the face, read farther, brought in front: left "
+                                           << _overFaceFrames[0] << ", right " << _overFaceFrames[1];
         }
         _handFrames = { { 0, 0 } };
         _armFrames = { { 0, 0 } };
@@ -1276,6 +1322,7 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
         _bodySides = { { 0, 0, 0 } };
         _elbowSides = 0;
         _armsElsewhere = { { 0, 0 } };
+        _overFaceFrames = { { 0, 0 } };
         _sinceArmsLogged.restart();
     }
 }

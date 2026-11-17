@@ -203,9 +203,12 @@ private:
     int _elbowSides { 0 };  // and hands whose side the elbows said, no arm's wrist at them
     std::array<int, 2> _armsElsewhere { { 0, 0 } };  // and hands their side's arm, well seen, ended far from: given the
                                                      // other side, or left out (ARM_ELSEWHERE)
+    std::array<int, 2> _overFaceFrames { { 0, 0 } };  // and hands seen over the face or neck, read as farther, brought
+                                                      // in front of them (OVER_FACE_*)
     QElapsedTimer _sinceArmsLogged;
     glm::vec2 _faceCenter;   // the last face seen: the point between the eyes, and its width, in the frame's pixels
     float _faceWidth { 0.0f };
+    glm::vec2 _faceUp { 0.0f, -1.0f };  // and which way its top is in the frame (its tilt; the frame's y is down)
 
     // the main thread's, while hands are on: the chest's lean, the shoulder line's tilt (degrees, as the camera sees
     // it) from the person's resting posture, eased toward the tracker's latest; the avatar's chest turns by it
