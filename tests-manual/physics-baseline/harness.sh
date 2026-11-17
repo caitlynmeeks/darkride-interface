@@ -326,8 +326,11 @@ client_start() {
     fi
     # -DarkrideTestRun <log> marks this client's command line (an AppKit default nothing reads), so its pid can be
     # found while it runs: open's own pid is $!, and pgrep for the binary alone could find someone else's client
-    # --allowMultipleInstances always: without it a client hands its arguments to a Darkride already running and quits
-    set -- --args -DarkrideTestRun "$_log" -NSAutoFillHeuristicsEnabled NO --allowMultipleInstances "$@"
+    # --allowMultipleInstances always: without it a client hands its arguments to a Darkride already running and quits.
+    # The caller's words come right after it and the two AppKit pairs last: the client takes a start link only as its
+    # first plain word (or after "--"), and the pairs' values ("<log>", "NO") are plain words to its parser, so before
+    # the caller's words they would hide a link given that way. AppKit reads the pairs wherever they stand, "--" too.
+    set -- --args --allowMultipleInstances "$@" -DarkrideTestRun "$_log" -NSAutoFillHeuristicsEnabled NO
     # CLIENT_OPEN_URL=<url>: open hands the URL to this bundle as a link clicked in a browser does (the get-URL Apple
     # Event, a QFileOpenEvent in the client) while it starts, whichever app the scheme's links go to and whether or not
     # the bundle claims the scheme
