@@ -76,6 +76,27 @@ Item {
         interval: 1500
         onTriggered: micBar.speaking = false
     }
+    // the bars the level lights, sampled ~15 times a second and only while the bars show: the input's level changes at
+    // its 100 Hz, and each change redrew the whole desktop surface, the bars hidden or not, standing still (performance's
+    // entry 32, OPTIMIZE-LIST 36). A whole number, so a sample that lights the same bars changes nothing.
+    property int litBars: 0
+    property bool shownClipping: false
+    Timer {
+        interval: 66
+        repeat: true
+        triggeredOnStart: true
+        running: micBar.mode === "speaking" && micBar.visible
+        onTriggered: {
+            micBar.litBars = Math.ceil(micBar.level * 7);
+            micBar.shownClipping = micBar.clipping;
+        }
+        onRunningChanged: {
+            if (!running) {
+                micBar.litBars = 0;
+                micBar.shownClipping = false;
+            }
+        }
+    }
     readonly property string mode: waitingToTalk ? "waiting" : muted ? "muted" : speaking ? "speaking" : "quiet"
 
     readonly property color iconColor: mode === "muted" ? "#ff5555" : mode === "waiting" ? "#9aa1bd"
@@ -141,12 +162,12 @@ Item {
                 Repeater {
                     model: [5, 9, 13, 10, 8, 6, 5]
                     Rectangle {
-                        readonly property bool lit: index < Math.ceil(micBar.level * 7)
+                        readonly property bool lit: index < micBar.litBars
                         anchors.verticalCenter: parent.verticalCenter
                         width: 3 * micBar.scale
                         height: modelData * micBar.scale
                         radius: width / 2
-                        color: !lit ? "#3b4262" : micBar.clipping && index >= 5 ? "#ff5555" : "#00afff"
+                        color: !lit ? "#3b4262" : micBar.shownClipping && index >= 5 ? "#ff5555" : "#00afff"
                     }
                 }
             }
