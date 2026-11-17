@@ -33,6 +33,8 @@ public:
     bool hasUrl { false };                 // --url <address>: where to go on start; handed to a running client when there is one.
                                            //   Also a link as the first bare word (the system's link handler line: Darkride -- "<link>")
     QString url;
+    int ignoredStartWords { 0 };           // bare words on the start line that nothing used (not the link, not an option's
+                                           //   second word): a launcher's mistake shows as a count in the log, never as text
     bool allowMultipleInstances { false }; // --allowMultipleInstances, or HIFI_ALLOW_MULTIPLE_INSTANCES in the environment
     QString cacheDirectory;                // --cache <dir>: the local data path (caches) for this run
     QString scriptsPath;                   // --scripts <path>: the default scripts location

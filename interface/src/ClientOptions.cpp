@@ -120,9 +120,11 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     // The system's link handler starts the client as: Darkride -- "<link>". After "--" no word is an option, whatever
     // the link holds; only the first bare word counts, and only when it is a link.
     const QStringList bareWords = parser.positionalArguments();
+    options.ignoredStartWords = bareWords.size();
     if (!options.hasUrl && !bareWords.isEmpty() && isLink(bareWords.first())) {
         options.hasUrl = true;
         options.url = bareWords.first();
+        --options.ignoredStartWords;
     }
     options.allowMultipleInstances = parser.isSet(allowMultipleInstancesOption) ||
         QProcessEnvironment::systemEnvironment().contains("HIFI_ALLOW_MULTIPLE_INSTANCES");
@@ -167,12 +169,16 @@ void ClientOptions::parse(int argc, const char* argv[]) {
         float seconds = optionWords.at(at + 2).toFloat(&ok);
         if (ok) {
             options.traceDuration = seconds;
+            --options.ignoredStartWords;   // that word was used
         }
     }
     at = optionWords.indexOf("--testScript");
     if (at >= 0 && at + 2 < optionWords.size() && optionWords.at(at + 2) == "quitWhenFinished") {
         options.testQuitWhenFinished = true;
+        --options.ignoredStartWords;   // that word was used
     }
+
+    options.ignoredStartWords = qMax(options.ignoredStartWords, 0);
 
     parsedOptions = options;
     parsed = true;

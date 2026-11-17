@@ -141,6 +141,23 @@ void ClientOptionsTests::testTheTestHarnessLaunch() {
     QVERIFY(noAddress.allowMultipleInstances);
 }
 
+// Bare words nothing used are counted (for one log line, the count only): not the link that was taken, not the
+// second word of --traceFile or --testScript.
+void ClientOptionsTests::testIgnoredStartWordsAreCounted() {
+    QCOMPARE(parsed({}).ignoredStartWords, 0);
+    QCOMPARE(parsed({ "--", "hifi://localhost:43102" }).ignoredStartWords, 0);
+    QCOMPARE(parsed({ "--url", "hifi://localhost:43102" }).ignoredStartWords, 0);
+    QCOMPARE(parsed({ "--testScript", "tour.js", "quitWhenFinished", "--traceFile", "trace.json", "30" }).ignoredStartWords, 0);
+    // a word that is no link, a link that is not first, a link beside --url, words after the taken link
+    QCOMPARE(parsed({ "notes.txt" }).ignoredStartWords, 1);
+    QCOMPARE(parsed({ "notes.txt", "hifi://localhost:43102" }).ignoredStartWords, 2);
+    QCOMPARE(parsed({ "--url", "hifi://localhost:43102", "--", "hifi://elsewhere" }).ignoredStartWords, 1);
+    QCOMPARE(parsed({ "--", "hifi://localhost:43102", "--tokens", "{}" }).ignoredStartWords, 2);
+    // the test harness's two macOS defaults: their values are bare words nothing uses
+    QCOMPARE(parsed({ "-DarkrideTestRun", "/Users/someone/tests/observer.log", "-NSAutoFillHeuristicsEnabled", "NO",
+                      "--url", "hifi://localhost:43102" }).ignoredStartWords, 2);
+}
+
 // main() hands the Application only the words before "--"
 void ClientOptionsTests::testOptionWordCount() {
     const auto count = [](const QList<QByteArray>& words) {
