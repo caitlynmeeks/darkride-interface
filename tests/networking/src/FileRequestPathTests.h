@@ -24,6 +24,7 @@ private slots:
     void pathsWithoutScheme();
     void aPathStaysRefusedToANetworkScript();
     void inStepWithContentAddresses();
+    void appResources();
 };
 
 #endif // hifi_FileRequestPathTests_h
