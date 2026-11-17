@@ -183,7 +183,9 @@ int main(int argc, const char* argv[]) {
         runningMarker.writeRunningMarkerFile();
 
         // Extend argv to enable WebGL rendering
-        std::vector<const char*> argvExtended(&argv[0], &argv[argc]);
+        // (only the words that may hold options: none after a "--", where the link of a link start stands;
+        // ClientOptions has read that already)
+        std::vector<const char*> argvExtended(&argv[0], &argv[ClientOptions::optionWordCount(argc, argv)]);
         argvExtended.push_back("--ignore-gpu-blacklist");
         int argcExtended = (int)argvExtended.size();
 

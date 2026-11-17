@@ -40,6 +40,7 @@
 #include <display-plugins/hmd/HmdDisplayPlugin.h>
 
 #include "Application.h"
+#include "ClientOptions.h"
 #include "AudioClient.h"
 #include "avatar/AvatarManager.h"
 #include "LocationBookmarks.h"
@@ -1223,12 +1224,10 @@ void DomainSession::goToStartingLocation() {
     QString addressLookupString;
 
     // when --url in command line, teleport to location
-    QCommandLineParser parser;
-    QCommandLineOption urlOption("url", "", "value");
-    parser.addOption(urlOption);
-    parser.parse(QCoreApplication::arguments());
-    if (parser.isSet(urlOption)) {
-        QUrl url = QUrl(parser.value(urlOption));
+    // (as main() parsed it: --url, or the link of a link start)
+    const ClientOptions& startOptions = ClientOptions::get();
+    if (startOptions.hasUrl) {
+        QUrl url = QUrl(startOptions.url);
         if (url.scheme() == URL_SCHEME_HIFIAPP) {
             Setting::Handle<QVariant>("startUpApp").set(url.path());
         } else {

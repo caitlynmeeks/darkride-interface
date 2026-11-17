@@ -26,8 +26,12 @@ public:
     // print and exit here. Call once, before anything reads get().
     static void parse(int argc, const char* argv[]);
     static const ClientOptions& get();
+    // How many of argv's words may hold options: those before the first "--" (all of them when there is none).
+    // After "--" no word is an option for anything in the client, so main() hands the Application only these.
+    static int optionWordCount(int argc, const char* const argv[]);
 
-    bool hasUrl { false };                 // --url <address>: where to go on start; handed to a running client when there is one
+    bool hasUrl { false };                 // --url <address>: where to go on start; handed to a running client when there is one.
+                                           //   Also a link as the first bare word (the system's link handler line: Darkride -- "<link>")
     QString url;
     bool allowMultipleInstances { false }; // --allowMultipleInstances, or HIFI_ALLOW_MULTIPLE_INSTANCES in the environment
     QString cacheDirectory;                // --cache <dir>: the local data path (caches) for this run
