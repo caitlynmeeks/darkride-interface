@@ -51,11 +51,15 @@ void WorldMessagesTests::initTestCase() {
 void WorldMessagesTests::testAppChannels() {
     for (const char* channel : { "Snap.camera", "snap.camera", "Hifi-Notifications", "io.darkride.avatarMenu",
                                  "io.highfidelity.makeUserConnection", "com.tivolicloud.explore", "tivoli.emote",
-                                 "Darkride-Panels", "entityToolUpdates", "chat", " Snap.camera" }) {
+                                 "Darkride-Panels", "entityToolUpdates", "chat", " Snap.camera",
+                                 // a person's private chat channel, with or without its token, in any case
+                                 "chat-to:{6f1c2a9e-0000-4000-8000-000000000001}",
+                                 "chat-to:6f1c2a9e-0000-4000-8000-000000000001/0123456789abcdef0123456789abcdef",
+                                 "Chat-To:x", " chat-to:x", "chat-to:" }) {
         QVERIFY2(WorldMessages::isAppChannel(channel), channel);
     }
     for (const char* channel : { "Darkride-Hop", "Hifi-Teleport-Disabler", "Hifi-Hand-Disabler", "Hifi-Object-Manipulation",
-                                 "world.game", "Snapshot", "chatroom", "" }) {
+                                 "world.game", "Snapshot", "chatroom", "", "chat-today", "chat-to", "world.chat-to:x" }) {
         QVERIFY2(!WorldMessages::isAppChannel(channel), channel);
     }
 }
