@@ -56,6 +56,8 @@ class Audio : public AudioScriptingInterface, protected ReadWriteLockable {
      * @property {number} inputLevel - The loudness of the audio input, range <code>0.0</code> (no sound) &ndash;
      *     <code>1.0</code> (the onset of clipping). <em>Read-only.</em>
      * @property {boolean} clipping - <code>true</code> if the audio input is clipping, otherwise <code>false</code>.
+     * @property {boolean} noiseGateOpen - <code>true</code> while the noise gate lets the microphone's sound through to
+     *     the world (unmuted and loud enough), otherwise <code>false</code>. <em>Read-only.</em> The app's own pages only.
      * @property {string} context - The current context of the audio: either <code>"Desktop"</code> or <code>"HMD"</code>.
      *     <em>Read-only.</em>
      * @property {object} devices - <em>Read-only.</em>
@@ -102,6 +104,7 @@ class Audio : public AudioScriptingInterface, protected ReadWriteLockable {
     Q_PROPERTY(float inputVolume READ getInputVolume WRITE setInputVolume NOTIFY inputVolumeChanged)
     Q_PROPERTY(float inputLevel READ getInputLevel NOTIFY inputLevelChanged)
     Q_PROPERTY(bool clipping READ isClipping NOTIFY clippingChanged)
+    Q_PROPERTY(bool noiseGateOpen READ isNoiseGateOpen NOTIFY noiseGateOpenChanged)
     Q_PROPERTY(QString context READ getContext NOTIFY contextChanged)
     Q_PROPERTY(AudioDevices* devices READ getDevices NOTIFY nop)
     Q_PROPERTY(bool mutedDesktop READ getMutedDesktop WRITE setMutedDesktop NOTIFY mutedDesktopChanged)
@@ -134,6 +137,7 @@ public:
     float getInputVolume() const;
     float getInputLevel() const;
     bool isClipping() const;
+    bool isNoiseGateOpen() const;
     QString getContext() const;
 
     void showMicMeter(bool show);
@@ -452,6 +456,14 @@ signals:
     void clippingChanged(bool isClipping);
 
     /**jsdoc
+     * Triggered when the noise gate opens or closes: the state of <code>noiseGateOpen</code>, which a page reads at load.
+     * @function Audio.noiseGateOpenChanged
+     * @param {boolean} open - <code>true</code> if the microphone's sound now goes through, otherwise <code>false</code>.
+     * @returns {Signal}
+     */
+    void noiseGateOpenChanged(bool open);
+
+    /**jsdoc
      * Triggered when the current context of the audio changes.
      * @function Audio.contextChanged
      * @param {string} context - The current context of the audio: either <code>"Desktop"</code> or <code>"HMD"</code>.
@@ -536,6 +548,7 @@ private slots:
     void enableAcousticEchoCancellation(bool enable);
     void setInputVolume(float volume);
     void onInputLoudnessChanged(float loudness, bool isClipping);
+    void setNoiseGateOpen(bool open);
 
 protected:
     // Audio must live on a separate thread from AudioClient to avoid deadlocks
@@ -554,6 +567,7 @@ private:
     float _systemInjectorGain { 0.0f };     // in dB
     float _pttOutputGainDesktop { 0.0f };   // in dB
     bool _isClipping { false };
+    bool _noiseGateOpen { true };  // AudioClient::_audioGateOpen's start; read from the client at construction
     bool _enableNoiseReduction { true };  // Match default value of AudioClient::_isNoiseGateEnabled.
     bool _enableWarnWhenMuted { true };
     bool _enableAcousticEchoCancellation { true }; // AudioClient::_isAECEnabled
