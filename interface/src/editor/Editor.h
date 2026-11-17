@@ -401,6 +401,8 @@ private:
     void addSelectionActions(QMenu& menu, const glm::vec3* pasteTarget);
     // a note in the middle of the toolbar; one with a timeout clears itself
     void setStatus(const QString& text, int clearAfterMs = 0);
+    // a one-sentence note that stays, its why and what next as the bar's tooltip
+    void setStatusWithDetail(const QString& text, const QString& detail);
     // The QML overlay (chat, a dialog, a web view with a field) has the keyboard: the editor leaves its keys alone.
     bool qmlHasTextFocus() const;
 
