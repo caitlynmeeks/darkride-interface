@@ -14,9 +14,18 @@
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <AudioScriptingInterface.h>
+
 class WindowScriptingInterface : public QObject {
     Q_OBJECT
 };
+
+// the app's Audio, by its name and ancestry (the test does not link the app)
+namespace scripting {
+class Audio : public AudioScriptingInterface {
+    Q_OBJECT
+};
+}  // namespace scripting
 
 class TabletProxy : public QObject {
     Q_OBJECT

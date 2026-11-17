@@ -175,7 +175,9 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_WRITES {
 
 // Properties a world's script may not read.
 const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_READS {
-    { "scripting::Audio", { "devices" } },   // the visitor's audio devices
+    // the visitor's audio devices, and the microphone's volume setting (the visitor's own; a change of it can hint at a
+    // Bluetooth headset)
+    { "scripting::Audio", { "devices", "inputVolume" } },
     { "TabletProxy", { "buttons" } }          // the visitor's buttons
 };
 
@@ -183,7 +185,7 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_READS {
 const QHash<QByteArray, QSet<QByteArray>> DENIED_SIGNALS {
     // the microphone's samples and level, and when the visitor speaks or clips
     { "AudioScriptingInterface", { "inputReceived", "noiseGateOpened", "noiseGateClosed" } },
-    { "scripting::Audio", { "inputLevelChanged", "clippingChanged" } },
+    { "scripting::Audio", { "inputLevelChanged", "clippingChanged", "inputVolumeChanged" } },
     // the app's own dialogs' answers (the full local path of what the visitor picks, the prompt's text) and the
     // visitor's snapshots
     { "WindowScriptingInterface", {

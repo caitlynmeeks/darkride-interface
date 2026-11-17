@@ -684,6 +684,17 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
     }
     QVERIFY(!ScriptApiPolicy::deniesSignal(audio, "mutedByMixer"));
     QVERIFY(!ScriptApiPolicy::deniesSignal(audio, "isStereoInputChanged"));
+    // the app's Audio: the microphone's level, clipping and volume setting, and the device list
+    const QMetaObject* appAudio = &scripting::Audio::staticMetaObject;
+    QVERIFY(ScriptApiPolicy::allowsClass(appAudio));
+    for (const char* member : { "inputLevelChanged", "clippingChanged", "inputVolumeChanged" }) {
+        QVERIFY2(ScriptApiPolicy::deniesSignal(appAudio, member), member);
+    }
+    for (const char* member : { "devices", "inputVolume" }) {
+        QVERIFY2(ScriptApiPolicy::deniesPropertyRead(appAudio, member), member);
+    }
+    QVERIFY(!ScriptApiPolicy::deniesSignal(appAudio, "mutedByMixer"));
+    QVERIFY(!ScriptApiPolicy::deniesPropertyRead(appAudio, "context"));
     // the app's own classes are listed by name (the test does not link the app)
     QVERIFY(ScriptApiPolicy::allowsClass(&WindowScriptingInterface::staticMetaObject));
     for (const char* member : { "browseChanged", "browseDirChanged", "saveFileChanged", "assetsDirChanged", "promptTextChanged",
