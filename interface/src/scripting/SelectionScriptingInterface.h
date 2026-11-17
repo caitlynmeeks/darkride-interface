@@ -257,8 +257,10 @@ signals:
      * Triggered when a selection list's content changes or the list is deleted.
      * @function Selection.selectedItemsListChanged
      * @param {string} listName - The name of the selection list that changed.
-     * @param {number} world - <code>0</code> for a list of the visitor's own scripts or the app; a world's script hears
-     *     only its own lists' changes.
+     * @param {number} world - <code>0</code> for a list of the visitor's own scripts or the app, otherwise the world
+     *     whose scripts made the list. A world's script hears only its own lists' changes. The visitor's own scripts
+     *     hear every list's changes, a world's list of the same name too, so they check <code>world === 0</code> for
+     *     their own lists.
      * @returns {Signal}
      */
     void selectedItemsListChanged(const QString& listName, int world);
