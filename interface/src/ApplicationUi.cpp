@@ -171,8 +171,7 @@ void Application::initializeUi() {
         setupPreferences();
     }
 
-    // the input method's events (accents, composing) to a focused Web entity's text field; installed first, so the
-    // overlay's filter, installed next, answers first for its own fields (a later filter is asked first)
+    // the input method's events (accents, composing) to the overlay's text field or a focused Web entity's page
     _keyboardFocus.installInputMethodFilter(_glWidget);
     _glWidget->installEventFilter(offscreenUi.data());
     offscreenUi->setMouseTranslator([=](const QPointF& pt) {

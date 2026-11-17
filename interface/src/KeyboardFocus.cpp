@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <functional>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QEvent>
@@ -28,11 +29,12 @@
 
 #include <EntityScriptingInterface.h>
 #include <MainWindow.h>
+#include <OffscreenUi.h>
 #include <RenderableEntityItem.h>
 #include <SharedUtil.h>
 #include <ViewFrustum.h>
+#include <WebEntityItem.h>
 #include <input-plugins/KeyboardMouseDevice.h>
-#include <qml/OffscreenSurface.h>
 
 #include "Application.h"
 #include "ui/LoginDialog.h"
@@ -55,29 +57,80 @@ namespace {
     private:
         KeyboardFocus& _focus;
     };
+
+    // a focused item that takes text: a text field, or a web page with a field in use
+    bool takesText(QQuickItem* item) {
+        return item && item->inputMethodQuery(Qt::ImEnabled).toBool();
+    }
+
+    // an input method query a field answered: its rectangles (the caret, the selection's anchor, the field's clip)
+    // mapped from the field's own coordinates to the view's, where the system draws its accent chooser
+    void mapRectangles(QInputMethodQueryEvent* query, const std::function<QRectF(const QRectF&)>& map) {
+        for (auto which : { Qt::ImCursorRectangle, Qt::ImAnchorRectangle, Qt::ImInputItemClipRectangle }) {
+            if (query->queries() & which) {
+                QVariant value = query->value(which);
+                if (value.isValid()) {
+                    query->setValue(which, map(value.toRectF()));
+                }
+            }
+        }
+    }
+
+    // the system's question goes to the field that answers for the view, and what it composed is delivered to it
+    void deliverTo(QQuickItem* field, QEvent* event, const std::function<QRectF(const QRectF&)>& map) {
+        QCoreApplication::sendEvent(field, event);
+        if (event->type() == QEvent::InputMethodQuery) {
+            mapRectangles(static_cast<QInputMethodQueryEvent*>(event), map);
+        }
+    }
+
+    // the system's word half composed (a dead key pressed) ends with the field it was typed in, as the system does
+    // between windows: only while the view itself has the system's focus, which is when its fields were answering
+    void endComposing() {
+        if (QGuiApplication::focusObject() == qApp->getPrimaryWidget()) {
+            QGuiApplication::inputMethod()->reset();
+        }
+    }
 }
 
+// Installed on the view once, with the overlay up (Application::initializeUi). The view never says it takes text by
+// itself (it has no Qt::WA_InputMethodEnabled, and must not: with it, a key held to walk would open the system's accent
+// chooser); only this filter says yes, for a field. A field of the overlay leaving the keyboard ends a half-composed word.
 void KeyboardFocus::installInputMethodFilter(QObject* view) {
-    view->installEventFilter(new InputMethodFilter(*this, view));
+    auto filter = new InputMethodFilter(*this, view);
+    view->installEventFilter(filter);
+    auto offscreenUi = DependencyManager::get<OffscreenUi>();
+    if (QQuickWindow* overlay = offscreenUi ? offscreenUi->getWindow() : nullptr) {
+        QObject::connect(overlay, &QQuickWindow::activeFocusItemChanged, filter, &endComposing);
+    }
 }
 
-// The page's field answers the system's questions (does it take text, its hints, its caret) and gets what was
-// composed. Not while a sign-in page is shown, as for the keys (Application::event). Only on the main thread, where
-// the system sends them.
+// The field with the keyboard answers the system's questions (does it take text, its hints, its caret) and gets what
+// was composed: a text field of the overlay first, as the overlay takes the keys first (its filter on the view), else
+// the focused entity's page, not while a sign-in page is shown, as for the keys (Application::event). On the main
+// thread, where the system sends them.
 bool KeyboardFocus::deliverInputMethodEvent(QEvent* event) {
+    auto offscreenUi = DependencyManager::get<OffscreenUi>();
+    if (offscreenUi && !offscreenUi->isPaused()) {
+        QQuickWindow* overlay = offscreenUi->getWindow();
+        QQuickItem* field = overlay ? overlay->activeFocusItem() : nullptr;
+        if (takesText(field)) {
+            // on a desktop the overlay's coordinates are the view's (the mouse comes in unmapped, mapToVirtualScreen)
+            deliverTo(field, event, [field](const QRectF& rect) { return field->mapRectToScene(rect); });
+            return true;   // so never to a page as well
+        }
+    }
+
     if (_focused.get() == UNKNOWN_ENTITY_ID || LoginDialog::isShown()) {
         return false;
     }
     auto page = qobject_cast<QQuickWindow*>(qApp->getEntities()->getEventHandler(_focused.get()));
     QQuickItem* field = page ? page->activeFocusItem() : nullptr;
-    if (!field || !field->inputMethodQuery(Qt::ImEnabled).toBool()) {
+    if (!takesText(field)) {
         return false;
     }
-    QCoreApplication::sendEvent(field, event);
-    if (event->type() == QEvent::InputMethodQuery) {
-        hifi::qml::OffscreenSurface::mapInputMethodRectangles(static_cast<QInputMethodQueryEvent*>(event),
-            [&](const QRectF& rect) { return pageToView(field->mapRectToScene(rect), page); });
-    } else {
+    deliverTo(field, event, [&](const QRectF& rect) { return pageToView(field->mapRectToScene(rect), page); });
+    if (event->type() == QEvent::InputMethod) {
         _lastAcceptedKeyPress = usecTimestampNow();   // composing is typing: the page keeps the keyboard (update())
     }
     return true;
@@ -85,12 +138,14 @@ bool KeyboardFocus::deliverInputMethodEvent(QEvent* event) {
 
 // A rectangle on the focused entity's page (its window's coordinates) to the GL view's: through the entity's face in
 // the world and the camera, the inverse of a click's way in (RayPick::projectOntoXYPlane, ViewState::computePickRay).
-// It is where the system draws its accent chooser, under the caret. Empty in a headset or with any corner behind the
-// camera (the system then places the chooser itself). Asked only while a page's field is in use.
+// It is where the system draws its accent chooser, under the caret. Empty in a headset, for a page turned to the
+// camera (a billboard) or with any corner behind the camera: the system then places the chooser itself. Asked only
+// while a page's field is in use.
 QRectF KeyboardFocus::pageToView(const QRectF& rect, QQuickWindow* page) const {
-    auto entity = qApp->getEntities()->getTree()->findEntityByID(_focused.get());
+    auto entity = std::dynamic_pointer_cast<WebEntityItem>(qApp->getEntities()->getTree()->findEntityByID(_focused.get()));
     const glm::vec2 canvas(qApp->getCanvasSize());   // the view's size, as the mouse measures it
-    if (!entity || qApp->isHMDMode() || page->width() <= 0 || page->height() <= 0 || canvas.x <= 0 || canvas.y <= 0) {
+    if (!entity || entity->getBillboardMode() != BillboardMode::NONE || qApp->isHMDMode() || page->width() <= 0 ||
+        page->height() <= 0 || canvas.x <= 0 || canvas.y <= 0) {
         return QRectF();
     }
     const glm::vec3 dimensions = entity->getScaledDimensions();
@@ -188,9 +243,7 @@ void KeyboardFocus::setFocusedEntity(const QUuid& id) {
 
         // a word half composed (a dead key pressed) in the page that had the keyboard is dropped there, before the
         // focus moves, so it can't finish in the next page
-        if (QGuiApplication::focusObject() == qApp->getPrimaryWidget()) {
-            QGuiApplication::inputMethod()->reset();
-        }
+        endComposing();
         _focused.set(id);
 
         auto entityScriptingInterface = DependencyManager::get<EntityScriptingInterface>();
