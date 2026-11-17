@@ -148,6 +148,12 @@ public:
     void overrideRoleAnimation(const QString& role, const QString& url, float fps, bool loop, float firstFrame, float lastFrame);
     void restoreRoleAnimation(const QString& role);
 
+    // the clip each override shows now, an empty url where there is none: when a world is left, the app restores the
+    // overrides its scripts set that still show their clip (WorldAnimationOverrides)
+    QString getOverrideAnimationURL() const;
+    QString getHandAnimationURL(bool isLeft) const;
+    QString getRoleAnimationURL(const QString& role) const;
+
     void initJointStates(const HFMModel& hfmModel, const glm::mat4& modelOffset);
     void reset(const HFMModel& hfmModel);
     bool jointStatesEmpty() const;

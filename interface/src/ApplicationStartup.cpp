@@ -80,6 +80,7 @@
 #include <StencilMaskPass.h>
 #include "AudioClient.h"
 #include "avatar/AvatarManager.h"
+#include "avatar/WorldAnimationOverrides.h"
 #include "CrashRecoveryHandler.h"
 #include "DiscoverabilityManager.h"
 #include "GLCanvas.h"
@@ -818,6 +819,8 @@ void Application::connectServices() {
         scriptEngines->registerScriptInitializer([this](ScriptEnginePointer engine) {
             registerScriptEngineWithApplicationServices(engine);
         });
+        // who sets the avatar's animation overrides, so a world's are undone when it's left (before any script runs)
+        WorldAnimationOverrides::start();
 
         connect(scriptEngines, &ScriptEngines::scriptCountChanged, this, [this] {
             auto scriptEngines = DependencyManager::get<ScriptEngines>();
@@ -1734,14 +1737,15 @@ void Application::init() {
         getEntities()->init();
     }
     // what a world's scripts made outside their entities engine goes when the world is left (a world change, a content
-    // reload), and again once that engine has stopped: their controller mappings, pointers, picks, 2D overlays and
-    // selection lists (with their highlights)
+    // reload), and again once that engine has stopped: their controller mappings, pointers, picks, 2D overlays,
+    // selection lists (with their highlights) and the avatar's animation overrides they set (WorldAnimationOverrides)
     auto removeWorldsThings = [this](int world) {
         DependencyManager::get<PointerManager>()->removeWorldPointers(world);
         DependencyManager::get<PickManager>()->removeWorldPicks(world);
         DependencyManager::get<controller::UserInputMapper>()->removeWorldMappings(world);
         getOverlays().removeWorld2DOverlays(world);
         DependencyManager::get<SelectionScriptingInterface>()->removeWorldLists(world);
+        WorldAnimationOverrides::restoreWorld(world);
     };
     connect(getEntities().data(), &EntityTreeRenderer::worldLeft, this, removeWorldsThings);
     connect(getEntities().data(), &EntityTreeRenderer::worldScriptsStopped, this, removeWorldsThings);
