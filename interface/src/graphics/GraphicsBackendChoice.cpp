@@ -16,6 +16,7 @@
 #include <QtCore/QStringList>
 
 #include <vk/Loader.h>
+#include <gpu/vk/VKCompiledIn.h>
 
 namespace {
 
@@ -63,8 +64,10 @@ void graphics::chooseBackend(const QString& asked) {
             line = QStringLiteral("Graphics backend: Vulkan asked, a Vulkan library and no usable GPU (%1), layers %2, probe %3 ms; OpenGL")
                 .arg(QString::fromStdString(found.error), layerNames, took);
         } else {
-            line = QStringLiteral("Graphics backend: Vulkan asked, %1, driver %2, layers %3, probe %4 ms; not yet drawable, OpenGL")
-                .arg(QString::fromStdString(found.gpuName), QString::fromStdString(found.driverVersion), layerNames, took);
+            // naming the backend here is also what keeps it in the app where our libraries are static (VKCompiledIn.h)
+            line = QStringLiteral("Graphics backend: Vulkan asked, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" in this build, not yet drawable, OpenGL")
+                .arg(QString::fromStdString(found.gpuName), QString::fromStdString(found.driverVersion), layerNames, took,
+                     QLatin1String(gpu::vk::compiledInName()));
         }
     }
     choiceLine() = line;

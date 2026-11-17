@@ -6,6 +6,7 @@
 //  Copyright 2026 Darkride contributors. MIT License.
 //
 #include "VKBackend.h"
+#include "VKCompiledIn.h"
 
 #include "VKShader.h"
 #include "VKTexture.h"
@@ -440,8 +441,12 @@ bool VKBackend::do_setStateScissorRect(const Batch& batch, size_t paramOffset) {
     return true;
 }
 
+const char* gpu::vk::compiledInName() {
+    return "Vulkan (Darkride)";
+}
+
 const std::string& VKBackend::getVersion() const {
-    static const std::string VERSION { "Vulkan (Darkride)" };
+    static const std::string VERSION { compiledInName() };
     return VERSION;
 }
 
