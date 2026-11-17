@@ -204,14 +204,16 @@
         return media.currentSrc || media.getAttribute("src") || "";
     }
 
-    // the message sits over the video's own box, in a closed shadow tree so the page's styles don't reach it; clicks
-    // pass through to the page. It appears at once and never moves.
+    // the message sits over the player's own box, in a closed shadow tree so the page's styles don't reach it. It
+    // appears at once and never moves.
     function cover(media, kind) {
         if (!wantsCover(media) || coverOf(media) || !document.documentElement) {
             return;
         }
         var host = document.createElement("div");
-        host.style.cssText = "all: initial; position: absolute; z-index: 2147483647; pointer-events: none; display: none;";
+        // it takes every click and hover over the box: the player's own controls under it would do nothing (a play
+        // button that does nothing is a silent failure); it has no handlers of its own, so a click ends here
+        host.style.cssText = "all: initial; position: absolute; z-index: 2147483647; cursor: default; display: none;";
         var root = host.attachShadow({ mode: "closed" });
 
         var sheet = document.createElement("style");
@@ -226,7 +228,11 @@
         box.className = "box";
         // the video's own poster stays in view under the scrim; with no poster the box takes the card background
         var sound = media.tagName === "AUDIO";
-        box.style.background = !sound && media.getAttribute("poster") ? SCRIM : BACKGROUND;
+        // over a poster: the scrim down to 72% of the height, then fading to the solid background by 86%, so the
+        // player's control bar at the bottom doesn't show (a vignette over the poster, not a band)
+        box.style.background = !sound && media.getAttribute("poster")
+            ? "linear-gradient(to bottom, " + SCRIM + " 0%, " + SCRIM + " 72%, " + BACKGROUND + " 86%, " + BACKGROUND + " 100%)"
+            : BACKGROUND;
         var mark = noPlayMark();
         mark.setAttribute("class", "mark");
         var title = document.createElement("div");
