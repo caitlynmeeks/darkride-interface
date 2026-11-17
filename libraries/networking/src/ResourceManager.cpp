@@ -172,6 +172,20 @@ QUrl ResourceManager::normalizeURL(const QUrl& originalUrl) {
         return teaUrlOnFilesHost(url);
     }
     if (!getKnownUrls().contains(scheme)) {
+        // an absolute path on this computer ("/Users/x/y.json": one leading slash, no host): the file URL of that path,
+        // file:///Users/x/y.json, with any query and fragment kept. Two leading slashes or backslashes name another
+        // machine and stay as below, where the file request refuses them
+        const QString text = url.toString();
+        if (scheme.isEmpty() && url.host().isEmpty() && text.startsWith('/') && !text.startsWith(QStringLiteral("//"))) {
+            QUrl local = QUrl::fromLocalFile(url.path(QUrl::FullyDecoded));   // decoded once, as a file URL's path is
+            if (url.hasQuery()) {
+                local.setQuery(url.query(QUrl::FullyEncoded), QUrl::StrictMode);
+            }
+            if (url.hasFragment()) {
+                local.setFragment(url.fragment(QUrl::FullyEncoded), QUrl::StrictMode);
+            }
+            return local;
+        }
         // check the degenerative file case: on windows we can often have urls of the form c:/filename
         // this checks for and works around that case.
         QUrl urlWithFileScheme{ HIFI_URL_SCHEME_FILE + ":///" + url.toString() };
