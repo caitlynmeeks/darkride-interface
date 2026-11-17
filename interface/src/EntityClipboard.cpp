@@ -145,7 +145,8 @@ bool EntityClipboard::importEntities(const QString& urlOrFilename, const bool is
         if (worldHere && fromHere && !strict) {
             refuses = false;
         }
-        _lastImportWhy = !worldHere ? LeftOutWhy::WorldElsewhere : strict ? LeftOutWhy::Strict : LeftOutWhy::FromLink;
+        // the reason that still holds without the strict rule comes first: a file from a link
+        _lastImportWhy = !worldHere ? LeftOutWhy::WorldElsewhere : !fromHere ? LeftOutWhy::FromLink : LeftOutWhy::Strict;
         _tree->setRefusesContentFromThisComputer(refuses);
         _tree->takeRefusedAddressesCount();   // counted for this import only
 
@@ -165,20 +166,27 @@ QString EntityClipboard::leftOutWords(const QString& name) const {
     if (count <= 0) {
         return QString();
     }
-    // what happened, why, what to do next (team/mary/brand/ui-language/ERROR-MESSAGES.md, for builders)
-    const QString what = QString("%1: %2 left out, as %3 a file on a computer, not an address online")
-        .arg(name, count == 1 ? QString("1 address was") : QString("%1 addresses were").arg(count),
-             count == 1 ? QString("it names") : QString("each names"));
+    // what happened, why, what to do next, the file named once (team/mary/brand/ui-language/ERROR-MESSAGES.md; mary's
+    // words, 11-17). The count is of addresses: two entities naming the same file count twice
+    const bool one = count == 1;
+    const QString files = one ? QString("1 file") : QString("%1 files").arg(count);
+    const QString those = one ? QString("that address") : QString("those addresses");
+    const QString putOnline = QString("Put %1 online (in Assets, or at a web address)")
+        .arg(QString(one ? "the file" : "the files"));
     if (_lastImportWhy == LeftOutWhy::FromLink) {
-        return what + QString(" and %1 came from a link. Import a copy saved on this computer, or put the files online "
-                              "(Assets, or a web address) and use those addresses.").arg(name);
+        return QString("%1 came from a link and points to %2 on this computer. A file from a link can't load files from "
+                       "this computer, so %3 %4 left out. Save %1 on this computer and import it from there, or %5 "
+                       "and use %3.")
+            .arg(name, files, those, QString(one ? "was" : "were"), putOnline.left(1).toLower() + putOnline.mid(1));
     }
     if (_lastImportWhy == LeftOutWhy::Strict) {
-        return what + ", and the strict network rule is on (DARKRIDE_SCRIPT_NETWORK_STRICT), so every world counts as "
-                      "remote. Put the files online (Assets, or a web address), or start Darkride without the rule.";
+        return QString("%1 points to %2 on this computer. The strict network rule is on (DARKRIDE_SCRIPT_NETWORK_STRICT), "
+                       "so every world counts as online and %3 %4 left out. %5, or start Darkride without the rule.")
+            .arg(name, files, those, QString(one ? "was" : "were"), putOnline);
     }
-    return what + ", and this world isn't opened from a file on this computer. Put the files online (Assets, or a web "
-                  "address) and use those addresses.";
+    return QString("%1 points to %2 on this computer. A world that's online can only load files that are online too, "
+                   "so %3 %4 left out. %5 and use %3.")
+        .arg(name, files, those, QString(one ? "was" : "were"), putOnline);
 }
 
 QVector<EntityItemID> EntityClipboard::pasteEntities(const QString& entityHostType, float x, float y, float z) {
