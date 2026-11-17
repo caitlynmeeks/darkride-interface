@@ -12172,10 +12172,10 @@ impl Selection {
         Ok(FromHost::from_host(Self::object()?.call("getListHighlightStyle", &[list_name.into()])?))
     }
 
-    /// Runs `handler` each time `Selection.selectedItemsListChanged` fires, with its arguments (list_name: String).
+    /// Runs `handler` each time `Selection.selectedItemsListChanged` fires, with its arguments (list_name: String, world: i32).
     /// None when this script has no such global or signal.
-    pub fn on_selected_items_list_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
-        Self::object().ok()?.connect("selectedItemsListChanged", move |args| handler(crate::argument(args, 0)))
+    pub fn on_selected_items_list_changed(mut handler: impl FnMut(String, i32) + 'static) -> Option<Connection> {
+        Self::object().ok()?.connect("selectedItemsListChanged", move |args| handler(crate::argument(args, 0), crate::argument(args, 1)))
     }
 }
 

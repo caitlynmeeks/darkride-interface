@@ -3462,7 +3462,7 @@ interface SelectionApi {
     enableListToScene(listName: string): boolean;
     disableListToScene(listName: string): boolean;
     getListHighlightStyle(listName: string): { [key: string]: any };
-    readonly selectedItemsListChanged: Signal<(listName: string) => void>;
+    readonly selectedItemsListChanged: Signal<(listName: string, world: number) => void>;
 }
 /** `Selection` (SelectionScriptingInterface). */
 declare const Selection: SelectionApi;
