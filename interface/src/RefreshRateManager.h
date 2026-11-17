@@ -135,6 +135,8 @@ public:
         int maxBuildUs { 0 };
         int maxExecuteUs { 0 };
         float gpuMs { 0.0f };
+        int refusedCallbacks { 0 };     // the second's display-link callbacks refused and far slots not slept towards
+        int boundedSleeps { 0 };        // (RefreshRateController): 0 on a healthy display, on the diag line only
         int64_t rolledAtNs { 0 };
         int64_t startedAtNs { 0 };
     };

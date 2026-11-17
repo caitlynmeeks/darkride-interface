@@ -22,6 +22,7 @@
 
 #include "RefreshRateController.h"
 
+#include <QtCore/QString>
 #include <QtCore/QThread>
 #include <algorithm>
 #include <thread>
@@ -118,12 +119,38 @@ void RefreshRateController::countPresent(int64_t nowNs, Schedule schedule, int r
     if (nowNs - _cadenceSecondStartNs >= SECOND_NS) {
         counting.rolledAtNs = nowNs;
         counting.startedAtNs = _cadenceSecondStartNs;
+        // the second's refused callbacks and bounded sleeps: two totals read once a second, nothing per present
+        const uint64_t refused = DisplayLink::instance().refusedCallbacks();
+        const uint64_t bounded = _boundedSleeps.load(std::memory_order_relaxed);
+        counting.refusedCallbacks = (int)(refused - _refusedAtRoll);
+        counting.boundedSleeps = (int)(bounded - _boundedAtRoll);
+        _refusedAtRoll = refused;
+        _boundedAtRoll = bounded;
         {
             std::lock_guard<std::mutex> lock(_cadenceMutex);
             _cadenceLastSecond = counting;
         }
         counting = CadenceCounters();
         _cadenceSecondStartNs = nowNs;
+    }
+}
+
+void RefreshRateController::noteBoundedSleep(int64_t nowNs, int64_t unsleptNs, int64_t linkPeriodNs, int refreshesPerPresent,
+                                             bool inPhase) {
+    // Not the healthy path. The count, and a line at most once a second with the wait that was not slept (the count
+    // since the last line with it, so a burst is not hidden).
+    uint64_t bounded = _boundedSleeps.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (_boundedLoggedNs == 0 || nowNs - _boundedLoggedNs >= 1000000000LL) {
+        // ("was not slept towards" is what performance's reader looks for: keep the phrase)
+        qCWarning(displayPlugins).nospace().noquote() << "Present pacing: "
+            << (unsleptNs > 0 ? QString("a slot %1 ms off").arg(unsleptNs / 1.0e6) :
+                                QString("a slot on the link's period of %1 ms, which is out of range,").arg(linkPeriodNs / 1.0e6))
+            << " was not slept towards (" << (inPhase ? "in phase" : "free schedule") << ", target "
+            << getRefreshRateLimitPeriod() << " Hz, link period " << linkPeriodNs / 1.0e6 << " ms, a present every "
+            << refreshesPerPresent << " refreshes); the free schedule at the target rate takes this present; "
+            << (bounded - _boundedAtLastLog) << " such presents since the last such line";
+        _boundedLoggedNs = nowNs;
+        _boundedAtLastLog = bounded;
     }
 }
 
@@ -243,7 +270,29 @@ std::chrono::nanoseconds RefreshRateController::sleepThreadIfNeeded(QThread* thr
             refreshesPerPresent = _displayRefreshRate / targetRate;
         }
     }
-    if (refreshesPerPresent > 0 && DisplayLink::instance().nextRefresh(nowNs, refreshNs, refreshPeriodNs)) {
+    // THE BOUND (2026-11-16, GitHub #87, master-plan entry 44). No present sleeps towards a slot further off than
+    // twice the longest healthy wait: in phase (2 x refreshes-per-present + 1) x the link's period, on the free
+    // schedule 2 target periods. The longest healthy wait in phase is refreshes-per-present + 0.5 periods, by the
+    // slot's push below when the link's grid moves (a window on another display, a link restart); measured on a
+    // steady display it is never over refreshes-per-present periods (performance, 11-16: 144, 100, 60 and 50 Hz, 18 states).
+    // On the free schedule it is one period by construction (at most half a second, the minimized window's 2 Hz).
+    // So no healthy sleep changes. A slot past the bound is NOT TAKEN, and nothing of it is kept: the present counts
+    // one slot and takes the free schedule at the target rate (after in-phase presents that schedule starts now, so
+    // the first such present goes at once and the clock is unpaced for the usual presents). Before: one refresh callback naming a
+    // refresh far ahead (a display changing its rate) was slept towards for good, and Quit hung behind the sleeper.
+    // DisplayLink::onRefresh refuses such callbacks now; this stands for whatever it does not foresee.
+    // A link period outside the sensible range is not used at all (that present takes the free schedule): a bound
+    // written in the link's own period would grow with a bad period.
+    bool linkRefresh = refreshesPerPresent > 0 && DisplayLink::instance().nextRefresh(nowNs, refreshNs, refreshPeriodNs);
+    bool declined = false;   // a far slot, or a link period out of range, was not taken by this present
+    bool inPhase = false;
+    if (linkRefresh && (refreshPeriodNs < DisplayLink::PERIOD_MIN_NS || refreshPeriodNs > DisplayLink::PERIOD_MAX_NS)) {
+        linkRefresh = false;
+        declined = true;
+        _lastSlotNs = 0;
+        noteBoundedSleep(nowNs, 0, refreshPeriodNs, refreshesPerPresent, true);
+    }
+    if (linkRefresh) {
         // In phase with the display: one slot per refresh interval, a fixed phase after the interval's refresh, so
         // the frame is flushed at the same point of every interval and the compositor shows it at the next refresh.
         // The phase, 2 ms: measured on 2026-10-20 (a 144 Hz panel, 6.94 ms intervals, a 120 Hz second display), the
@@ -274,20 +323,29 @@ std::chrono::nanoseconds RefreshRateController::sleepThreadIfNeeded(QThread* thr
         if (_lastSlotNs > 0 && slot <= _lastSlotNs + minimumSpacing) {
             slot += ((_lastSlotNs + minimumSpacing - slot) / refreshPeriodNs + 1) * refreshPeriodNs;
         }
-        // the intervals this slot is on from the last (one as a rule; a lost refresh counts)
-        int64_t advanced = _lastSlotNs > 0 ? (slot - _lastSlotNs + refreshPeriodNs / 2) / refreshPeriodNs : 1;
-        _slotIndex += (uint64_t)std::max<int64_t>(1, advanced);
-        // the counters: a present after its slot overran the one before (it presents at once, in this interval)
-        const int measuredRate = refreshPeriodNs > 0 ? (int)((1000000000LL + refreshPeriodNs / 2) / refreshPeriodNs) : (int)_displayRefreshRate;
-        countPresent(nowNs, Schedule::PHASE, (int)std::max<int64_t>(1, advanced), nowNs > slot ? (int)((nowNs - slot) / 1000) : 0, measuredRate);
-        logSchedule(true, refreshesPerPresent, targetRate, measuredRate, true);
-        _lastSlotNs = slot;
-        _lastDeadlineNs = slot - phase + refreshPeriodNs;   // the refresh at the end of the slot's interval
-        _nextPresent = steady_clock::time_point(nanoseconds(slot));   // in the past for an overrun: no wait
-        _scheduled = false;   // the free schedule restarts from now if the link goes quiet
-        _pacedPeriodNs = refreshPeriodNs;
-        _unpacedPresents = 0;   // the display's own intervals: whole by construction
-    } else {
+        // the bound, BEFORE the slot is counted or kept anywhere (the slot index steps the rides' clock)
+        if (slot - nowNs > (2 * refreshesPerPresent + 1) * refreshPeriodNs) {
+            declined = true;
+            _lastSlotNs = 0;
+            noteBoundedSleep(nowNs, slot - nowNs, refreshPeriodNs, refreshesPerPresent, true);
+        } else {
+            // the intervals this slot is on from the last (one as a rule; a lost refresh counts)
+            int64_t advanced = _lastSlotNs > 0 ? (slot - _lastSlotNs + refreshPeriodNs / 2) / refreshPeriodNs : 1;
+            _slotIndex += (uint64_t)std::max<int64_t>(1, advanced);
+            // the counters: a present after its slot overran the one before (it presents at once, in this interval)
+            const int measuredRate = refreshPeriodNs > 0 ? (int)((1000000000LL + refreshPeriodNs / 2) / refreshPeriodNs) : (int)_displayRefreshRate;
+            countPresent(nowNs, Schedule::PHASE, (int)std::max<int64_t>(1, advanced), nowNs > slot ? (int)((nowNs - slot) / 1000) : 0, measuredRate);
+            logSchedule(true, refreshesPerPresent, targetRate, measuredRate, true);
+            _lastSlotNs = slot;
+            _lastDeadlineNs = slot - phase + refreshPeriodNs;   // the refresh at the end of the slot's interval
+            _nextPresent = steady_clock::time_point(nanoseconds(slot));   // in the past for an overrun: no wait
+            _scheduled = false;   // the free schedule restarts from now if the link goes quiet
+            _pacedPeriodNs = refreshPeriodNs;
+            _unpacedPresents = 0;   // the display's own intervals: whole by construction
+            inPhase = true;
+        }
+    }
+    if (!inPhase) {
         // The free schedule, at the target rate (no refresh signal: Windows, Linux, macOS off the display link, or a
         // throttled rate). Late means the next slot is already behind: a present overran its period. Such a present
         // goes at once and the schedule restarts from it; until the 10-21 review it waited a whole period more
@@ -295,13 +353,22 @@ std::chrono::nanoseconds RefreshRateController::sleepThreadIfNeeded(QThread* thr
         // of periods after the last one, so the clock is reported unpaced (the physics on the wall clock) until
         // presents land in their slots again; likewise when the schedule starts or the rate changes.
         static const int RESUME_PACED_PRESENTS = 8;
+        // A present that declined a far slot above: after in-phase presents _scheduled is false, so the FIRST such
+        // present restarts the schedule here and goes at once. While the far value stands the next ones find this
+        // schedule running and wait their target period: declined presents stay paced, never flat out.
         bool restart = !_scheduled || period != _scheduledPeriod || now >= _nextPresent + period;
         // the counters: off the display's phase; late when the schedule restarts because a present overran its period
         int64_t lateNs = (_scheduled && period == _scheduledPeriod && now >= _nextPresent + period) ?
             duration_cast<nanoseconds>(now - _nextPresent).count() : 0;
         countPresent(nowNs, Schedule::FREE, 0, (int)(lateNs / 1000), _displayRefreshRate);
         _lastDeadlineNs = 0;
-        logSchedule(false, refreshesPerPresent, targetRate, _displayRefreshRate, DisplayLink::instance().isRunning());
+        if (declined) {
+            // its own line says it (noteBoundedSleep): kept out of the schedule line's change key, or good and bad
+            // values in turn would print a pair of schedule lines a present
+            _inPhase = false;
+        } else {
+            logSchedule(false, refreshesPerPresent, targetRate, _displayRefreshRate, DisplayLink::instance().isRunning());
+        }
         if (restart) {
             _scheduled = true;
             _scheduledPeriod = period;
@@ -312,6 +379,13 @@ std::chrono::nanoseconds RefreshRateController::sleepThreadIfNeeded(QThread* thr
             if (_unpacedPresents > 0) {
                 _unpacedPresents--;
             }
+        }
+        // the bound on the free schedule: its wait is at most one period by construction; past two, the slot is
+        // not taken and the schedule restarts from now
+        if (duration_cast<nanoseconds>(_nextPresent - now).count() > 2 * period.count()) {
+            noteBoundedSleep(nowNs, duration_cast<nanoseconds>(_nextPresent - now).count(), 0, refreshesPerPresent, false);
+            _nextPresent = now;
+            _unpacedPresents = RESUME_PACED_PRESENTS;
         }
         _slotIndex++;
         _pacedPeriodNs = period.count();

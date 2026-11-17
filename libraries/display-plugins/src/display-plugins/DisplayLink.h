@@ -56,8 +56,27 @@ public:
     void setTracing(bool on);
     std::vector<uint64_t> takeTrace();
 
-    // the callback (the display link's own thread)
-    void onRefresh(double secondsToOutput, double periodSeconds);
+    // the callback (the display link's own thread). A callback is REFUSED, and stores nothing (not the refresh, not
+    // the period, not "a callback arrived"), when its time stamp's host time is not flagged valid, its period lies
+    // outside PERIOD_MIN_NS to PERIOD_MAX_NS (0 = none reported: the period stored last stands), or its output time lies outside
+    // OUTPUT_LOW_PERIODS to OUTPUT_HIGH_PERIODS periods from now. A signal sending only such callbacks reads quiet
+    // after a quarter second, as a silent one does. (2026-11-16, GitHub #87: a display changing its rate handed out
+    // one refresh far ahead, the present thread slept towards it for good, and Quit hung behind it.)
+    // stampFlags: the time stamp's own flags, for the refusal's log line only.
+    void onRefresh(double secondsToOutput, double periodSeconds, bool hostTimeValid = true, uint64_t stampFlags = 0);
+
+    // The range of a usable callback. The period: what RefreshRateController::getPacedPeriodSeconds calls sensible
+    // (20 to 1000 Hz). The output time, in periods from now: measured healthy at 1.24 to 1.50 periods ahead, never
+    // behind (performance, 2026-11-16: 144, 100, 60 and 50 Hz on two displays, 18 pacing states), so 4 ahead is
+    // over twice the largest healthy value. Behind is accepted to 16 periods: lateness there is the
+    // callback's delivery delay on a loaded machine, not a bad stamp (it is still a true point on the display's
+    // grid, and nextRefresh steps on from it); the low limit only has to stop the far past.
+    static constexpr int64_t PERIOD_MIN_NS = 1000000;
+    static constexpr int64_t PERIOD_MAX_NS = 50000000;
+    static constexpr double OUTPUT_LOW_PERIODS = -16.0;
+    static constexpr double OUTPUT_HIGH_PERIODS = 4.0;
+    // callbacks refused since the process began (any thread; written only when one is refused)
+    uint64_t refusedCallbacks() const { return _refusedCallbacks.load(std::memory_order_relaxed); }
 
 private:
     DisplayLink() = default;
@@ -70,6 +89,10 @@ private:
     std::atomic<int64_t> _periodNs { 0 };
     std::atomic<int64_t> _lastCallbackNs { 0 };
     std::atomic<int64_t> _startedNs { 0 };
+    std::atomic<uint64_t> _refusedCallbacks { 0 };
+    // the refusals' log line, at most one a second (the link's own thread only)
+    int64_t _refusedLoggedNs { 0 };
+    uint64_t _refusedAtLastLog { 0 };
     std::atomic<bool> _tracing { false };
     std::mutex _traceMutex;
     std::vector<uint64_t> _trace;
