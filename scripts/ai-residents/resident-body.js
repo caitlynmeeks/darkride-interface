@@ -36,6 +36,9 @@
     var HEAD_ABOVE_HIPS = 0.6;     // m at scale 1: where another avatar's eyes are, from its position
     var LEAVE_AFTER_S = 60;        // a body whose service went away leaves the world after this
     var IDENTITY_RESENDS = 4;      // until the engine sends an agent's identity when the avatar mixer comes up
+    var FETCHES_WATCHED = 8;       // the clips' fetches watched at once: a newer one lets the oldest go, without an
+                                   // event (each animate replaces the one before: the oldest isn't on show, and the
+                                   // service passes on only the newest one's failed)
 
     // the stock clips (the client's own animations), served to the body by the service at ANIM
     var CLIPS = {
@@ -76,7 +79,7 @@
     var lines = [];                // the ids of the recorded lines asked for, oldest first: the engine reports each
                                    // one's end (Agent.avatarSoundFinished) in that order, a cut-short one included
     var custom = null;             // {re, url, loop, fps}: an animation that replaces walk and idle
-    var fetches = [];              // the animations' clips being fetched: [{re, resource, check}]
+    var fetches = [];              // the animations' clips being fetched, oldest first: [{re, url, resource, check}]
     var gesture = null;            // {clip, until}
     var currentClip = null;
     var perceiveEvery = 0;         // ms; 0: the service doesn't want perception now
@@ -510,16 +513,10 @@
         } catch (e) {
             resource = null;
         }
-        var fetch = { re: re, resource: resource, check: null };
+        var fetch = { re: re, url: url, resource: resource, check: null };
         function done(failed) {
-            var index = fetches.indexOf(fetch);
-            if (index === -1) {
-                return;     // decided already
-            }
-            fetches.splice(index, 1);
-            if (resource) {
-                resource.stateChanged.disconnect(fetch.check);
-                resource.release();
+            if (!letGo(fetch)) {
+                return;     // decided already, or let go
             }
             if (failed) {
                 log("an animation's clip can't be fetched: " + shownAddress(url));
@@ -529,6 +526,11 @@
                     currentClip = null;
                 }
             }
+        }
+        if (fetches.length >= FETCHES_WATCHED) {
+            var oldest = fetches[0];
+            letGo(oldest);
+            log("more than " + FETCHES_WATCHED + " clips being fetched: no longer watching " + shownAddress(oldest.url));
         }
         fetches.push(fetch);
         if (!resource) {
@@ -544,6 +546,22 @@
         };
         resource.stateChanged.connect(fetch.check);
         fetch.check(resource.state);
+    }
+
+    // Stops watching a clip's fetch (the cache's own fetch goes on); false when it was let go already.
+    function letGo(fetch) {
+        var index = fetches.indexOf(fetch);
+        if (index === -1) {
+            return false;
+        }
+        fetches.splice(index, 1);
+        if (fetch.resource) {
+            if (fetch.check) {
+                fetch.resource.stateChanged.disconnect(fetch.check);
+            }
+            fetch.resource.release();
+        }
+        return true;
     }
 
     function animate(speed) {
@@ -615,6 +633,9 @@
     Script.scriptEnding.connect(function () {
         if (linked) {
             notify("bye", { reason: "stopping" });
+        }
+        while (fetches.length > 0) {
+            letGo(fetches[0]);
         }
     });
 
