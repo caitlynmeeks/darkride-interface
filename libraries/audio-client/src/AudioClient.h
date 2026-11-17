@@ -130,7 +130,7 @@ public:
     void selectAudioFormat(const QString& selectedCodecName);
 
     Q_INVOKABLE QString getSelectedAudioFormat() const { return _selectedCodecName; }
-    Q_INVOKABLE bool getNoiseGateOpen() const { return _audioGateOpen; }
+    Q_INVOKABLE bool getNoiseGateOpen() const { return _audioGateOpen.load(); }
     Q_INVOKABLE float getSilentInboundPPS() const { return _silentInbound.rate(); }
     Q_INVOKABLE float getAudioInboundPPS() const { return _audioInbound.rate(); }
     Q_INVOKABLE float getSilentOutboundPPS() const { return _silentOutbound.rate(); }
@@ -489,7 +489,7 @@ private:
     AudioIOStats _stats{ &_receivedAudioStream };
 
     AudioGate* _audioGate { nullptr };
-    bool _audioGateOpen { true };
+    std::atomic<bool> _audioGateOpen { true };  // written on the audio thread, read and closed (on pause) on others
 
     AudioPositionGetter _positionGetter{ DEFAULT_POSITION_GETTER };
     AudioOrientationGetter _orientationGetter{ DEFAULT_ORIENTATION_GETTER };

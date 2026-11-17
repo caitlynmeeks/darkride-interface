@@ -447,7 +447,13 @@ void AudioClient::setAudioPaused(bool pause) {
     if (_audioPaused != pause) {
         _audioPaused = pause;
 
-        if (!_audioPaused) {
+        if (_audioPaused) {
+            // nothing goes out while paused (the loading screen), so the gate reads closed, and a mic pill on screen
+            // doesn't show sending; the first block after resuming opens it again if the visitor is speaking
+            if (_audioGateOpen.exchange(false)) {
+                emit noiseGateClosed();
+            }
+        } else {
             negotiateAudioFormat();
         }
     }
@@ -1388,9 +1394,9 @@ void AudioClient::handleAudioInput(QByteArray& audioBuffer) {
         _lastInputLoudness = (_muted || !audioGateOpen) ? 0.0f : _lastRawInputLoudness;
 
         // detect gate opening and closing
-        bool openedInLastBlock = !_audioGateOpen && audioGateOpen;  // the gate just opened
-        bool closedInLastBlock = _audioGateOpen && !audioGateOpen;  // the gate just closed
-        _audioGateOpen = audioGateOpen;
+        bool wasOpen = _audioGateOpen.exchange(audioGateOpen);  // exchange: a close on pause is seen once, not twice
+        bool openedInLastBlock = !wasOpen && audioGateOpen;  // the gate just opened
+        bool closedInLastBlock = wasOpen && !audioGateOpen;  // the gate just closed
 
         if (openedInLastBlock) {
             emit noiseGateOpened();

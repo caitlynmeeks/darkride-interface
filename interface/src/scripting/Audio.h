@@ -57,7 +57,7 @@ class Audio : public AudioScriptingInterface, protected ReadWriteLockable {
      *     <code>1.0</code> (the onset of clipping). <em>Read-only.</em>
      * @property {boolean} clipping - <code>true</code> if the audio input is clipping, otherwise <code>false</code>.
      * @property {boolean} noiseGateOpen - <code>true</code> while the noise gate lets the microphone's sound through to
-     *     the world (unmuted and loud enough), otherwise <code>false</code>. <em>Read-only.</em> The app's own pages only.
+     *     the world (unmuted and loud enough), otherwise <code>false</code>. <em>Read-only.</em> Not available to a world's scripts.
      * @property {string} context - The current context of the audio: either <code>"Desktop"</code> or <code>"HMD"</code>.
      *     <em>Read-only.</em>
      * @property {object} devices - <em>Read-only.</em>
