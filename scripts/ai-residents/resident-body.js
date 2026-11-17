@@ -491,6 +491,15 @@
         }
     }
 
+    // An address for the log: its scheme and host only (a path or a query can carry a key; the user part too).
+    function shownAddress(url) {
+        var parts = /^([a-z][a-z0-9+.\-]*):\/\/([^\/?#]*)/i.exec(String(url));
+        if (!parts) {
+            return "(not a web address)";
+        }
+        return parts[1].toLowerCase() + "://" + parts[2].slice(parts[2].lastIndexOf("@") + 1);
+    }
+
     // An animation's clip, fetched as it starts (the engine's own load of it shares this fetch): when it can't be
     // fetched, the service hears failed {re, code: "fetch_failed"} and the body goes back to walk or idle, for a
     // played animation; a refused one (play: false) is fetched and reported the same way, and shows nothing.
@@ -513,7 +522,7 @@
                 resource.release();
             }
             if (failed) {
-                log("an animation's clip can't be fetched: " + url);
+                log("an animation's clip can't be fetched: " + shownAddress(url));
                 notify("failed", { re: re, code: "fetch_failed" });
                 if (custom && custom.re === re) {
                     custom = null;
