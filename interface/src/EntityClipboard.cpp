@@ -16,6 +16,7 @@
 #include <AddressManager.h>
 #include <ContentAddresses.h>
 #include <MainWindow.h>
+#include <ScriptNetworkPolicy.h>
 
 #include "Application.h"
 #include "avatar/AvatarManager.h"
@@ -135,14 +136,16 @@ bool EntityClipboard::importEntities(const QString& urlOrFilename, const bool is
         // an import follows the world's rule: into a world that isn't local, an address naming a file on this
         // computer is emptied with a warning (it would show to no one else); a local world keeps it. So does a world
         // that is a file here, for a file from this computer: both are the visitor's own, as the world file's own
-        // addresses are. Only the visitor imports: a world's scripts have no Clipboard (ScriptApiPolicy).
+        // addresses are. Only the visitor imports: a world's scripts have no Clipboard (ScriptApiPolicy). Under the
+        // strict network rule (DARKRIDE_SCRIPT_NETWORK_STRICT=1) every world counts as remote, as for the main tree
         bool refuses = qApp->getEntities()->getTree()->refusesContentFromThisComputer();
         const bool fromHere = ContentAddresses::isOnThisComputer(urlOrFilename);
         const bool worldHere = refuses && worldIsAFileHere();
-        if (worldHere && fromHere) {
+        const bool strict = ScriptNetworkPolicy::isStrict();
+        if (worldHere && fromHere && !strict) {
             refuses = false;
         }
-        _lastImportFromLink = worldHere && !fromHere;
+        _lastImportWhy = !worldHere ? LeftOutWhy::WorldElsewhere : strict ? LeftOutWhy::Strict : LeftOutWhy::FromLink;
         _tree->setRefusesContentFromThisComputer(refuses);
         _tree->takeRefusedAddressesCount();   // counted for this import only
 
@@ -166,9 +169,13 @@ QString EntityClipboard::leftOutWords(const QString& name) const {
     const QString what = QString("%1: %2 left out, as %3 a file on a computer, not an address online")
         .arg(name, count == 1 ? QString("1 address was") : QString("%1 addresses were").arg(count),
              count == 1 ? QString("it names") : QString("each names"));
-    if (_lastImportFromLink) {
+    if (_lastImportWhy == LeftOutWhy::FromLink) {
         return what + QString(" and %1 came from a link. Import a copy saved on this computer, or put the files online "
                               "(Assets, or a web address) and use those addresses.").arg(name);
+    }
+    if (_lastImportWhy == LeftOutWhy::Strict) {
+        return what + ", and the strict network rule is on (DARKRIDE_SCRIPT_NETWORK_STRICT), so every world counts as "
+                      "remote. Put the files online (Assets, or a web address), or start Darkride without the rule.";
     }
     return what + ", and this world isn't opened from a file on this computer. Put the files online (Assets, or a web "
                   "address) and use those addresses.";

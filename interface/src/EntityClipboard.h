@@ -48,7 +48,10 @@ public:
 private:
     EntityTreePointer _tree;
     int _lastImportLeftOut { 0 };
-    bool _lastImportFromLink { false };   // the last import came from a link into a world that is a file here
+    // why the last import left addresses out: the world isn't a file here; the import came from a link into one that
+    // is; or the strict network rule counts every world as remote
+    enum class LeftOutWhy { WorldElsewhere, FromLink, Strict };
+    LeftOutWhy _lastImportWhy { LeftOutWhy::WorldElsewhere };
 };
 
 #endif // hifi_EntityClipboard_h
