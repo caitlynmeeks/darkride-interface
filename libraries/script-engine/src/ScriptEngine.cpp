@@ -282,7 +282,9 @@ QString ScriptEngine::entityScriptRefusal(const QString& entityScript) const {
     if (!url.isLocalFile() || ScriptNetworkPolicy::isAppScript(url)) {
         return QString();
     }
-    return "a file of this machine, in a world that isn't served from it or its network";
+    const QString hint = ScriptNetworkPolicy::untrustedLanWorldHint();
+    return QString("a file of this machine, in a world that isn't served from it or from a computer of your network you "
+                   "trust") + (hint.isEmpty() ? QString() : ". " + hint);
 }
 
 QString ScriptEngine::ruleEntityScriptFetch(const QString& entityScript) {

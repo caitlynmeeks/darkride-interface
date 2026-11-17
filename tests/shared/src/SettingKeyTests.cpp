@@ -56,3 +56,23 @@ void SettingKeyTests::refusedProtected() {
     QVERIFY(Setting::refusedProtected(false, true));
     QVERIFY(!Setting::refusedProtected(false, false));
 }
+
+void SettingKeyTests::protectedKeys() {
+    // the list of computers of the network whose worlds the person trusts: protected however it is written, so no
+    // world's script reads or writes it (refusedProtected: a world's script always), in a world on this computer or
+    // a trusted one too
+    for (const char* key : { "private/network/lanWorldAllowList", "/private//network/lanWorldAllowList/",
+                             "PRIVATE\\network\\LANWORLDALLOWLIST", "\\private\\network\\lanworldallowlist" }) {
+        QVERIFY2(Setting::isProtected(key), key);
+        QVERIFY2(!Setting::neverToScripts(key), key);   // not hidden from the app's own panels, which write it
+    }
+    QVERIFY(Setting::refusedProtected(true, false));
+    // the lists as they were in ScriptSettingsInterface: exact, prefix, suffix, any case
+    for (const char* key : { "RunningScripts", "runningscripts/1/path", "Avatar/fullAvatarURL", "Developer/x",
+                             "private/make/filesPlace", "snapshotsLocation", "Networking/x", "/OpenVR//pad" }) {
+        QVERIFY2(Setting::isProtected(key), key);
+    }
+    for (const char* key : { "myWorld/score", "privateX/y", "Avatars", "LocationNote", "game/level" }) {
+        QVERIFY2(!Setting::isProtected(key), key);
+    }
+}

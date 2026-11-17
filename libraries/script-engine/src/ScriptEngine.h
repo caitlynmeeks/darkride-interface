@@ -150,8 +150,9 @@ public:
     /// running): the claim counts only when the engine loaded such a script itself; otherwise the engine's own
     /// answer.
     virtual QUrl verifiedScriptOrigin(const QString& claimed) const { Q_UNUSED(claimed); return currentScriptOrigin(); }
-    /// Whether this engine's entity scripts may count as local: an entities engine on a client whose world is served
-    /// from this machine or its network, with the strict switch off. Held one way: once the engine has served a world
+    /// Whether this engine's entity scripts may count as local: an entities engine on a client whose world is local
+    /// (ScriptNetworkPolicy::isWorldLocal: this computer, a file here, or a computer of the network the person
+    /// trusts), with the strict switch off. Held one way: once the engine has served a world
     /// that isn't local, it never counts local again (an engine serves one world; the next world gets a new engine).
     bool entityScriptsMayBeLocal() const;
     /// Whether the world this engine's scripts are judged in is local, for the network rule: a client's entities engine

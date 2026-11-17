@@ -10,11 +10,13 @@
 //  addresses it may reach, judged by where the script came from.
 //
 //  A LOCAL script keeps every address, as before: one loaded from this machine (a file, the app's own scripts), one
-//  loaded from an address on this machine or its network, or any script of a world served from this machine or its
-//  network (a sandbox, a world on the home network). A script FROM THE NETWORK (a world on the internet) may use the
-//  web schemes only (http, https, ws, wss, and atp for the world's own asset server) to public hosts: not the files
-//  on this machine, not the services on it or on its network. A host given by name is looked up first and refused
-//  when any of its addresses is private.
+//  loaded from an address on this machine or its network, or any script of a LOCAL WORLD. A local world is one served
+//  from this computer (a loopback address, a sandbox), loaded from a file here, or served from another computer of the
+//  person's network that they chose to trust (the LAN world allow list: addresses only, matched to the connected
+//  server's address). Any other world, one on the home network included, is judged as a world from the internet. A
+//  script FROM THE NETWORK (such a world) may use the web schemes only (http, https, ws, wss, and atp for the world's
+//  own asset server) to public hosts: not the files on this machine, not the services on it or on its network. A host
+//  given by name is looked up first and refused when any of its addresses is private.
 //
 //  DARKRIDE_SCRIPT_NETWORK_STRICT=1 holds every script to the rule, local ones too, except the app's own scripts (for
 //  testing the refusals on one machine with the client's interface still working). Nothing loosens it.
@@ -45,8 +47,37 @@ public:
 
     /// Whether a script loaded from this URL counts as local (this machine, or an address on its network).
     static bool isLocalOrigin(const QUrl& scriptUrl);
-    /// Whether the world the client is in is served from this machine or its network, or loaded from a file here.
+    /// Whether the world the client is in is local: connected, and served from this computer (a loopback address) or
+    /// from an address on the LAN world allow list; or loaded from a file here, or from a web address on this computer
+    /// (localhost, a loopback address) or on the allow list. Before the connection is made, nothing is local.
     static bool isWorldLocal();
+    /// Whether a world server at this address (the connected socket's) counts as local: a loopback address always, an
+    /// address of the person's network only when it is on the allow list. An IPv4 address carried in IPv6 counts as
+    /// the IPv4 address.
+    static bool isWorldAddressLocal(const QHostAddress& address, const QList<QHostAddress>& allowList);
+
+    /// The setting that holds the LAN world allow list: addresses of computers on the person's own network whose
+    /// worlds they trust as their own. Under "private/", so no world's script reads it and no script writes it (the
+    /// app's own panels do).
+    static const QString LAN_WORLD_ALLOW_LIST_SETTING;
+    /// The environment variable that adds to it, read once at start (for test machines).
+    static const char* LAN_WORLD_ALLOW_LIST_ENV;
+    /// The addresses in these entries (separated by commas or spaces): each one IPv4 or IPv6 address of a computer
+    /// on a private network (10/8, 172.16/12, 192.168/16, 100.64/10, IPv6 unique-local or site-local). Names, ranges,
+    /// public, link-local, loopback (local anyway), multicast and reserved addresses are left out; refused gets a line
+    /// for each one that is (not for loopback).
+    static QList<QHostAddress> parseLanWorldAllowList(const QStringList& entries, QStringList* refused = nullptr);
+    /// The allow list now: the environment's entries and the setting's, read each time (a change counts at the next
+    /// decision; an entities engine keeps its first one until the world is loaded again).
+    static QList<QHostAddress> lanWorldAllowList();
+    /// The address of the world the client is connected to when it is on the person's network but not on the allow
+    /// list (so it is judged as a world from the internet); a null address otherwise. For the line that says how to
+    /// trust it, and for a control that adds it.
+    static QHostAddress untrustedLanWorldAddress();
+    /// The sentences for a builder when the world is an untrusted one of the person's network: what happened, why,
+    /// and how to trust it (the environment variable; the setting is written by the app's own panels, as no script
+    /// writes a private/ setting); empty otherwise.
+    static QString untrustedLanWorldHint();
     /// Whether every script but the app's own is held to the rule (DARKRIDE_SCRIPT_NETWORK_STRICT=1).
     static bool isStrict();
     /// Whether a script's address is one of the app's own scripts: qrc, or a file in the app's scripts folder with both

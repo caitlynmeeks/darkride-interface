@@ -13,12 +13,17 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QMutex>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QSet>
 #include <QtCore/QStringList>
 #include <QtNetwork/QHostInfo>
 
 #include <DependencyManager.h>
 #include <PathUtils.h>
 #include <ScriptCaller.h>
+#include <SettingHandle.h>
+#include <SettingManager.h>
 
 #include "NetworkLogging.h"
 #include "NodeList.h"
@@ -48,7 +53,96 @@ bool isPrivateIPv4(quint32 address) {
         || inIPv4Block(address, 0xF0000000u, 4);     // 240/4: reserved, and the broadcast address
 }
 
+// An IPv4 address carried in IPv6 (::ffff:a.b.c.d) as the IPv4 address; an IPv6 address without its scope.
+QHostAddress plainAddress(const QHostAddress& address) {
+    bool isIPv4 = false;
+    const quint32 ipv4 = address.toIPv4Address(&isIPv4);
+    if (isIPv4) {
+        return QHostAddress(ipv4);
+    }
+    QHostAddress plain(address);
+    plain.setScopeId(QString());
+    return plain;
+}
+
+// The address of one computer on a private network, the kind the LAN world allow list holds (a plain address).
+bool isLanComputerAddress(const QHostAddress& plain) {
+    if (plain.protocol() == QAbstractSocket::IPv4Protocol) {
+        const quint32 ipv4 = plain.toIPv4Address();
+        return inIPv4Block(ipv4, 0x0A000000u, 8)        // 10/8
+            || inIPv4Block(ipv4, 0xAC100000u, 12)       // 172.16/12
+            || inIPv4Block(ipv4, 0xC0A80000u, 16)       // 192.168/16
+            || inIPv4Block(ipv4, 0x64400000u, 10);      // 100.64/10: shared address space (carrier-grade NAT, VPNs)
+    }
+    return plain.protocol() == QAbstractSocket::IPv6Protocol && (plain.isUniqueLocalUnicast() || plain.isSiteLocal());
+}
+
+// Where the world the client is in runs: whether it is local, and its address when it is a computer of the person's
+// network that isn't on the allow list.
+struct WorldPlace {
+    bool local { false };
+    QHostAddress untrustedLan;
+};
+
+WorldPlace placeOfWorld() {
+    WorldPlace place;
+    if (ScriptNetworkPolicy::isStrict()) {
+        return place;   // every world counts as remote; nothing loosens it
+    }
+    auto nodeList = DependencyManager::get<NodeList>();
+    if (!nodeList) {
+        return place;
+    }
+    const DomainHandler& domain = nodeList->getDomainHandler();
+    QHostAddress address;
+    if (domain.isServerless()) {
+        // a world loaded from a file here has no host; one from a web address is judged by the address in the link (a
+        // name other than localhost is no address of this computer and none the person chose)
+        const QString host = domain.getHostname().toLower();
+        if (host.isEmpty() || host == "localhost") {
+            place.local = true;
+            return place;
+        }
+        address = QHostAddress(host);
+    } else {
+        if (!domain.isConnected()) {
+            return place;   // before a server answers, an address in a link is only what the link says
+        }
+        address = domain.getIP();
+    }
+    if (address.isNull()) {
+        return place;
+    }
+    const QHostAddress plain = plainAddress(address);
+    if (plain.isLoopback()) {
+        place.local = true;
+        return place;
+    }
+    if (!ScriptNetworkPolicy::isPrivateAddress(plain)) {
+        return place;   // a public address is never on the list, which isn't read
+    }
+    place.local = ScriptNetworkPolicy::isWorldAddressLocal(plain, ScriptNetworkPolicy::lanWorldAllowList());
+    if (!place.local && isLanComputerAddress(plain)) {
+        place.untrustedLan = plain;
+    }
+    return place;
+}
+
+// A line for the log once per text, however often the list is read.
+void logOnce(const QString& line) {
+    static QMutex mutex;
+    static QSet<QString> logged;
+    QMutexLocker locker(&mutex);
+    if (!logged.contains(line)) {
+        logged.insert(line);
+        qCWarning(networking).noquote() << line;
+    }
+}
+
 }  // namespace
+
+const QString ScriptNetworkPolicy::LAN_WORLD_ALLOW_LIST_SETTING = "private/network/lanWorldAllowList";
+const char* ScriptNetworkPolicy::LAN_WORLD_ALLOW_LIST_ENV = "DARKRIDE_LAN_WORLD_ALLOW_LIST";
 
 bool ScriptNetworkPolicy::isPrivateAddress(const QHostAddress& address) {
     if (address.isNull()) {
@@ -116,21 +210,107 @@ bool ScriptNetworkPolicy::isLocalOrigin(const QUrl& scriptUrl) {
 }
 
 bool ScriptNetworkPolicy::isWorldLocal() {
-    auto nodeList = DependencyManager::get<NodeList>();
-    if (!nodeList) {
+    return placeOfWorld().local;
+}
+
+bool ScriptNetworkPolicy::isWorldAddressLocal(const QHostAddress& address, const QList<QHostAddress>& allowList) {
+    if (address.isNull()) {
         return false;
     }
-    const DomainHandler& domain = nodeList->getDomainHandler();
-    const QHostAddress& ip = domain.getIP();
-    if (!ip.isNull()) {
-        return isPrivateAddress(ip);
+    const QHostAddress plain = plainAddress(address);
+    return plain.isLoopback() || allowList.contains(plain);
+}
+
+QList<QHostAddress> ScriptNetworkPolicy::parseLanWorldAllowList(const QStringList& entries, QStringList* refused) {
+    static const QRegularExpression SEPARATORS("[,\\s]+");
+    static const QRegularExpression DOTTED_IPV4("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$");
+    QList<QHostAddress> addresses;
+    auto refuse = [refused](const QString& entry, const QString& why) {
+        if (refused) {
+            refused->append(QString("\"%1\" left out: %2").arg(entry.left(80), why));
+        }
+    };
+    for (const QString& entry : entries) {
+        for (const QString& part : entry.split(SEPARATORS, Qt::SkipEmptyParts)) {
+            QHostAddress address;
+            // an IPv4 address in its four parts only (no "10.1", no octal or hex parts); an IPv6 one as Qt reads it
+            const bool readable = part.contains(':') ? address.setAddress(part)
+                                                     : DOTTED_IPV4.match(part).hasMatch() && address.setAddress(part);
+            if (!readable) {
+                refuse(part, "it isn't one computer's address (names, ranges and patterns can't be trusted)");
+                continue;
+            }
+            const QHostAddress plain = plainAddress(address);
+            if (plain.isLoopback()) {
+                continue;   // this computer: local without the list
+            }
+            if (plain.isLinkLocal()) {
+                refuse(part, "a link-local address changes and belongs to one network port; give the computer's "
+                             "ordinary address on your network");
+                continue;
+            }
+            if (!isLanComputerAddress(plain)) {
+                refuse(part, "only an address on a private network (a computer of your own network) can be trusted");
+                continue;
+            }
+            if (!addresses.contains(plain)) {
+                addresses.append(plain);
+            }
+        }
     }
-    const QString host = domain.getHostname().toLower();
-    if (host.isEmpty()) {
-        return domain.isServerless();   // a world loaded from a file on this machine
+    return addresses;
+}
+
+QList<QHostAddress> ScriptNetworkPolicy::lanWorldAllowList() {
+    static const QList<QHostAddress> fromEnvironment = [] {
+        QStringList refused;
+        const QList<QHostAddress> list =
+            parseLanWorldAllowList({ qEnvironmentVariable(LAN_WORLD_ALLOW_LIST_ENV) }, &refused);
+        for (const QString& line : refused) {
+            logOnce(QString("%1: %2").arg(LAN_WORLD_ALLOW_LIST_ENV, line));
+        }
+        if (!list.isEmpty()) {
+            QStringList shown;
+            for (const QHostAddress& address : list) {
+                shown.append(address.toString());
+            }
+            logOnce(QString("Worlds on these computers of the network count as local (%1): %2")
+                        .arg(LAN_WORLD_ALLOW_LIST_ENV, shown.join(", ")));
+        }
+        return list;
+    }();
+    QList<QHostAddress> list = fromEnvironment;
+    if (DependencyManager::isSet<Setting::Manager>()) {
+        Settings settings;
+        QStringList refused;
+        // a list, or one text with commas or spaces (what a console line gives)
+        for (const QHostAddress& address :
+             parseLanWorldAllowList(settings.value(LAN_WORLD_ALLOW_LIST_SETTING).toStringList(), &refused)) {
+            if (!list.contains(address)) {
+                list.append(address);
+            }
+        }
+        for (const QString& line : refused) {
+            logOnce(QString("%1: %2").arg(LAN_WORLD_ALLOW_LIST_SETTING, line));
+        }
     }
-    const QHostAddress address(host);
-    return address.isNull() ? isLocalHostName(host) : isPrivateAddress(address);
+    return list;
+}
+
+QHostAddress ScriptNetworkPolicy::untrustedLanWorldAddress() {
+    return placeOfWorld().untrustedLan;
+}
+
+QString ScriptNetworkPolicy::untrustedLanWorldHint() {
+    const QHostAddress address = untrustedLanWorldAddress();
+    if (address.isNull()) {
+        return QString();
+    }
+    const QString shown = address.toString();
+    return QString("This world runs on another computer of your network (%1), not on this one, so it's treated like a "
+                   "world from the internet. If that computer is yours, trust it: start Darkride with the environment "
+                   "variable %2=%1.")
+        .arg(shown, LAN_WORLD_ALLOW_LIST_ENV);
 }
 
 bool ScriptNetworkPolicy::isStrict() {
@@ -319,7 +499,13 @@ QString ScriptNetworkPolicy::refusalLine(const QUrl& origin, const QUrl& target,
         const QString text = url.toDisplayString();
         return text.length() > MAX_SHOWN ? text.left(MAX_SHOWN) + "..." : text;
     };
-    return QString("%1 may not reach %2: %3. A script from the network uses web addresses to public hosts only; "
-                   "a script loaded from this machine, or a world served from it or its network, keeps every address.")
-        .arg(origin.isEmpty() ? QString("a script") : shown(origin), shown(target), reason);
+    QString line = QString("%1 may not reach %2: %3. A script from the network uses web addresses to public hosts only; "
+                           "a script loaded from this machine, or a world served from it or from a computer of your "
+                           "network you trust, keeps every address.")
+                       .arg(origin.isEmpty() ? QString("a script") : shown(origin), shown(target), reason);
+    const QString hint = untrustedLanWorldHint();
+    if (!hint.isEmpty()) {
+        line += " " + hint;
+    }
+    return line;
 }

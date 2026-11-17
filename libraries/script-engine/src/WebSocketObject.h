@@ -153,7 +153,7 @@ public:
  * <p>On a person's client, a script that came over the network (a world's script) may connect to public hosts only: not to
  * services on that computer or on its network. A refused connection fails as an unreachable one does (onerror, then onclose
  * with code 1006), with the reason in the script's log. A script loaded from the computer itself, or any script of a world
- * served from that computer or its network, keeps every address.</p>
+ * served from that computer or from a computer of its network the person trusts, keeps every address.</p>
  *
  * @class WebSocket
  * @param {string} url - The URL to connect to.

@@ -20,6 +20,7 @@ private slots:
     void normalizedKey();
     void neverToScripts();
     void refusedProtected();
+    void protectedKeys();
 };
 
 #endif // hifi_SettingKeyTests_h

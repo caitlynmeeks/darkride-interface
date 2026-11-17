@@ -36,6 +36,11 @@ private slots:
     void everyWebRequestRuled();
     void worldLeft();
     void ruledDownloadNeverCarriesTheLogin();
+    void lanWorldAllowListEntries_data();
+    void lanWorldAllowListEntries();
+    void lanWorldAllowListRefusals();
+    void worldAddresses();
+    void lanWorldAllowListSettingIsProtected();
 };
 
 #endif // hifi_ScriptNetworkPolicyTests_h
