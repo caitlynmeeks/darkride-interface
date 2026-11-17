@@ -92,6 +92,7 @@
 #include "scripting/DesktopScriptingInterface.h"
 #include "scripting/DiskCacheScriptingInterface.h"
 #include "avatar/AvatarThumbnails.h"
+#include "avatar/OutOfBoundsRespawn.h"
 #include "ui/Skins.h"
 #include "ui/PanelTheme.h"
 #include "ui/CodeEditor.h"
@@ -354,6 +355,7 @@ void registerApplicationServices(int listenPort, const QString& defaultScriptsOv
     DependencyManager::set<ChatScriptingInterface>();
     DependencyManager::set<DiskCacheScriptingInterface>();
     DependencyManager::set<AvatarThumbnails>();    // the QML panels' avatar pictures
+    DependencyManager::set<OutOfBoundsRespawn>();  // a fall off a world's open edge comes back to its arrival point (#93)
     DependencyManager::set<PanelTheme>();          // the QML panels' colour scheme
     DependencyManager::set<Skins>();               // skins (ui/Skins.h), put on once the main window exists
     DependencyManager::set<Panels>();              // the window's panels by name (ui/Panels.h)

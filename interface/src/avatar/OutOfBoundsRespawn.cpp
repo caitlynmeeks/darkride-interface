@@ -1,0 +1,148 @@
+//
+//  OutOfBoundsRespawn.cpp
+//  interface/src/avatar
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//
+
+#include "OutOfBoundsRespawn.h"
+
+#include <AddressManager.h>
+#include <EntityScriptingInterface.h>
+#include <EntityTree.h>
+#include <GLMHelpers.h>
+#include <PickFilter.h>
+#include <RegisteredMetaTypes.h>
+
+#include "Application.h"
+#include "AvatarManager.h"
+#include "DomainSession.h"
+#include "InterfaceLogging.h"
+#include "MyAvatar.h"
+#include "scripting/WindowScriptingInterface.h"
+
+namespace {
+
+const int CHECK_MS = 500;
+// falling this long without a break (each check lower than the one before) counts; no speed, so a slow fall in a
+// world with low gravity counts the same
+const int FALLING_CHECKS = 6;  // 3 s
+// and this far below where the person last stood on something (meters)
+const float BELOW_STOOD = 100.0f;
+// zones the ray passes through on the way down, looked past: a pickable zone is no floor
+const int MAX_ZONES_PASSED = 4;
+
+}  // namespace
+
+OutOfBoundsRespawn::OutOfBoundsRespawn() {
+    _timer.setInterval(CHECK_MS);
+    connect(&_timer, &QTimer::timeout, this, &OutOfBoundsRespawn::check);
+    _timer.start();
+}
+
+void OutOfBoundsRespawn::restartFall() {
+    _fallingChecks = 0;
+    if (auto myAvatar = DependencyManager::get<AvatarManager>()->getMyAvatar()) {
+        _lastHeight = myAvatar->getWorldPosition().y;
+    }
+}
+
+void OutOfBoundsRespawn::check() {
+    auto myAvatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
+    if (!myAvatar) {
+        return;
+    }
+    if (!_watchingAvatar) {
+        // a teleport (go to, a hop inside the world, the respawn itself) starts the count again
+        connect(myAvatar.get(), &MyAvatar::positionGoneTo, this, &OutOfBoundsRespawn::restartFall);
+        _watchingAvatar = true;
+    }
+
+    const glm::vec3 position = myAvatar->getWorldPosition();
+    const bool lower = position.y < _lastHeight;
+    _lastHeight = position.y;
+
+    // nothing until the world has finished arriving; each arrival (a new world too) starts afresh where it lands
+    if (!qApp->getDomainSession().isPhysicsEnabled()) {
+        _arrived = false;
+        _fallingChecks = 0;
+        return;
+    }
+    if (!_arrived) {
+        _arrived = true;
+        _stoodHeight = position.y;
+        _respawnedSinceStanding = false;
+        _fallingChecks = 0;
+        return;
+    }
+
+    // seated (a vehicle's driver or a seat's: the vehicle is the world's), or passing through floors on purpose
+    if (myAvatar->isSeated() || !myAvatar->getCollisionsEnabled()) {
+        _fallingChecks = 0;
+        return;
+    }
+    const auto* controller = myAvatar->getCharacterController();
+    if (!controller) {
+        return;
+    }
+    switch (controller->getState()) {
+        case CharacterController::State::Ground:
+            _stoodHeight = position.y;
+            _respawnedSinceStanding = false;
+            _fallingChecks = 0;
+            return;
+        case CharacterController::State::InAir:
+            break;
+        default:  // taking off, flying or hovering, seated
+            _fallingChecks = 0;
+            return;
+    }
+
+    _fallingChecks = lower ? _fallingChecks + 1 : 0;
+    if (_fallingChecks < FALLING_CHECKS || position.y > _stoodHeight - BELOW_STOOD || _respawnedSinceStanding) {
+        return;
+    }
+    if (solidBelow(position)) {
+        return;
+    }
+
+    // a world whose arrival point has nothing below it would bring the person back again and again: once, until
+    // they stand on something
+    _respawnedSinceStanding = true;
+    _fallingChecks = 0;
+    qCDebug(interfaceapp) << "Out-of-bounds respawn: nothing solid below" << position << "after falling"
+                          << (_stoodHeight - position.y) << "m below where the avatar last stood; back to the arrival point";
+    DependencyManager::get<AddressManager>()->handleLookupString(INDEX_PATH);
+    // mary's words (draft): what happened, and that it's already handled
+    DependencyManager::get<WindowScriptingInterface>()->displayAnnouncement(
+        tr("You fell off the edge of the world, so we brought you back to where you arrived."));
+}
+
+bool OutOfBoundsRespawn::solidBelow(const glm::vec3& position) const {
+    auto entities = DependencyManager::get<EntityScriptingInterface>();
+    EntityTreePointer tree = entities->getEntityTree();
+    if (!tree) {
+        return true;  // can't tell: do nothing
+    }
+    // the world's own solid things, roughly (their bounds, not their triangles): a terrain counts, a zone doesn't
+    const PickFilter filter(PickFilter::getBitMask(PickFilter::FlagBit::DOMAIN_ENTITIES) |
+                            PickFilter::getBitMask(PickFilter::FlagBit::COLLIDABLE) |
+                            PickFilter::getBitMask(PickFilter::FlagBit::COARSE));
+    const PickRay down(position, -Vectors::UNIT_Y);
+    QVector<EntityItemID> passed;
+    for (int look = 0; look <= MAX_ZONES_PASSED; look++) {
+        const RayToEntityIntersectionResult hit =
+            entities->evalRayIntersectionVector(down, filter, QVector<EntityItemID>(), passed);
+        if (!hit.intersects) {
+            return false;
+        }
+        EntityItemPointer entity = tree->findEntityByID(hit.entityID);
+        if (!entity || entity->getType() != EntityTypes::Zone) {
+            return true;
+        }
+        passed.push_back(hit.entityID);
+    }
+    return true;  // zone after zone: leave it be
+}
