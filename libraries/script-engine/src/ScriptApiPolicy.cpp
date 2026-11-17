@@ -159,8 +159,6 @@ const QHash<QByteArray, QSet<QByteArray>> ALLOWED_AFTER_WORLD_LEFT {
     { "ConsoleScriptingInterface", {} }
 };
 
-// The signals a script of a world that was left still hears; every other signal of every class stops reaching it the
-// moment its world is left. Add an entry only with its reason.
 // Calls the app records with their caller's world, the visitor's own scripts included (setCallNoter), so that it undoes
 // a world's when the world is left.
 const QHash<QByteArray, QSet<QByteArray>> NOTED_CALLS {
@@ -174,6 +172,8 @@ ScriptApiPolicy::CallNoter& callNoter() {
     return noter;
 }
 
+// The signals a script of a world that was left still hears; every other signal of every class stops reaching it the
+// moment its world is left. Add an entry only with its reason.
 const QHash<QByteArray, QSet<QByteArray>> KEPT_DELIVERIES_AFTER_WORLD_LEFT {
     // the engine tells the script that it ends: where its ending code runs
     { "ScriptEngine", { "scriptEnding" } },
