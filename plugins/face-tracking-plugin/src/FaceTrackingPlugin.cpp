@@ -215,6 +215,18 @@ const quint64 ARM_SIDE_FRAMES = 3;    // the latest look: every other frame, and
 const float ARM_NEARER = 0.5f;        // where both arms end at a hand, the nearer wrist says, at most this share as far
 // against the hand model's word, the arm's wrist this near (palm lengths) and this well seen: a well-seen arm's wrist sits
 // within 0.2 of the hand's in test photos, and a misplaced one 1.15 away was the wrong word on test footage
+// a shown wrist is kept this near its shoulder, of the arm's length (Body::place)
+const float REACH_SHARE = 0.98f;
+// where the elbow points, from the body model's arm: its depth (ahead or behind) counts this much against what the
+// picture shows across and up, and it's fully believed once seen this far off the line from the shoulder to the hand
+// across the picture (the sine of the upper arm's angle off that line: 0.35 is about 20 degrees)
+const float ELBOW_DEPTH_TRUST = 0.3f;
+const float ELBOW_ACROSS_SURE = 0.35f;
+// and while the body model's arm briefly doesn't end at the hand (a frame or a few, on stills too), its last say on
+// the elbow is kept this many camera frames (half a second) instead of the elbow snapping to hang and back (11-17)
+const quint64 ARM_POLE_HOLD_FRAMES = 15;
+// an elbow doesn't swing round its arm faster than this (radians a second): a faster change is the camera's
+const float POLE_MAX_TURN = glm::radians(300.0f);
 const float ARM_SIDE_MATCH = 0.75f;
 const float ARM_SIDE_VISIBILITY = 0.5f;
 const int ARM_SIDE_VOTES = 3;         // hand frames in a row the body model says a hand followed is the other (0.1 s)
@@ -315,6 +327,19 @@ float angleBetween(const glm::quat& a, const glm::quat& b) {
 
 float angleBetweenDirections(const glm::vec3& a, const glm::vec3& b) {  // both of length 1
     return std::acos(glm::clamp(glm::dot(a, b), -1.0f, 1.0f));
+}
+
+// a direction turned toward another by at most this angle (both of length 1)
+glm::vec3 turnToward(const glm::vec3& from, const glm::vec3& to, float maxRadians) {
+    const float angle = angleBetweenDirections(from, to);
+    if (angle <= maxRadians) {
+        return to;
+    }
+    glm::vec3 axis = glm::cross(from, to);
+    if (glm::length(axis) < 1.0e-6f) {  // opposite: about any axis across it
+        axis = glm::cross(from, std::abs(from.x) < 0.9f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f));
+    }
+    return glm::normalize(glm::angleAxis(maxRadians, glm::normalize(axis)) * from);
 }
 
 // a direction part way from one to another (both of length 1)
@@ -450,23 +475,24 @@ struct Body {
         return jointFrame(glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f));
     }
 
-    // where a hand's wrist is shown: within the arm's reach and not behind the body, then out of the head and the chest
-    glm::vec3 place(int side, glm::vec3 wrist, const HandShape& shape) const {
-        const float REACH = 0.98f;  // a straight arm's elbow flickers
+    // where a hand's wrist is shown: not behind the body, out of the head and the chest, and within reachShare of the
+    // arm's reach (a straight arm's elbow flickers)
+    glm::vec3 place(int side, glm::vec3 wrist, const HandShape& shape, float reachShare) const {
         wrist.z = std::min(wrist.z, mostBehind);
-        const glm::vec3 fromShoulder = wrist - shoulders[side];
-        if (reach[side] > 0.0f && glm::length(fromShoulder) > REACH * reach[side]) {
-            wrist = shoulders[side] + REACH * reach[side] * glm::normalize(fromShoulder);
-        }
         // only nearer: the camera saw where the hand is across and up and down, and is unsure only of how near it is;
         // a hand held to the face is in front of it
         const glm::vec3 AHEAD(0.0f, 0.0f, -1.0f);
-        // out of one, a hand may be pushed into another: twice round settles it
+        // out of one, a hand may be pushed into another, and pushed ahead past the arm's reach: twice round, the reach
+        // last. A wrist the arm can't reach straightens the elbow, and the IK doesn't settle on it: the wrist hunts
         const int ROUNDS = 2;
         for (int round = 0; round < ROUNDS; round++) {
             wrist += pushOut(wrist, shape, faceCenter, faceRadius, AHEAD) * AHEAD;
             wrist += pushOut(wrist, shape, skullCenter, skullRadius, AHEAD) * AHEAD;
             wrist += pushOut(wrist, shape, chestAxis, chestRadius, AHEAD, true, chestBottom, chestTop) * AHEAD;
+            const glm::vec3 fromShoulder = wrist - shoulders[side];
+            if (reach[side] > 0.0f && glm::length(fromShoulder) > reachShare * reach[side]) {
+                wrist = shoulders[side] + reachShare * reach[side] * glm::normalize(fromShoulder);
+            }
         }
         return wrist;
     }
@@ -574,6 +600,17 @@ bool FaceTrackingPlugin::activate() {
     if (_swapSidesTest) {
         qCInfo(faceTracking) << "DARKRIDE_FACE_TRACKING_SWAP_HANDS=1: the hand model's left and right swapped (a test)";
     }
+    const float reachTest = _stillTest ? qEnvironmentVariable("DARKRIDE_FACE_TRACKING_REACH").toFloat() : 0.0f;
+    _reachShare = reachTest > 0.0f && reachTest <= 1.0f ? reachTest : REACH_SHARE;
+    if (_reachShare != REACH_SHARE) {
+        qCInfo(faceTracking) << "DARKRIDE_FACE_TRACKING_REACH: the hands kept within" << _reachShare
+                             << "of the arm's reach (a test)";
+    }
+    _poleOffTest = _stillTest && qEnvironmentVariable("DARKRIDE_FACE_TRACKING_POLE") == "0";
+    if (_poleOffTest) {
+        qCInfo(faceTracking) << "DARKRIDE_FACE_TRACKING_POLE=0: hands placed by the arms, no elbow direction sent, the"
+                             << "IK guesses it (a test)";
+    }
     _hideWristsTest = _stillTest && qEnvironmentVariable("DARKRIDE_FACE_TRACKING_HIDE_WRISTS") == "1";
     if (_hideWristsTest) {
         qCInfo(faceTracking) << "DARKRIDE_FACE_TRACKING_HIDE_WRISTS=1: the body model's wrists taken as unseen"
@@ -679,6 +716,7 @@ void FaceTrackingPlugin::releaseHand(int side) {
     _handShown[side] = false;
     _handIn[side] = 0.0f;
     _handSentValid[side] = false;
+    _armPoleValid[side] = false;
     // the tracker's numbers start again with it: what was shown on this side is forgotten
     _trackSides.erase(std::remove_if(_trackSides.begin(), _trackSides.end(),
                                      [side](const TrackSide& known) { return known.side == side; }),
@@ -1122,16 +1160,32 @@ void FaceTrackingPlugin::trackHands(const FaceTracker::Output& output,
             const float toHandLength = glm::length(toHand);
             if (toHandLength > 1.0e-4f) {
                 const glm::vec3 along = toHand / toHandLength;
-                const glm::vec3 bend = arm.upper - glm::dot(arm.upper, along) * along;
+                glm::vec3 bend = arm.upper - glm::dot(arm.upper, along) * along;
+                // one camera is least sure of how near the elbow is: its ahead-or-behind flipped every few frames on
+                // moving arms, and the IK's elbow swung round the arm by up to 142 degrees with it (arms-1113, 11-17).
+                // The avatar's x and y are across the picture and up it; z is depth
+                bend.z *= ELBOW_DEPTH_TRUST;
+                // and an elbow seen barely off the line from the shoulder to the hand, across the picture, points at
+                // the camera or away from it, and says little of which way: it gives way to the rest
+                const float acrossPicture = glm::length(glm::vec2(bend.x, bend.y));
+                const float sure = glm::clamp(acrossPicture / ELBOW_ACROSS_SURE, 0.0f, 1.0f);
                 // against a bend's sine: a straight arm's elbow turns smoothly to the rest
                 const float REST_SHARE = 0.15f;
                 const glm::vec3 pole = bend + REST_SHARE * restPole(side);
                 if (glm::length(pole) > 1.0e-4f) {
-                    measured.pole = mixDirections(measured.pole, glm::normalize(pole), elbowShare);
+                    measured.pole = mixDirections(measured.pole, glm::normalize(pole), elbowShare * sure);
                 }
             }
-        } else if (armEndsHere) {
-            _elbowOutFrames[side]++;
+            _armPole[side] = measured.pole;
+            _armPoleFrame[side] = output.frame;
+            _armPoleValid[side] = true;
+        } else {
+            if (armEndsHere) {
+                _elbowOutFrames[side]++;
+            }
+            if (_armPoleValid[side] && output.frame - _armPoleFrame[side] <= ARM_POLE_HOLD_FRAMES) {
+                measured.pole = _armPole[side];
+            }
         }
         measured.rotation = jointFrame(points[HandLandmarker::MIDDLE_FINGER_MCP] - fromWrist, palmOut);
         for (int i = 0; i < HandLandmarker::NUM_LANDMARKS; i++) {
@@ -1259,12 +1313,12 @@ void FaceTrackingPlugin::updateHands(float deltaTime, const controller::InputCal
         pose.rotation = glm::slerp(pose.rotation, target.rotation, ease);
         // the eased place is kept as is, and only what's shown is kept out of the body
         const glm::vec3 wrist = glm::mix(body.restPosition(side),
-                                         body.place(side, pose.position, target.shape), in);
+                                         body.place(side, pose.position, target.shape, _reachShare), in);
         const glm::quat rest = Body::restRotation(side);
         HandTarget shown;
         shown.position = wrist;
         shown.rotation = glm::slerp(rest, pose.rotation, in);
-        pose.pole = mixDirections(pose.pole, target.pole, ease);
+        pose.pole = turnToward(pose.pole, mixDirections(pose.pole, target.pole, ease), POLE_MAX_TURN * deltaTime);
         shown.pole = mixDirections(restPole(side), pose.pole, in);
         for (int finger = 0; finger < NUM_FINGERS; finger++) {
             for (int joint = 0; joint < JOINTS_PER_FINGER; joint++) {
@@ -1297,7 +1351,7 @@ void FaceTrackingPlugin::updateHands(float deltaTime, const controller::InputCal
         _inputDevice->_poseStateMap[HAND_CHANNELS[side]] = controller::Pose(sent.position, sent.rotation);
         // the elbow's direction goes to this computer's IK only: what the others see is the arm it makes (none: the IK
         // guesses it)
-        if (_armsOn) {
+        if (_armsOn && !_poleOffTest) {
             _inputDevice->_poseStateMap[POLE_CHANNELS[side]] = controller::Pose(sent.pole, glm::quat());
         }
         for (int finger = 0; finger < NUM_FINGERS; finger++) {

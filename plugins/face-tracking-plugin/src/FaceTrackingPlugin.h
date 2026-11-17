@@ -104,6 +104,11 @@ private:
     // DARKRIDE_FACE_TRACKING_HIDE_WRISTS=1 with a still: the body model's wrists unseen, as a hand behind the head's
     // is, so only the elbows can say which hand is which
     bool _hideWristsTest { false };
+    // DARKRIDE_FACE_TRACKING_REACH=<share> with a still: how near its shoulder a hand is kept, of the arm's length (a
+    // test; else REACH_SHARE)
+    float _reachShare { 1.0f };
+    // DARKRIDE_FACE_TRACKING_POLE=0 with a still: hands placed by the arms, no elbow direction sent (a test)
+    bool _poleOffTest { false };
     bool _inVR { false };
     QJsonArray _cameras;
     QElapsedTimer _camerasListed;
@@ -148,6 +153,11 @@ private:
     std::array<HandSpeeds, 2> _handSpeeds;
     std::array<HandTarget, 2> _handSent;  // as last given to the avatar, fingers relative to the joint before each
     std::array<bool, 2> _handSentValid { { false, false } };
+    // the elbow's direction the body model's arm last gave each side, and the camera frame: held through a brief
+    // dropout of the arm (ARM_POLE_HOLD_FRAMES)
+    std::array<glm::vec3, 2> _armPole { { glm::vec3(0.0f), glm::vec3(0.0f) } };
+    std::array<quint64, 2> _armPoleFrame { { 0, 0 } };
+    std::array<bool, 2> _armPoleValid { { false, false } };
     std::array<bool, 2> _handShown { { false, false } };
     std::array<float, 2> _sinceHand { { 0.0f, 0.0f } };
     std::array<float, 2> _handIn { { 0.0f, 0.0f } };  // 0 at the arm's rest, 1 where the camera sees the hand
