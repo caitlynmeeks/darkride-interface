@@ -40,6 +40,16 @@ var EventBridge;
 				deviceName = deviceName.trim().toLowerCase();
 				if (deviceName == "") deviceName = "default";
 
+				// a page with no player has nothing to send to a device: asking for the device list
+				// below would start the web engine's audio and camera (video capture) services, two
+				// processes, for nothing. A player added later asks again (the observer below).
+				if (
+					document.getElementsByTagName("video").length == 0 &&
+					document.getElementsByTagName("audio").length == 0
+				) {
+					return;
+				}
+
 				// qt-builder/patches/chromium-override-audio-output-permission.patch
 				// allows enumerating output devices without the microphone permission
 				// await navigator.mediaDevices
