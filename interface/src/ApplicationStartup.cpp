@@ -1745,6 +1745,9 @@ void Application::init() {
         DependencyManager::get<controller::UserInputMapper>()->removeWorldMappings(world);
         getOverlays().removeWorld2DOverlays(world);
         DependencyManager::get<SelectionScriptingInterface>()->removeWorldLists(world);
+        // a shape one of the world's pages asked for goes with it (a leftover "wait" would read as the app being
+        // busy); a page still under the pointer asks again at its next mouse move
+        _windowCursor.setPageShape(Qt::ArrowCursor);
     };
     connect(getEntities().data(), &EntityTreeRenderer::worldLeft, this, removeWorldsThings);
     connect(getEntities().data(), &EntityTreeRenderer::worldScriptsStopped, this, removeWorldsThings);
