@@ -119,15 +119,21 @@ private:
     // no window a world put there is. This filter is asked before the desktop's own (it is installed after it, at the
     // start), so a press kept here reaches no window.
     static bool overAppPanel(const QPointF& point) {
-        return desktopSays("isPointOnWindow", point) && !desktopSays("isPointOnWorldWindow", point);
+        // a desktop that can't be asked whether a window is a world's (one without the question) gets the careful
+        // answer: it is, and the click is kept
+        return desktopSays("isPointOnWindow", point, false) && !desktopSays("isPointOnWorldWindow", point, true);
     }
 
-    static bool desktopSays(const char* question, const QPointF& point) {
+    // `unasked`: the answer when there is no desktop or it doesn't know the question
+    static bool desktopSays(const char* question, const QPointF& point, bool unasked) {
         auto offscreenUi = DependencyManager::get<OffscreenUi>();
         QObject* desktop = offscreenUi ? offscreenUi->getDesktop() : nullptr;
         QVariant result;
-        return desktop && QMetaObject::invokeMethod(desktop, question, Qt::DirectConnection,
-            Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, QVariant(point))) && result.toBool();
+        if (!desktop || !QMetaObject::invokeMethod(desktop, question, Qt::DirectConnection,
+                Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, QVariant(point)))) {
+            return unasked;
+        }
+        return result.toBool();
     }
 
     QPointer<QWidget> _view;
@@ -197,7 +203,8 @@ void selfTest(Watcher* watcher, QWidget* view, int mode) {
     if (mode == 2 || mode == 3) {
         at = QPointF(view->width() / 2.0, view->height() / 2.0);
         qCDebug(interfaceapp) << "FocusClick self-test: at the view's centre the desktop says: a window"
-            << Watcher::desktopSays("isPointOnWindow", at) << ", a world's window" << Watcher::desktopSays("isPointOnWorldWindow", at);
+            << Watcher::desktopSays("isPointOnWindow", at, false) << ", a world's window"
+            << Watcher::desktopSays("isPointOnWorldWindow", at, true);
         toFront();
         click(Qt::LeftButton);
         if (mode == 2) {
