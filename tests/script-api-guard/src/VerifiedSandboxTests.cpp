@@ -931,6 +931,22 @@ void VerifiedSandboxTests::testAnimationOverridesAreNotedWithTheirWorld() {
     QCOMPARE(noted[3].method, QByteArray("restoreRoleAnimation"));
 }
 
+void VerifiedSandboxTests::testAvatarMenuParametersAreNotAWorlds() {
+    // a world's script reads the avatar's menu and parameters and sets none; the worn avatar's own scripts set them
+    // (their engine's gate asks allowsForWornAvatarScripts), and nothing else the list denies
+    const QMetaObject* avatar = &MyAvatar::staticMetaObject;
+    QVERIFY(ScriptApiPolicy::allowsClass(avatar));
+    QVERIFY(ScriptApiPolicy::deniesMethod(avatar, "setAvatarParameter"));
+    QVERIFY(!ScriptApiPolicy::deniesMethod(avatar, "getAvatarParameter"));
+    QVERIFY(!ScriptApiPolicy::deniesMethod(avatar, "getAvatarMenu"));
+    QVERIFY(ScriptApiPolicy::allowsForWornAvatarScripts(avatar, "setAvatarParameter"));
+    for (const char* member : { "setDisplayName", "setSkeletonModelURL", "useFullAvatarURL", "setAnimGraphUrl" }) {
+        QVERIFY2(ScriptApiPolicy::deniesMethod(avatar, member), member);
+        QVERIFY2(!ScriptApiPolicy::allowsForWornAvatarScripts(avatar, member), member);
+    }
+    QVERIFY(!ScriptApiPolicy::allowsForWornAvatarScripts(&ConsoleScriptingInterface::staticMetaObject, "clear"));
+}
+
 void VerifiedSandboxTests::testWorldScriptStartsNoScript() {
     // Script.load starts another script; Script.include and the rest of Script stay (an imported avatar's gesture
     // script uses resolvePath and scriptEnding). The policy is asked with the engine's own class, WasmScriptEngine

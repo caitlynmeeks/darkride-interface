@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -527,4 +528,123 @@ void ScriptStopTests::testAWorldsConsoleClearIsRefused() {
     QVERIFY2(!script.hasLine("cleared"), qPrintable(script.report()));
     const QString refusal = "refused: " + ScriptApiPolicy::refusalLine("ConsoleScriptingInterface", "clear");
     QVERIFY2(!script.lines().filter(refusal).isEmpty(), qPrintable(script.report()));
+}
+
+// --- the avatar's menu parameters, with the same real guest -------------------------------------------------------
+
+namespace {
+
+// reads the avatar's menu and one parameter, then sets that parameter, and says how each went
+const char* const PARAMETER_SCRIPT = R"(
+    print("menu " + typeof MyAvatar.getAvatarMenu().parameters);
+    print("read " + MyAvatar.getAvatarParameter("GestureLeft"));
+    try {
+        print("set " + MyAvatar.setAvatarParameter("GestureLeft", 3));
+    } catch (e) {
+        print("refused: " + e.message);
+    }
+    Script.stop();
+)";
+
+// runs the parameter script to its end with the stand-in as its MyAvatar; the reads must have gone through
+void runParameterScript(RunningScript& script, MyAvatar& avatar) {
+    script.engine->registerGlobalObject("MyAvatar", &avatar);
+    script.engine->runInThread();
+    QTRY_VERIFY2_WITH_TIMEOUT(script.isDone(), qPrintable(script.report()), SCRIPT_WAIT_MS);
+    script.engine->waitTillDoneRunning();
+    QVERIFY2(script.hasLine("menu object"), qPrintable(script.report()));
+    QVERIFY2(script.hasLine("read 2"), qPrintable(script.report()));
+}
+
+QString parameterRefusal() {
+    return "refused: " + ScriptApiPolicy::refusalLine("MyAvatar", "setAvatarParameter");
+}
+
+} // namespace
+
+// The visitor's own script (no world): it sets the parameter.
+void ScriptStopTests::testTheVisitorsScriptSetsAvatarParameters() {
+    MyAvatar avatar;
+    RunningScript script(PARAMETER_SCRIPT);
+    runParameterScript(script, avatar);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(avatar.sets(), 1);
+    QVERIFY2(script.hasLine("set true"), qPrintable(script.report()));
+}
+
+// The worn avatar's own script: an engine of the AVATAR type, run as a world (as ScriptEngines::loadAvatarScript makes
+// it) sets its avatar's parameter, as an imported avatar's gesture script does.
+void ScriptStopTests::testTheWornAvatarsScriptSetsAvatarParameters() {
+    MyAvatar avatar;
+    RunningScript script(PARAMETER_SCRIPT);
+    script.engine->setType(ScriptEngine::Type::AVATAR);
+    script.engine->setWorldId(ScriptCaller::newWorld());
+    runParameterScript(script, avatar);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(avatar.sets(), 1);
+    QVERIFY2(script.hasLine("set true"), qPrintable(script.report()));
+    QVERIFY2(script.lines().filter(parameterRefusal()).isEmpty(), qPrintable(script.report()));
+}
+
+// A world's entity script: the set is refused with its one line, and the reads stay.
+void ScriptStopTests::testAWorldsEntityScriptCantSetAvatarParameters() {
+    MyAvatar avatar;
+    RunningScript script(new WasmScriptEngine(ScriptEngine::ENTITY_CLIENT_SCRIPT, PARAMETER_SCRIPT, "about:parameter-test"));
+    script.engine->setWorldId(ScriptCaller::newWorld());
+    runParameterScript(script, avatar);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(avatar.sets(), 0);
+    QCOMPARE(script.lines().filter(parameterRefusal()).size(), 1);
+}
+
+// Any other client engine run as a world (not the worn avatar's: Make's link is one) is refused as a world's script is.
+void ScriptStopTests::testAnotherEngineOfAWorldCantSetAvatarParameters() {
+    MyAvatar avatar;
+    RunningScript script(PARAMETER_SCRIPT);
+    script.engine->setWorldId(ScriptCaller::newWorld());
+    QVERIFY(script.engine->getType() != ScriptEngine::Type::AVATAR);
+    runParameterScript(script, avatar);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QCOMPARE(avatar.sets(), 0);
+    QCOMPARE(script.lines().filter(parameterRefusal()).size(), 1);
+}
+
+// The engine's gate is made as it starts running and reads its type then, so the app types an avatar's engine before
+// that: ScriptEngines::loadAvatarScript's engine is already AVATAR, with its world, when it is launched (the
+// initializers run just before its thread starts).
+void ScriptStopTests::testAnAvatarScriptsEngineIsTypedBeforeItRuns() {
+    struct Seen {
+        std::atomic<int> launches { 0 };
+        std::atomic<bool> avatarType { false };
+        std::atomic<bool> running { true };
+    };
+    auto seen = std::make_shared<Seen>();
+    const int world = ScriptCaller::newWorld();
+    auto scriptEngines = DependencyManager::get<ScriptEngines>();
+    // stays registered for later engines: it looks only at this test's world
+    scriptEngines->registerScriptInitializer([seen, world](ScriptEnginePointer engine) {
+        if (engine->getWorldId() == world) {
+            ++seen->launches;
+            seen->avatarType = engine->getType() == ScriptEngine::Type::AVATAR;
+            seen->running = engine->isRunning();
+        }
+    });
+    // no address: nothing to fetch, so it is launched at once
+    ScriptEnginePointer engine = scriptEngines->loadAvatarScript(QUrl(), world);
+    QVERIFY(engine);
+    QCOMPARE(seen->launches.load(), 1);
+    QVERIFY(seen->avatarType);
+    QVERIFY(!seen->running);
+    QCOMPARE(engine->getType(), ScriptEngine::Type::AVATAR);
+    QCOMPARE(engine->getWorldId(), world);
+    stopFromAnotherThread(engine.data());
+    engine->waitTillDoneRunning();
 }

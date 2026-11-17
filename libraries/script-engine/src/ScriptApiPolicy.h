@@ -51,6 +51,10 @@ namespace ScriptApiPolicy {
     // on it; for one with a deny-list, the listed ones. Walks the ancestry (a subclass inherits its base's lists).
     bool deniesMethod(const QMetaObject* meta, const QByteArray& name);
 
+    // A method deniesMethod refuses a world's scripts that the scripts of the avatar the visitor wears may still call
+    // (their engine is ScriptEngine::Type::AVATAR, and its gate asks this): what reaches only that avatar's own settings.
+    bool allowsForWornAvatarScripts(const QMetaObject* meta, const QByteArray& name);
+
     // A property a world's script may not write (an allow-listed class: every property not listed as writable).
     bool deniesPropertyWrite(const QMetaObject* meta, const QByteArray& name);
 

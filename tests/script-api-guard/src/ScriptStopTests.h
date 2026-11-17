@@ -12,12 +12,15 @@
 #ifndef hifi_ScriptStopTests_h
 #define hifi_ScriptStopTests_h
 
+#include <atomic>
+
 #include <QtTest/QtTest>
 
 /// A script stopped from another thread, as the app stops scripts at a quit and a reload: its scriptEnding handlers
 /// run to their end with the host's answers reaching them, and only the deadline at a quit ends them early. A world
 /// that was left runs nothing more. Also, with the same real guest: console.clear empties the Script Log for the
-/// visitor's own script and is refused to a world's.
+/// visitor's own script and is refused to a world's; the avatar's menu parameters are set only by the visitor's own
+/// scripts and the worn avatar's own, and read by every script.
 class ScriptStopTests : public QObject {
     Q_OBJECT
 private slots:
@@ -37,6 +40,30 @@ private slots:
     void testATopLevelSpinOfALeftWorldEndsAtOnce();
     void testConsoleClearEmptiesTheScriptLog();
     void testAWorldsConsoleClearIsRefused();
+    void testTheVisitorsScriptSetsAvatarParameters();
+    void testTheWornAvatarsScriptSetsAvatarParameters();
+    void testAWorldsEntityScriptCantSetAvatarParameters();
+    void testAnotherEngineOfAWorldCantSetAvatarParameters();
+    void testAnAvatarScriptsEngineIsTypedBeforeItRuns();
+};
+
+/// MyAvatar's avatar-menu members under its class name (the policy judges a class by its name; the test doesn't link
+/// the app): counts the sets that reach it.
+class MyAvatar : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE QVariantMap getAvatarMenu() const { return { { "parameters", QVariantList() } }; }
+    Q_INVOKABLE bool setAvatarParameter(const QString& name, float value) {
+        if (name == "GestureLeft" && value == 3.0f) {
+            ++_sets;
+        }
+        return true;
+    }
+    Q_INVOKABLE float getAvatarParameter(const QString&) const { return 2.0f; }
+    int sets() const { return _sets; }
+
+private:
+    std::atomic<int> _sets { 0 };
 };
 
 /// A signal for a script to connect to: a call that reaches it through a connected signal, as Messages and Controller
