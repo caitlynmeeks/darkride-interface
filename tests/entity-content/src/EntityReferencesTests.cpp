@@ -115,7 +115,8 @@ void EntityReferencesTests::testPasteKeepsACarOnItsCopiedTrack() {
     EntityTreePointer clipboard(new EntityTree());
     clipboard->createRootElement();
     clipboard->setIsServerlessMode(true);    // a paste adds to the other tree only: no packets
-    QVERIFY(clipboard->readFromMap(QJsonDocument::fromJson(json.toUtf8()).toVariant().toMap()));
+    QVariantMap clipboardMap = QJsonDocument::fromJson(json.toUtf8()).toVariant().toMap();
+    QVERIFY(clipboard->readFromMap(clipboardMap));
     EntityTreePointer world(new EntityTree());
     world->createRootElement();
 
