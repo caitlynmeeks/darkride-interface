@@ -172,6 +172,12 @@ void evalFragShading(out vec3 diffuse, out vec3 specular,
     specular = shading.xyz;
 }
 
+<@if not SHADING_NO_SCATTERING@>
+// Skin (subsurface scattering) shading: its two lookup tables and its parameters. A shader that never lights skin
+// (the procedural templates' forward and translucent variants) defines SHADING_NO_SCATTERING before its includes and
+// leaves all of this out: the Beckmann table's texture slot is the reflection probes' in those programs, and the
+// parameters' buffer slot is the procedural's standard inputs', and a module compiled at run time, with no optimizer
+// to drop the unused pair, may not name two variables at one binding.
 <$declareBeckmannSpecular()$>
 <@include SubsurfaceScattering.slh@>
 <$declareSubsurfaceScatteringBRDF()$>
@@ -212,6 +218,7 @@ void evalFragShadingScattering(out vec3 diffuse, out vec3 specular,
     specular = vec3(specularBrdf.x);
     diffuse *= mix(vec3(1.0), albedo, isAlbedoEnabled());
 }
+<@endif@>
 
 void evalFragShadingGloss(out vec3 diffuse, out vec3 specular,
     float metallic, vec3 fresnel, SurfaceData surface, vec3 albedo) {

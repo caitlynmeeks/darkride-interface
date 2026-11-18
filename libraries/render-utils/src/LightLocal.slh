@@ -16,8 +16,13 @@
 <@include LocalShadow.slh@>
 
 <$declareLightBuffer(256)$>
+<@if SHADING_NO_SCATTERING@>
+<$declareLightingPoint()$>
+<$declareLightingSpot()$>
+<@else@>
 <$declareLightingPoint(supportScattering)$>
 <$declareLightingSpot(supportScattering)$>
+<@endif@>
 
 // The point and spot lights reaching a fragment: those of its screen tile that are in its depth bin too
 // (LightClusterGrid.slh), each clipped to its volume (and a spot's cone), shadowed and masked by its cookie, then
@@ -31,7 +36,9 @@ vec4 evalLocalLighting(LightCluster cluster, vec3 fragWorldPos, vec3 fragWorldPo
     vec3 fragDiffuse = vec3(0.0);
 
     // Compute the rougness into gloss2 once:
+<@if not SHADING_NO_SCATTERING@>
     bool withScattering = (fragScattering * isScatteringEnabled() > 0.0);
+<@endif@>
 
     for (int word = cluster.wordMin; word <= cluster.wordMax; word++) {
         uint bits = lightCluster_word(cluster, word);
@@ -93,12 +100,17 @@ vec4 evalLocalLighting(LightCluster cluster, vec3 fragWorldPos, vec3 fragWorldPo
             vec3 lightEnergy = radialAttenuation * angularAttenuation * shadow * cookie * getLightIrradiance(light);
 
             // Eval shading
+<@if SHADING_NO_SCATTERING@>
+            // no skin shading in this program (ShadingModel.slh); fragScattering and the curvatures are not read
+            evalFragShadingGloss(diffuse, specular, fragMetallic, fragFresnel, surface, fragAlbedo);
+<@else@>
             if (withScattering) {
                 evalFragShadingScattering(diffuse, specular, fragMetallic, fragFresnel, surface, fragAlbedo,
                                           fragScattering, midNormalCurvature, lowNormalCurvature );
             } else {
                evalFragShadingGloss(diffuse, specular, fragMetallic, fragFresnel, surface, fragAlbedo);
             }
+<@endif@>
 
             diffuse *= lightEnergy;
             specular *= lightEnergy;
