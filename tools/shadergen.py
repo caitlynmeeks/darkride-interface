@@ -175,6 +175,9 @@ def processCommand(line):
     if args.spirv_opt:
         # the pinned SPIRV-Tools built for this machine (cmake/externals/spirv-tools-host): one version everywhere
         spirvOptExec = args.spirv_opt
+    if args.spirv_cross:
+        # the pinned SPIRV-Cross built for this machine, the same way (Windows' vcpkg port was an older one)
+        spirvCrossExec = args.spirv_cross
     params = line.split(';')
     dialect = params.pop(0)
     variant = params.pop(0)
@@ -242,6 +245,23 @@ def processCommand(line):
         spirvCrossArgs = [spirvCrossExec, '--output', glslFile, spirvFile, '--version', spirvCrossDialect]
         if (dialect == '410'): spirvCrossArgs.append('--no-420pack-extension')
         executeSubprocess(spirvCrossArgs)
+        # spirv-cross writes 'unsupported_<opcode>' into the text for an instruction it cannot express in this
+        # dialect; the SPIR-V validator cannot see that, and the text then fails only in a driver at run time
+        # (Windows OpenGL, 51 programs, 2026-11-18). The build stops here instead, naming the shader. The outputs go
+        # first, so the next build makes them again and stops again instead of keeping them as up to date; the text
+        # is kept beside them as <shader>.glsl.unsupported (no rule reads it) to show which instruction it was.
+        keptText = glslFile + '.unsupported'
+        with open(glslFile, 'r', errors='replace') as generated:
+            unsupported = 'unsupported_' in generated.read()
+        if unsupported:
+            os.replace(glslFile, keptText)
+            for output in outputFiles + [upoptSpirvFile]:
+                if os.path.exists(output):
+                    os.remove(output)
+            raise RuntimeError('spirv-cross could not express an instruction ("unsupported_" in its {} text): {}'.format(
+                dialect, keptText))
+        if os.path.exists(keptText):
+            os.remove(keptText)
     else:
         # This logic is necessary because cmake will agressively keep re-executing the shadergen 
         # code otherwise
@@ -277,6 +297,12 @@ def optimizerExec():
         return args.tools_dir + '/spirv-opt'
     return args.tools_dir + '/spirv-tools/spirv-opt'
 
+def crossCompilerVersion():
+    # the pinned SPIRV-Cross's tag and commit when given; the 2020 tool has no --version, so else its path
+    if args.spirv_cross:
+        return args.spirv_cross_version or args.spirv_cross
+    return args.tools_dir + '/spirv-cross'
+
 def optimizerVersion():
     # The pinned tools' tag and commit when given: a source build's --version line carries its build time, which
     # differs on every machine and every rebuild
@@ -287,6 +313,7 @@ def toolsStamp():
     # from the stamp of the last run every shader is made again; a source-only check would keep the old modules.
     return json.dumps({
         'spirv-opt': optimizerVersion(),
+        'spirv-cross': crossCompilerVersion(),
         'target-env': args.spirv_target or '',
         'flags': '-O',
     }, sort_keys=True)
@@ -334,8 +361,8 @@ def outputsHash(commands):
         with open(f, 'rb') as data:
             digest.update(data.read())
         digest.update(b'\0')
-    text = 'shader outputs: {} files, sha256 {} (optimizer: {}; target: {})'.format(
-        len(files), digest.hexdigest(), optimizerVersion(), args.spirv_target or 'default')
+    text = 'shader outputs: {} files, sha256 {} (optimizer: {}; cross-compiler: {}; target: {})'.format(
+        len(files), digest.hexdigest(), optimizerVersion(), crossCompilerVersion(), args.spirv_target or 'default')
     with open(os.path.join(args.build_dir, 'shaders-sha256.txt'), 'w') as out:
         out.write(text + '\n')
     print(text, flush=True)
@@ -381,6 +408,8 @@ parser.add_argument('--spirv-val', type=str, default='', help='A validator to ru
 parser.add_argument('--spirv-target', type=str, default='', help='The target environment for the optimizer and the validator (e.g. vulkan1.0)')
 parser.add_argument('--spirv-val-mode', type=str, default='fail', choices=['report', 'fail'], help='Invalid modules: report them, or fail the build')
 parser.add_argument('--tools-version', type=str, default='', help='The pinned tools\' version, printed and part of the tools stamp')
+parser.add_argument('--spirv-cross', type=str, default='', help='The cross-compiler to run instead of the tools folder\'s (the pinned host build)')
+parser.add_argument('--spirv-cross-version', type=str, default='', help='The pinned cross-compiler\'s version, printed and part of the tools stamp')
 
 # Windows: a tool that can't load a DLL fails with an error code instead of opening a dialog that nobody
 # answers on a build machine (the children inherit this)
