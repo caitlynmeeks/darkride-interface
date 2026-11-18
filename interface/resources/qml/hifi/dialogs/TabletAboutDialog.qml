@@ -81,7 +81,7 @@ Rectangle {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            text: "Darkride is made in the Canary Islands, on solar power,\nby Caitlyn Meeks, a small team of AI helpers,\nand brilliant community contributors world-wide."
+            text: "Darkride is made in the Canary Islands, on solar power,\nby Caitlyn Meeks, a small team of AI helpers,\nand brilliant community contributors worldwide."
             size: 13
             color: root.muted
         }
