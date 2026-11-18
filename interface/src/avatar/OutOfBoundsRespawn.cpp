@@ -44,6 +44,7 @@ OutOfBoundsRespawn::OutOfBoundsRespawn() {
 
 void OutOfBoundsRespawn::restartFall() {
     _fallingChecks = 0;
+    _nextLookHeight = std::numeric_limits<float>::max();
     if (auto myAvatar = DependencyManager::get<AvatarManager>()->getMyAvatar()) {
         _lastHeight = myAvatar->getWorldPosition().y;
     }
@@ -75,6 +76,7 @@ void OutOfBoundsRespawn::check() {
         _stoodHeight = position.y;
         _respawnedSinceStanding = false;
         _fallingChecks = 0;
+        _nextLookHeight = std::numeric_limits<float>::max();
         return;
     }
 
@@ -92,6 +94,7 @@ void OutOfBoundsRespawn::check() {
             _stoodHeight = position.y;
             _respawnedSinceStanding = false;
             _fallingChecks = 0;
+            _nextLookHeight = std::numeric_limits<float>::max();
             return;
         case CharacterController::State::InAir:
             break;
@@ -104,7 +107,12 @@ void OutOfBoundsRespawn::check() {
     if (_fallingChecks < FALLING_CHECKS || position.y > _stoodHeight - BELOW_STOOD || _respawnedSinceStanding) {
         return;
     }
+    if (position.y > _nextLookHeight) {
+        return;
+    }
     if (solidBelow(position)) {
+        // a long drop onto a floor: look again only another fall's height lower, not every check
+        _nextLookHeight = position.y - BELOW_STOOD;
         return;
     }
 
@@ -115,9 +123,9 @@ void OutOfBoundsRespawn::check() {
     qCDebug(interfaceapp) << "Out-of-bounds respawn: nothing solid below" << position << "after falling"
                           << (_stoodHeight - position.y) << "m below where the avatar last stood; back to the arrival point";
     DependencyManager::get<AddressManager>()->handleLookupString(INDEX_PATH);
-    // mary's words (draft): what happened, and that it's already handled
+    // mary's words (11-17): no one's fault (often a kart), and where the person is now; nothing left to do
     DependencyManager::get<WindowScriptingInterface>()->displayAnnouncement(
-        tr("You fell off the edge of the world, so we brought you back to where you arrived."));
+        tr("You went over the edge of the world, so you're back where you arrived."));
 }
 
 bool OutOfBoundsRespawn::solidBelow(const glm::vec3& position) const {
