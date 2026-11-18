@@ -161,6 +161,9 @@ public:
     void raise() { _display.raise(); }
 
     WindowCursor& getWindowCursor() { return _windowCursor; }   // the system cursor over the window (WindowCursor.h)
+    // the shape a web page under the pointer asks for; called by name from libraries/ui (OffscreenQmlSurface,
+    // QmlWindowClass, TabletScriptingInterface: updateCursor), from any thread
+    Q_INVOKABLE void updateSystemCursor(const Qt::CursorShape cursor) { _windowCursor.setPageShape(cursor); }
 
     ViewState& getViewState() { return _viewState; }   // the camera and what it sees: the view frustums, the conical views (ViewState.h)
     const ViewState& getViewState() const { return _viewState; }
