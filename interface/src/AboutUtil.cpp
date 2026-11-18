@@ -22,9 +22,10 @@
 #include "Application.h"
 
 AboutUtil::AboutUtil(QObject *parent) : QObject(parent) {
-    QLocale locale;
-    _dateConverted = QDate::fromString(BuildInfo::BUILD_TIME, "dd/MM/yyyy").
-            toString(locale.dateFormat(QLocale::ShortFormat));
+    // the month spelled out ("November 18, 2026", the voice guide's form for dates): it can't be misread in any
+    // country, where the system's short form gave "11/18/26" on some computers; in English, as the rest of the box
+    _dateConverted = QLocale(QLocale::English).toString(QDate::fromString(BuildInfo::BUILD_TIME, "dd/MM/yyyy"),
+                                                        QStringLiteral("MMMM d, yyyy"));
 }
 
 AboutUtil *AboutUtil::getInstance() {
