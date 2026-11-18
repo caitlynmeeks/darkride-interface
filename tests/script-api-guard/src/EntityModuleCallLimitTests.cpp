@@ -1,0 +1,280 @@
+//
+//  EntityModuleCallLimitTests.cpp
+//  tests/script-api-guard
+//
+//  Created by scripting on 2026-11-18.
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//
+
+#include "EntityModuleCallLimitTests.h"
+
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <thread>
+
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QFile>
+
+#include <AddressManager.h>
+#include <DependencyManager.h>
+#include <NodeList.h>
+#include <ResourceManager.h>
+#include <HostInterface.h>
+#include <WasmRuntime.h>
+#include <WasmScriptEngine.h>
+
+QTEST_GUILESS_MAIN(EntityModuleCallLimitTests)
+
+namespace {
+
+const int LIMIT_MS = 5000;          // WasmInstance::Limits' call time limit, which an entity module gets
+const int LATE_MS = 3000;           // how much later than the limit a call may end and still count as ended by it
+const int WATCHDOG_MS = 20000;      // a call still running then is ended by the test itself, and the row fails
+
+// A script module with three entry points that take a payload as the engine's do: `spin` never returns; `sayThenSpin`
+// prints "poke" (a call to the host) and then never returns; `answer` returns at once.
+const char* MODULE_TEXT = R"((module
+  (import "darkride" "log" (func $log (param i32 i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 16) "poke")
+  (func (export "alloc") (param i32) (result i32) i32.const 1024)
+  (func (export "free") (param i32 i32))
+  (func (export "script_start"))
+  (func (export "script_stop"))
+  (func (export "spin") (param i32 i32) (result i64) (loop $again (br $again)) unreachable)
+  (func (export "sayThenSpin") (param i32 i32) (result i64)
+    (call $log (i32.const 0) (i32.const 16) (i32.const 4))
+    (loop $again (br $again))
+    unreachable)
+  (func (export "answer") (param i32 i32) (result i64) i64.const 0)))";
+
+// an entities engine in which a test starts entity modules as the engine starts them when their bytes arrive (no
+// world, no guest)
+class ModulesEngine : public WasmScriptEngine {
+public:
+    ModulesEngine() : WasmScriptEngine(ENTITY_CLIENT_SCRIPT, NO_SCRIPT, "about:Entities 1") {
+        connect(this, &ScriptEngine::errorMessage, this, [this](const QString& message, const QString&) { errors.append(message); });
+        connect(this, &ScriptEngine::printedMessage, this, [this](const QString& message, const QString&) { printed.append(message); });
+    }
+    ModuleInstancePointer start(const QString& url) {
+        lastError.clear();
+        auto module = runtime()->compileText(MODULE_TEXT, lastError);
+        return module ? entityModuleInstance(url, module, lastError) : nullptr;
+    }
+    ModuleInstancePointer startBytes(const QString& url, const QByteArray& bytes) {
+        lastError.clear();
+        return entityModuleInstance(url, bytes, lastError);
+    }
+    QString lastError;
+    QStringList errors;     // the script log's error lines
+    QStringList printed;    // and its printed lines
+};
+
+struct Outcome {
+    bool returned { false };    // the call's own answer
+    qint64 elapsedMS { 0 };
+    bool endedByTheTest { false };
+    QString error;
+};
+
+// One call into the module the way the engine calls an entry point (HostInterface::callWithPayload), timed. A
+// call still running after WATCHDOG_MS is ended by the test (requestStop, from another thread), so that a limit
+// that does not hold shows as a failed row and not as a test program that never ends.
+Outcome timedCall(const WasmScriptEngine::ModuleInstancePointer& module, const QString& entry, const QVariant& payload) {
+    Outcome outcome;
+    std::atomic<bool> over { false };
+    std::atomic<bool> fired { false };
+    WasmInstance* instance = module->instance.get();
+    std::thread watchdog([&over, &fired, instance] {
+        for (int waited = 0; waited < WATCHDOG_MS && !over.load(); waited += 50) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (!over.load()) {
+            fired = true;
+            instance->requestStop();
+        }
+    });
+    QElapsedTimer timer;
+    timer.start();
+    QVariant result;
+    outcome.returned = module->host->callWithPayload(entry, payload, result, outcome.error);
+    outcome.elapsedMS = timer.elapsed();
+    over = true;
+    watchdog.join();
+    outcome.endedByTheTest = fired.load();
+    return outcome;
+}
+
+void record(const char* row, const Outcome& outcome, const ModulesEngine& engine, const WasmScriptEngine::ModuleInstancePointer& module) {
+    qInfo().noquote() << "CALL-LIMIT" << row << "| the call returned" << (outcome.returned ? "true" : "false") << "after"
+                      << outcome.elapsedMS << "ms | ended by the test's own stop:" << (outcome.endedByTheTest ? "YES" : "no")
+                      << "| the call's error:" << (outcome.error.isEmpty() ? QString("(none)") : outcome.error);
+    qInfo().noquote() << "CALL-LIMIT" << row << "| the instance's own call time limit:" << module->instance->limits().callTimeout.count()
+                      << "ms | the module is running:" << (module->running ? "yes" : "no")
+                      << "| retired:" << (module->retired ? "yes" : "no")
+                      << "| the script log's error lines:" << (engine.errors.isEmpty() ? QString("(none)") : engine.errors.join(" || "));
+}
+
+// what every row expects of a call that never returns
+#define VERIFY_ENDED_BY_THE_LIMIT(outcome, engine, module) \
+    QVERIFY2(!outcome.endedByTheTest, "the limit did not end the call: the test's own stop did, after 20 s"); \
+    QVERIFY(!outcome.returned); \
+    QVERIFY2(outcome.elapsedMS >= LIMIT_MS - 200 && outcome.elapsedMS <= LIMIT_MS + LATE_MS, qPrintable(QString::number(outcome.elapsedMS))); \
+    QCoreApplication::processEvents(); \
+    QVERIFY2(!engine.errors.isEmpty(), "the script log has no line about the call"); \
+    QVERIFY(!module->running)
+
+} // namespace
+
+void EntityModuleCallLimitTests::initTestCase() {
+    DependencyManager::set<ResourceManager>(false);
+    DependencyManager::set<AddressManager>();
+    DependencyManager::set<NodeList>(NodeType::Agent, INVALID_PORT);
+}
+
+// the control: nothing but the loop
+void EntityModuleCallLimitTests::testACallPastItsLimitEnds() {
+    ModulesEngine engine;
+    auto module = engine.start("https://example.invalid/spin.wasm");
+    QVERIFY2(module, qPrintable(engine.lastError));
+    Outcome outcome = timedCall(module, "spin", QVariantMap());
+    record("spin", outcome, engine, module);
+    VERIFY_ENDED_BY_THE_LIMIT(outcome, engine, module);
+}
+
+// the module calls the host (it prints) inside the same call, before the loop
+void EntityModuleCallLimitTests::testACallPastItsLimitEndsAfterAHostCall() {
+    ModulesEngine engine;
+    auto module = engine.start("https://example.invalid/say-then-spin.wasm");
+    QVERIFY2(module, qPrintable(engine.lastError));
+    Outcome outcome = timedCall(module, "sayThenSpin", QVariantMap());
+    record("say, then spin", outcome, engine, module);
+    qInfo().noquote() << "CALL-LIMIT say, then spin | the script log's printed lines:" << (engine.printed.isEmpty() ? QString("(none)") : engine.printed.join(" || "));
+    VERIFY_ENDED_BY_THE_LIMIT(outcome, engine, module);
+}
+
+// a second module of the same engine answers a call after the first was ended
+void EntityModuleCallLimitTests::testAnotherModuleRunsOnAfterwards() {
+    ModulesEngine engine;
+    auto first = engine.start("https://example.invalid/first.wasm");
+    auto second = engine.start("https://example.invalid/second.wasm");
+    QVERIFY2(first && second, qPrintable(engine.lastError));
+    Outcome outcome = timedCall(first, "sayThenSpin", QVariantMap());
+    record("first of two", outcome, engine, first);
+    VERIFY_ENDED_BY_THE_LIMIT(outcome, engine, first);
+    QVERIFY(second->running);
+    Outcome answer = timedCall(second, "answer", QVariantMap());
+    record("second of two", answer, engine, second);
+    QVERIFY2(answer.returned, qPrintable(answer.error));
+    QVERIFY(answer.elapsedMS < 1000);
+    QVERIFY(second->running);
+    // the ended module, called again: refused at once (no second wait)
+    Outcome again = timedCall(first, "answer", QVariantMap());
+    record("first of two, called again", again, engine, first);
+    QVERIFY(!again.endedByTheTest);
+    QVERIFY2(again.elapsedMS < 1000, qPrintable(QString::number(again.elapsedMS)));
+    QVERIFY(!again.returned);
+}
+
+// A module built with the Rust library, its bytes named by DARKRIDE_CALL_LIMIT_MODULE (both rows are skipped without
+// it), loaded and called with the payloads the engine sends an entity script: entity_load, then entity_call of its
+// method "run" with one list of words as the arguments.
+namespace {
+
+struct BuiltModule {
+    ModulesEngine engine;
+    WasmScriptEngine::ModuleInstancePointer module;
+    const QString url { "https://example.invalid/built.wasm" };
+    QString problem;
+
+    bool start() {
+        const QString path = qEnvironmentVariable("DARKRIDE_CALL_LIMIT_MODULE");
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            problem = "cannot read " + path;
+            return false;
+        }
+        const QByteArray bytes = file.readAll();
+        qInfo().noquote() << "CALL-LIMIT built module |" << path << "|" << bytes.size() << "bytes, sha256"
+                          << QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+        module = engine.startBytes(url, bytes);
+        problem = engine.lastError;
+        return module != nullptr;
+    }
+    Outcome load(const QString& entity) {
+        QVariantMap payload;
+        payload["entity"] = entity;
+        payload["url"] = url;
+        return timedCall(module, "entity_load", payload);
+    }
+    Outcome run(const QString& entity, const QStringList& words) {
+        QVariantMap payload;
+        payload["entity"] = entity;
+        payload["method"] = "run";
+        payload["args"] = QVariantList { words };
+        return timedCall(module, "entity_call", payload);
+    }
+    void printLog(const char* row) {
+        qInfo().noquote() << "CALL-LIMIT" << row << "| the script log's printed lines:"
+                          << (engine.printed.isEmpty() ? QString("(none)") : engine.printed.join(" || "));
+    }
+};
+
+} // namespace
+
+// one entity: a ping, then the call that never returns
+void EntityModuleCallLimitTests::testABuiltModuleCalledAsAnEntityScript() {
+    if (qEnvironmentVariable("DARKRIDE_CALL_LIMIT_MODULE").isEmpty()) {
+        QSKIP("DARKRIDE_CALL_LIMIT_MODULE names no module");
+    }
+    BuiltModule built;
+    QVERIFY2(built.start(), qPrintable(built.problem));
+    const QString entity = QUuid::createUuid().toString();
+    Outcome loaded = built.load(entity);
+    record("built, short: entity_load", loaded, built.engine, built.module);
+    QVERIFY2(loaded.returned, qPrintable(loaded.error));
+    Outcome pinged = built.run(entity, { "ping", "row" });
+    record("built, short: ping", pinged, built.engine, built.module);
+    QVERIFY2(pinged.returned, qPrintable(pinged.error));
+    QVERIFY(built.module->running);
+    Outcome hung = built.run(entity, { "hang", "row" });
+    record("built, short: hang", hung, built.engine, built.module);
+    built.printLog("built, short");
+    VERIFY_ENDED_BY_THE_LIMIT(hung, built.engine, built.module);
+}
+
+// The same with what an entity script module of a world has behind it by then: two entities of the one module,
+// pings to both, and a "name" call (the module is told which entity to name as the one running) right before the
+// call that never returns. It differs from the row above by the second entity, the earlier pings and the name call.
+void EntityModuleCallLimitTests::testABuiltModuleOfTwoEntitiesNamingOne() {
+    if (qEnvironmentVariable("DARKRIDE_CALL_LIMIT_MODULE").isEmpty()) {
+        QSKIP("DARKRIDE_CALL_LIMIT_MODULE names no module");
+    }
+    BuiltModule built;
+    QVERIFY2(built.start(), qPrintable(built.problem));
+    const QString x = QUuid::createUuid().toString();
+    const QString y = QUuid::createUuid().toString();
+    for (const QString& entity : { x, y }) {
+        Outcome loaded = built.load(entity);
+        record("built, long: entity_load", loaded, built.engine, built.module);
+        QVERIFY2(loaded.returned, qPrintable(loaded.error));
+    }
+    // pings to both first: x, y, x, y
+    for (const QString& entity : { x, y, x, y }) {
+        Outcome pinged = built.run(entity, { "ping", entity == x ? "x" : "y" });
+        record("built, long: ping", pinged, built.engine, built.module);
+        QVERIFY2(pinged.returned, qPrintable(pinged.error));
+    }
+    QVERIFY(built.module->running);
+    Outcome named = built.run(x, { "name", "x", x });
+    record("built, long: name its own entity", named, built.engine, built.module);
+    QVERIFY2(named.returned, qPrintable(named.error));
+    Outcome hung = built.run(x, { "hang", "x" });
+    record("built, long: hang", hung, built.engine, built.module);
+    built.printLog("built, long");
+    VERIFY_ENDED_BY_THE_LIMIT(hung, built.engine, built.module);
+}

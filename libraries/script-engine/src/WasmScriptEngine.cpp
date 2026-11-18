@@ -556,9 +556,11 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
     instance->target = std::make_shared<InstanceCallbackTarget>(this, instance);
     instance->codec->setCallbackTarget(instance->target);
     WasmInstance::Limits instanceLimits = limits;
-    if (_runsJavaScript && module->interruption() == WasmRuntime::Interruption::Epoch) {
+    if (_runsJavaScript && !entityModule && module->interruption() == WasmRuntime::Interruption::Epoch) {
         // an older guest, which does not ask whether to stop: its only interruption would be a trap, which breaks
-        // the guest and every script in it, so it keeps no time limit, as before (stop() still interrupts it)
+        // the guest and every script in it, so it keeps no time limit, as before (stop() still interrupts it).
+        // An entity script's own module is not the guest: it keeps the limit it was given, and a call past it is
+        // ended by a trap that stops that module alone
         instanceLimits.callTimeout = std::chrono::milliseconds(0);
     }
     instance->instance = std::make_unique<WasmInstance>(module, instanceLimits);
