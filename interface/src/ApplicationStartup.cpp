@@ -100,6 +100,7 @@
 #include "ui/DialogsManager.h"
 #include "ui/LoginDialog.h"
 #include "ui/QuitCheck.h"
+#include "ui/FocusClick.h"
 #include "ui/WorldHoverCursor.h"
 #include "ui/Keyboard.h"
 #include "ui/VrScreen.h"
@@ -1065,6 +1066,8 @@ void Application::startEntityProcessing() {
     quitcheck::install();
     // the pointing hand over a thing in the world that answers a click (ui/WorldHoverCursor.h)
     worldhovercursor::install(_glWidget);
+    // the click that brings the app to the front only brings it to the front (ui/FocusClick.h)
+    focusclick::install(_glWidget);
 
     // FIXME -- I'm a little concerned about this.
     connect(myAvatar->getSkeletonModel().get(), &SkeletonModel::skeletonLoaded,

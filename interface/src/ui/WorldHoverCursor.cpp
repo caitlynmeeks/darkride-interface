@@ -74,7 +74,9 @@ public:
     // `say`: log the state though the shape stays (a list or Build mode changed: rare)
     void update(bool say = false) {
         const bool build = DependencyManager::get<Editor>()->isActive();
-        const bool hand = !_worlds.isEmpty() && _overView && !_rightHeld && !_overPanel && !build;
+        // no hand while the app is behind another: a click there only brings it to the front (ui/FocusClick.h)
+        const bool front = QGuiApplication::applicationState() == Qt::ApplicationActive;
+        const bool hand = !_worlds.isEmpty() && _overView && !_rightHeld && !_overPanel && !build && front;
         if (hand != _hand) {
             _hand = hand;
             qApp->getWindowCursor().setWorldHover(hand);
@@ -83,7 +85,7 @@ public:
         if (say) {
             qCDebug(interfaceapp).nospace() << "WorldHoverCursor: " << (hand ? "hand" : "arrow") << " (worlds "
                 << _worlds.size() << ", over the view " << _overView << ", right button " << _rightHeld
-                << ", over a panel " << _overPanel << ", Build mode " << build << ")";
+                << ", over a panel " << _overPanel << ", Build mode " << build << ", in front " << front << ")";
         }
     }
 
@@ -151,5 +153,9 @@ void worldhovercursor::install(QWidget* view) {
         &SelectionScriptingInterface::selectedItemsListChanged, watcher, &Watcher::listChanged, Qt::QueuedConnection);
     QObject::connect(DependencyManager::get<Editor>().data(), &Editor::activeChanged, watcher, [watcher] {
         watcher->update(true);
+    });
+    // to the back: the arrow; to the front over a thing that answers a click: the hand at once
+    QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, watcher, [watcher] {
+        watcher->update();
     });
 }

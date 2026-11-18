@@ -292,22 +292,41 @@ FocusScope {
         pinned = !pinned
     }
 
+    // the window `child` of the desktop holds this point of the desktop (its frame counts)
+    function windowHoldsPoint(child, point) {
+        if (!child.hasOwnProperty("modality")) {
+            return false;
+        }
+        if (child.hasOwnProperty("frame")) {
+            var outLine = child.frame.children[2];
+            if (outLine) {
+                var framePoint = outLine.mapFromGlobal(point.x, point.y);
+                if (outLine.contains(framePoint)) {
+                    return true;
+                }
+            }
+        }
+        return child.contains(mapToItem(child, point.x, point.y));
+    }
+
     function isPointOnWindow(point) {
         for (var i = 0; i < desktop.visibleChildren.length; i++) {
-            var child = desktop.visibleChildren[i];
-            if (child.hasOwnProperty("modality")) {
-                var mappedPoint = mapToItem(child, point.x, point.y);
-                if (child.hasOwnProperty("frame")) {
-                    var outLine = child.frame.children[2];
-                    if (outLine) {
-                        var framePoint = outLine.mapFromGlobal(point.x, point.y);
-                        if (outLine.contains(framePoint)) {
-                            return true;
-                        }
-                    }
-                }
+            if (windowHoldsPoint(desktop.visibleChildren[i], point)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
-                if (child.contains(mappedPoint)) {
+    // a window a world put here holds this point: a world's script's box (dialogs/MessageDialog.qml, QueryDialog.qml:
+    // their `world` names it) or the desktop tablet window showing a page a world's script opened
+    // (hifi/tablet/WindowRoot.qml). Any such window under the point counts, whatever lies over it.
+    function isPointOnWorldWindow(point) {
+        for (var i = 0; i < desktop.visibleChildren.length; i++) {
+            var child = desktop.visibleChildren[i];
+            if (windowHoldsPoint(child, point)) {
+                if ((child.hasOwnProperty("world") && child.world !== "") ||
+                        (typeof child.showsWorldPage === "function" && child.showsWorldPage())) {
                     return true;
                 }
             }
