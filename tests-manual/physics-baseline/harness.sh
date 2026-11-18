@@ -92,6 +92,9 @@
 #   sandbox_start <build> <port>     turns the physics server on in the sandbox's config (off by default), starts the
 #                                    sandbox from the build with domain-sandbox.sh and waits for the physics server
 #                                    (the sandbox's monitor adds the seventh service at its spare check, up to 30 s)
+#   build_check <binary> <build>     refuses a program older than a shared library it loads from the build: a ninja
+#                                    run stopped halfway (10-30: crashes like memory corruption). client_start and
+#                                    sandbox_start call it; FORCE=1 starts the program anyway
 #   sandbox_copy_logs                copies the sandbox's assignment-client and domain-server logs beside the results
 #                                    (a restart overwrites them)
 #   wait_for_client <name> [s]       waits until the client's log says its physics is on (its loading screen has lifted:
@@ -264,6 +267,56 @@ window_check_after() {
     esac
 }
 
+# A program and the shared libraries it loads must come from one finished build. A ninja run stopped after a library
+# relinked but before the program did leaves the program reading classes of another size, and it crashes at odd
+# places, like memory corruption (10-30: four client crashes in the avatar's frame check, 24 bytes of a class apart,
+# an hour of two sessions). The program, and for the client each plugin, must be newer than every library it loads
+# from the build (otool -L, @rpath, followed through the libraries' own loads); a library the program doesn't load may
+# be newer (ninja relinks only what depends on a change). Refuses with the list; FORCE=1 starts it anyway. A packaged
+# app (no libraries folder beside it) and a machine without otool pass.
+build_check() {
+    _bin=$1; _tree=$2
+    [ -n "$_tree" ] && [ -d "$_tree/libraries" ] && [ -f "$_bin" ] || return 0
+    command -v otool >/dev/null 2>&1 || return 0
+    _stale=$(python3 - "$_bin" "$_tree" <<'EOF'
+import glob, os, re, subprocess, sys
+binary, tree = sys.argv[1], sys.argv[2]
+libraries = {}
+for path in glob.glob(os.path.join(tree, "libraries", "*", "*.dylib")) + glob.glob(os.path.join(tree, "plugins", "*", "*.dylib")):
+    libraries[os.path.basename(path)] = path
+def loads(path):
+    try:
+        out = subprocess.run(["otool", "-L", path], capture_output=True, text=True).stdout
+    except OSError:
+        return []
+    return re.findall(r"^\s*@rpath/(\S+\.dylib)", out, re.M)
+programs = [binary]
+if binary.endswith("/Darkride"):
+    programs += glob.glob(os.path.join(tree, "plugins", "*", "*.dylib"))
+for program in programs:
+    built = os.path.getmtime(program)
+    seen, todo = set(), [program]
+    while todo:
+        for name in loads(todo.pop()):
+            if name in seen or name not in libraries:
+                continue
+            seen.add(name)
+            path = libraries[name]
+            if os.path.getmtime(path) > built:
+                print("%s is older than %s" % (os.path.relpath(program, tree), os.path.relpath(path, tree)))
+            todo.append(path)
+EOF
+)
+    [ -n "$_stale" ] || return 0
+    echo "build_check: in $_tree a build stopped before everything relinked (finish it with ninja, or FORCE=1 to start anyway):" >&2
+    echo "$_stale" | sed 's/^/    /' >&2
+    if [ -n "${FORCE:-}" ]; then
+        echo "build_check: FORCE=1, starting it anyway" >&2
+        return 0
+    fi
+    return 1
+}
+
 client_start() {
     _log=$1; shift
     case "$BIN" in
@@ -279,6 +332,8 @@ client_start() {
     # open takes only absolute paths: a relative app is "Unable to find application", and nothing starts (physics)
     if [ -n "$_app" ]; then
         _app=$(cd "$_app" 2>/dev/null && pwd) || { echo "client_start: no app at $BIN" >&2; return 1; }
+        # a build tree's app sits at <tree>/interface/Darkride.app
+        build_check "$_app/Contents/MacOS/Darkride" "$(cd "$_app/../.." 2>/dev/null && pwd)" || return 1
     fi
     case "$_log" in /*) ;; *) _log="$(pwd)/$_log" ;; esac
     # the window it was given (see the header); not Caity's own clients
@@ -463,6 +518,8 @@ PY
 
 sandbox_start() {
     _build=$1; _port=$2
+    build_check "$_build/domain-server/domain-server" "$_build" || return 1
+    build_check "$_build/assignment-client/assignment-client" "$_build" || return 1
     python3 -c 'import json, os, sys; p = sys.argv[1]; c = json.load(open(p)) if os.path.exists(p) else {}; c.setdefault("physics_server", {})["enabled"] = True; json.dump(c, open(p, "w"), indent=2)' "$SANDBOX/domain-config.json"
     # the sandbox's name is its folder's (domain-sandbox.sh keeps ~/tivoli-sandboxes/<name>), so sandbox_stop and
     # sandbox_clean_world, which use $SANDBOX, act on the same one (skunkworks, 10-25: it was always "physics")
