@@ -1,0 +1,450 @@
+//
+//  libraries/vk/src/vk/Context.cpp
+//
+//  Created by rendering (Darkride) on 2026-11-12.
+//  Copyright 2026 Darkride contributors. MIT License.
+//
+#define VMA_IMPLEMENTATION
+// the allocator takes its Vulkan functions from pointers we hand it (createDevice), never from linked symbols
+#define VMA_STATIC_VULKAN_FUNCTIONS 0
+#include "Context.h"
+#include "Loader.h"
+
+#include <vulkan/vulkan_beta.h>   // the portability subset's structures
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+namespace vkutil {
+
+static std::string failed(const char* what, VkResult result) {
+    return std::string(what) + " = " + std::to_string((int)result);
+}
+
+static std::atomic<uint32_t> validationErrorCount { 0 };
+// made at first use, never at launch (the client carries this library whether or not Vulkan is chosen)
+struct ValidationLabel {
+    std::mutex mutex;
+    std::string text;
+};
+static ValidationLabel& validationLabel() {
+    static ValidationLabel label;
+    return label;
+}
+
+uint32_t validationErrors() {
+    return validationErrorCount.load();
+}
+
+void setValidationLabel(const std::string& label) {
+    ValidationLabel& current = validationLabel();
+    std::lock_guard<std::mutex> guard(current.mutex);
+    current.text = label;
+}
+
+static VKAPI_ATTR VkBool32 VKAPI_CALL validationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
+                                                        const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
+    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
+        ++validationErrorCount;
+        ValidationLabel& current = validationLabel();
+        std::lock_guard<std::mutex> guard(current.mutex);
+        printf("VKVALIDATION ERROR [%s] %s: %s\n", current.text.c_str(), (data && data->pMessageIdName) ? data->pMessageIdName : "",
+               (data && data->pMessage) ? data->pMessage : "");
+        fflush(stdout);
+    }
+    return VK_FALSE;
+}
+
+bool Context::createInstance(const char* name, const std::vector<const char*>& surfaceExtensions, std::string& error) {
+    if (!loadVulkan(error)) {
+        return false;
+    }
+    uint32_t count = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> offered(count);
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, offered.data());
+    std::vector<const char*> extensions = surfaceExtensions;
+    VkInstanceCreateInfo info { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
+    // the validation layer's own extension, when the layer is loaded (the runner's VALIDATE=1): its errors come to
+    // validationMessage, so a run can count them and stop on one
+    bool debugUtils = false;
+    {
+        uint32_t layerExtensions = 0;
+        if (vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &layerExtensions, nullptr) == VK_SUCCESS && layerExtensions > 0) {
+            std::vector<VkExtensionProperties> ofLayer(layerExtensions);
+            vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &layerExtensions, ofLayer.data());
+            for (const auto& e : ofLayer) {
+                debugUtils = debugUtils || strcmp(e.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
+            }
+        }
+        // not a switch of ours: the Vulkan loader's own variable, which the loader itself reads to turn the layer on;
+        // read here only to know whether to listen for its errors
+        const char* layers = getenv("VK_INSTANCE_LAYERS");
+        debugUtils = debugUtils && layers && strstr(layers, "VK_LAYER_KHRONOS_validation");
+        if (debugUtils) {
+            extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        }
+    }
+    for (const auto& e : offered) {
+        if (strcmp(e.extensionName, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME) == 0) {
+            extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+            info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+        }
+    }
+    VkApplicationInfo app { VK_STRUCTURE_TYPE_APPLICATION_INFO };
+    app.pApplicationName = name;
+    app.apiVersion = VK_API_VERSION_1_2;
+    info.pApplicationInfo = &app;
+    info.enabledExtensionCount = (uint32_t)extensions.size();
+    info.ppEnabledExtensionNames = extensions.data();
+    const VkResult result = vkCreateInstance(&info, nullptr, &instance);
+    if (result != VK_SUCCESS) {
+        error = failed("vkCreateInstance", result);
+        return false;
+    }
+    volkLoadInstance(instance);   // the instance's functions (and the device's, through the instance, until createDevice)
+    if (debugUtils) {
+        const auto create = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT");
+        VkDebugUtilsMessengerCreateInfoEXT messengerInfo { VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT };
+        messengerInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+        messengerInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+        messengerInfo.pfnUserCallback = validationMessage;
+        if (!create || create(instance, &messengerInfo, nullptr, &messenger) != VK_SUCCESS) {
+            messenger = VK_NULL_HANDLE;
+        }
+    }
+    if (messenger != VK_NULL_HANDLE) {
+        printf("VKVALIDATION on: the validation layer's errors are counted\n");
+    }
+    return true;
+}
+
+bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
+    vkEnumeratePhysicalDevices(instance, &devicesSeen, nullptr);
+    std::vector<VkPhysicalDevice> devices(devicesSeen);
+    vkEnumeratePhysicalDevices(instance, &devicesSeen, devices.data());
+    int best = -1;
+    for (VkPhysicalDevice candidate : devices) {
+        VkPhysicalDeviceProperties candidateProperties;
+        vkGetPhysicalDeviceProperties(candidate, &candidateProperties);
+        const int score = candidateProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+        uint32_t families = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, nullptr);
+        std::vector<VkQueueFamilyProperties> queues(families);
+        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, queues.data());
+        for (uint32_t i = 0; i < families; ++i) {
+            VkBool32 presents = VK_FALSE;
+            vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface, &presents);
+            if ((queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presents == VK_TRUE && score > best) {
+                physical = candidate;
+                family = i;
+                best = score;
+            }
+        }
+    }
+    if (physical == VK_NULL_HANDLE) {
+        error = "no device can present to the window";
+        return false;
+    }
+    vkGetPhysicalDeviceProperties(physical, &properties);
+
+    uint32_t extensionCount = 0;
+    vkEnumerateDeviceExtensionProperties(physical, nullptr, &extensionCount, nullptr);
+    std::vector<VkExtensionProperties> offered(extensionCount);
+    vkEnumerateDeviceExtensionProperties(physical, nullptr, &extensionCount, offered.data());
+    std::vector<const char*> extensions { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    bool portability = false;
+    for (const auto& e : offered) {
+        // a layer over another API asks for this one when it offers it
+        if (strcmp(e.extensionName, "VK_KHR_portability_subset") == 0) {
+            extensions.push_back("VK_KHR_portability_subset");
+            portability = true;
+        }
+        if (strcmp(e.extensionName, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) == 0) {
+            dynamicRendering = true;
+        }
+    }
+    // Rendering without render pass objects (Vulkan 1.3's, an extension on 1.2): a target is named when drawing to it
+    // begins, which is how the gpu library's batches name theirs.
+    if (!dynamicRendering) {
+        error = "the device has no dynamic rendering (VK_KHR_dynamic_rendering)";
+        return false;
+    }
+    extensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+    VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicFeatures { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR };
+    dynamicFeatures.dynamicRendering = VK_TRUE;
+    const float priority = 1.0f;
+    VkDeviceQueueCreateInfo queueInfo { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
+    queueInfo.queueFamilyIndex = family;
+    queueInfo.queueCount = 1;
+    queueInfo.pQueuePriorities = &priority;
+    VkDeviceCreateInfo info { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
+    info.pNext = &dynamicFeatures;
+    // Such a layer also lists what the API beneath it may lack; each is turned on where it is there (shadow samplers,
+    // which compare, are one: off unless asked for).
+    VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures { (VkStructureType)1000163000 };   // ..._PORTABILITY_SUBSET_FEATURES_KHR, which these headers don't name
+    if (portability) {
+        VkPhysicalDeviceFeatures2 query { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+        query.pNext = &portabilityFeatures;
+        vkGetPhysicalDeviceFeatures2(physical, &query);
+        portabilityFeatures.pNext = nullptr;
+        dynamicFeatures.pNext = &portabilityFeatures;
+    }
+    // The features the engine's shaders and pipeline states use, each turned on where the device has it (a shader that
+    // names one the device lacks is refused when its module is made, which says so in the log).
+    VkPhysicalDeviceFeatures offeredFeatures {};
+    vkGetPhysicalDeviceFeatures(physical, &offeredFeatures);
+    features = VkPhysicalDeviceFeatures {};
+    features.imageCubeArray = offeredFeatures.imageCubeArray;               // reflection probes, light shadows
+    features.samplerAnisotropy = offeredFeatures.samplerAnisotropy;
+    features.textureCompressionBC = offeredFeatures.textureCompressionBC;   // the file textures' block formats
+    features.depthClamp = offeredFeatures.depthClamp;
+    features.depthBiasClamp = offeredFeatures.depthBiasClamp;
+    features.fillModeNonSolid = offeredFeatures.fillModeNonSolid;           // wireframe
+    features.independentBlend = offeredFeatures.independentBlend;
+    features.dualSrcBlend = offeredFeatures.dualSrcBlend;
+    features.multiDrawIndirect = offeredFeatures.multiDrawIndirect;
+    features.drawIndirectFirstInstance = offeredFeatures.drawIndirectFirstInstance;
+    features.shaderClipDistance = offeredFeatures.shaderClipDistance;
+    features.sampleRateShading = offeredFeatures.sampleRateShading;
+    features.textureCompressionBC = offeredFeatures.textureCompressionBC;
+    features.textureCompressionETC2 = offeredFeatures.textureCompressionETC2;
+    info.pEnabledFeatures = &features;
+    info.queueCreateInfoCount = 1;
+    info.pQueueCreateInfos = &queueInfo;
+    info.enabledExtensionCount = (uint32_t)extensions.size();
+    info.ppEnabledExtensionNames = extensions.data();
+    VkResult result = vkCreateDevice(physical, &info, nullptr, &device);
+    if (result != VK_SUCCESS) {
+        error = failed("vkCreateDevice", result);
+        return false;
+    }
+    volkLoadDevice(device);   // the device's functions straight from the device (one device in a process)
+    vkGetDeviceQueue(device, family, 0, &queue);
+    beginRendering = (PFN_vkCmdBeginRenderingKHR)vkGetDeviceProcAddr(device, "vkCmdBeginRenderingKHR");
+    endRendering = (PFN_vkCmdEndRenderingKHR)vkGetDeviceProcAddr(device, "vkCmdEndRenderingKHR");
+    if (!beginRendering || !endRendering) {
+        error = "the device names dynamic rendering but gives no calls for it";
+        return false;
+    }
+
+    VkCommandPoolCreateInfo poolInfo { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    poolInfo.queueFamilyIndex = family;
+    result = vkCreateCommandPool(device, &poolInfo, nullptr, &pool);
+    if (result != VK_SUCCESS) {
+        error = failed("vkCreateCommandPool", result);
+        return false;
+    }
+
+    VmaVulkanFunctions functions {};
+    functions.vkGetPhysicalDeviceProperties = vkGetPhysicalDeviceProperties;
+    functions.vkGetPhysicalDeviceMemoryProperties = vkGetPhysicalDeviceMemoryProperties;
+    functions.vkAllocateMemory = vkAllocateMemory;
+    functions.vkFreeMemory = vkFreeMemory;
+    functions.vkMapMemory = vkMapMemory;
+    functions.vkUnmapMemory = vkUnmapMemory;
+    functions.vkFlushMappedMemoryRanges = vkFlushMappedMemoryRanges;
+    functions.vkInvalidateMappedMemoryRanges = vkInvalidateMappedMemoryRanges;
+    functions.vkBindBufferMemory = vkBindBufferMemory;
+    functions.vkBindImageMemory = vkBindImageMemory;
+    functions.vkGetBufferMemoryRequirements = vkGetBufferMemoryRequirements;
+    functions.vkGetImageMemoryRequirements = vkGetImageMemoryRequirements;
+    functions.vkCreateBuffer = vkCreateBuffer;
+    functions.vkDestroyBuffer = vkDestroyBuffer;
+    functions.vkCreateImage = vkCreateImage;
+    functions.vkDestroyImage = vkDestroyImage;
+    functions.vkCmdCopyBuffer = vkCmdCopyBuffer;
+    // core since Vulkan 1.1 (the instance asks for 1.2), under the names the allocator's table gives them
+    functions.vkGetBufferMemoryRequirements2KHR = vkGetBufferMemoryRequirements2;
+    functions.vkGetImageMemoryRequirements2KHR = vkGetImageMemoryRequirements2;
+    functions.vkBindBufferMemory2KHR = vkBindBufferMemory2;
+    functions.vkBindImageMemory2KHR = vkBindImageMemory2;
+    functions.vkGetPhysicalDeviceMemoryProperties2KHR = vkGetPhysicalDeviceMemoryProperties2;
+    VmaAllocatorCreateInfo allocatorInfo {};
+    allocatorInfo.pVulkanFunctions = &functions;
+    allocatorInfo.instance = instance;
+    allocatorInfo.physicalDevice = physical;
+    allocatorInfo.device = device;
+    allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_2;
+    result = vmaCreateAllocator(&allocatorInfo, &allocator);
+    if (result != VK_SUCCESS) {
+        error = failed("vmaCreateAllocator", result);
+        return false;
+    }
+    return true;
+}
+
+void Context::destroy() {
+    if (device != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device);
+    }
+    if (allocator != VK_NULL_HANDLE) {
+        vmaDestroyAllocator(allocator);
+    }
+    if (pool != VK_NULL_HANDLE) {
+        vkDestroyCommandPool(device, pool, nullptr);
+    }
+    if (device != VK_NULL_HANDLE) {
+        vkDestroyDevice(device, nullptr);
+    }
+    if (messenger != VK_NULL_HANDLE) {
+        const auto destroyMessenger = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT");
+        if (destroyMessenger) {
+            destroyMessenger(instance, messenger, nullptr);
+        }
+    }
+    if (instance != VK_NULL_HANDLE) {
+        vkDestroyInstance(instance, nullptr);
+    }
+    *this = Context();
+}
+
+VkCommandBuffer Context::beginOnce() const {
+    VkCommandBufferAllocateInfo info { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+    info.commandPool = pool;
+    info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    info.commandBufferCount = 1;
+    VkCommandBuffer commands = VK_NULL_HANDLE;
+    if (vkAllocateCommandBuffers(device, &info, &commands) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    VkCommandBufferBeginInfo begin { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(commands, &begin);
+    return commands;
+}
+
+bool Context::endOnce(VkCommandBuffer commands) const {
+    bool ok = vkEndCommandBuffer(commands) == VK_SUCCESS;
+    if (dry) {
+        vkFreeCommandBuffers(device, pool, 1, &commands);   // recorded, never handed over
+        return ok;
+    }
+    VkSubmitInfo submit { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &commands;
+    ok = ok && vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
+    ok = ok && vkQueueWaitIdle(queue) == VK_SUCCESS;
+    vkFreeCommandBuffers(device, pool, 1, &commands);
+    return ok;
+}
+
+bool createImage(const Context& context, VkFormat format, VkExtent2D extent, VkSampleCountFlagBits samples,
+                 VkImageUsageFlags usage, VkImageAspectFlags aspect, Image& image) {
+    VkImageCreateInfo info { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = format;
+    info.extent = { extent.width, extent.height, 1 };
+    info.mipLevels = 1;
+    info.arrayLayers = 1;
+    info.samples = samples;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = usage;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VmaAllocationCreateInfo allocation {};
+    allocation.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+    if (vmaCreateImage(context.allocator, &info, &allocation, &image.image, &image.allocation, nullptr) != VK_SUCCESS) {
+        return false;
+    }
+    image.format = format;
+    image.extent = extent;
+    // an image that is only copied from and to has no view (none may be made of it)
+    const VkImageUsageFlags viewed = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+        | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+    if (!(usage & viewed)) {
+        return true;
+    }
+    VkImageViewCreateInfo view { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+    view.image = image.image;
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = format;
+    view.subresourceRange = { aspect, 0, 1, 0, 1 };
+    if (vkCreateImageView(context.device, &view, nullptr, &image.view) != VK_SUCCESS) {
+        return false;
+    }
+    image.format = format;
+    image.extent = extent;
+    return true;
+}
+
+void destroyImage(const Context& context, Image& image) {
+    if (image.view != VK_NULL_HANDLE) {
+        vkDestroyImageView(context.device, image.view, nullptr);
+    }
+    if (image.image != VK_NULL_HANDLE) {
+        vmaDestroyImage(context.allocator, image.image, image.allocation);
+    }
+    image = Image();
+}
+
+bool createBuffer(const Context& context, VkDeviceSize size, VkBufferUsageFlags usage, BufferAccess access, Buffer& buffer) {
+    VkBufferCreateInfo info { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+    info.size = size;
+    info.usage = usage;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VmaAllocationCreateInfo allocation {};
+    // the tree's allocator is version 2.3 (2019): its usage names, not the later "auto" ones
+    allocation.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+    if (access == BufferAccess::CPU_WRITES) {
+        allocation.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+        allocation.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    } else if (access == BufferAccess::CPU_READS) {
+        allocation.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
+        allocation.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    }
+    VmaAllocationInfo made {};
+    if (vmaCreateBuffer(context.allocator, &info, &allocation, &buffer.buffer, &buffer.allocation, &made) != VK_SUCCESS) {
+        return false;
+    }
+    buffer.mapped = made.pMappedData;
+    buffer.size = size;
+    return true;
+}
+
+void destroyBuffer(const Context& context, Buffer& buffer) {
+    if (buffer.buffer != VK_NULL_HANDLE) {
+        vmaDestroyBuffer(context.allocator, buffer.buffer, buffer.allocation);
+    }
+    buffer = Buffer();
+}
+
+void changeLayout(VkCommandBuffer commands, VkImage image, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to) {
+    VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+    barrier.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    barrier.dstAccessMask = to == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR ? 0 : (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    barrier.oldLayout = from;
+    barrier.newLayout = to;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = { aspect, 0, 1, 0, 1 };
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr,
+                         1, &barrier);
+}
+
+VkShaderModule loadShader(const Context& context, const std::string& path) {
+    FILE* file = fopen(path.c_str(), "rb");
+    if (!file) {
+        return VK_NULL_HANDLE;
+    }
+    fseek(file, 0, SEEK_END);
+    const long size = ftell(file);
+    fseek(file, 0, SEEK_SET);
+    std::vector<uint32_t> words((size_t)(size > 0 ? size : 0) / sizeof(uint32_t));
+    const size_t got = words.empty() ? 0 : fread(words.data(), sizeof(uint32_t), words.size(), file);
+    fclose(file);
+    if (got == 0 || got != words.size()) {
+        return VK_NULL_HANDLE;
+    }
+    VkShaderModuleCreateInfo info { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+    info.codeSize = words.size() * sizeof(uint32_t);
+    info.pCode = words.data();
+    VkShaderModule shader = VK_NULL_HANDLE;
+    return vkCreateShaderModule(context.device, &info, nullptr, &shader) == VK_SUCCESS ? shader : VK_NULL_HANDLE;
+}
+
+}

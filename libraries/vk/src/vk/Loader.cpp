@@ -1,0 +1,151 @@
+//
+//  libraries/vk/src/vk/Loader.cpp
+//
+//  Created by rendering (Darkride) on 2026-11-17.
+//  Copyright 2026 Darkride contributors. MIT License.
+//
+//  See Loader.h. The library is opened by OUR call and volk only fills its table from that handle
+//  (volkInitializeCustom). volk's own open, which tries leaf names, is never called.
+//
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <climits>
+#include <cstdlib>
+#endif
+
+#include "Loader.h"
+#include "Context.h"
+
+#include <mutex>
+
+namespace vkutil {
+
+namespace {
+
+// the loader's entry point from the library our own call opened; null with a reason when there is none
+PFN_vkGetInstanceProcAddr openVulkanLibrary(std::string& error) {
+#if defined(_WIN32)
+    const HMODULE module = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) {
+        error = "no Vulkan library (vulkan-1.dll is not in the system directory)";
+        return nullptr;
+    }
+    const auto entry = (PFN_vkGetInstanceProcAddr)(void*)GetProcAddress(module, "vkGetInstanceProcAddr");
+#elif defined(__APPLE__)
+    // <the app>/Contents/MacOS/<executable> -> <the app>/Contents/Frameworks/libvulkan.1.dylib, by absolute path
+    char executable[PATH_MAX];
+    uint32_t size = sizeof(executable);
+    char resolved[PATH_MAX];
+    if (_NSGetExecutablePath(executable, &size) != 0 || !realpath(executable, resolved)) {
+        error = "no Vulkan library (the app's own path can't be read)";
+        return nullptr;
+    }
+    std::string path = resolved;
+    const size_t slash = path.rfind('/');
+    path = path.substr(0, slash == std::string::npos ? 0 : slash) + "/../Frameworks/libvulkan.1.dylib";
+    if (!realpath(path.c_str(), resolved)) {
+        error = "no Vulkan library (none in the app)";
+        return nullptr;
+    }
+    void* const module = dlopen(resolved, RTLD_NOW | RTLD_LOCAL);
+    if (!module) {
+        error = "no Vulkan library (the app's own could not be opened)";
+        return nullptr;
+    }
+    const auto entry = (PFN_vkGetInstanceProcAddr)dlsym(module, "vkGetInstanceProcAddr");
+#else
+    void* const module = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!module) {
+        error = "no Vulkan library (libvulkan.so.1 is not installed)";
+        return nullptr;
+    }
+    const auto entry = (PFN_vkGetInstanceProcAddr)dlsym(module, "vkGetInstanceProcAddr");
+#endif
+    if (!entry) {
+        error = "no Vulkan library (the one found has no vkGetInstanceProcAddr)";
+    }
+    return entry;   // the library stays open for the life of the process
+}
+
+struct Loaded {
+    std::once_flag once;
+    bool ok { false };
+    std::string error;
+};
+
+Loaded& loaded() {
+    static Loaded state;   // made at the first call, never at launch
+    return state;
+}
+
+}   // namespace
+
+bool loadVulkan(std::string& error) {
+    Loaded& state = loaded();
+    std::call_once(state.once, [&state] {
+        const PFN_vkGetInstanceProcAddr entry = openVulkanLibrary(state.error);
+        if (entry) {
+            volkInitializeCustom(entry);
+            state.ok = vkCreateInstance != nullptr && vkEnumerateInstanceExtensionProperties != nullptr;
+            if (!state.ok) {
+                state.error = "no Vulkan library (the one found has no vkCreateInstance)";
+            }
+        }
+    });
+    if (!state.ok) {
+        error = state.error;
+    }
+    return state.ok;
+}
+
+ProbeResult probeVulkan(const char* applicationName) {
+    ProbeResult result;
+    result.library = loadVulkan(result.error);
+    if (!result.library) {
+        return result;
+    }
+    uint32_t layerCount = 0;
+    if (vkEnumerateInstanceLayerProperties && vkEnumerateInstanceLayerProperties(&layerCount, nullptr) == VK_SUCCESS && layerCount > 0) {
+        std::vector<VkLayerProperties> layers(layerCount);
+        if (vkEnumerateInstanceLayerProperties(&layerCount, layers.data()) == VK_SUCCESS) {
+            for (uint32_t i = 0; i < layerCount; ++i) {
+                result.layers.emplace_back(layers[i].layerName);
+            }
+        }
+    }
+    Context context;
+    result.instance = context.createInstance(applicationName, {}, result.error);
+    if (!result.instance) {
+        return result;
+    }
+    vkEnumeratePhysicalDevices(context.instance, &result.gpusSeen, nullptr);
+    std::vector<VkPhysicalDevice> devices(result.gpusSeen);
+    vkEnumeratePhysicalDevices(context.instance, &result.gpusSeen, devices.data());
+    int best = -1;
+    for (uint32_t i = 0; i < result.gpusSeen; ++i) {
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(devices[i], &properties);
+        const int score = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+        if (score > best) {
+            best = score;
+            result.gpuName = properties.deviceName;
+            result.driverVersion = std::to_string(properties.driverVersion) + ", Vulkan "
+                + std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(properties.apiVersion))
+                + "." + std::to_string(VK_VERSION_PATCH(properties.apiVersion));
+        }
+    }
+    if (best < 0) {
+        result.error = "the Vulkan library lists no GPU";
+    }
+    context.destroy();
+    return result;
+}
+
+}

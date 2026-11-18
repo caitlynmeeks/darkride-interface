@@ -1,0 +1,344 @@
+//
+//  VKBackend.h
+//  libraries/gpu-vk/src/gpu/vk
+//
+//  Created by rendering (Darkride) on 2026-11-12.
+//  Copyright 2026 Darkride contributors. MIT License.
+//
+//  Darkride's own Vulkan backend for the gpu library (LAB: team/rendering/VULKAN-BENCH-M1.md). First cut: the walk
+//  over a batch's commands and the count of which are handled, so the bench can say what share of a saved frame the
+//  backend covers as it grows. A command counts as handled only when the backend really does its work.
+//
+#pragma once
+
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <gpu/Batch.h>
+#include <gpu/Context.h>
+#include <gpu/Framebuffer.h>
+#include <vk/Context.h>
+
+#include "VKPipeline.h"
+
+#include <map>
+#include <memory>
+
+#include <array>
+#include <string>
+
+namespace gpu { namespace vk {
+
+bool lazyColourRule();   // Mac OpenGL 4.1's outcome for unfed colours (VKBackendDraw.cpp)
+
+class VKBackend : public Backend {
+public:
+    // without a device: only the walk and the count (nothing that needs a device is handled)
+    VKBackend();
+    // with a device: commands are recorded into the command buffer given to beginFrame
+    explicit VKBackend(const vkutil::Context* context);
+    ~VKBackend() override;
+
+    const std::string& getVersion() const override;
+    void render(const Batch& batch) override;
+    void syncCache() override {}
+    void syncProgram(const gpu::ShaderPointer& program) override {}
+    void recycle() const override {}
+    void downloadFramebuffer(const FramebufferPointer& srcFramebuffer, const Vec4i& region, QImage& destImage) override {}
+    bool supportedTextureFormat(const gpu::Element& format) override { return true; }
+    bool isTextureManagementSparseEnabled() const override { return false; }
+
+    // how many of each command the batches rendered so far held, and how many of those this backend handled
+    struct Coverage {
+        std::array<uint64_t, Batch::NUM_COMMANDS> seen {};
+        std::array<uint64_t, Batch::NUM_COMMANDS> handled {};
+        uint64_t batches { 0 };
+    };
+    const Coverage& getCoverage() const { return _coverage; }
+    void resetCoverage() { _coverage = Coverage(); }
+
+    // One frame's batches are rendered between these two: commands go into this command buffer, which the caller
+    // begins, ends and submits. endFrame closes whatever target is still being drawn to.
+    void beginFrame(VkCommandBuffer commands);
+    void endFrame();
+    // LAB (performance's item 2, 11-14): the frame's recording goes on in another command buffer (already begun), so
+    // the caller can hand the first one to the GPU while the rest is still being recorded. Between batches only.
+    // Returns whether drawing to a target was open and had to be ended for it (it begins again, loading, at the next draw)
+    bool continueIn(VkCommandBuffer commands);
+    // how many times drawing to a target began this frame, and how many of those began with a clear (the cheap
+    // start on a tile-based GPU)
+    uint32_t getRenderingStarts() const { return _output.starts; }
+    uint32_t getRenderingStartsCleared() const { return _output.startsCleared; }
+    // prints one "VKTARGET" line each time drawing to a target begins (for one replay's reading)
+    void setLogTargets(bool log) { _logTargets = log; }
+    // shader modules made so far, and how many shaders had none to make (no SPIR-V, or the device refused it)
+    uint32_t getShaderModulesMade() const { return _shadersMade; }
+    uint32_t getShaderModulesFailed() const { return _shadersFailed; }
+    // Vulkan pipelines made so far, and this frame's draws that found one / found none
+    const VKPipelineCache* getPipelineCache() const { return _pipelines.get(); }
+    uint32_t getDrawsPrepared() const { return _drawsPrepared; }
+    uint32_t getDrawsNotPrepared() const { return _drawsNotPrepared; }
+    // this frame's draws issued to the device, and what they were given
+    struct DrawStats {
+        uint32_t issued { 0 };
+        uint32_t notIssued { 0 };
+        uint32_t realTextures { 0 };       // texture bindings fed from an image this backend holds (a target drawn earlier)
+        uint32_t standInTextures { 0 };    // texture bindings fed a one-texel stand-in (textures from files: not yet)
+        // the stand-ins by kind (performance, 11-14): no texture bound at all; a texture with no image (a file's that
+        // could not be made, another context's); an image never drawn or filled; an image of the wrong kind for the binding
+        uint32_t standInUnset { 0 }, standInNoImage { 0 }, standInNeverDrawn { 0 }, standInMismatch { 0 };
+        uint32_t feedbackTextures { 0 };   // of the stand-ins: the texture was the target being drawn to
+        uint32_t standInBuffers { 0 };     // uniform or resource buffer bindings the batch left unset
+        uint32_t restartsForTextures { 0 };// drawing to a target stopped and began again so an image could be read
+        uint32_t descriptorSets { 0 };     // descriptor sets written
+        uint32_t descriptorSetsReused { 0 };   // sets found again by their contents instead of written
+        uint64_t scratchBytes { 0 };       // per-frame memory used (cameras, object transforms, draw call infos)
+    };
+    const DrawStats& getDrawStats() const { return _drawStats; }
+    // for looking into a frame: the first colour texture of a framebuffer of this name that was drawn or copied to
+    TexturePointer getSeenTarget(const std::string& name) const {
+        const auto found = _seenTargets.find(name);
+        return found == _seenTargets.end() ? TexturePointer() : found->second;
+    }
+    // with setLogTargets: one "VKDRAW" line for each draw to the framebuffer of this name (what each texture binding got)
+    void setLogDrawsTo(const std::string& name) { _logDrawsTo = name; }
+    // LAB (performance, 11-14): the textures a binding named that have no image (each once: its name and what kind of texture it is)
+    const std::vector<std::string>& getNoImageTextures() const { return _noImageNames; }
+    // Not empty once a program asked for something the backend cannot feed at all (a kind of binding it doesn't
+    // know): what it was. Such a frame must not be handed to the device; the caller refuses the whole replay.
+    const std::string& getRefusal() const { return _refusal; }
+
+    // LAB (performance, 11-14): a clock in each stage of a draw's work, for passes run AFTER the timed ones and never
+    // timed as a whole (the clocks cost time themselves: the numbers say which stage is large, not how long a pass is).
+    // Off, a stage costs one untaken branch. A stage's time leaves out the stages inside it.
+    enum Stage {
+        STAGE_SET_CONTENTS,      // what a draw's descriptor sets name, gathered (buffers and textures looked up)
+        STAGE_SET_KEY_LOOKUP,    // a set's key built from that and looked up among the sets made
+        STAGE_SET_ALLOCATE,      // vkAllocateDescriptorSets
+        STAGE_SET_WRITE,         // vkUpdateDescriptorSets
+        STAGE_PIPELINE_LOOKUP,   // the program's layout and the draw's pipeline found
+        STAGE_SCRATCH,           // copies into the per-frame memory
+        STAGE_COMMANDS,          // the draw's vkCmd calls (with the vertex and index buffers looked up between them)
+        NUM_STAGES
+    };
+    struct StageTimes {
+        uint64_t ns[NUM_STAGES] {};
+        uint32_t calls[NUM_STAGES] {};
+        // the walk itself, by batch command: each command's whole time (the stages run inside it are part of it) and count
+        uint64_t commandNs[Batch::NUM_COMMANDS] {};
+        uint32_t commandCalls[Batch::NUM_COMMANDS] {};
+        uint64_t beginBatchNs { 0 };
+    };
+    // LAB (11-14): descriptor sets alive now, the pool's size in sets, and how many times the kept sets were all dropped
+    uint32_t getSetsAlive() const {
+        return (uint32_t)(keepSetsLevel() >= 2 ? _keptSetsByHash.size() : keepSets() ? _keptSets.size() : _setCache.size());
+    }
+    uint32_t getKeptKeyClashes() const { return _keptKeyClashes; }
+    static uint32_t getSetPoolSize() { return SET_POOL_SETS; }
+    uint32_t getKeptSetDrops() const { return _keptDrops; }
+    void setStageClocks(bool on) { _stageClocksOn = on; }
+    void resetStageTimes() { _stageTimes = StageTimes(); }
+    const StageTimes& getStageTimes() const { return _stageTimes; }
+
+private:
+    // a command's work; returns whether the backend handled it
+    using CommandCall = bool (VKBackend::*)(const Batch& batch, size_t paramOffset);
+    static const CommandCall _commandCalls[Batch::NUM_COMMANDS];
+
+    bool do_unhandled(const Batch& batch, size_t paramOffset) { return false; }
+    // a command that asks nothing of this backend (a profiling marker)
+    bool do_nothing(const Batch& batch, size_t paramOffset) { return true; }
+
+    bool do_setFramebuffer(const Batch& batch, size_t paramOffset);
+    bool do_clearFramebuffer(const Batch& batch, size_t paramOffset);
+    bool do_setViewportTransform(const Batch& batch, size_t paramOffset);
+    bool do_setStateScissorRect(const Batch& batch, size_t paramOffset);
+    bool do_setPipeline(const Batch& batch, size_t paramOffset);
+    bool do_setInputFormat(const Batch& batch, size_t paramOffset);
+    bool do_draw(const Batch& batch, size_t paramOffset);
+    bool do_drawIndexed(const Batch& batch, size_t paramOffset);
+    bool do_drawInstanced(const Batch& batch, size_t paramOffset);
+    bool do_drawIndexedInstanced(const Batch& batch, size_t paramOffset);
+    bool do_setInputBuffer(const Batch& batch, size_t paramOffset);
+    bool do_setIndexBuffer(const Batch& batch, size_t paramOffset);
+    bool do_setModelTransform(const Batch& batch, size_t paramOffset);
+    bool do_setViewTransform(const Batch& batch, size_t paramOffset);
+    bool do_setProjectionTransform(const Batch& batch, size_t paramOffset);
+    bool do_setProjectionJitter(const Batch& batch, size_t paramOffset);
+    bool do_setUniformBuffer(const Batch& batch, size_t paramOffset);
+    bool do_setResourceBuffer(const Batch& batch, size_t paramOffset);
+    bool do_setResourceTexture(const Batch& batch, size_t paramOffset);
+    bool do_setResourceTextureTable(const Batch& batch, size_t paramOffset);
+    bool do_blit(const Batch& batch, size_t paramOffset);
+    bool do_resetStages(const Batch& batch, size_t paramOffset);
+    bool do_startNamedCall(const Batch& batch, size_t paramOffset);
+    bool do_stopNamedCall(const Batch& batch, size_t paramOffset);
+    bool do_glColor4f(const Batch& batch, size_t paramOffset);
+
+    // One draw, whole: the images it reads made readable, the target begun, the pipeline for this combination bound,
+    // the camera written, descriptor sets and vertex buffers bound, and the draw issued.
+    struct DrawCall {
+        Primitive primitive { TRIANGLES };
+        bool indexed { false };
+        uint32_t count { 0 };
+        uint32_t first { 0 };
+        uint32_t instances { 1 };
+    };
+    bool issueDraw(const Batch& batch, const DrawCall& draw);
+    bool bindDescriptorSets(const ProgramLayout& layout);
+    void beginBatch(const Batch& batch);
+    void resetState();
+
+    // memory for what changes every frame, written front to back and begun again at each frame
+    static const VkDeviceSize NO_OFFSET = ~(VkDeviceSize)0;
+    VkDeviceSize scratchWrite(const void* data, VkDeviceSize size, VkDeviceSize alignment);
+    // one-texel stand-ins for what a binding names but nothing feeds, by the shape the shader reads
+    VkImageView standInView(const TextureBinding& binding);
+    VkSampler samplerFor(const Sampler::Desc& desc, bool forceComparison);
+
+    // Drawing to the current framebuffer begins when the first clear or draw needs it, so a clear that comes first
+    // becomes the target's load operation instead of a second pass over it.
+    struct Clear {
+        uint32_t masks { 0 };
+        VkClearColorValue colour {};
+        float depth { 0.0f };
+        uint32_t stencil { 0 };
+    };
+    bool beginRendering(const Clear& clear);
+    void endRendering();
+
+    const vkutil::Context* _context { nullptr };
+    bool _logTargets { false };
+    uint32_t _shadersMade { 0 };
+    uint32_t _shadersFailed { 0 };
+    VkCommandBuffer _commands { VK_NULL_HANDLE };
+    struct Output {
+        FramebufferPointer framebuffer;
+        bool rendering { false };
+        VkExtent2D extent { 0, 0 };
+        VkFormat colours[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
+        uint32_t colourCount { 0 };
+        VkFormat depth { VK_FORMAT_UNDEFINED };
+        VkSampleCountFlagBits samples { VK_SAMPLE_COUNT_1_BIT };
+        uint32_t starts { 0 };
+        uint32_t startsCleared { 0 };
+    } _output;
+    struct TransformState {
+        Vec4i viewport { 0, 0, 1, 1 };
+        bool viewportDirty { true };
+        Transform view;
+        bool viewIsCamera { false };
+        Mat4 projection;
+        Vec2 jitter { 0.0f, 0.0f };
+        bool invalid { true };          // the camera block must be written again before the next draw
+        TransformCamera camera;
+        VkDeviceSize cameraOffset { NO_OFFSET };
+    } _transform;
+    static const uint32_t MAX_CHANNELS = 16;
+    struct InputState {
+        Stream::FormatPointer format;
+        struct Channel {
+            BufferPointer buffer;
+            uint32_t offset { 0 };
+            uint32_t stride { 0 };
+        } channels[MAX_CHANNELS];
+        BufferPointer indexBuffer;
+        uint32_t indexOffset { 0 };
+        Type indexType { UINT32 };
+        Vec4 colour { 1.0f };                       // the colour for a draw whose format has none
+        bool hadColour { true };                    // the format synced last fed a colour, or a batch set one that is not white
+        bool formatChanged { true };                // OpenGL's _invalidFormat: the colour rule runs at the next draw (issueDraw)
+        Stream::FormatPointer ruleFormat;           // OpenGL 4.5's _input._format: lives across frames, cleared by resetStages
+        std::string ruleKey;                        // its content key (OpenGL's _formatKey)
+        VkDeviceSize defaultsOffset { NO_OFFSET };  // where this frame's constants for unfed inputs are
+    } _input;
+    static const uint32_t MAX_UNIFORM_SLOTS = 32;
+    struct UniformState {
+        struct Slot {
+            BufferPointer buffer;
+            uint32_t offset { 0 };
+            uint32_t size { 0 };
+        } entries[MAX_UNIFORM_SLOTS];
+    } _uniform;
+    static const uint32_t MAX_TEXTURE_SLOTS = 32;
+    static const uint32_t MAX_RESOURCE_BUFFERS = 2;
+    struct ResourceState {
+        TexturePointer textures[MAX_TEXTURE_SLOTS];
+        BufferPointer buffers[MAX_RESOURCE_BUFFERS];
+    } _resource;
+    // what the batch being rendered put in this frame's memory
+    struct BatchState {
+        VkBufferView objects { VK_NULL_HANDLE };
+        VkDeviceSize objectsOffset { NO_OFFSET };   // the same table for a shader that reads it as a storage buffer
+        VkDeviceSize objectsBytes { 0 };
+        VkDeviceSize drawCallInfos { NO_OFFSET };
+        std::map<std::string, VkDeviceSize> namedDrawCallInfos;
+        int currentDraw { -1 };
+    } _batch;
+    // the descriptor sets bound last, kept while nothing they name has changed
+    struct SetState {
+        const ProgramLayout* layout { nullptr };
+        // set 0 uniform buffers, set 1 textures and texture buffers, set 2 storage buffers (the 4.5 dialect's object
+        // transforms and resource buffers; a program of the 4.1 dialect has none and its set 2 is never made)
+        VkDescriptorSet sets[3] { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
+        bool dirty[3] { true, true, true };
+    } _sets;
+    std::unordered_map<std::string, VkDescriptorSet> _setCache;   // this frame's sets by what they name
+    // keepSetsLevel() 1: sets by what they name, kept from frame to frame in a pool of their own; views of the object
+    // table in the per-frame memory by where they are (the same place every frame while the frame is the same). All of
+    // them are dropped at a frame's begin when a device object died, the pool ran out, or there are too many.
+    static const uint32_t SET_POOL_SETS = 16384;
+    std::unordered_map<std::string, VkDescriptorSet> _keptSets;
+    // keepSetsLevel() 2: the same sets by a hash of what they name; the words hashed are kept and compared on a find, so
+    // two contents with one hash are never taken for each other (the later one takes the entry: counted)
+    struct KeptSet {
+        std::vector<uint64_t> words;
+        VkDescriptorSet set { VK_NULL_HANDLE };
+    };
+    std::unordered_map<uint64_t, KeptSet> _keptSetsByHash;
+    uint32_t _keptKeyClashes { 0 };
+    std::map<std::pair<VkDeviceSize, VkDeviceSize>, VkBufferView> _keptViews;
+    VkDescriptorPool _keptPool { VK_NULL_HANDLE };
+    bool _keptDropWanted { false };
+    uint64_t _keptDeathsSeen { 0 };
+    uint32_t _keptDrops { 0 };
+    void dropKeptSets();
+    VkRect2D _scissorSet { { 0, 0 }, { 0, 0 } };
+    vkutil::Buffer _scratch;
+    VkDeviceSize _scratchUsed { 0 };
+    std::vector<VkBufferView> _frameViews;   // views into this frame's memory, given back when the next frame begins
+    VkDescriptorPool _descriptorPool { VK_NULL_HANDLE };
+    vkutil::Buffer _zeros;
+    VkBufferView _zerosView { VK_NULL_HANDLE };
+    struct StandIn {
+        VkImage image { VK_NULL_HANDLE };
+        VmaAllocation allocation { VK_NULL_HANDLE };
+        VkImageView view { VK_NULL_HANDLE };
+    };
+    std::map<uint32_t, StandIn> _standIns;
+    std::map<std::array<uint32_t, 10>, VkSampler> _samplers;
+    DrawStats _drawStats;
+    std::map<std::string, TexturePointer> _seenTargets;
+    std::string _logDrawsTo;
+    std::set<const Texture*> _noImageSeen;
+    std::vector<std::string> _noImageNames;
+    std::unique_ptr<VKPipelineCache> _pipelines;
+    uint32_t _drawsPrepared { 0 };
+    uint32_t _drawsNotPrepared { 0 };
+    struct PipelineState {
+        PipelinePointer pipeline;
+        VkPipeline bound { VK_NULL_HANDLE };
+        Vec4i scissor { 0, 0, 1, 1 };
+        bool scissorEnable { false };   // from the pipeline's state, when pipelines exist
+    } _pipeline;
+
+    Coverage _coverage;
+    std::string _refusal;
+
+    struct StageClock;
+    bool _stageClocksOn { false };
+    StageTimes _stageTimes;
+    StageClock* _stageOpen { nullptr };
+};
+
+} }

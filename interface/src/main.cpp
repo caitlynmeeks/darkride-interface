@@ -33,6 +33,7 @@
 #include <QtWebEngineQuick/QtWebEngineQuick>
 #endif
 #include "ClientOptions.h"
+#include "graphics/GraphicsBackendChoice.h"
 #include "InterfaceLogging.h"
 #include "MainWindow.h"
 #include "SingleInstance.h"
@@ -160,6 +161,10 @@ int main(int argc, const char* argv[]) {
     if (singleInstance.anotherIsRunning()) {
         return EXIT_SUCCESS;
     }
+    // The graphics backend asked for, if any. With nothing asked this returns at its first test (OpenGL, as always).
+    // Asking for Vulkan only looks for a Vulkan library and a GPU and says so in the log; the client still draws
+    // with OpenGL (graphics/GraphicsBackendChoice.h). Here, so that a launch handed to a running client never probes.
+    graphics::chooseBackend(options.graphicsBackend);
     // this needs to be done here in main, as the mechanism for setting the
     // scripts directory appears not to work.  See the bug report
     // https://highfidelity.fogbugz.com/f/cases/5759/Issues-changing-scripts-directory-in-ScriptsEngine

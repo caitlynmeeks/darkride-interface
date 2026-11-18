@@ -1,0 +1,1294 @@
+//
+//  VKBackendDraw.cpp
+//  libraries/gpu-vk/src/gpu/vk
+//
+//  Created by rendering (Darkride) on 2026-11-12.
+//  Copyright 2026 Darkride contributors. MIT License.
+//
+//  What a draw needs beyond its pipeline (LAB: team/rendering/VULKAN-BENCH-M1.md): the batch's vertex and index
+//  buffers, the camera and object transforms, uniform buffers and textures in descriptor sets, and the draw itself.
+//
+#include "VKBackend.h"
+
+#include "VKBuffer.h"
+#include "VKShader.h"
+#include "VKTexture.h"
+
+#include <gpu/Pipeline.h>
+#include <gpu/ShaderConstants.h>
+#include <gpu/TextureTable.h>
+
+#include <QtCore/QDebug>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+
+using namespace gpu;
+using namespace gpu::vk;
+
+// LAB (performance, 11-14): see VKBackend::Stage. One of these stands around a stage's work; with the clocks off it
+// reads no clock. A stage inside another is taken out of the outer one's time.
+struct VKBackend::StageClock {
+    StageClock(VKBackend& backend, Stage stage) : _backend(backend._stageClocksOn ? &backend : nullptr), _stage(stage) {
+        if (_backend) {
+            _parent = _backend->_stageOpen;
+            _backend->_stageOpen = this;
+            _start = std::chrono::steady_clock::now();
+        }
+    }
+    ~StageClock() { stop(); }
+    void stop() {
+        if (_backend) {
+            const uint64_t elapsed = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - _start).count();
+            _backend->_stageTimes.ns[_stage] += elapsed > _inside ? elapsed - _inside : 0;
+            ++_backend->_stageTimes.calls[_stage];
+            if (_parent) {
+                _parent->_inside += elapsed;
+            }
+            _backend->_stageOpen = _parent;
+            _backend = nullptr;
+        }
+    }
+    VKBackend* _backend;
+    Stage _stage;
+    StageClock* _parent { nullptr };
+    uint64_t _inside { 0 };
+    std::chrono::steady_clock::time_point _start;
+};
+
+// Descriptor sets are made again every frame (level 0). Keeping them across frames (levels 1 and 2 of the code below)
+// is its own design item and entry (the master plan's sections 5 to 7); until then the level is a constant.
+int gpu::vk::keepSetsLevel() {
+    return 0;
+}
+
+bool gpu::vk::keepSets() {
+    return keepSetsLevel() >= 1;
+}
+
+static std::atomic<uint64_t> deviceObjectsDied { 0 };
+void gpu::vk::noteDeviceObjectDied() {
+    ++deviceObjectsDied;
+}
+namespace gpu { namespace vk {
+uint64_t deviceObjectDeaths() {
+    return deviceObjectsDied.load();
+}
+} }
+
+void VKBackend::dropKeptSets() {
+    if (_keptPool != VK_NULL_HANDLE) {
+        vkResetDescriptorPool(_context->device, _keptPool, 0);
+    }
+    _keptSets.clear();
+    _keptSetsByHash.clear();
+    for (const auto& view : _keptViews) {
+        vkDestroyBufferView(_context->device, view.second, nullptr);
+    }
+    _keptViews.clear();
+    _keptDropWanted = false;
+    ++_keptDrops;
+}
+
+static const VkDeviceSize SCRATCH_BYTES = 32 * 1024 * 1024;
+static const VkDeviceSize ZEROS_BYTES = 64 * 1024;
+
+VKBackend::VKBackend(const vkutil::Context* context) : _context(context), _pipelines(new VKPipelineCache(*context)) {
+    // Vulkan's clip depth runs 0..1: the engine's reversed depth then stores what OpenGL stores from -1..1 on the Mac
+    depthClipZeroToOne = true;
+    bool ok = vkutil::createBuffer(*context, SCRATCH_BYTES, ALL_BUFFER_USES, vkutil::BufferAccess::CPU_WRITES, _scratch)
+        && vkutil::createBuffer(*context, ZEROS_BYTES, ALL_BUFFER_USES, vkutil::BufferAccess::CPU_WRITES, _zeros);
+    if (ok && _zeros.mapped) {
+        memset(_zeros.mapped, 0, ZEROS_BYTES);
+        VkBufferViewCreateInfo view { VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO };
+        view.buffer = _zeros.buffer;
+        view.format = VK_FORMAT_R32G32B32A32_SFLOAT;
+        view.range = VK_WHOLE_SIZE;
+        ok = vkCreateBufferView(context->device, &view, nullptr, &_zerosView) == VK_SUCCESS;
+    }
+    const VkDescriptorPoolSize sizes[] {
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 65536 },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 131072 },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 32768 },
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32768 },
+    };
+    VkDescriptorPoolCreateInfo pool { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+    pool.maxSets = SET_POOL_SETS;
+    pool.poolSizeCount = 4;
+    pool.pPoolSizes = sizes;
+    ok = ok && vkCreateDescriptorPool(context->device, &pool, nullptr, &_descriptorPool) == VK_SUCCESS;
+    if (keepSets()) {
+        const VkDescriptorPoolSize keptSizes[] {
+            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 65536 },
+            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, SET_POOL_SETS },
+            { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 131072 },
+            { VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 32768 },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32768 },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, SET_POOL_SETS },
+        };
+        pool.poolSizeCount = 6;
+        pool.pPoolSizes = keptSizes;
+        ok = ok && vkCreateDescriptorPool(context->device, &pool, nullptr, &_keptPool) == VK_SUCCESS;
+    }
+    if (!ok) {
+        qWarning() << "VK backend: its own buffers or descriptor pool could not be made";
+    }
+}
+
+VKBackend::~VKBackend() {
+    if (!_context) {
+        return;
+    }
+    resetState();
+    _seenTargets.clear();
+    const VkDevice device = _context->device;
+    for (VkBufferView view : _frameViews) {
+        vkDestroyBufferView(device, view, nullptr);
+    }
+    for (auto& entry : _standIns) {
+        vkDestroyImageView(device, entry.second.view, nullptr);
+        vmaDestroyImage(_context->allocator, entry.second.image, entry.second.allocation);
+    }
+    for (auto& entry : _samplers) {
+        vkDestroySampler(device, entry.second, nullptr);
+    }
+    if (_zerosView != VK_NULL_HANDLE) {
+        vkDestroyBufferView(device, _zerosView, nullptr);
+    }
+    if (_descriptorPool != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device, _descriptorPool, nullptr);
+    }
+    for (const auto& view : _keptViews) {
+        vkDestroyBufferView(device, view.second, nullptr);
+    }
+    if (_keptPool != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device, _keptPool, nullptr);
+    }
+    vkutil::destroyBuffer(*_context, _zeros);
+    vkutil::destroyBuffer(*_context, _scratch);
+}
+
+// everything a batch may have set, back to nothing (a frame begins as the first one did)
+void VKBackend::resetState() {
+    _output.framebuffer.reset();
+    _pipeline.pipeline.reset();
+    _pipeline.scissorEnable = false;
+    {
+        // the colour for unfed inputs lives on from frame to frame, as OpenGL's state does
+        const Vec4 colour = _input.colour;
+        const bool hadColour = _input.hadColour;
+        const bool formatChanged = _input.formatChanged;
+        const Stream::FormatPointer ruleFormat = _input.ruleFormat;
+        const std::string ruleKey = _input.ruleKey;
+        _input = InputState();
+        _input.colour = colour;
+        _input.hadColour = hadColour;
+        // OpenGL's input stage is not reset between frames: the colour rule's format lives on (lazy: as before)
+        _input.formatChanged = lazyColourRule() ? true : formatChanged;
+        _input.ruleFormat = ruleFormat;
+        _input.ruleKey = ruleKey;
+    }
+    _transform = TransformState();
+    _uniform = UniformState();
+    _resource = ResourceState();
+    _batch = BatchState();
+    _sets = SetState();
+    _scissorSet = { { 0, 0 }, { 0, 0 } };
+}
+
+VkDeviceSize VKBackend::scratchWrite(const void* data, VkDeviceSize size, VkDeviceSize alignment) {
+    StageClock stageClock(*this, STAGE_SCRATCH);
+    alignment = std::max<VkDeviceSize>(alignment, 1);
+    const VkDeviceSize offset = (_scratchUsed + alignment - 1) / alignment * alignment;
+    if (!_scratch.mapped || offset + size > _scratch.size) {
+        return NO_OFFSET;
+    }
+    memcpy((uint8_t*)_scratch.mapped + offset, data, size);
+    _scratchUsed = offset + size;
+    return offset;
+}
+
+// A batch's own tables go into this frame's memory once, before its commands: the object transforms (read as a
+// texture buffer of four floats a texel, eight texels an object) and the draw call infos (which object a draw reads).
+void VKBackend::beginBatch(const Batch& batch) {
+    _batch = BatchState();
+    _transform.jitter = Vec2(0.0f, 0.0f);
+    _sets.dirty[1] = _sets.dirty[2] = true;
+    // one copy of the object table serves both dialects: a texture buffer's view for one, a storage buffer's range for the other
+    const VkDeviceSize texelAlignment = std::max<VkDeviceSize>(std::max(_context->properties.limits.minTexelBufferOffsetAlignment,
+                                                                          _context->properties.limits.minStorageBufferOffsetAlignment), 16);
+    if (!batch._objects.empty()) {
+        const VkDeviceSize bytes = batch._objects.size() * sizeof(Batch::TransformObject);
+        const VkDeviceSize offset = scratchWrite(batch._objects.data(), bytes, texelAlignment);
+        if (offset != NO_OFFSET) {
+            _batch.objectsOffset = offset;
+            _batch.objectsBytes = bytes;
+            VkBufferViewCreateInfo info { VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO };
+            info.buffer = _scratch.buffer;
+            info.format = VK_FORMAT_R32G32B32A32_SFLOAT;
+            info.offset = offset;
+            info.range = bytes;
+            VkBufferView view = VK_NULL_HANDLE;
+            if (keepSets()) {
+                // the same place in the per-frame memory as a frame before: the same view, so a set that names it is found again
+                VkBufferView& kept = _keptViews[std::make_pair(offset, bytes)];
+                if (kept == VK_NULL_HANDLE) {
+                    vkCreateBufferView(_context->device, &info, nullptr, &kept);
+                }
+                _batch.objects = kept;
+            } else if (vkCreateBufferView(_context->device, &info, nullptr, &view) == VK_SUCCESS) {
+                _frameViews.push_back(view);
+                _batch.objects = view;
+            }
+        }
+    }
+    if (!batch._drawCallInfos.empty()) {
+        _batch.drawCallInfos = scratchWrite(batch._drawCallInfos.data(), batch._drawCallInfos.size() * sizeof(Batch::DrawCallInfo), 4);
+    }
+    for (const auto& named : batch._namedData) {
+        if (!named.second.drawCallInfos.empty()) {
+            _batch.namedDrawCallInfos[named.first] = scratchWrite(named.second.drawCallInfos.data(),
+                                                                  named.second.drawCallInfos.size() * sizeof(Batch::DrawCallInfo), 4);
+        }
+    }
+}
+
+bool VKBackend::do_setInputBuffer(const Batch& batch, size_t paramOffset) {
+    const uint32_t channel = batch._params[paramOffset + 3]._uint;
+    if (!_commands || channel >= MAX_CHANNELS) {
+        return false;
+    }
+    InputState::Channel& state = _input.channels[channel];
+    state.stride = batch._params[paramOffset + 0]._uint;
+    state.offset = batch._params[paramOffset + 1]._uint;
+    state.buffer = batch._buffers.get(batch._params[paramOffset + 2]._uint);
+    return true;
+}
+
+bool VKBackend::do_setIndexBuffer(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    _input.indexType = (Type)batch._params[paramOffset + 2]._uint;
+    _input.indexOffset = batch._params[paramOffset + 0]._uint;
+    _input.indexBuffer = batch._buffers.get(batch._params[paramOffset + 1]._uint);
+    return true;
+}
+
+// the model transform is in the batch's object table already (beginBatch); the command itself asks nothing more
+bool VKBackend::do_setModelTransform(const Batch& batch, size_t paramOffset) {
+    return _commands != VK_NULL_HANDLE;
+}
+
+bool VKBackend::do_setViewTransform(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    _transform.view = batch._transforms.get(batch._params[paramOffset]._uint);
+    _transform.viewIsCamera = batch._params[paramOffset + 1]._uint != 0;
+    _transform.invalid = true;
+    return true;
+}
+
+bool VKBackend::do_setProjectionTransform(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    memcpy(&_transform.projection, batch.readData(batch._params[paramOffset]._uint), sizeof(Mat4));
+    _transform.invalid = true;
+    return true;
+}
+
+bool VKBackend::do_setProjectionJitter(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    _transform.jitter.x = batch._params[paramOffset]._float;
+    _transform.jitter.y = batch._params[paramOffset + 1]._float;
+    _transform.invalid = true;
+    return true;
+}
+
+bool VKBackend::do_setUniformBuffer(const Batch& batch, size_t paramOffset) {
+    const uint32_t slot = batch._params[paramOffset + 3]._uint;
+    if (!_commands || slot >= MAX_UNIFORM_SLOTS) {
+        return false;
+    }
+    UniformState::Slot& state = _uniform.entries[slot];
+    const BufferPointer buffer = batch._buffers.get(batch._params[paramOffset + 2]._uint);
+    const uint32_t offset = batch._params[paramOffset + 1]._uint, size = batch._params[paramOffset + 0]._uint;
+    if (state.buffer != buffer || state.offset != offset || state.size != size) {
+        state.buffer = buffer;
+        state.offset = offset;
+        state.size = size;
+        _sets.dirty[0] = true;
+    }
+    return true;
+}
+
+bool VKBackend::do_setResourceBuffer(const Batch& batch, size_t paramOffset) {
+    const uint32_t slot = batch._params[paramOffset + 1]._uint;
+    if (!_commands || slot >= MAX_RESOURCE_BUFFERS) {
+        return false;
+    }
+    const BufferPointer buffer = batch._buffers.get(batch._params[paramOffset + 0]._uint);
+    if (_resource.buffers[slot] != buffer) {
+        _resource.buffers[slot] = buffer;
+        _sets.dirty[1] = _sets.dirty[2] = true;
+    }
+    return true;
+}
+
+bool VKBackend::do_setResourceTexture(const Batch& batch, size_t paramOffset) {
+    const uint32_t slot = batch._params[paramOffset + 1]._uint;
+    if (!_commands || slot >= MAX_TEXTURE_SLOTS) {
+        return false;
+    }
+    const TexturePointer texture = batch._textures.get(batch._params[paramOffset + 0]._uint);
+    if (_resource.textures[slot] != texture) {
+        _resource.textures[slot] = texture;
+        _sets.dirty[1] = true;
+    }
+    return true;
+}
+
+bool VKBackend::do_setResourceTextureTable(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    const TextureTablePointer table = batch._textureTables.get(batch._params[paramOffset]._uint);
+    if (!table) {
+        return true;
+    }
+    const auto& textures = table->getTextures();
+    for (uint32_t slot = 0; slot < textures.size() && slot < MAX_TEXTURE_SLOTS; ++slot) {
+        if (_resource.textures[slot] != textures[slot]) {
+            _resource.textures[slot] = textures[slot];
+            _sets.dirty[1] = true;
+        }
+    }
+    return true;
+}
+
+bool VKBackend::do_resetStages(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    // as OpenGL's: the input, pipeline, uniform and resource stages forget what was set; the target and transforms stay
+    _pipeline.pipeline.reset();
+    _pipeline.scissorEnable = false;
+    const Vec4 colour = _input.colour;
+    const VkDeviceSize defaults = _input.defaultsOffset;
+    const bool hadColour = _input.hadColour;
+    _input = InputState();
+    _input.colour = colour;
+    _input.hadColour = hadColour;
+    // as GLBackend::resetInputStage: no format, no key, and a change not yet drawn is dropped (lazy: as before)
+    _input.formatChanged = lazyColourRule();
+    _input.defaultsOffset = defaults;
+    _uniform = UniformState();
+    _resource = ResourceState();
+    _sets.dirty[0] = _sets.dirty[1] = _sets.dirty[2] = true;
+    return true;
+}
+
+bool VKBackend::do_startNamedCall(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    batch._currentNamedCall = batch._names.get(batch._params[paramOffset]._uint);
+    _batch.currentDraw = -1;
+    return true;
+}
+
+bool VKBackend::do_stopNamedCall(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    batch._currentNamedCall.clear();
+    return true;
+}
+
+// The colour of unfed inputs follows Windows OpenGL's rule (a changed format resets at its draw). The other outcome
+// (the Mac's OpenGL 4.1, "lazy") stays in the code for the Mac's turn; see do_setInputFormat.
+bool gpu::vk::lazyColourRule() {
+    return false;
+}
+
+bool VKBackend::do_glColor4f(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    const Vec4 colour(batch._params[paramOffset + 3]._float, batch._params[paramOffset + 2]._float,
+                      batch._params[paramOffset + 1]._float, batch._params[paramOffset + 0]._float);
+    if (colour != _input.colour) {
+        _input.colour = colour;
+        _input.defaultsOffset = NO_OFFSET;   // written again at the next draw that reads it
+        _input.hadColour = colour != Vec4(1.0f);   // as GLBackend::do_glColor4f: see do_setInputFormat
+    }
+    return true;
+}
+
+VkSampler VKBackend::samplerFor(const Sampler::Desc& desc, bool forceComparison) {
+    const uint8_t comparison = (forceComparison && desc._comparisonFunc == ALWAYS) ? (uint8_t)LESS_EQUAL : desc._comparisonFunc;
+    std::array<uint32_t, 10> key {};
+    memcpy(&key[0], &desc._borderColor, 4 * sizeof(float));
+    key[4] = desc._maxAnisotropy;
+    key[5] = desc._filter | ((uint32_t)comparison << 8);
+    key[6] = desc._wrapModeU | ((uint32_t)desc._wrapModeV << 8) | ((uint32_t)desc._wrapModeW << 16);
+    key[7] = desc._mipOffset | ((uint32_t)desc._minMip << 8) | ((uint32_t)desc._maxMip << 16);
+    const auto found = _samplers.find(key);
+    if (found != _samplers.end()) {
+        return found->second;
+    }
+    // each filter: magnify, minify, between mips (a "top mip only" filter never leaves mip 0)
+    struct FilterSet { VkFilter mag, min; VkSamplerMipmapMode mip; bool mips; };
+    static const VkFilter N = VK_FILTER_NEAREST, L = VK_FILTER_LINEAR;
+    static const VkSamplerMipmapMode MN = VK_SAMPLER_MIPMAP_MODE_NEAREST, ML = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    static const FilterSet FILTERS[Sampler::NUM_FILTERS] {
+        { N, N, MN, false }, { L, N, MN, false }, { N, L, MN, false }, { L, L, MN, false },
+        { N, N, MN, true }, { N, N, ML, true }, { L, N, MN, true }, { L, N, ML, true },
+        { N, L, MN, true }, { N, L, ML, true }, { L, L, MN, true }, { L, L, ML, true },
+        { L, L, ML, true },
+    };
+    static const VkSamplerAddressMode WRAPS[Sampler::NUM_WRAP_MODES] {
+        VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,   // mirror-once: an extension; the edge for now
+    };
+    const FilterSet& filter = FILTERS[std::min<uint32_t>(desc._filter, Sampler::NUM_FILTERS - 1)];
+    VkSamplerCreateInfo info { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+    info.magFilter = filter.mag;
+    info.minFilter = filter.min;
+    info.mipmapMode = filter.mip;
+    info.addressModeU = WRAPS[std::min<uint32_t>(desc._wrapModeU, Sampler::NUM_WRAP_MODES - 1)];
+    info.addressModeV = WRAPS[std::min<uint32_t>(desc._wrapModeV, Sampler::NUM_WRAP_MODES - 1)];
+    info.addressModeW = WRAPS[std::min<uint32_t>(desc._wrapModeW, Sampler::NUM_WRAP_MODES - 1)];
+    info.anisotropyEnable = desc._filter == Sampler::FILTER_ANISOTROPIC && _context->features.samplerAnisotropy;
+    info.maxAnisotropy = std::min((float)desc._maxAnisotropy, _context->properties.limits.maxSamplerAnisotropy);
+    info.compareEnable = comparison != ALWAYS;
+    info.compareOp = (VkCompareOp)comparison;   // the same order
+    info.minLod = filter.mips ? (float)desc._minMip : 0.0f;
+    info.maxLod = !filter.mips ? 0.25f : desc._maxMip == Sampler::MAX_MIP_LEVEL ? VK_LOD_CLAMP_NONE : (float)desc._maxMip;
+    // Vulkan has three border colours: the nearest
+    const glm::vec4& border = desc._borderColor;
+    info.borderColor = border.a < 0.5f ? VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK
+        : (border.r + border.g + border.b) < 1.5f ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK : VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+    VkSampler sampler = VK_NULL_HANDLE;
+    if (vkCreateSampler(_context->device, &info, nullptr, &sampler) != VK_SUCCESS) {
+        qWarning() << "VK sampler not made, filter" << desc._filter;
+    }
+    return _samplers[key] = sampler;
+}
+
+static VkImageViewType viewTypeOf(const TextureBinding& binding) {
+    switch (binding.dim) {
+        case TextureBinding::DIM_1D: return binding.arrayed ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : VK_IMAGE_VIEW_TYPE_1D;
+        case TextureBinding::DIM_3D: return VK_IMAGE_VIEW_TYPE_3D;
+        case TextureBinding::DIM_CUBE: return binding.arrayed ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK_IMAGE_VIEW_TYPE_CUBE;
+        default: return binding.arrayed ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    }
+}
+
+// One texel (white; depth 1; zero for integer kinds) in the shape and kind of number the shader reads, made the first
+// time a binding of that shape has nothing to feed it.
+VkImageView VKBackend::standInView(const TextureBinding& binding) {
+    const uint32_t key = binding.dim | (binding.arrayed ? 0x10 : 0) | (binding.multisampled ? 0x20 : 0) | (binding.depth ? 0x40 : 0)
+        | ((uint32_t)binding.kind << 8);
+    const auto found = _standIns.find(key);
+    if (found != _standIns.end()) {
+        return found->second.view;
+    }
+    StandIn made;
+    const bool cube = binding.dim == TextureBinding::DIM_CUBE;
+    const bool isFloat = binding.kind == NumberKind::FLOAT || binding.kind == NumberKind::NONE;
+    const VkFormat format = binding.depth ? VK_FORMAT_D32_SFLOAT
+        : isFloat ? VK_FORMAT_R8G8B8A8_UNORM : binding.kind == NumberKind::SIGNED ? VK_FORMAT_R8G8B8A8_SINT : VK_FORMAT_R8G8B8A8_UINT;
+    const VkImageAspectFlags aspect = binding.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    VkImageCreateInfo info { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+    info.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+    info.imageType = binding.dim == TextureBinding::DIM_1D ? VK_IMAGE_TYPE_1D : binding.dim == TextureBinding::DIM_3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+    info.format = format;
+    info.extent = { 1, 1, 1 };
+    info.mipLevels = 1;
+    info.arrayLayers = cube ? 6 : 1;
+    info.samples = binding.multisampled ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (binding.multisampled || binding.depth) {
+        // an image of several samples, or of depth, must be one that can be drawn into
+        info.usage |= binding.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    }
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VmaAllocationCreateInfo allocationInfo {};
+    allocationInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+    if (vmaCreateImage(_context->allocator, &info, &allocationInfo, &made.image, &made.allocation, nullptr) != VK_SUCCESS) {
+        qWarning() << "VK stand-in texture not made, shape" << key;
+        return VK_NULL_HANDLE;
+    }
+    const VkImageSubresourceRange whole { aspect, 0, 1, 0, info.arrayLayers };
+    VkCommandBuffer once = _context->beginOnce();
+    // every layer (a cube has six), which the helper's one-layer change doesn't cover
+    VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = made.image;
+    barrier.subresourceRange = whole;
+    vkCmdPipelineBarrier(once, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    if (binding.depth) {
+        const VkClearDepthStencilValue value { 1.0f, 0 };
+        vkCmdClearDepthStencilImage(once, made.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &whole);
+    } else {
+        VkClearColorValue value {};
+        // white, alpha 1
+        const bool zero = false;
+        const bool black = false;
+        if (isFloat) {
+            value.float32[0] = value.float32[1] = value.float32[2] = black ? 0.0f : 1.0f;
+            value.float32[3] = zero ? 0.0f : 1.0f;
+        }
+        vkCmdClearColorImage(once, made.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &whole);
+    }
+    barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    vkCmdPipelineBarrier(once, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    _context->endOnce(once);
+
+    VkImageViewCreateInfo view { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+    view.image = made.image;
+    view.viewType = viewTypeOf(binding);
+    view.format = format;
+    view.subresourceRange = whole;
+    if (vkCreateImageView(_context->device, &view, nullptr, &made.view) != VK_SUCCESS) {
+        qWarning() << "VK stand-in texture view not made, shape" << key;
+    }
+    _standIns[key] = made;
+    return made.view;
+}
+
+// The descriptor sets for the bound program: set 0 its uniform buffers (the camera block from this frame's memory),
+// set 1 its textures and texture buffers, set 2 its storage buffers (the 4.5 dialect reads the object transforms and
+// the resource buffers that way; the shader modules are marked as only reading them, VKShader.cpp). Made again only
+// when something they name changed. Images a draw reads are
+// moved to the read layout first, which can't happen while a target is being drawn to: drawing stops and begins again.
+bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
+    // A binding of a kind this backend feeds nothing to, or a storage buffer at a number it has no source for, must
+    // never reach the device half-fed (that is how the laptop's device was lost, 11-13): the draw is left out and the
+    // reason kept, and the caller refuses the whole replay (getRefusal).
+    const auto refuse = [this](const char* what, uint32_t number) {
+        if (_refusal.empty()) {
+            const auto& shaders = _pipeline.pipeline->getProgram()->getShaders();
+            _refusal = std::string(what) + " at binding " + std::to_string(number) + " in program "
+                + (shaders.size() > 0 && shaders[0] ? shaders[0]->getSource().name : std::string("?")) + " + "
+                + (shaders.size() > 1 && shaders[1] ? shaders[1]->getSource().name : std::string("?"));
+        }
+        return false;
+    };
+    if (!layout.unsupported.empty()) {
+        return refuse("a binding of a kind the backend does not feed", layout.unsupported.front());
+    }
+    for (uint32_t number : layout.storageBuffers) {
+        if (number != slot::storage::ObjectTransforms && number >= MAX_RESOURCE_BUFFERS) {
+            return refuse("a storage buffer the backend has no source for", number);
+        }
+    }
+    const bool hasStorage = !layout.storageBuffers.empty();
+    const uint32_t setCount = hasStorage ? 3 : 2;
+    const bool newLayout = _sets.layout != &layout;
+    const bool make[3] { newLayout || _sets.dirty[0] || _sets.sets[0] == VK_NULL_HANDLE,
+                         newLayout || _sets.dirty[1] || _sets.sets[1] == VK_NULL_HANDLE,
+                         hasStorage && (newLayout || _sets.dirty[2] || _sets.sets[2] == VK_NULL_HANDLE) };
+    if (!make[0] && !make[1] && !make[2]) {
+        return true;   // bound already, and the pipeline layout is the same one
+    }
+    StageClock contentsClock(*this, STAGE_SET_CONTENTS);
+    static const uint32_t MAX_BINDINGS = 64;
+    if (layout.uniformBuffers.size() > MAX_BINDINGS || layout.textures.size() > MAX_BINDINGS || layout.storageBuffers.size() > MAX_BINDINGS) {
+        return false;
+    }
+    VkDescriptorBufferInfo bufferInfos[MAX_BINDINGS];
+    VkDescriptorBufferInfo storageInfos[MAX_BINDINGS];
+    VkDescriptorImageInfo imageInfos[MAX_BINDINGS];
+    VkBufferView bufferViews[MAX_BINDINGS];
+    VkWriteDescriptorSet writes[3 * MAX_BINDINGS];
+    uint32_t writeCount = 0;
+    VkDescriptorSet sets[3] { _sets.sets[0], _sets.sets[1], hasStorage ? _sets.sets[2] : VK_NULL_HANDLE };
+    // the sets themselves are found or made after what they name is known (below)
+    uint32_t writesOfSet0 = 0;
+    if (make[0]) {
+        for (size_t i = 0; i < layout.uniformBuffers.size(); ++i) {
+            const uint32_t number = layout.uniformBuffers[i];
+            VkDescriptorBufferInfo& info = bufferInfos[i];
+            info = { _zeros.buffer, 0, VK_WHOLE_SIZE };
+            if (number == slot::buffer::CameraTransform) {
+                if (layout.cameraDynamic) {
+                    // kept sets: where the block is in this frame's memory goes in at the bind, not into the set
+                    info = { _transform.cameraOffset != NO_OFFSET ? _scratch.buffer : _zeros.buffer, 0, sizeof(TransformCamera) };
+                } else if (_transform.cameraOffset != NO_OFFSET) {
+                    info = { _scratch.buffer, _transform.cameraOffset, sizeof(TransformCamera) };
+                }
+            } else {
+                const UniformState::Slot* slot = number < MAX_UNIFORM_SLOTS ? &_uniform.entries[number] : nullptr;
+                VKBuffer* buffer = (slot && slot->buffer) ? VKBuffer::sync(*_context, *slot->buffer) : nullptr;
+                if (buffer && slot->offset < buffer->buffer.size) {
+                    const VkDeviceSize left = buffer->buffer.size - slot->offset;
+                    info = { buffer->buffer.buffer, slot->offset, (slot->size > 0 && slot->size <= left) ? slot->size : left };
+                } else {
+                    ++_drawStats.standInBuffers;
+                }
+            }
+            VkWriteDescriptorSet& write = writes[writeCount++];
+            write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+            write.dstSet = sets[0];
+            write.dstBinding = number;
+            write.descriptorCount = 1;
+            write.descriptorType = (layout.cameraDynamic && number == slot::buffer::CameraTransform)
+                ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            write.pBufferInfo = &info;
+        }
+    }
+    writesOfSet0 = writeCount;
+    const bool logThis = _logTargets && _output.framebuffer && _output.framebuffer->getName() == _logDrawsTo;
+    std::string logLine;
+    if (make[1]) {
+        const FramebufferPointer& output = _output.framebuffer;
+        VKTexture* toRead[MAX_BINDINGS];
+        uint32_t toReadCount = 0;
+        for (size_t i = 0; i < layout.textures.size(); ++i) {
+            const TextureBinding& binding = layout.textures[i];
+            VkWriteDescriptorSet& write = writes[writeCount++];
+            write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+            write.dstSet = sets[1];
+            write.dstBinding = binding.binding;
+            write.descriptorCount = 1;
+            if (binding.dim == TextureBinding::DIM_BUFFER) {
+                VkBufferView& view = bufferViews[i];
+                view = _zerosView;
+                if (binding.binding == slot::texture::ObjectTransforms) {
+                    if (_batch.objects != VK_NULL_HANDLE) {
+                        view = _batch.objects;
+                    }
+                } else {
+                    const uint32_t slot = binding.binding - GPU_RESOURCE_BUFFER_SLOT0_TEXTURE;
+                    const BufferPointer& source = (binding.binding >= GPU_RESOURCE_BUFFER_SLOT0_TEXTURE && slot < MAX_RESOURCE_BUFFERS)
+                        ? _resource.buffers[slot] : BufferPointer();
+                    VKBuffer* buffer = source ? VKBuffer::sync(*_context, *source) : nullptr;
+                    if (buffer && buffer->texelView() != VK_NULL_HANDLE) {
+                        view = buffer->texelView();
+                    } else {
+                        ++_drawStats.standInBuffers;
+                    }
+                }
+                write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
+                write.pTexelBufferView = &view;
+                continue;
+            }
+            VkDescriptorImageInfo& info = imageInfos[i];
+            info = {};
+            info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            const TexturePointer& texture = binding.binding < MAX_TEXTURE_SLOTS ? _resource.textures[binding.binding] : TexturePointer();
+            VKTexture* image = texture ? Backend::getGPUObject<VKTexture>(*texture) : nullptr;
+            if (texture && !image && texture->getUsageType() != TextureUsageType::RENDERBUFFER) {
+                // a texture with stored texels (a file's): made and filled the first time a draw reads it
+                image = VKTexture::sync(*_context, *texture);
+            }
+            const bool isFloat = binding.kind == NumberKind::FLOAT || binding.kind == NumberKind::NONE;
+            if (image && image->layout != VK_IMAGE_LAYOUT_UNDEFINED && isFloat
+                && (image->samples != VK_SAMPLE_COUNT_1_BIT) == binding.multisampled
+                && (!binding.depth || (image->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))) {
+                bool drawnTo = false;
+                if (output) {
+                    drawnTo = output->getDepthStencilBuffer() == texture;
+                    for (uint32_t slot = 0; slot < Framebuffer::MAX_NUM_RENDER_BUFFERS && !drawnTo; ++slot) {
+                        drawnTo = output->getRenderBuffer(slot) == texture;
+                    }
+                }
+                if (drawnTo) {
+                    ++_drawStats.feedbackTextures;
+                } else {
+                    info.imageView = image->sampleView(viewTypeOf(binding));
+                }
+            }
+            if (logThis) {
+                char note[160];
+                snprintf(note, sizeof(note), " t%u:%s", binding.binding, info.imageView != VK_NULL_HANDLE ? "target"
+                         : !texture ? "unset" : !image ? "file" : image->layout == VK_IMAGE_LAYOUT_UNDEFINED ? "never-drawn" : "mismatch");
+                logLine += note;
+                if (texture && info.imageView == VK_NULL_HANDLE) {
+                    logLine += "(" + texture->source().substr(0, 40) + ")";
+                }
+            }
+            if (info.imageView != VK_NULL_HANDLE) {
+                info.sampler = samplerFor(texture->getSampler().getDesc(), binding.depth);
+                toRead[toReadCount++] = image;
+                ++_drawStats.realTextures;
+            } else {
+                info.imageView = standInView(binding);
+                info.sampler = samplerFor(Sampler::Desc(), binding.depth);
+                ++_drawStats.standInTextures;
+                ++(!texture ? _drawStats.standInUnset : !image ? _drawStats.standInNoImage
+                   : image->layout == VK_IMAGE_LAYOUT_UNDEFINED ? _drawStats.standInNeverDrawn : _drawStats.standInMismatch);
+                if (texture && !image && _noImageSeen.insert(texture.get()).second) {
+                    static const char* const USAGES[] { "a target", "a file's or made in memory", "the same, strict", "another context's picture" };
+                    const int usage = (int)texture->getUsageType();
+                    _noImageNames.push_back("\"" + texture->source().substr(0, 60) + "\" (" + (usage >= 0 && usage < 4 ? USAGES[usage] : "?")
+                                            + ", type " + std::to_string((int)texture->getType()) + ")");
+                }
+                if (info.imageView == VK_NULL_HANDLE) {
+                    return false;
+                }
+            }
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &info;
+        }
+        for (uint32_t i = 0; i < toReadCount; ++i) {
+            if (toRead[i]->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                if (_output.rendering) {
+                    endRendering();
+                    ++_drawStats.restartsForTextures;
+                }
+                toRead[i]->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+        }
+    }
+    const uint32_t writesOfSet1 = writeCount;
+    if (make[2]) {
+        for (size_t i = 0; i < layout.storageBuffers.size(); ++i) {
+            const uint32_t number = layout.storageBuffers[i];
+            VkDescriptorBufferInfo& info = storageInfos[i];
+            info = { _zeros.buffer, 0, VK_WHOLE_SIZE };
+            if (number == slot::storage::ObjectTransforms) {
+                if (layout.objectsDynamic) {
+                    if (_batch.objectsOffset != NO_OFFSET) {
+                        info = { _scratch.buffer, 0, _batch.objectsBytes };   // its offset goes in at the bind
+                    }
+                } else if (_batch.objectsOffset != NO_OFFSET) {
+                    info = { _scratch.buffer, _batch.objectsOffset, _batch.objectsBytes };
+                }
+            } else {
+                const BufferPointer& source = _resource.buffers[number];
+                VKBuffer* buffer = source ? VKBuffer::sync(*_context, *source) : nullptr;
+                if (buffer) {
+                    info = { buffer->buffer.buffer, 0, VK_WHOLE_SIZE };
+                } else {
+                    ++_drawStats.standInBuffers;
+                }
+            }
+            VkWriteDescriptorSet& write = writes[writeCount++];
+            write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+            write.dstSet = sets[2];
+            write.dstBinding = number;
+            write.descriptorCount = 1;
+            write.descriptorType = (layout.objectsDynamic && number == slot::storage::ObjectTransforms)
+                ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            write.pBufferInfo = &info;
+        }
+    }
+    if (logThis && _pipeline.pipeline && _pipeline.pipeline->getProgram()) {
+        const auto& shaders = _pipeline.pipeline->getProgram()->getShaders();
+        printf("VKDRAW to \"%s\": %s + %s:%s\n", _logDrawsTo.c_str(), shaders[0]->getSource().name.c_str(),
+               shaders[1]->getSource().name.c_str(), logLine.c_str());
+    }
+    // A set that names exactly what an earlier set of this frame named (same program layout, same buffers, offsets,
+    // views and samplers) is that set again: found by its contents, not written twice. Sets live until the next frame
+    // begins (the pool is reset there), and so does this table.
+    contentsClock.stop();
+    const bool noSetCache = false;
+    // sets kept across frames (keepSets): the same lookup in the table that lives from frame to frame, and sets from its own pool
+    auto& setCache = keepSets() ? _keptSets : _setCache;
+    const VkDescriptorPool setPool = keepSets() ? _keptPool : _descriptorPool;
+    static const bool hashedKey = keepSetsLevel() >= 2;
+    uint32_t keptWrites = 0;
+    for (uint32_t set = 0; set < setCount; ++set) {
+        if (!make[set]) {
+            continue;
+        }
+        const uint32_t firstWrite = set == 0 ? 0 : set == 1 ? writesOfSet0 : writesOfSet1;
+        const uint32_t endWrite = set == 0 ? writesOfSet0 : set == 1 ? writesOfSet1 : writeCount;
+        if (hashedKey) {
+            // keepSetsLevel() 2: what the set names as 64-bit words on the stack, hashed a word at a time; the entry keeps
+            // the words and a find compares them. Nothing is built on the heap unless a set is new.
+            uint64_t words[2 + 4 * MAX_BINDINGS];
+            uint32_t wordCount = 0;
+            uint64_t hash = 0x9E3779B97F4A7C15ull;
+            const auto add = [&](uint64_t word) {
+                words[wordCount++] = word;
+                hash = (hash ^ word) * 0xFF51AFD7ED558CCDull;
+                hash ^= hash >> 32;
+            };
+            KeptSet* entry = nullptr;
+            bool foundIt = false;
+            {
+                StageClock hashedKeyClock(*this, STAGE_SET_KEY_LOOKUP);
+                add((uint64_t)(uintptr_t)&layout);
+                add(set);
+                for (uint32_t i = firstWrite; i < endWrite; ++i) {
+                    const VkWriteDescriptorSet& write = writes[i];
+                    if (write.pBufferInfo) {
+                        add(((uint64_t)write.dstBinding << 8) | 1);
+                        add((uint64_t)write.pBufferInfo->buffer);
+                        add(write.pBufferInfo->offset);
+                        add(write.pBufferInfo->range);
+                    } else if (write.pTexelBufferView) {
+                        add(((uint64_t)write.dstBinding << 8) | 2);
+                        add((uint64_t)*write.pTexelBufferView);
+                    } else if (write.pImageInfo) {
+                        add(((uint64_t)write.dstBinding << 8) | 3 | ((uint64_t)write.pImageInfo->imageLayout << 32));
+                        add((uint64_t)write.pImageInfo->sampler);
+                        add((uint64_t)write.pImageInfo->imageView);
+                    }
+                }
+                entry = &_keptSetsByHash[hash];
+                foundIt = entry->set != VK_NULL_HANDLE && entry->words.size() == wordCount
+                    && memcmp(entry->words.data(), words, wordCount * sizeof(uint64_t)) == 0;
+            }
+            if (foundIt) {
+                sets[set] = entry->set;
+                ++_drawStats.descriptorSetsReused;
+                continue;   // its writes are left out
+            }
+            if (entry->set != VK_NULL_HANDLE) {
+                ++_keptKeyClashes;   // another set had this hash: this one takes the entry, the other stays in the pool unused
+            }
+            VkDescriptorSetAllocateInfo allocate { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+            allocate.descriptorPool = setPool;
+            allocate.descriptorSetCount = 1;
+            allocate.pSetLayouts = &layout.sets[set];
+            {
+                StageClock allocateClock(*this, STAGE_SET_ALLOCATE);
+                if (vkAllocateDescriptorSets(_context->device, &allocate, &sets[set]) != VK_SUCCESS) {
+                    entry->set = VK_NULL_HANDLE;
+                    _keptDropWanted = true;   // the pool is emptied when the next frame begins
+                    return false;
+                }
+            }
+            ++_drawStats.descriptorSets;
+            entry->words.assign(words, words + wordCount);
+            entry->set = sets[set];
+            for (uint32_t i = firstWrite; i < endWrite; ++i) {
+                writes[keptWrites] = writes[i];
+                writes[keptWrites].dstSet = sets[set];
+                ++keptWrites;
+            }
+            continue;
+        }
+        StageClock keyClock(*this, STAGE_SET_KEY_LOOKUP);
+        std::string key;
+        const auto append = [&key](const void* bytes, size_t size) { key.append((const char*)bytes, size); };
+        const void* layoutAddress = &layout;
+        append(&layoutAddress, sizeof(layoutAddress));
+        append(&set, sizeof(set));
+        for (uint32_t i = firstWrite; i < endWrite; ++i) {
+            const VkWriteDescriptorSet& write = writes[i];
+            append(&write.dstBinding, sizeof(write.dstBinding));
+            if (write.pBufferInfo) {
+                append(&write.pBufferInfo->buffer, sizeof(VkBuffer));
+                append(&write.pBufferInfo->offset, sizeof(VkDeviceSize));
+                append(&write.pBufferInfo->range, sizeof(VkDeviceSize));
+            } else if (write.pTexelBufferView) {
+                append(write.pTexelBufferView, sizeof(VkBufferView));
+            } else if (write.pImageInfo) {
+                append(&write.pImageInfo->sampler, sizeof(VkSampler));
+                append(&write.pImageInfo->imageView, sizeof(VkImageView));
+                append(&write.pImageInfo->imageLayout, sizeof(VkImageLayout));
+            }
+        }
+        const auto found = noSetCache ? setCache.end() : setCache.find(key);
+        keyClock.stop();
+        if (found != setCache.end()) {
+            sets[set] = found->second;
+            ++_drawStats.descriptorSetsReused;
+            continue;   // its writes are left out
+        }
+        VkDescriptorSetAllocateInfo allocate { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+        allocate.descriptorPool = setPool;
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &layout.sets[set];
+        {
+            StageClock allocateClock(*this, STAGE_SET_ALLOCATE);
+            if (vkAllocateDescriptorSets(_context->device, &allocate, &sets[set]) != VK_SUCCESS) {
+                _keptDropWanted = true;   // (kept sets: the pool is emptied when the next frame begins)
+                return false;
+            }
+        }
+        ++_drawStats.descriptorSets;
+        if (!noSetCache) {
+            StageClock keepClock(*this, STAGE_SET_KEY_LOOKUP);
+            setCache.emplace(std::move(key), sets[set]);
+        }
+        for (uint32_t i = firstWrite; i < endWrite; ++i) {
+            writes[keptWrites] = writes[i];
+            writes[keptWrites].dstSet = sets[set];
+            ++keptWrites;
+        }
+    }
+    if (keptWrites > 0) {
+        StageClock writeClock(*this, STAGE_SET_WRITE);
+        vkUpdateDescriptorSets(_context->device, keptWrites, writes, 0, nullptr);
+    }
+    _sets.layout = &layout;
+    _sets.sets[0] = sets[0];
+    _sets.sets[1] = sets[1];
+    _sets.sets[2] = sets[2];
+    _sets.dirty[0] = _sets.dirty[1] = _sets.dirty[2] = false;
+    StageClock commandsClock(*this, STAGE_COMMANDS);
+    // kept sets: where this draw's camera block and object transforms are in the per-frame memory (set 0's, then set 2's)
+    uint32_t dynamicOffsets[2];
+    uint32_t dynamicCount = 0;
+    if (layout.cameraDynamic) {
+        dynamicOffsets[dynamicCount++] = _transform.cameraOffset != NO_OFFSET ? (uint32_t)_transform.cameraOffset : 0;
+    }
+    if (hasStorage && layout.objectsDynamic) {
+        dynamicOffsets[dynamicCount++] = _batch.objectsOffset != NO_OFFSET ? (uint32_t)_batch.objectsOffset : 0;
+    }
+    vkCmdBindDescriptorSets(_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout.layout, 0, setCount, sets, dynamicCount,
+                            dynamicCount > 0 ? dynamicOffsets : nullptr);
+    return true;
+}
+
+bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
+    ++_batch.currentDraw;
+    const PipelinePointer& pipeline = _pipeline.pipeline;
+    if (!_commands || !pipeline || !pipeline->getProgram() || !_output.framebuffer || _output.framebuffer->isSwapchain()) {
+        ++_drawsNotPrepared;
+        ++_drawStats.notIssued;
+        return false;
+    }
+    StageClock layoutClock(*this, STAGE_PIPELINE_LOOKUP);
+    const ProgramLayout* layout = _pipelines->layoutFor(*pipeline->getProgram());
+    layoutClock.stop();
+    if (layout->layout == VK_NULL_HANDLE) {
+        ++_drawsNotPrepared;
+        ++_drawStats.notIssued;
+        return false;
+    }
+
+    // the camera block: written again when the view, the projection, its jitter or the viewport changed
+    if (_transform.invalid || _transform.cameraOffset == NO_OFFSET) {
+        _transform.camera._viewport = Vec4(_transform.viewport);
+        _transform.camera._projection = _transform.projection;
+        _transform.view.getInverseMatrix(_transform.camera._view);
+        const Vec2 jitter = _transform.jitter / Vec2((float)_output.framebuffer->getWidth(), (float)_output.framebuffer->getHeight());
+        const TransformCamera camera = _transform.camera.getMonoCamera(_transform.view, jitter);
+        _transform.cameraOffset = scratchWrite(&camera, sizeof(camera), _context->properties.limits.minUniformBufferOffsetAlignment);
+        _transform.invalid = false;
+        _sets.dirty[0] = true;
+    }
+
+    // the descriptor sets come before the target is begun: making an image readable can't happen inside it. They are
+    // bound to the program's layout, which every pipeline of the program shares.
+    const bool setsOk = bindDescriptorSets(*layout);
+    if (!setsOk || !beginRendering(Clear())) {
+        ++_drawsNotPrepared;
+        ++_drawStats.notIssued;
+        return false;
+    }
+
+    // The colour for unfed inputs: OpenGL's rule at the draw (see do_setInputFormat). Windows OpenGL's path leaves
+    // the flag alone when there is no format; the lazy copy of the Mac's treats that as "feeds no colour", as before.
+    if (_input.formatChanged) {
+        const Stream::FormatPointer& format = lazyColourRule() ? _input.format : _input.ruleFormat;
+        if (format || lazyColourRule()) {
+            const bool hasColour = format && format->getAttributes().count(Stream::COLOR) != 0;
+            if (_input.hadColour && !hasColour && _input.colour != Vec4(1.0f)) {
+                _input.colour = Vec4(1.0f);
+                _input.defaultsOffset = NO_OFFSET;
+            }
+            _input.hadColour = hasColour;
+        }
+        _input.formatChanged = false;
+    }
+
+    StageClock pipelineClock(*this, STAGE_PIPELINE_LOOKUP);
+    PipelineKey key;
+    key.pipeline = pipeline.get();
+    key.format = _input.format.get();
+    key.primitive = draw.primitive;
+    memcpy(key.colours, _output.colours, sizeof(key.colours));
+    key.colourCount = _output.colourCount;
+    key.depth = _output.depth;
+    key.samples = _output.samples;
+    if (key.format) {
+        for (const auto& attribute : key.format->getAttributes()) {
+            const uint32_t channel = attribute.second._channel;
+            if (channel < MAX_CHANNELS) {
+                key.strides[channel] = (uint16_t)_input.channels[channel].stride;
+            }
+        }
+    }
+    const VKPipelineObject& object = _pipelines->get(key);
+    pipelineClock.stop();
+    if (object.pipeline == VK_NULL_HANDLE) {
+        ++_drawsNotPrepared;
+        ++_drawStats.notIssued;
+        return false;
+    }
+    ++_drawsPrepared;
+    if (_logTargets && _output.framebuffer->getName() == _logDrawsTo) {
+        // what feeds each vertex input of this draw: slot:type/count@channel+offset/stride; then whether any input reads the constants
+        std::string line;
+        if (key.format) {
+            for (const auto& attribute : key.format->getAttributes()) {
+                char note[96];
+                const uint32_t channel = attribute.second._channel;
+                snprintf(note, sizeof(note), " %d:t%d/%d/s%d@%u+%u/%u%s", (int)attribute.first, (int)attribute.second._element.getType(),
+                         (int)attribute.second._element.getScalarCount(), (int)attribute.second._element.getSemantic(), channel,
+                         (unsigned)attribute.second._offset, channel < MAX_CHANNELS ? (unsigned)_input.channels[channel].stride : 0u,
+                         (channel < MAX_CHANNELS && _input.channels[channel].buffer) ? "" : "(no buffer)");
+                line += note;
+            }
+        }
+        printf("VKINPUT%s; constants %s; colour %.2f %.2f %.2f %.2f; count %u indexed %d\n", line.c_str(),
+               object.defaultsBinding >= 0 ? "read" : "not read", _input.colour.r, _input.colour.g, _input.colour.b, _input.colour.a,
+               draw.count, (int)draw.indexed);
+    }
+    StageClock commandsClock(*this, STAGE_COMMANDS);
+    if (object.pipeline != _pipeline.bound) {
+        vkCmdBindPipeline(_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, object.pipeline);
+        _pipeline.bound = object.pipeline;
+    }
+
+    // viewport and scissor rectangle (rows as OpenGL keeps them; see do_setViewportTransform)
+    if (_transform.viewportDirty) {
+        const Vec4i& vp = _transform.viewport;
+        const VkViewport viewport { (float)vp.x, (float)vp.y, (float)vp.z, (float)vp.w, 0.0f, 1.0f };
+        vkCmdSetViewport(_commands, 0, 1, &viewport);
+        _transform.viewportDirty = false;
+    }
+    VkRect2D scissor { { 0, 0 }, _output.extent };
+    if (_pipeline.scissorEnable) {
+        const int32_t x0 = std::max(_pipeline.scissor.x, 0), y0 = std::max(_pipeline.scissor.y, 0);
+        const int32_t x1 = std::min(_pipeline.scissor.x + _pipeline.scissor.z, (int32_t)_output.extent.width);
+        const int32_t y1 = std::min(_pipeline.scissor.y + _pipeline.scissor.w, (int32_t)_output.extent.height);
+        scissor = { { x0, y0 }, { (uint32_t)std::max(x1 - x0, 0), (uint32_t)std::max(y1 - y0, 0) } };
+    }
+    if (memcmp(&scissor, &_scissorSet, sizeof(scissor)) != 0) {
+        vkCmdSetScissor(_commands, 0, 1, &scissor);
+        _scissorSet = scissor;
+    }
+
+    // vertex buffers, at the binding numbers this pipeline handed out
+    for (uint32_t channel = 0; channel < MAX_CHANNELS; ++channel) {
+        if (object.channelBinding[channel] < 0) {
+            continue;
+        }
+        const InputState::Channel& state = _input.channels[channel];
+        VKBuffer* buffer = state.buffer ? VKBuffer::sync(*_context, *state.buffer) : nullptr;
+        VkBuffer handle = _zeros.buffer;
+        VkDeviceSize offset = 0;
+        if (buffer && state.offset < buffer->buffer.size) {
+            handle = buffer->buffer.buffer;
+            offset = state.offset;
+        } else {
+            ++_drawStats.standInBuffers;
+        }
+        vkCmdBindVertexBuffers(_commands, (uint32_t)object.channelBinding[channel], 1, &handle, &offset);
+    }
+    if (object.defaultsBinding >= 0) {
+        if (_input.defaultsOffset == NO_OFFSET) {
+            // OpenGL's values for inputs no buffer feeds: (0, 0, 0, 1), and the batch's colour; then the integer ones
+            float values[2 * MAX_INPUT_LOCATIONS][4] {};
+            for (uint32_t location = 0; location < MAX_INPUT_LOCATIONS; ++location) {
+                values[location][3] = 1.0f;
+            }
+            memcpy(values[Stream::COLOR], &_input.colour, sizeof(Vec4));
+            _input.defaultsOffset = scratchWrite(values, sizeof(values), 16);
+        }
+        const VkDeviceSize offset = _input.defaultsOffset == NO_OFFSET ? 0 : _input.defaultsOffset;
+        const VkBuffer handle = _input.defaultsOffset == NO_OFFSET ? _zeros.buffer : _scratch.buffer;
+        vkCmdBindVertexBuffers(_commands, (uint32_t)object.defaultsBinding, 1, &handle, &offset);
+    }
+    if (object.drawCallInfoBinding >= 0) {
+        // which object's transform each instance reads: a named call's own list, else this draw's one entry (given
+        // to every instance of the draw, as OpenGL's constant attribute does)
+        VkDeviceSize offset = NO_OFFSET;
+        if (!batch._currentNamedCall.empty()) {
+            const auto named = _batch.namedDrawCallInfos.find(batch._currentNamedCall);
+            if (named != _batch.namedDrawCallInfos.end()) {
+                offset = named->second;
+            }
+        } else if (_batch.currentDraw >= 0 && (size_t)_batch.currentDraw < batch._drawCallInfos.size()) {
+            if (draw.instances <= 1) {
+                offset = _batch.drawCallInfos == NO_OFFSET ? NO_OFFSET : _batch.drawCallInfos + _batch.currentDraw * sizeof(Batch::DrawCallInfo);
+            } else {
+                const std::vector<Batch::DrawCallInfo> copies(draw.instances, batch._drawCallInfos[_batch.currentDraw]);
+                offset = scratchWrite(copies.data(), copies.size() * sizeof(Batch::DrawCallInfo), 4);
+            }
+        }
+        const VkBuffer handle = offset == NO_OFFSET ? _zeros.buffer : _scratch.buffer;
+        if (offset == NO_OFFSET) {
+            offset = 0;
+            ++_drawStats.standInBuffers;
+        }
+        vkCmdBindVertexBuffers(_commands, (uint32_t)object.drawCallInfoBinding, 1, &handle, &offset);
+    }
+
+    if (draw.indexed) {
+        VKBuffer* indices = _input.indexBuffer ? VKBuffer::sync(*_context, *_input.indexBuffer) : nullptr;
+        const bool is16 = _input.indexType == UINT16 || _input.indexType == INT16;
+        const bool is32 = _input.indexType == UINT32 || _input.indexType == INT32;
+        if (!indices || (!is16 && !is32) || _input.indexOffset >= indices->buffer.size) {
+            ++_drawStats.notIssued;
+            return false;
+        }
+        vkCmdBindIndexBuffer(_commands, indices->buffer.buffer, _input.indexOffset, is16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(_commands, draw.count, draw.instances, draw.first, 0, 0);
+    } else {
+        vkCmdDraw(_commands, draw.count, draw.instances, draw.first, 0);
+    }
+    ++_drawStats.issued;
+    return true;
+}
+
+bool VKBackend::do_draw(const Batch& batch, size_t paramOffset) {
+    DrawCall draw;
+    draw.primitive = (Primitive)batch._params[paramOffset + 2]._uint;
+    draw.count = batch._params[paramOffset + 1]._uint;
+    draw.first = batch._params[paramOffset + 0]._uint;
+    return issueDraw(batch, draw);
+}
+
+bool VKBackend::do_drawIndexed(const Batch& batch, size_t paramOffset) {
+    DrawCall draw;
+    draw.indexed = true;
+    draw.primitive = (Primitive)batch._params[paramOffset + 2]._uint;
+    draw.count = batch._params[paramOffset + 1]._uint;
+    draw.first = batch._params[paramOffset + 0]._uint;
+    return issueDraw(batch, draw);
+}
+
+// the first instance asked is not honoured, as on the Mac's OpenGL (4.1 has no base instance)
+bool VKBackend::do_drawInstanced(const Batch& batch, size_t paramOffset) {
+    DrawCall draw;
+    draw.instances = batch._params[paramOffset + 4]._uint;
+    draw.primitive = (Primitive)batch._params[paramOffset + 3]._uint;
+    draw.count = batch._params[paramOffset + 2]._uint;
+    draw.first = batch._params[paramOffset + 1]._uint;
+    return issueDraw(batch, draw);
+}
+
+bool VKBackend::do_drawIndexedInstanced(const Batch& batch, size_t paramOffset) {
+    DrawCall draw;
+    draw.indexed = true;
+    draw.instances = batch._params[paramOffset + 4]._uint;
+    draw.primitive = (Primitive)batch._params[paramOffset + 3]._uint;
+    draw.count = batch._params[paramOffset + 2]._uint;
+    draw.first = batch._params[paramOffset + 1]._uint;
+    return issueDraw(batch, draw);
+}
+
+// A framebuffer's colour copied into another's: a resolve when the source has several samples a texel, else a
+// scaled copy. Depth copies: not yet.
+bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
+    if (!_commands) {
+        return false;
+    }
+    const FramebufferPointer source = batch._framebuffers.get(batch._params[paramOffset]._uint);
+    const FramebufferPointer destination = batch._framebuffers.get(batch._params[paramOffset + 5]._uint);
+    Vec4i from, to;
+    for (int i = 0; i < 4; ++i) {
+        from[i] = batch._params[paramOffset + 1 + i]._int;
+        to[i] = batch._params[paramOffset + 6 + i]._int;
+    }
+    // A depth resolve (the forward frame's copy of its many-sample depth into a one-sample one): Vulkan's resolve
+    // command takes no depth, so it is a pass over the source that draws nothing and names the destination as its
+    // resolve image (sample 0, as OpenGL's blit of depth takes one sample). NOT YET PROVEN: off until the entry that draws.
+    const bool depthResolve = false;
+    if (depthResolve && source && destination && !source->isSwapchain() && !destination->isSwapchain() && !source->getRenderBuffer(0)
+        && !destination->getRenderBuffer(0) && source->getDepthStencilBuffer() && destination->getDepthStencilBuffer()) {
+        VKTexture* from = Backend::getGPUObject<VKTexture>(*source->getDepthStencilBuffer());
+        VKTexture* into = VKTexture::sync(*_context, *destination->getDepthStencilBuffer());
+        if (!from || !into || from == into || from->layout == VK_IMAGE_LAYOUT_UNDEFINED || from->samples == VK_SAMPLE_COUNT_1_BIT
+            || into->samples != VK_SAMPLE_COUNT_1_BIT || from->format != into->format || from->extent.width != into->extent.width
+            || from->extent.height != into->extent.height || !(from->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
+            qWarning() << "VK depth resolve not done: from" << source->getName().c_str() << "to" << destination->getName().c_str();
+            return false;
+        }
+        endRendering();
+        from->toLayout(_commands, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        into->toLayout(_commands, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        _sets.dirty[1] = true;
+        VkRenderingAttachmentInfo depth { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+        depth.imageView = from->layerView(source->getDepthStencilBufferSubresource());
+        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        depth.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+        depth.resolveImageView = into->layerView(destination->getDepthStencilBufferSubresource());
+        depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        const bool hasStencil = (from->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+        VkRenderingInfo info { VK_STRUCTURE_TYPE_RENDERING_INFO };
+        info.renderArea = { { 0, 0 }, from->extent };
+        info.layerCount = 1;
+        info.pDepthAttachment = &depth;
+        info.pStencilAttachment = hasStencil ? &depth : nullptr;
+        _context->beginRendering(_commands, &info);
+        _context->endRendering(_commands);
+        // readable at once (see endRendering): the outline's draw reads it while another target is open
+        into->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if (_logTargets) {
+            printf("VKBLIT depth resolve \"%s\" (format %d, %d samples) -> \"%s\"\n", source->getName().c_str(), (int)from->format,
+                   (int)from->samples, destination->getName().c_str());
+        }
+        return true;
+    }
+    if (!source || !destination || source->isSwapchain() || destination->isSwapchain() || !source->getRenderBuffer(0)
+        || !destination->getRenderBuffer(0)) {
+        qWarning() << "VK blit not done: from" << (source ? source->getName().c_str() : "(none)") << "to"
+            << (destination ? destination->getName().c_str() : "(none)") << ": a window's own image, or no colour on one side";
+        return false;
+    }
+    VKTexture* sourceImage = Backend::getGPUObject<VKTexture>(*source->getRenderBuffer(0));
+    VKTexture* destinationImage = VKTexture::sync(*_context, *destination->getRenderBuffer(0));
+    if (!sourceImage || !destinationImage || sourceImage == destinationImage || sourceImage->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        qWarning() << "VK blit not done: from" << source->getName().c_str() << "to" << destination->getName().c_str()
+            << ": the source was never drawn to, or both sides are one image";
+        return false;
+    }
+    endRendering();
+    _seenTargets[destination->getName()] = destination->getRenderBuffer(0);
+    if (_logTargets) {
+        printf("VKBLIT \"%s\" (format %d, %d samples) %d %d %d %d -> \"%s\" (format %d, %d samples) %d %d %d %d\n", source->getName().c_str(),
+               (int)sourceImage->format, (int)sourceImage->samples, from.x, from.y, from.z, from.w, destination->getName().c_str(),
+               (int)destinationImage->format, (int)destinationImage->samples, to.x, to.y, to.z, to.w);
+    }
+    sourceImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    _sets.dirty[1] = true;
+    const VkImageSubresourceLayers layer { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    if (sourceImage->samples != VK_SAMPLE_COUNT_1_BIT) {
+        const bool sameSize = (from.z - from.x) == (to.z - to.x) && (from.w - from.y) == (to.w - to.y);
+        if (!sameSize || sourceImage->format != destinationImage->format || destinationImage->samples != VK_SAMPLE_COUNT_1_BIT) {
+            qWarning() << "VK blit not done: a resolve between formats" << (int)sourceImage->format << (int)destinationImage->format
+                << "or sizes" << (from.z - from.x) << (to.z - to.x);
+            return false;
+        }
+        VkImageResolve region {};
+        region.srcSubresource = region.dstSubresource = layer;
+        region.srcOffset = { from.x, from.y, 0 };
+        region.dstOffset = { to.x, to.y, 0 };
+        region.extent = { (uint32_t)(from.z - from.x), (uint32_t)(from.w - from.y), 1 };
+        vkCmdResolveImage(_commands, sourceImage->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destinationImage->image,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);   // readable at once (see endRendering)
+        return true;
+    }
+    VkImageBlit region {};
+    region.srcSubresource = region.dstSubresource = layer;
+    region.srcOffsets[0] = { from.x, from.y, 0 };
+    region.srcOffsets[1] = { from.z, from.w, 1 };
+    region.dstOffsets[0] = { to.x, to.y, 0 };
+    region.dstOffsets[1] = { to.z, to.w, 1 };
+    vkCmdBlitImage(_commands, sourceImage->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destinationImage->image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
+    if (destinationImage->samples == VK_SAMPLE_COUNT_1_BIT) {
+        destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);   // readable at once (see endRendering)
+    }
+    return true;
+}
