@@ -437,9 +437,10 @@ macro(AUTOSCRIBE_SHADER_LIBS)
         endif()
     endif()
 
-    # The optimizer and the validator: a pinned SPIRV-Tools built for this machine (cmake/externals/spirv-tools-host),
-    # the same version on every platform, the target environment named (glslang writes Vulkan 1.0 modules). spirv-val
-    # then checks every stored module: SHADER_VALIDATION_MODE "report" prints the invalid ones, "fail" fails the build.
+    # The optimizer, the validator and the cross-compiler: a pinned SPIRV-Tools and SPIRV-Cross built for this machine
+    # (cmake/externals/spirv-tools-host), the same versions on every platform, the target environment named (glslang
+    # writes Vulkan 1.0 modules). spirv-val then checks every stored module: SHADER_VALIDATION_MODE "report" prints the
+    # invalid ones, "fail" fails the build. A GLSL text that spirv-cross could not fully express always fails it.
     set(SHADER_VALIDATION_MODE fail)
     if (NOT TARGET spirv-tools-host)
         add_subdirectory(${EXTERNAL_PROJECT_DIR}/spirv-tools-host ${EXTERNALS_BINARY_DIR}/spirv-tools-host)
@@ -449,7 +450,9 @@ macro(AUTOSCRIBE_SHADER_LIBS)
         --spirv-val ${SPIRV_TOOLS_HOST_VAL}
         --spirv-target vulkan1.0
         --spirv-val-mode ${SHADER_VALIDATION_MODE}
-        --tools-version ${SPIRV_TOOLS_HOST_VERSION})
+        --tools-version ${SPIRV_TOOLS_HOST_VERSION}
+        --spirv-cross ${SPIRV_CROSS_HOST_EXEC}
+        --spirv-cross-version ${SPIRV_CROSS_HOST_VERSION})
 
     # A custom python script which will generate all our shader artifacts
     add_custom_command(
@@ -462,11 +465,11 @@ macro(AUTOSCRIBE_SHADER_LIBS)
             --source-dir ${CMAKE_SOURCE_DIR}
             ${EXTRA_SHADERGEN_ARGS}
         DEPENDS ${AUTOSCRIBE_SHADER_HEADERS} ${CMAKE_SOURCE_DIR}/tools/shadergen.py ${ALL_SCRIBE_SHADERS}
-            ${SPIRV_TOOLS_HOST_OPT} ${SPIRV_TOOLS_HOST_VAL})
+            ${SPIRV_TOOLS_HOST_OPT} ${SPIRV_TOOLS_HOST_VAL} ${SPIRV_CROSS_HOST_EXEC})
 
     add_custom_target(shadergen DEPENDS ${SCRIBED_SHADERS} ${SPIRV_SHADERS} ${REFLECTED_SHADERS})
     set_target_properties(shadergen PROPERTIES FOLDER "Shaders")
-    add_dependencies(shadergen spirv-tools-host)
+    add_dependencies(shadergen spirv-tools-host spirv-cross-host)
 
     # Custom targets required to force generation of the shaders via scribe
     add_custom_target(scribe_shaders SOURCES ${ALL_SCRIBE_SHADERS} ${AUTOSCRIBE_SHADER_HEADERS})
