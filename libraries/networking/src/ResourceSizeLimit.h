@@ -24,7 +24,7 @@ static const int MIB = 1024 * 1024;
 static const int MODEL = 128 * MIB;     // fbx, glb, gltf, obj
 static const int TEXTURE = 64 * MIB;    // png, jpg, ktx, webp, hdr and the like
 static const int SOUND = 96 * MIB;      // wav, mp3, ogg, flac: a few minutes of uncompressed music
-static const int SCRIPT = 16 * MIB;     // js
+static const int SCRIPT = 16 * MIB;     // js, mjs, and wasm: a script that is a WebAssembly module (about 100 KB)
 static const int COLLISION = 8 * MIB;   // a model's collision file (hfm/CollisionFile.h: the same number as its MAX_BYTES)
 static const int TERRAIN = 32 * MIB;   // drkt: a terrain's voxel file, which a physics server holds whole (the largest real one is ~10 MB)
 static const int OTHER = 128 * MIB;     // world files, JSON, and anything whose ending names no kind
@@ -50,7 +50,7 @@ inline Kind kindForPath(const QString& path) {
     static const QStringList models { "fbx", "glb", "gltf", "obj" };
     static const QStringList textures { "png", "jpg", "jpeg", "jfif", "ktx", "ktx2", "webp", "hdr", "exr", "bmp", "tga", "gif" };
     static const QStringList sounds { "wav", "mp3", "ogg", "flac", "raw", "opus" };
-    static const QStringList scripts { "js", "mjs" };
+    static const QStringList scripts { "js", "mjs", "wasm" };
     if (models.contains(ending)) {
         return { MODEL, "models" };
     }
