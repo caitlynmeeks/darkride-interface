@@ -3,12 +3,23 @@
 `darkride/` is the Rust library a script is written against. A script is a small library crate built into one
 WebAssembly module (`.wasm`); Darkride runs it as it runs a JavaScript script, under the same rules.
 
-Status: in development. The library, the typed API, entity scripts and four examples are here; a starter template
-and the docs are still to come.
+Status: in development. The library, the typed API, entity scripts, agent scripts and five examples are here; a
+starter template and the docs are still to come.
 
-The typed API (`darkride::api`) has a struct per global and a Rust function per call, so the editor completes names
-and a typo or a wrong argument is a build error. A call can still be made by name
-(`entities.call("addEntity", &[properties])`). Functions a script does not use add nothing to its module.
+The typed API has a struct per global and a Rust function per call, so the editor completes names and a typo or a
+wrong argument is a build error. A call can still be made by name (`entities.call("addEntity", &[properties])`).
+Functions a script does not use add nothing to its module. There is a module per place a script runs:
+
+| module | the place |
+|---|---|
+| `darkride::api` | a visitor's client: a visitor's own scripts, and a world's entity scripts there |
+| `darkride::agent` | an agent: a script the world's assignment client runs (a world's persistent scripts, a resident's body) |
+| `darkride::entity_server` | the entity script server: the server scripts of a world's entities (`serverScripts`) |
+
+An object two places share (`Entities`, `Messages`, `Script`, ...) is one definition: `darkride::agent::Entities` is
+`darkride::api::Entities`. A server module has only what that place has, so `MyAvatar` from `darkride::agent` is a
+build error; a member of a shared object a server lacks (a few of `Audio`'s and `AvatarList`'s) says so in its
+documentation.
 
 ## A script
 
@@ -54,15 +65,16 @@ cargo build --release --target wasm32-wasip1
 The script is `target/wasm32-wasip1/release/<name>.wasm`. `check-module.py <file.wasm>` says whether a file has the
 shape of a Darkride script. The examples in `../examples/rust`: `orbit` is a whole script on the typed API, `clicks`
 shows a signal's typed arguments and a script's own test, `faults` shows calls by name, a refused call and a panic,
-`button` is an entity script.
-`../examples/rust/build.sh` builds them, and `../examples/rust/run-check.js` runs them in a test client
+`button` is an entity script, `agent` is an agent script.
+`../examples/rust/build.sh` builds them, and `../examples/rust/run-check.js` runs the first three in a test client
 (`--testScript`).
 
 ## The typed API
 
-`darkride::api` is generated from the engine's API lists by `generate-api.py <client list> <world-script list>`
-(`--check` says whether the files in the tree still match the lists; `../check-api.sh` asks an app for fresh lists
-and runs that check, as a release does). For each global:
+The three modules are generated from the engine's API lists, one per place (`Script.dumpApi` writes them), by
+`generate-api.py <client list> <entity_client list> <agent list> <entity_server list>` (`--check` says whether the
+files in the tree still match the lists; `../check-api.sh` asks an app and the servers for fresh lists and runs that
+check, as a release does). For each global:
 
 - a function per method: `Entities::add_entity(properties)?`, `Vec3::distance(a, b)?`. Rust has no overloads: the
   form with the fewest arguments keeps the name, a longer one adds `_with_<the extra arguments>`.
@@ -97,7 +109,8 @@ Types: text and ids are `&str` going in and `String` coming out; numbers are `f6
 as `Option<Object>`. Anything else (a group of an entity's settings, such as `grab`, among them) is a `Value`.
 
 The same pass writes `../typescript/darkride.d.ts`: the API as TypeScript definitions, for an editor's completion
-in JavaScript scripts.
+in JavaScript scripts; and `darkride-agent.d.ts` and `darkride-entity-server.d.ts`, each with only that place's
+globals, for a JavaScript agent script or server script.
 
 ## What the library gives
 
@@ -166,6 +179,34 @@ darkride::entity_script!(Lamp);
 In this release the engine runs a module as an entity script only where `DARKRIDE_WASM_ENTITY_SCRIPTS=1` is set in
 the client's or server's environment (for development). `../examples/rust/button` is a whole one with its tests
 (`testing::load_entity`, `call_entity`, `call_entity_method`, `unload_entity`).
+
+## Agent scripts
+
+An agent is a script the world's assignment client runs, with no visitor: one of a world's persistent scripts (its
+domain settings, Scripts) or a resident's body. A Rust agent is a script as above (`script!(start)` or
+`script!(start, stop)`) on `darkride::agent`; its URL ends in `.wasm`. No development switch is needed.
+
+```rust
+use darkride::agent::{Agent, Messages, Script};
+use darkride::{print, OrLog};
+
+fn start() {
+    Agent::set_is_avatar(true).or_log();
+    Messages::subscribe("my.channel").or_log();
+    Messages::on_message_received(|channel, message, sender, _, _| {
+        if channel == "my.channel" && message == "ping" {
+            Messages::send_message("my.channel", "pong").or_log();
+            print!("answered {sender}");
+        }
+    });
+}
+
+darkride::script!(start);
+```
+
+An agent that isn't signed in shows no display name to others; find its avatar in `AvatarList` by its session id.
+`../examples/rust/agent` is a whole one with its test; `tests-manual/wasm-scripting/agent-rust.sh` runs it on a
+world's servers beside the same agent in JavaScript.
 
 ## Testing a script without a client
 
