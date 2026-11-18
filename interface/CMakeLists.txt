@@ -260,6 +260,9 @@ link_hifi_libraries(
   ui-plugins display-plugins input-plugins
   # Platform specific GL libraries
   ${PLATFORM_GL_BACKEND}
+  # the Vulkan backend, compiled in and run only when Vulkan is chosen at start-up (src/graphics/GraphicsBackendChoice);
+  # no Vulkan library is linked (cmake/macros/TargetVulkan.cmake)
+  vk gpu-vk
   # Plaform specific input & display plugin libraries
   ${PLATFORM_PLUGIN_LIBRARIES}
   shaders
@@ -276,6 +279,8 @@ target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_BINARY_DIR}/libraries
 target_openssl()
 
 target_opengl()
+# the Vulkan headers and VK_NO_PROTOTYPES for the backend choice (headers only, nothing linked)
+target_vulkan()
 target_json()
 target_gifh()
 
