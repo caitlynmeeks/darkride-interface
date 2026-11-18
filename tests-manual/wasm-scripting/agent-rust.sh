@@ -87,8 +87,8 @@ lines() {
 
 # the pid of the assignment client that first ran a script (its log lines carry the pid)
 agent_pid() {
-    find "$ROOT/logs" -type f -newer "$MARK" -exec grep -hE "\] \[[0-9]+\] \[$1\] .*starting:$1" {} + 2>/dev/null \
-        | sort | head -1 | sed -E "s/^.*\] \[([0-9]+)\] \[$1\].*$/\1/"
+    find "$ROOT/logs" -type f -newer "$MARK" -exec grep -hE "\] \[[0-9]+\] \[[^]]*\] \[$1\] .*starting:$1" {} + 2>/dev/null \
+        | sort | head -1 | sed -E "s/^.*\] \[([0-9]+)\] \[[^]]*\] \[$1\].*$/\1/"
 }
 
 # a process's CPU time so far, in seconds (ps prints [[dd-]hh:]mm:ss.cc)
@@ -143,6 +143,12 @@ if [ $WAS_RUNNING = 1 ]; then
 fi
 echo "== the lines:"
 cat "$OUT/lines.txt"
+echo "== the assignment client (pid) of each start: the same pid twice = the second load in one process"
+for script in agent.wasm agent-rust-twin.js; do
+    starts=$(find "$OUT" -type f \( -name "*-stdout.txt" -o -name "*.log" \) -exec grep -hE "\] \[[0-9]+\] \[[^]]*\] \[$script\] .*starting:$script" {} + 2>/dev/null \
+        | sort | sed -E "s/^\[([^]]*)\] .*\] \[([0-9]+)\] \[[^]]*\] \[$script\].*$/\2 (\1)/" | paste -sd ',' - | sed 's/,/, then /g')
+    echo "$script: ${starts:-no start found}" | tee -a "$OUT/starts.txt"
+done
 echo "== CPU over the measure window (each agent's assignment client, by pid):"
 if [ -n "$MEASURE1" ] && [ -n "$RUST_CPU1" ] && [ -n "$JS_CPU1" ]; then
     python3 -I -c 'import sys
