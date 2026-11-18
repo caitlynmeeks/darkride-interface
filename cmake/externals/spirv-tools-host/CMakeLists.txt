@@ -129,6 +129,12 @@ set(_CROSS_ARGS
 if (CCACHE_PROGRAM AND NOT MSVC)
   list(APPEND _CROSS_ARGS -DCMAKE_C_COMPILER_LAUNCHER=${CCACHE_PROGRAM} -DCMAKE_CXX_COMPILER_LAUNCHER=${CCACHE_PROGRAM})
 endif ()
+# SPIRV-Cross 2020-02-26 asks for cmake_minimum_required(VERSION 2.8), which CMake 4 refuses ("Compatibility with CMake
+# < 3.5 has been removed"); an ExternalProject does not inherit the top-level -DCMAKE_POLICY_VERSION_MINIMUM. Named
+# only on CMake 4 and later, so an older CMake configures it exactly as before (Windows laptop, CMake 4.4, 2026-11-18)
+if (CMAKE_VERSION VERSION_GREATER_EQUAL 4.0)
+  list(APPEND _CROSS_ARGS -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
+endif ()
 
 ExternalProject_Add(spirv-cross-host
   URL "https://github.com/KhronosGroup/SPIRV-Cross/archive/${SPIRV_CROSS_HOST_COMMIT}.tar.gz"
