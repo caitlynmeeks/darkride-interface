@@ -181,6 +181,13 @@ public:
     /// Called once in an outermost call that runs longer than Limits::callWarning, with the module's own time so
     /// far, on the thread running the call and while it runs: it must not call into this instance.
     void setCallWarningHandler(std::function<void(std::chrono::milliseconds elapsed)> handler);
+    /// Called on the calling thread at each point where the module hands control to the host: as it calls a host
+    /// function (before the function runs), and each time a call into it returns, however it ended and at every depth
+    /// (a call made into the module while another runs is told when it returns, not only the outermost). Where a host
+    /// looks at what the module holds now: nothing else of the engine's runs between two such points. A module the
+    /// handler stops (requestStop) at a host function's door does not get that function run. It must not call into
+    /// this instance or delete it. Unset: nothing.
+    void setCheckpointHandler(std::function<void()> handler);
 
     /// Samples the module's stack at every epoch tick while a call runs (wasmtime's guest profiler) until
     /// finishProfiling(), which returns the profile in the Firefox Profiler's format. For measurements.
