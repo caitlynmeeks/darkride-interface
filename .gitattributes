@@ -2,7 +2,7 @@
 *.cpp text
 *.css text
 *.c text
-*.frag text
+*.frag text eol=lf
 *.fst text
 *.h text
 *.html text
@@ -11,12 +11,12 @@
 *.js text
 *.qml text
 *.qrc text
-*.slf text
-*.slh text
-*.slv text
+*.slf text eol=lf
+*.slh text eol=lf
+*.slv text eol=lf
 *.ts text
 *.txt text
-*.vert text
+*.vert text eol=lf
 
 # Denote all files that are truly binary and should not be modified.
 *.dds binary
@@ -28,3 +28,7 @@
 *.wav binary
 *.rsrc binary
 cmake/ports/nvtt/fix-arm64-darwin.patch -text
+# a builder's shader text (hooks): the same bytes on every checkout (the Vulkan lab's text check refuses a carriage return; 11-18)
+*.fs text eol=lf
+*.vs text eol=lf
+*.glsl text eol=lf
