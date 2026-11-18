@@ -27,6 +27,9 @@
 #include <DependencyManager.h>
 #include <OffscreenUi.h>
 
+#include <input-plugins/KeyboardMouseDevice.h>
+
+#include "Application.h"
 #include "InterfaceLogging.h"
 
 namespace {
@@ -82,12 +85,22 @@ protected:
                     _held = Qt::NoButton;
                     return true;
                 }
+                // the app hands the camera's device a release only while the view has the keyboard; one that
+                // arrives without it would leave the button held there
+                if (_view && !_view->hasFocus()) {
+                    forgetButtonsLetGoElsewhere(static_cast<QMouseEvent*>(event)->buttons());
+                }
                 break;
             case QEvent::MouseMove:
                 // no move with the button down reaches the world for a press it never saw (a page in the world would
                 // take it for a drag)
                 if (_held != Qt::NoButton) {
                     return true;
+                }
+                // a move with no button down: whatever the camera's device still holds was let go where the view
+                // never heard of it (behind another app, outside the window)
+                if (static_cast<QMouseEvent*>(event)->buttons() == Qt::NoButton) {
+                    forgetButtonsLetGoElsewhere(Qt::NoButton);
                 }
                 break;
             case QEvent::MouseButtonDblClick: {
@@ -101,6 +114,15 @@ protected:
                     _passing = true;
                     QCoreApplication::sendEvent(watched, &press);
                     _passing = false;
+                    return true;
+                }
+                // a double press over a window drawn in the view (a panel, a popup, a page) stays with that window:
+                // it gets the event as it would next, and whether or not it takes it, the press goes no further
+                if (desktopSays("isPointOnWindow", mouse->position(), true)) {
+                    auto offscreenUi = DependencyManager::get<OffscreenUi>();
+                    if (offscreenUi && !_selfTesting) {
+                        offscreenUi->eventFilter(watched, event);
+                    }
                     return true;
                 }
                 break;
@@ -136,6 +158,23 @@ private:
         return result.toBool();
     }
 
+    // The camera turns while its device (KeyboardMouseDevice) holds a mouse button, and the device hears of a release
+    // only from the app's own handler. A button neither this event nor the system has down is not held: the device
+    // forgets it. One line, only when there was something to forget. `eventButtons`: the buttons the event has down.
+    void forgetButtonsLetGoElsewhere(Qt::MouseButtons eventButtons) {
+        const Qt::MouseButtons down = eventButtons | QGuiApplication::mouseButtons();
+        auto device = qApp->getKeyboardMouseDevice();
+        if (!device) {
+            return;
+        }
+        const Qt::MouseButtons forgotten = device->forgetMouseButtonsNotIn(down);
+        if (forgotten) {
+            ++_forgotten;
+            qCDebug(interfaceapp) << "FocusClick: a mouse button the camera still held was let go elsewhere; forgotten"
+                << forgotten;
+        }
+    }
+
     QPointer<QWidget> _view;
     QElapsedTimer _becameActive;
     bool _active { false };
@@ -143,6 +182,8 @@ private:
     Qt::MouseButton _held { Qt::NoButton };    // the kept press's button, until its release
     Qt::MouseButton _again { Qt::NoButton };   // the kept click's button, for a double click right behind it
     bool _passing { false };
+    int _forgotten { 0 };               // times the camera's device held a button that was up (the self-test reads it)
+    bool _selfTesting { false };        // the self-test's made-up double presses reach no window
 
     friend void selfTest(Watcher* watcher, QWidget* view, int mode);
 };
@@ -154,12 +195,14 @@ public:
     int presses { 0 };
     int releases { 0 };
     int moves { 0 };
+    int doubles { 0 };
 
 protected:
     bool eventFilter(QObject*, QEvent* event) override {
         presses += event->type() == QEvent::MouseButtonPress;
         releases += event->type() == QEvent::MouseButtonRelease;
         moves += event->type() == QEvent::MouseMove;
+        doubles += event->type() == QEvent::MouseButtonDblClick;
         return true;   // the test's clicks stop here: nothing in the world or the app sees them
     }
 };
@@ -197,8 +240,24 @@ void selfTest(Watcher* watcher, QWidget* view, int mode) {
         qCDebug(interfaceapp).nospace() << "FocusClick self-test: " << (ok ? "PASS " : "FAIL ") << name << " (presses "
             << probe.presses << " of " << presses << ", releases " << probe.releases << " of " << releases << ", moves "
             << probe.moves << " of " << moves << ")";
-        probe.presses = probe.releases = probe.moves = 0;
+        probe.presses = probe.releases = probe.moves = probe.doubles = 0;
     };
+
+    auto checkCount = [&](const char* name, int got, int wanted) {
+        const bool ok = got == wanted;
+        ++cases;
+        failed += !ok;
+        qCDebug(interfaceapp).nospace() << "FocusClick self-test: " << (ok ? "PASS " : "FAIL ") << name << " (" << got
+            << " of " << wanted << ")";
+        probe.presses = probe.releases = probe.moves = probe.doubles = 0;
+    };
+    auto doubleClick = [&] {
+        send(QEvent::MouseButtonPress, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, Qt::LeftButton);
+        send(QEvent::MouseButtonDblClick, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, Qt::LeftButton);
+    };
+    watcher->_selfTesting = true;
 
     if (mode == 2 || mode == 3) {
         at = QPointF(view->width() / 2.0, view->height() / 2.0);
@@ -212,6 +271,8 @@ void selfTest(Watcher* watcher, QWidget* view, int mode) {
         } else {
             check("a click to the front on a box of the app's own goes through", 1, 1);
         }
+        doubleClick();
+        checkCount("a double press over a box stays with the box", probe.doubles, 0);
     } else {
         click(Qt::LeftButton);
         check("control: a click while in front acts", 1, 1);
@@ -256,7 +317,34 @@ void selfTest(Watcher* watcher, QWidget* view, int mode) {
         check("a move while the kept press is held is kept", 0, 0, 0);
         send(QEvent::MouseMove, Qt::LeftButton);
         check("control: a move after it goes through", 0, 0, 1);
+        doubleClick();
+        checkCount("a double press on open space goes on to the world", probe.doubles, 1);
+
+        // the camera's device, handed a right press as the app hands it one; the moves go through the view's filters
+        auto device = qApp->getKeyboardMouseDevice();
+        if (device) {
+            const QPointF inside = at;
+            QMouseEvent press(QEvent::MouseButtonPress, at, view->mapToGlobal(at), Qt::RightButton, Qt::RightButton,
+                Qt::NoModifier);
+            device->mousePressEvent(&press);
+            const int before = watcher->_forgotten;
+            send(QEvent::MouseMove, Qt::RightButton);
+            at = QPointF(-200, -200);   // outside the view
+            send(QEvent::MouseMove, Qt::RightButton);
+            at = QPointF(view->width() / 2.0, view->height() / 2.0);
+            send(QEvent::MouseMove, Qt::RightButton);
+            at = inside;
+            send(QEvent::MouseMove, Qt::RightButton);
+            checkCount("a held right-drag stays held: in the view, outside it and back", watcher->_forgotten - before, 0);
+            send(QEvent::MouseMove, Qt::NoButton);
+            checkCount("a button let go elsewhere is forgotten at the next move with none down",
+                watcher->_forgotten - before, 1);
+            send(QEvent::MouseMove, Qt::NoButton);
+            checkCount("and only once", watcher->_forgotten - before, 1);
+            device->forgetMouseButtonsNotIn(Qt::NoButton);   // whatever the cases left
+        }
     }
+    watcher->_selfTesting = false;
 
     qCDebug(interfaceapp).nospace() << "FocusClick self-test: " << (failed ? "FAILED" : "ALL PASS") << " (mode " << mode
         << ", " << cases << " cases, " << failed << " failed)";

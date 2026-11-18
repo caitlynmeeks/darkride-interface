@@ -107,6 +107,16 @@ void KeyboardMouseDevice::mouseReleaseEvent(QMouseEvent* event) {
     _clickDeadspotActive = false;
 }
 
+Qt::MouseButtons KeyboardMouseDevice::forgetMouseButtonsNotIn(Qt::MouseButtons down) {
+    Qt::MouseButtons forgotten;
+    for (Qt::MouseButton button : { Qt::LeftButton, Qt::MiddleButton, Qt::RightButton }) {
+        if (!(down & button) && _inputDevice->_buttonPressedMap.erase(_inputDevice->makeInput(button).getChannel()) > 0) {
+            forgotten |= button;
+        }
+    }
+    return forgotten;
+}
+
 void KeyboardMouseDevice::eraseMouseClicked() {
     _inputDevice->_buttonPressedMap.erase(_inputDevice->makeInput(Qt::LeftButton, true).getChannel());
     _inputDevice->_buttonPressedMap.erase(_inputDevice->makeInput(Qt::MiddleButton, true).getChannel());
