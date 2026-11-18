@@ -80,12 +80,16 @@ public:
     }
 };
 
-// the same, with a call running from the instance of a .wasm entity script at the address given (no module is run)
+// the same, with a call running from the instance named: a .wasm entity script's at the address given, the main (the
+// JavaScript guest), a host the engine does not know, or none (no module is run)
 class EntitiesEngineCalledByModule : public EntitiesEngine {
 public:
+    using WasmScriptEngine::Caller;
+    Caller caller { Caller::None };
     QUrl module;
+    void calledBy(Caller by, const QUrl& moduleUrl = QUrl()) { caller = by; module = moduleUrl; }
 protected:
-    QUrl callingModuleUrl() const override { return module; }
+    Caller callingInstance(QUrl& moduleUrl) const override { moduleUrl = module; return caller; }
 };
 
 // the engine's warning lines, as the script log shows them
@@ -228,7 +232,10 @@ void VerifiedSandboxTests::testAModuleNamesNoOrigin() {
     QCOMPARE(engine.verifiedSandbox(NETWORK_SCRIPT.toString()), NETWORK_SCRIPT);
     QCOMPARE(engine.verifiedScriptOrigin(NETWORK_SCRIPT.toString()), NETWORK_SCRIPT);
 
-    engine.module = moduleScript;
+    engine.calledBy(EntitiesEngineCalledByModule::Caller::Main);
+    QCOMPARE(engine.verifiedSandbox(NETWORK_SCRIPT.toString()), NETWORK_SCRIPT);
+
+    engine.calledBy(EntitiesEngineCalledByModule::Caller::EntityModule, moduleScript);
     const QStringList named {
         NETWORK_SCRIPT.toString(),      // another running entity script's
         localScript.toString(),
@@ -245,12 +252,19 @@ void VerifiedSandboxTests::testAModuleNamesNoOrigin() {
     }
     // a module from this machine's files, in a world on the internet: no more than the engine itself (the world rule)
     const QUrl localModule = QUrl::fromLocalFile(_root + "/world/door.wasm");
-    engine.module = localModule;
+    engine.calledBy(EntitiesEngineCalledByModule::Caller::EntityModule, localModule);
     QCOMPARE(engine.verifiedSandbox(NETWORK_SCRIPT.toString()), ENTITIES);
     QCOMPARE(engine.verifiedSandbox(localModule.toString()), ENTITIES);
 
+    // a host the engine does not know (on none of its lists): the entities engine itself, whatever it names
+    engine.calledBy(EntitiesEngineCalledByModule::Caller::Unknown);
+    for (const QString& name : named) {
+        QCOMPARE(engine.verifiedSandbox(name), ENTITIES);
+        QCOMPARE(engine.verifiedScriptOrigin(name), ENTITIES);
+    }
+
     // the guest calling again: as before
-    engine.module = QUrl();
+    engine.calledBy(EntitiesEngineCalledByModule::Caller::Main);
     QCOMPARE(engine.verifiedSandbox(NETWORK_SCRIPT.toString()), NETWORK_SCRIPT);
     QCOMPARE(engine.verifiedSandbox("file:///a/b.js"), ENTITIES);
 }

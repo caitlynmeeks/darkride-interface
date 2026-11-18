@@ -51,7 +51,7 @@ public:
 
     explicit Probe(QObject* parent = nullptr) : QObject(parent) {}
 
-    int count() const { return _count; }
+    int count() const { if (onRead) { onRead(); } return _count; }
     QString label() const { return "probe"; }
     Mode mode() const { return _mode; }
     void setMode(Mode mode) { _mode = mode; }
@@ -62,6 +62,7 @@ public:
     Q_INVOKABLE glm::vec3 scale(const glm::vec3& v, float by) { return v * by; }
     Q_INVOKABLE QObject* self() { return this; }
     std::function<void()> onPoke;   // what a test runs inside a call
+    std::function<void()> onRead;   // and inside a read or a write of count
     Q_INVOKABLE void poke() { if (onPoke) { onPoke(); } }
     Q_INVOKABLE QVariant echo(const QVariant& value) { return value; }
     Q_INVOKABLE QStringList join(const QStringList& names, const QString& extra) { return QStringList(names) << extra; }
@@ -81,6 +82,7 @@ public slots:
         emit positionChanged(position);
     }
     void setCount(int count) {
+        if (onRead) { onRead(); }
         _count = count;
         emit countChanged(count);
     }

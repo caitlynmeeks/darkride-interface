@@ -619,6 +619,15 @@ void HostInterfaceTests::testCallingHost() {
     QCOMPARE(seen[1], inner.host.get());
     QCOMPARE(seen[2], outer.host.get());
     QVERIFY(!HostInterface::calling());
+    // a property read, a write and a signal connection are marked as a call is
+    seen.clear();
+    outer.probe.onRead = [&] { seen.append(HostInterface::calling()); };
+    outer.host->get(outerProbe, "count", error);
+    QVERIFY(outer.host->set(outerProbe, "count", 3, error));
+    QCOMPARE(seen.size(), 2);
+    QCOMPARE(seen[0], outer.host.get());
+    QCOMPARE(seen[1], outer.host.get());
+    QVERIFY(!HostInterface::calling());
     // a call that fails leaves none behind either
     QVERIFY(HostInterface::isErrorRecord(outer.call(outerProbe, "noSuchMethod", {})));
     QVERIFY(!HostInterface::calling());

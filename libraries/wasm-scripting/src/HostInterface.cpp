@@ -1021,6 +1021,7 @@ QVariant HostInterface::get(ObjectTable::Handle handle, const QString& propertyN
 }
 
 QVariant HostInterface::getByName(ObjectTable::Handle handle, const QByteArray& propertyName, QString& error) const {
+    CallingScope calling(const_cast<HostInterface*>(this));
     ++const_cast<HostInterface*>(this)->_statistics.gets;
     QObject* object = _objects.object(handle);
     if (!object) {
@@ -1053,6 +1054,7 @@ bool HostInterface::set(ObjectTable::Handle handle, const QString& propertyName,
 }
 
 bool HostInterface::setWithCbor(ObjectTable::Handle handle, const QByteArray& name, const QCborValue& value, QString& error) {
+    CallingScope calling(this);
     ++_statistics.sets;
     QObject* object = _objects.object(handle);
     if (!object) {
@@ -1125,6 +1127,7 @@ bool HostInterface::setWithCbor(ObjectTable::Handle handle, const QByteArray& na
 }
 
 int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QString& error) {
+    CallingScope calling(this);
     QObject* object = _objects.object(handle);
     if (!object) {
         error = QString("unknown or dead object handle %1").arg(handle);

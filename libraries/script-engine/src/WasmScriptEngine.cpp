@@ -1631,33 +1631,49 @@ QString WasmScriptEngine::resolvePathFrom(const QString& path, const QString& pa
     return expandScriptUrl(parentURL.resolved(url)).toString();
 }
 
-// Asked on the engine's own thread, inside the call (the two lists change on this thread only).
-QUrl WasmScriptEngine::callingModuleUrl() const {
+// Asked on the engine's own thread, inside the call (the main and the two lists change on this thread only).
+WasmScriptEngine::Caller WasmScriptEngine::callingInstance(QUrl& moduleUrl) const {
     const HostInterface* caller = HostInterface::calling();
     if (!caller) {
-        return QUrl();
+        return Caller::None;
+    }
+    if (_main && _main->host.get() == caller) {
+        return Caller::Main;
     }
     for (const ModuleInstancePointer& instance : _entityModules) {
         if (instance && instance->entityModule && instance->host.get() == caller) {
-            return QUrl(instance->name);
+            moduleUrl = QUrl(instance->name);
+            return Caller::EntityModule;
         }
     }
     for (const ModuleInstancePointer& instance : _starting) {   // its start is its code too
-        if (instance && instance->entityModule && instance->host.get() == caller) {
-            return QUrl(instance->name);
+        if (instance && instance->host.get() == caller) {
+            if (instance->entityModule) {
+                moduleUrl = QUrl(instance->name);
+                return Caller::EntityModule;
+            }
+            return Caller::Main;    // the main while it starts
         }
     }
-    return QUrl();
+    return Caller::Unknown;
 }
 
 QUrl WasmScriptEngine::verifiedSandbox(const QString& claimed) const {
     if (!_isEntitiesEngine) {
         return QUrl();      // a client script or an agent: the code is the engine's own, there is nothing to claim
     }
-    // a .wasm entity script is one script in its own instance: its address is its origin, and it names no other
-    const QUrl module = callingModuleUrl();
-    if (!module.isEmpty()) {
-        return effectiveSandbox(module);
+    // a .wasm entity script is one script in its own instance: its address is its origin, and it names no other.
+    // Only the main (the JavaScript guest, which hosts many entity scripts) names the one running; a caller the
+    // engine does not know names nothing
+    QUrl module;
+    switch (callingInstance(module)) {
+        case Caller::EntityModule:
+            return module.isEmpty() ? QUrl("about:Entities") : effectiveSandbox(module);
+        case Caller::Unknown:
+            return QUrl("about:Entities");
+        case Caller::None:
+        case Caller::Main:
+            break;
     }
     if (claimed.isEmpty()) {
         return QUrl("about:Entities");
