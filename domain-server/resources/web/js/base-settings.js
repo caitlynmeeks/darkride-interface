@@ -473,7 +473,6 @@ function saveSettings() {
 
     if (Settings.handlePostSettings === undefined) {
       console.log("----- saveSettings() called ------");
-      console.log(formJSON);
 
       // POST the form JSON to the domain-server settings.json endpoint so the settings are saved
       postSettings(formJSON);
