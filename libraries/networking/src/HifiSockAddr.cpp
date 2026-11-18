@@ -133,6 +133,42 @@ bool HifiSockAddr::hasPrivateAddress() const {
         || _address.isInSubnet(SIXTEEN_BIT_BLOCK);
 }
 
+namespace {
+QHostAddress withoutIPv4Mapping(const QHostAddress& address) {
+    if (address.protocol() == QAbstractSocket::IPv6Protocol) {
+        bool isIPv4 = false;
+        const quint32 ipv4 = address.toIPv4Address(&isIPv4);
+        if (isIPv4) {
+            return QHostAddress(ipv4);
+        }
+    }
+    return address;
+}
+}
+
+bool isAddressOfNode(const QHostAddress& peer, const QList<QHostAddress>& nodeAddresses) {
+    const QHostAddress from = withoutIPv4Mapping(peer);
+    if (from.isNull()) {
+        return false;
+    }
+    for (const QHostAddress& nodeAddress : nodeAddresses) {
+        const QHostAddress node = withoutIPv4Mapping(nodeAddress);
+        if (node.isNull()) {
+            continue;
+        }
+        if (from.isLoopback() || node.isLoopback()) {
+            if (from.isLoopback() && node.isLoopback()) {
+                return true;
+            }
+            continue;
+        }
+        if (from.isEqual(node)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QDebug operator<<(QDebug debug, const HifiSockAddr& sockAddr) {
     debug.nospace() << sockAddr._address.toString().toLocal8Bit().constData() << ":" << sockAddr._port;
     return debug.space();
