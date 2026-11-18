@@ -17,6 +17,8 @@
 
 struct sockaddr;
 
+#include <QtCore/QList>
+#include <QtNetwork/QHostAddress>
 #include <QtNetwork/QHostInfo>
 
 class HifiSockAddr : public QObject {
@@ -67,6 +69,12 @@ private:
 };
 
 uint qHash(const HifiSockAddr& key, uint seed);
+
+/// Whether an address a server saw a connection come from (a TCP peer) is one of a node's own addresses. Compared as
+/// hosts: an IPv4-mapped IPv6 address (::ffff:a.b.c.d) matches its IPv4 form on either side, a loopback address matches
+/// only a loopback one, and a null address never matches. (security #131: a Run-a-script agent's script, GET
+/// /assignment/<id>/, goes only to that agent's own computer.)
+bool isAddressOfNode(const QHostAddress& peer, const QList<QHostAddress>& nodeAddresses);
 
 namespace std {
     template <>
