@@ -145,10 +145,19 @@ void SimpleEntitySimulation::clearEntities() {
 }
 
 void SimpleEntitySimulation::sortEntitiesThatMoved() {
+    const float BOUND = (float)HALF_TREE_SCALE;
+    const AACube domainBounds(glm::vec3(-BOUND), (float)TREE_SCALE);
     SetOfEntities::iterator itemItr = _entitiesToSort.begin();
     while (itemItr != _entitiesToSort.end()) {
         EntityItemPointer entity = *itemItr;
         entity->updateQueryAACube();
+        // A position that arrives from a simulator is held at the bounds, and the cube of a moving entity grows
+        // with its speed, so here an entity that left the world is known by its place: at or beyond the bounds.
+        // Parked, it is inside again and is filed with the rest below.
+        glm::vec3 position = entity->getWorldPosition();
+        if (glm::any(glm::greaterThanEqual(glm::abs(position), glm::vec3(BOUND))) && staysInWorldAtBounds(entity)) {
+            keepEntityAtBounds(entity, domainBounds);
+        }
         ++itemItr;
     }
     EntitySimulation::sortEntitiesThatMoved();

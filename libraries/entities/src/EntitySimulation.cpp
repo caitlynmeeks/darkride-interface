@@ -163,8 +163,9 @@ bool EntitySimulation::parkEntityAtBounds(const EntityItemPointer& entity, const
     if (!entity->getParentID().isNull()) {
         return false;
     }
+    // its own largest cube, not the query cube: that one grows with the entity's speed
     bool success;
-    AACube cube = entity->getQueryAACube(success);
+    AACube cube = entity->getMaximumAACube(success);
     if (!success) {
         return false;
     }
@@ -180,6 +181,17 @@ bool EntitySimulation::parkEntityAtBounds(const EntityItemPointer& entity, const
     entity->setAcceleration(Vectors::ZERO);
     entity->setDynamic(false);
     entity->clearSimulationOwnership();
+    // one decision for the whole family: its entity descendants come with it by their parent, and stop with it
+    entity->forEachDescendant([&](const SpatiallyNestablePointer& descendant) {
+        if (descendant->getNestableType() == NestableType::Entity) {
+            EntityItemPointer child = std::static_pointer_cast<EntityItem>(descendant);
+            child->setLocalVelocity(Vectors::ZERO);
+            child->setLocalAngularVelocity(Vectors::ZERO);
+            child->clearSimulationOwnership();
+            child->markAsChangedOnServer();
+            changeEntity(child);
+        }
+    });
     entity->updateQueryAACube();
     entity->markAsChangedOnServer();
     changeEntity(entity);
