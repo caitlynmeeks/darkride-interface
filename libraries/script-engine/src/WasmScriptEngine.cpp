@@ -1455,7 +1455,10 @@ void WasmScriptEngine::noteModuleMemory(ModuleInstance* module) {
     if (module->retired || module->overMemoryTotal || isStopping()) {
         return;
     }
-    while (entityModulesMemory() > ENTITY_MODULES_MEMORY_TOTAL) {
+    // one sum, and each module stopped below is taken off it at once: what it held is on its way out, also while a
+    // call of its is still on the stack (it called the host, and the host ran the script that grew)
+    qint64 held = entityModulesMemory();
+    while (held > ENTITY_MODULES_MEMORY_TOTAL) {
         // the started module holding the most; the one that just grew when it holds as much
         ModuleInstancePointer largest;
         bool growerStarted = false;
@@ -1477,6 +1480,7 @@ void WasmScriptEngine::noteModuleMemory(ModuleInstance* module) {
         if (!largest || !retireEntityModule(largest, MEMORY_TOTAL_STOPPED)) {
             return;
         }
+        held -= qint64(largest->heldMemory);
         largest->overMemoryTotal = true;
         _stoppedForMemory.insert(largest->name);
         scriptErrorMessage(largest->name + " is " + MEMORY_TOTAL_STOPPED);

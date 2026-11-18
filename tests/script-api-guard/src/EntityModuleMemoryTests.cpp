@@ -32,11 +32,13 @@ const int PAGES_PER_MB = 16;
 // `growAtStop` pages in its stop. grow(n) grows n pages and gives the size before, in pages, or -1 (refused by its
 // own limit). growOnNextAlloc(n) makes its next alloc grow n pages; askGlobals() asks the host for the globals, whose
 // answer the host places through alloc: a call into the module inside another. growThenAsk(n) grows n pages, then
-// asks. trap fails.
+// asks. say() prints "poke" (a call to the host that reaches the test, inside the module's call). trap fails.
 QString moduleText(int startPages = 1, int growAtStart = 0, int growAtStop = 0) {
     return QString(R"((module
       (import "darkride" "globals" (func $globals (result i64)))
+      (import "darkride" "log" (func $log (param i32 i32 i32)))
       (memory (export "memory") %1)
+      (data (i32.const 16) "poke")
       (global $growOnAlloc (mut i32) (i32.const 0))
       (func (export "alloc") (param i32) (result i32)
         (drop (memory.grow (global.get $growOnAlloc)))
@@ -49,6 +51,7 @@ QString moduleText(int startPages = 1, int growAtStart = 0, int growAtStop = 0) 
       (func (export "growOnNextAlloc") (param i32) local.get 0 global.set $growOnAlloc)
       (func (export "askGlobals") (drop (call $globals)))
       (func (export "growThenAsk") (param i32) (drop (memory.grow (local.get 0))) (drop (call $globals)))
+      (func (export "say") (call $log (i32.const 0) (i32.const 16) (i32.const 4)))
       (func (export "trap") (param i32 i32) (result i64) unreachable)))").arg(startPages).arg(growAtStart).arg(growAtStop);
 }
 
@@ -267,6 +270,63 @@ void EntityModuleMemoryTests::testGrowthIsSeenWhenTheModuleCallsTheHost() {
     QVERIFY(fillA->running && fillB->running && fillC->running && fillD->running);
     QCOMPARE(engine.errors.size(), 1);
     QVERIFY2(engine.errors[0].startsWith("https://example.invalid/asking.wasm is stopped: "), qPrintable(engine.errors[0]));
+}
+
+void EntityModuleMemoryTests::testOneModuleIsStoppedWhileItsOwnCallRuns() {
+    // the module holding the most is inside a call of its own (it called the host) when another script, run by the
+    // host meanwhile, grows past the total: it is stopped, and what it held counts as gone at once, so nobody else is
+    // stopped for memory that is already on its way out
+    ModulesEngine engine;
+    auto hog = engine.holding("hog", 62);
+    auto fillA = engine.holding("fill-a", 60);
+    auto fillB = engine.holding("fill-b", 60);
+    auto fillC = engine.holding("fill-c", 60);
+    auto small = engine.start("https://example.invalid/small.wasm");
+    QVERIFY(hog && fillA && fillB && fillC && small);
+    int pokes = 0;
+    bool hogInCall = false;
+    int32_t grown = -2;
+    connect(&engine, &ScriptEngine::printedMessage, &engine, [&](const QString& message, const QString&) {
+        if (message != "poke") {
+            return;
+        }
+        ++pokes;
+        hogInCall = hog->instance->isInCall();
+        grown = grow(small, 20 * PAGES_PER_MB);     // 262 MB and a page together: past
+    });
+    std::vector<WasmValue> results;
+    QString error;
+    // control: the same call from the small one (nobody else in a call) stops the hog alone, in another engine
+    {
+        ModulesEngine control;
+        auto controlHog = control.holding("hog", 62);
+        auto controlA = control.holding("fill-a", 60);
+        auto controlB = control.holding("fill-b", 60);
+        auto controlC = control.holding("fill-c", 60);
+        auto controlSmall = control.start("https://example.invalid/small.wasm");
+        QVERIFY(controlHog && controlA && controlB && controlC && controlSmall);
+        QVERIFY(grow(controlSmall, 20 * PAGES_PER_MB) > 0);
+        QVERIFY(controlHog->retired);
+        QVERIFY(controlA->running && controlB->running && controlC->running && controlSmall->running);
+        QCOMPARE(control.errors.size(), 1);
+    }
+    hog->instance->call("say", {}, results, error);    // however the stopped module's own call ends
+    QCOMPARE(pokes, 1);
+    QVERIFY(hogInCall);
+    QCOMPARE(grown, 1);
+    QVERIFY(hog->retired);
+    QVERIFY(!hog->running);
+    QVERIFY(small->running && !small->retired);
+    QVERIFY(fillA->running && fillB->running && fillC->running);
+    QVERIFY(!fillA->retired && !fillB->retired && !fillC->retired);
+    QCOMPARE(engine.errors.size(), 1);
+    QVERIFY2(engine.errors[0].startsWith("https://example.invalid/hog.wasm is stopped: "), qPrintable(engine.errors[0]));
+    // its call over, it is released; the others hold what they held
+    std::weak_ptr<WasmScriptEngine::ModuleInstance> hogGone = hog;
+    hog.reset();
+    QTRY_VERIFY_WITH_TIMEOUT(hogGone.expired(), 2000);
+    QCOMPARE(engine.entityModulesHeld(), 4);
+    QCOMPARE(engine.entityModulesMemory(), 200 * MB + 1 * PAGE);
 }
 
 void EntityModuleMemoryTests::testAModuleThatStartsPastTheTotalDoesNotStart() {

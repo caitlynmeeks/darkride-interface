@@ -25,6 +25,7 @@ private slots:
     void testAmongEqualsTheOneThatGrewIsStopped();
     void testGrowthInACallInsideAnotherIsSeen();
     void testGrowthIsSeenWhenTheModuleCallsTheHost();
+    void testOneModuleIsStoppedWhileItsOwnCallRuns();
     void testAModuleThatStartsPastTheTotalDoesNotStart();
     void testNoNewModuleAtTheTotal();
     void testTheNumberOfModules();
