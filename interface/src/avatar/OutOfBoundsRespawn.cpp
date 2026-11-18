@@ -87,8 +87,9 @@ void OutOfBoundsRespawn::check() {
     const bool deep = position.y < _stoodHeight - BELOW_STOOD;
     // seated (a vehicle's driver or a seat's: the vehicle is the world's), or passing through floors on purpose
     if (myAvatar->isSeated() || !myAvatar->getCollisionsEnabled()) {
-        // a vehicle that carried its driver this deep: when they get out there, it counts as a fall
-        if (deep && myAvatar->isSeated()) {
+        // a vehicle that carried its rider this deep: when they get out there, it counts as a fall. A vehicle's seat
+        // parents the rider to it (collisions off, not a sit); a person passing through floors on purpose has no parent
+        if (deep && (myAvatar->isSeated() || !myAvatar->getParentID().isNull())) {
             _droppedDeep = true;
         }
         _fallingChecks = 0;
@@ -140,6 +141,8 @@ void OutOfBoundsRespawn::check() {
     if (solidBelow(position)) {
         // a long drop onto a floor: look again only another fall's height lower, not every check
         _nextLookHeight = position.y - BELOW_STOOD;
+        qCDebug(interfaceapp) << "Out-of-bounds respawn: solid below" << position.y << "; looking again at"
+                              << _nextLookHeight;
         return;
     }
 
