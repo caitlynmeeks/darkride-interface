@@ -27,6 +27,7 @@ void ResourceSizeLimitTests::kindByEnding_data() {
     QTest::newRow("baked texture") << "https://files.example/baked/wall.ktx" << ResourceSizeLimit::TEXTURE;
     QTest::newRow("sound") << "https://files.example/sounds/bell.wav" << ResourceSizeLimit::SOUND;
     QTest::newRow("script") << "https://files.example/scripts/sitClient.js" << ResourceSizeLimit::SCRIPT;
+    QTest::newRow("script module") << "https://files.example/scripts/orbit.wasm" << ResourceSizeLimit::SCRIPT;
     QTest::newRow("world file") << "https://files.example/worlds/models.json" << ResourceSizeLimit::OTHER;
     QTest::newRow("no ending") << "https://files.example/content/abc123" << ResourceSizeLimit::OTHER;
     QTest::newRow("dot in a folder, not the file") << "https://files.example/v1.2/readme" << ResourceSizeLimit::OTHER;
