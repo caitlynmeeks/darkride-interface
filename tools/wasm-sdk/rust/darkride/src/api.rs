@@ -1576,106 +1576,125 @@ impl Audio {
 
     /// `Audio.onContextChanged()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn call_on_context_changed() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("onContextChanged", &[])?))
     }
 
     /// `Audio.handlePushedToTalk(bool)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn handle_pushed_to_talk(enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("handlePushedToTalk", &[enabled.into()])?))
     }
 
     /// `Audio.setInputDevice(HifiAudioDeviceInfo,bool)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_input_device(device: impl Into<Value>, is_hmd: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setInputDevice", &[device.into(), is_hmd.into()])?))
     }
 
     /// `Audio.setOutputDevice(HifiAudioDeviceInfo,bool)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_output_device(device: impl Into<Value>, is_hmd: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setOutputDevice", &[device.into(), is_hmd.into()])?))
     }
 
     /// `Audio.setReverb(bool)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_reverb(enable: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setReverb", &[enable.into()])?))
     }
 
     /// `Audio.setReverbOptions(const AudioEffectOptions*)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_reverb_options(options: impl Into<Value>) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setReverbOptions", &[options.into()])?))
     }
 
     /// `Audio.setAvatarGain(float)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_avatar_gain(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAvatarGain", &[gain.into()])?))
     }
 
     /// `Audio.getAvatarGain()`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_avatar_gain() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarGain", &[])?))
     }
 
     /// `Audio.setInjectorGain(float)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_injector_gain(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setInjectorGain", &[gain.into()])?))
     }
 
     /// `Audio.getInjectorGain()`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_injector_gain() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getInjectorGain", &[])?))
     }
 
     /// `Audio.setLocalInjectorGain(float)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_local_injector_gain(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setLocalInjectorGain", &[gain.into()])?))
     }
 
     /// `Audio.getLocalInjectorGain()`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_local_injector_gain() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getLocalInjectorGain", &[])?))
     }
 
     /// `Audio.setSystemInjectorGain(float)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_system_injector_gain(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setSystemInjectorGain", &[gain.into()])?))
     }
 
     /// `Audio.getSystemInjectorGain()`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_system_injector_gain() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getSystemInjectorGain", &[])?))
     }
 
     /// `Audio.startRecording(QString)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn start_recording(filename: &str) -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("startRecording", &[filename.into()])?))
     }
 
     /// `Audio.stopRecording()`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn stop_recording() -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("stopRecording", &[])?))
     }
 
     /// `Audio.getRecording()`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_recording() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.call("getRecording", &[])?))
     }
 
     /// `Audio.setPushingToTalkOutputGainDesktop(float)`
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_pushing_to_talk_output_gain_desktop(gain: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setPushingToTalkOutputGainDesktop", &[gain.into()])?))
     }
 
     /// `Audio.getPushingToTalkOutputGainDesktop()`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_pushing_to_talk_output_gain_desktop() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getPushingToTalkOutputGainDesktop", &[])?))
     }
@@ -1696,166 +1715,198 @@ impl Audio {
     }
 
     /// Reads `Audio.muted`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn muted() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("muted")?))
     }
 
     /// Writes `Audio.muted`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_muted(value: bool) -> Result<()> {
         Self::object()?.set("muted", value)
     }
 
     /// Reads `Audio.noiseReduction`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn noise_reduction() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("noiseReduction")?))
     }
 
     /// Writes `Audio.noiseReduction`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_noise_reduction(value: bool) -> Result<()> {
         Self::object()?.set("noiseReduction", value)
     }
 
     /// Reads `Audio.warnWhenMuted`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn warn_when_muted() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("warnWhenMuted")?))
     }
 
     /// Writes `Audio.warnWhenMuted`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_warn_when_muted(value: bool) -> Result<()> {
         Self::object()?.set("warnWhenMuted", value)
     }
 
     /// Reads `Audio.acousticEchoCancellation`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn acoustic_echo_cancellation() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("acousticEchoCancellation")?))
     }
 
     /// Writes `Audio.acousticEchoCancellation`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_acoustic_echo_cancellation(value: bool) -> Result<()> {
         Self::object()?.set("acousticEchoCancellation", value)
     }
 
     /// Reads `Audio.inputVolume`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn input_volume() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("inputVolume")?))
     }
 
     /// Writes `Audio.inputVolume`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_input_volume(value: f64) -> Result<()> {
         Self::object()?.set("inputVolume", value)
     }
 
     /// Reads `Audio.inputLevel`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn input_level() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("inputLevel")?))
     }
 
     /// Reads `Audio.clipping`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn clipping() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("clipping")?))
     }
 
     /// Reads `Audio.context`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn context() -> Result<String> {
         Ok(FromHost::from_host(Self::object()?.get("context")?))
     }
 
     /// Reads `Audio.devices`.
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn devices() -> Result<Option<Object>> {
         Ok(FromHost::from_host(Self::object()?.get("devices")?))
     }
 
     /// Reads `Audio.mutedDesktop`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn muted_desktop() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("mutedDesktop")?))
     }
 
     /// Writes `Audio.mutedDesktop`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_muted_desktop(value: bool) -> Result<()> {
         Self::object()?.set("mutedDesktop", value)
     }
 
     /// Reads `Audio.mutedHMD`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn muted_hmd() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("mutedHMD")?))
     }
 
     /// Writes `Audio.mutedHMD`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_muted_hmd(value: bool) -> Result<()> {
         Self::object()?.set("mutedHMD", value)
     }
 
     /// Reads `Audio.pushToTalk`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn push_to_talk() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("pushToTalk")?))
     }
 
     /// Writes `Audio.pushToTalk`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_push_to_talk(value: bool) -> Result<()> {
         Self::object()?.set("pushToTalk", value)
     }
 
     /// Reads `Audio.pushToTalkDesktop`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn push_to_talk_desktop() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("pushToTalkDesktop")?))
     }
 
     /// Writes `Audio.pushToTalkDesktop`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_push_to_talk_desktop(value: bool) -> Result<()> {
         Self::object()?.set("pushToTalkDesktop", value)
     }
 
     /// Reads `Audio.pushToTalkHMD`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn push_to_talk_hmd() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("pushToTalkHMD")?))
     }
 
     /// Writes `Audio.pushToTalkHMD`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_push_to_talk_hmd(value: bool) -> Result<()> {
         Self::object()?.set("pushToTalkHMD", value)
     }
 
     /// Reads `Audio.pushingToTalk`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn pushing_to_talk() -> Result<bool> {
         Ok(FromHost::from_host(Self::object()?.get("pushingToTalk")?))
     }
 
     /// Writes `Audio.pushingToTalk`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_pushing_to_talk(value: bool) -> Result<()> {
         Self::object()?.set("pushingToTalk", value)
     }
 
     /// Reads `Audio.pushingToTalkOutputGainDesktop`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn pushing_to_talk_output_gain_desktop() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("pushingToTalkOutputGainDesktop")?))
     }
 
     /// Reads `Audio.avatarGain`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn avatar_gain() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("avatarGain")?))
     }
 
     /// Reads `Audio.localInjectorGain`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn local_injector_gain() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("localInjectorGain")?))
     }
 
     /// Reads `Audio.serverInjectorGain`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn server_injector_gain() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("serverInjectorGain")?))
     }
 
     /// Writes `Audio.serverInjectorGain`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_server_injector_gain(value: f64) -> Result<()> {
         Self::object()?.set("serverInjectorGain", value)
     }
 
     /// Reads `Audio.systemInjectorGain`.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn system_injector_gain() -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.get("systemInjectorGain")?))
     }
@@ -1913,60 +1964,70 @@ impl Audio {
 
     /// Runs `handler` each time `Audio.nop` fires.
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_nop(mut handler: impl FnMut() + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("nop", move |_| handler())
     }
 
     /// Runs `handler` each time `Audio.mutedChanged` fires, with its arguments (is_muted: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_muted_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("mutedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.mutedDesktopChanged` fires, with its arguments (is_muted: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_muted_desktop_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("mutedDesktopChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.mutedHMDChanged` fires, with its arguments (is_muted: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_muted_hmd_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("mutedHMDChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.pushToTalkChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_push_to_talk_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("pushToTalkChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.pushToTalkDesktopChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_push_to_talk_desktop_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("pushToTalkDesktopChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.pushToTalkHMDChanged` fires, with its arguments (enabled: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_push_to_talk_hmd_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("pushToTalkHMDChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.noiseReductionChanged` fires, with its arguments (is_enabled: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_noise_reduction_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("noiseReductionChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.warnWhenMutedChanged` fires, with its arguments (is_enabled: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_warn_when_muted_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("warnWhenMutedChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.acousticEchoCancellationChanged` fires, with its arguments (is_enabled: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_acoustic_echo_cancellation_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("acousticEchoCancellationChanged", move |args| handler(crate::argument(args, 0)))
     }
@@ -1974,6 +2035,7 @@ impl Audio {
     /// Runs `handler` each time `Audio.inputVolumeChanged` fires, with its arguments (volume: f64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_input_volume_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("inputVolumeChanged", move |args| handler(crate::argument(args, 0)))
     }
@@ -1981,6 +2043,7 @@ impl Audio {
     /// Runs `handler` each time `Audio.inputLevelChanged` fires, with its arguments (level: f64).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_input_level_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("inputLevelChanged", move |args| handler(crate::argument(args, 0)))
     }
@@ -1988,48 +2051,56 @@ impl Audio {
     /// Runs `handler` each time `Audio.clippingChanged` fires, with its arguments (is_clipping: bool).
     /// None when this script has no such global or signal.
     /// Not for a world's script: only a script the visitor runs themselves has it.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_clipping_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("clippingChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.contextChanged` fires, with its arguments (context: String).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_context_changed(mut handler: impl FnMut(String) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("contextChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.pushingToTalkChanged` fires, with its arguments (talking: bool).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_pushing_to_talk_changed(mut handler: impl FnMut(bool) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("pushingToTalkChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.avatarGainChanged` fires, with its arguments (gain: f64).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_avatar_gain_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("avatarGainChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.localInjectorGainChanged` fires, with its arguments (gain: f64).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_local_injector_gain_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("localInjectorGainChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.serverInjectorGainChanged` fires, with its arguments (gain: f64).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_server_injector_gain_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("serverInjectorGainChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.systemInjectorGainChanged` fires, with its arguments (gain: f64).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_system_injector_gain_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("systemInjectorGainChanged", move |args| handler(crate::argument(args, 0)))
     }
 
     /// Runs `handler` each time `Audio.pushingToTalkOutputGainDesktopChanged` fires, with its arguments (gain: f64).
     /// None when this script has no such global or signal.
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn on_pushing_to_talk_output_gain_desktop_changed(mut handler: impl FnMut(f64) + 'static) -> Option<Connection> {
         Self::object().ok()?.connect("pushingToTalkOutputGainDesktopChanged", move |args| handler(crate::argument(args, 0)))
     }
@@ -2640,16 +2711,19 @@ impl AvatarList {
     }
 
     /// `AvatarList.updateAvatarRenderStatus(bool)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn update_avatar_render_status(should_render_avatars: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("updateAvatarRenderStatus", &[should_render_avatars.into()])?))
     }
 
     /// `AvatarList.setEnableDebugDrawOtherSkeletons(bool)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_enable_debug_draw_other_skeletons(is_enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setEnableDebugDrawOtherSkeletons", &[is_enabled.into()])?))
     }
 
     /// `AvatarList.setUseAvatarPlaceholders(bool)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_use_avatar_placeholders(is_enabled: bool) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setUseAvatarPlaceholders", &[is_enabled.into()])?))
     }
@@ -2660,61 +2734,73 @@ impl AvatarList {
     }
 
     /// `AvatarList.getAvatarDataRate(QUuid)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_avatar_data_rate(session_id: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarDataRate", &[session_id.into()])?))
     }
 
     /// `AvatarList.getAvatarDataRate(QUuid,QString)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_avatar_data_rate_with_rate_name(session_id: &str, rate_name: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarDataRate", &[session_id.into(), rate_name.into()])?))
     }
 
     /// `AvatarList.getAvatarUpdateRate(QUuid)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_avatar_update_rate(session_id: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarUpdateRate", &[session_id.into()])?))
     }
 
     /// `AvatarList.getAvatarUpdateRate(QUuid,QString)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_avatar_update_rate_with_rate_name(session_id: &str, rate_name: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarUpdateRate", &[session_id.into(), rate_name.into()])?))
     }
 
     /// `AvatarList.getAvatarSimulationRate(QUuid)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_avatar_simulation_rate(session_id: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarSimulationRate", &[session_id.into()])?))
     }
 
     /// `AvatarList.getAvatarSimulationRate(QUuid,QString)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_avatar_simulation_rate_with_rate_name(session_id: &str, rate_name: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarSimulationRate", &[session_id.into(), rate_name.into()])?))
     }
 
     /// `AvatarList.findRayIntersectionVector(PickRay,QList<EntityItemID>,QList<EntityItemID>,bool)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn find_ray_intersection_vector(ray: crate::PickRay, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>], pick_against_mesh: bool) -> Result<crate::RayToAvatarIntersectionResult> {
         Ok(FromHost::from_host(Self::object()?.call("findRayIntersectionVector", &[ray.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect()), pick_against_mesh.into()])?))
     }
 
     /// `AvatarList.findParabolaIntersectionVector(PickParabola,QList<EntityItemID>,QList<EntityItemID>)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn find_parabola_intersection_vector(pick: impl Into<Value>, avatars_to_include: &[impl AsRef<str>], avatars_to_discard: &[impl AsRef<str>]) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("findParabolaIntersectionVector", &[pick.into(), Value::Array(avatars_to_include.iter().map(|text| text.as_ref().into()).collect()), Value::Array(avatars_to_discard.iter().map(|text| text.as_ref().into()).collect())])?))
     }
 
     /// `AvatarList.getAvatarSortCoefficient(QString)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_avatar_sort_coefficient(name: &str) -> Result<f64> {
         Ok(FromHost::from_host(Self::object()?.call("getAvatarSortCoefficient", &[name.into()])?))
     }
 
     /// `AvatarList.setAvatarSortCoefficientValue(QString,float)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn set_avatar_sort_coefficient_value(name: &str, value: f64) -> Result<()> {
         Ok(FromHost::from_host(Self::object()?.call("setAvatarSortCoefficientValue", &[name.into(), value.into()])?))
     }
 
     /// `AvatarList.getPalData()`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_pal_data() -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getPalData", &[])?))
     }
 
     /// `AvatarList.getPalData(QStringList)`
+    /// Not on the world's server: an agent and the entity script server don't have it.
     pub fn get_pal_data_with_specific_avatar_identifiers(specific_avatar_identifiers: &[impl AsRef<str>]) -> Result<Value> {
         Ok(FromHost::from_host(Self::object()?.call("getPalData", &[Value::Array(specific_avatar_identifiers.iter().map(|text| text.as_ref().into()).collect())])?))
     }

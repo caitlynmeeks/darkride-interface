@@ -17,6 +17,11 @@
 //! and [`script!`] names the script's start and stop functions. A script attached to an entity is a type with
 //! [`EntityScript`], named by [`entity_script!`].
 //!
+//! The typed API, per place a script runs: [`api`] for a visitor's client (a visitor's own scripts and a world's
+//! entity scripts there), [`agent`] for an agent (a world's persistent scripts, a resident's body) and
+//! [`entity_server`] for the entity script server (a world's entities' `serverScripts`). The objects the places
+//! share are one definition.
+//!
 //! ```no_run
 //! use darkride::{global, print};
 //!
@@ -35,10 +40,12 @@
 //! On the developer's own computer (any target but wasm32) the engine is replaced by the stand-in of
 //! [`testing`], so a script's logic can be tested with `cargo test`, without a client.
 
+pub mod agent;
 pub mod api;
 mod cbor;
 mod convert;
 mod entity;
+pub mod entity_server;
 mod host;
 mod memory;
 mod properties;
