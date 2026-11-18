@@ -12,6 +12,7 @@
 #ifndef hifi_EntitySimulation_h
 #define hifi_EntitySimulation_h
 
+#include <atomic>
 #include <limits>
 #include <unordered_set>
 
@@ -89,6 +90,13 @@ public:
     void processChangedEntities();
     virtual void queueEraseDomainEntity(const QUuid& id) const { }
 
+    // True when a place `incoming`, given to an entity that is parked at the world's bounds (not dynamic, at rest,
+    // nobody simulating it, no parent), would only park it again exactly where it stands. The caller drops such an
+    // update; it is counted here, and the simulation's tick writes the count (logRepeatParksDropped). Called under
+    // the tree's write lock, without this simulation's _mutex: it reads the entity and adds to an atomic count only.
+    bool wouldOnlyParkAgain(const EntityItemPointer& entity, const glm::vec3& incoming);
+    quint64 getRepeatParksDropped() const { return _repeatParksDropped.load(std::memory_order_relaxed); }
+
 protected:
     virtual void addEntityToInternalLists(EntityItemPointer entity);
     virtual void removeEntityFromInternalLists(EntityItemPointer entity);
@@ -109,10 +117,21 @@ protected:
     // (parkEntityAtBounds) and returns true; every other simulation leaves it as it is and returns false.
     virtual bool keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) { return false; }
     bool parkEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds);
+    // the place parkEntityAtBounds gives an entity that stands at `from`: inside the bounds by its own size and a metre
+    static bool parkedPositionFor(const EntityItemPointer& entity, const AACube& domainBounds, const glm::vec3& from,
+                                  glm::vec3& parked);
     // the parking's log line is limited (parkEntityAtBounds): the entities named in the current period
     quint64 _parkLogPeriodStart { 0 };
     QSet<QUuid> _parkLoggedEntities;
     int _parkLinesHeld { 0 };
+    // Updates dropped because they would only have parked an entity again where it stands (wouldOnlyParkAgain). The
+    // count is atomic: it is added to under the tree's write lock and read under _mutex. The two values of its line
+    // are touched under _mutex only (logRepeatParksDropped, from the tick of the simulation that drops: at most one
+    // line in `period`, none while nothing was dropped).
+    void logRepeatParksDropped(quint64 now, quint64 period);
+    std::atomic<quint64> _repeatParksDropped { 0 };
+    quint64 _repeatParksDroppedLogged { 0 };
+    quint64 _repeatParkLogTime { 0 };
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     QRecursiveMutex _mutex;   // Qt 6 has no QMutex::Recursive; the same lock

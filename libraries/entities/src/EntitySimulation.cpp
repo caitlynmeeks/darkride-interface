@@ -155,14 +155,9 @@ void EntitySimulation::sortEntitiesThatMoved() {
     _entitiesToSort.clear();
 }
 
-// protected: _mutex lock is guaranteed
-// Parks an entity that left the world's bounds: once, in one change, it is put inside the bounds, stopped, made
-// non-dynamic and given to no simulator, so that no simulation moves it again until someone makes it dynamic.
-// An entity with a parent is left alone: it follows its parent.
-bool EntitySimulation::parkEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) {
-    if (!entity->getParentID().isNull()) {
-        return false;
-    }
+// static
+bool EntitySimulation::parkedPositionFor(const EntityItemPointer& entity, const AACube& domainBounds, const glm::vec3& from,
+                                         glm::vec3& parked) {
     // its own largest cube, not the query cube: that one grows with the entity's speed
     bool success;
     AACube cube = entity->getMaximumAACube(success);
@@ -173,7 +168,62 @@ bool EntitySimulation::parkEntityAtBounds(const EntityItemPointer& entity, const
     const float PARKING_MARGIN = 1.0f;
     float limit = glm::max(0.5f * domainBounds.getScale() - cube.getScale() - PARKING_MARGIN, 0.0f);
     glm::vec3 center = domainBounds.calcCenter();
-    glm::vec3 position = center + glm::clamp(entity->getWorldPosition() - center, -limit, limit);
+    parked = center + glm::clamp(from - center, -limit, limit);
+    return true;
+}
+
+bool EntitySimulation::wouldOnlyParkAgain(const EntityItemPointer& entity, const glm::vec3& incoming) {
+    const float BOUND = (float)HALF_TREE_SCALE;
+    if (!glm::any(glm::greaterThanEqual(glm::abs(incoming), glm::vec3(BOUND)))) {
+        return false;   // a place inside the bounds: an ordinary move, whoever makes it
+    }
+    if (entity->getDynamic() || !entity->getParentID().isNull() || !entity->getSimulatorID().isNull()
+            || entity->hasLocalVelocity() || entity->hasLocalAngularVelocity() || !staysInWorldAtBounds(entity)) {
+        return false;
+    }
+    const AACube domainBounds(glm::vec3(-BOUND), (float)TREE_SCALE);
+    glm::vec3 parked;
+    if (!parkedPositionFor(entity, domainBounds, incoming, parked)) {
+        return false;
+    }
+    // A place that is not a number on one axis and at or beyond the bounds on another is dropped as well: the
+    // compare below is false for it, and it is no place to move anything to.
+    const float SAME_PLACE = 0.001f;   // a millimetre
+    if (glm::distance2(parked, entity->getWorldPosition()) > SAME_PLACE * SAME_PLACE) {
+        return false;   // it would be parked somewhere else along the bounds: a real move
+    }
+    // Counted, not written here: the caller holds the tree's write lock and not this simulation's, so the count is
+    // atomic and its line is written from the simulation's own tick (logRepeatParksDropped).
+    _repeatParksDropped.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+// protected: _mutex lock is guaranteed
+// Every dropped update is in exactly one line: the first line follows the first drop at the next tick, and what a
+// period gathers is written when the period ends, whether or not anything was dropped after it.
+void EntitySimulation::logRepeatParksDropped(quint64 now, quint64 period) {
+    quint64 total = _repeatParksDropped.load(std::memory_order_relaxed);
+    if (total == _repeatParksDroppedLogged || now - _repeatParkLogTime < period) {
+        return;
+    }
+    qCInfo(entities) << (total - _repeatParksDroppedLogged)
+        << "updates that would only have parked an entity again at the world's bounds were dropped";
+    _repeatParksDroppedLogged = total;
+    _repeatParkLogTime = now;
+}
+
+// protected: _mutex lock is guaranteed
+// Parks an entity that left the world's bounds: once, in one change, it is put inside the bounds, stopped, made
+// non-dynamic and given to no simulator, so that no simulation moves it again until someone makes it dynamic.
+// An entity with a parent is left alone: it follows its parent.
+bool EntitySimulation::parkEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) {
+    if (!entity->getParentID().isNull()) {
+        return false;
+    }
+    glm::vec3 position;
+    if (!parkedPositionFor(entity, domainBounds, entity->getWorldPosition(), position)) {
+        return false;
+    }
 
     entity->setWorldPosition(position);
     entity->setWorldVelocity(Vectors::ZERO);

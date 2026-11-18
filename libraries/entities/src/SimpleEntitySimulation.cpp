@@ -18,6 +18,38 @@
 
 const uint64_t MAX_OWNERLESS_PERIOD = 2 * USECS_PER_SECOND;
 
+// A measuring aid, off unless the server was started with TIVOLI_PARK_TIMING set: once a second while there is
+// anything to say, the parks made (each timed from the park to the end of its walk of the tree; the sending to the
+// viewers is not in it), their summed time, the longest one, and the repeat updates dropped
+// (EntitySimulation::wouldOnlyParkAgain). Written from the tick, so the last parks of a run are in a line too.
+static bool parkTimingAsked() {
+    static const bool asked = qEnvironmentVariableIsSet("TIVOLI_PARK_TIMING");
+    return asked;
+}
+
+namespace {
+struct ParkTiming {   // under the simulation's _mutex
+    quint64 lineTime { 0 };
+    quint64 summed { 0 };
+    quint64 longest { 0 };
+    quint64 droppedAtLine { 0 };
+    int parks { 0 };
+} parkTiming;
+}
+
+static void writeParkTiming(quint64 now, quint64 dropped) {
+    if (now - parkTiming.lineTime <= USECS_PER_SECOND || (parkTiming.parks == 0 && dropped == parkTiming.droppedAtLine)) {
+        return;
+    }
+    qCInfo(entities) << "park timing:" << parkTiming.parks << "parks," << parkTiming.summed << "us summed,"
+        << parkTiming.longest << "us the longest," << (dropped - parkTiming.droppedAtLine) << "repeat updates dropped";
+    parkTiming.lineTime = now;
+    parkTiming.parks = 0;
+    parkTiming.summed = 0;
+    parkTiming.longest = 0;
+    parkTiming.droppedAtLine = dropped;
+}
+
 void SimpleEntitySimulation::clearOwnership(const QUuid& ownerID) {
     QMutexLocker lock(&_mutex);
     SetOfEntities::iterator itemItr = _entitiesWithSimulationOwner.begin();
@@ -53,6 +85,13 @@ void SimpleEntitySimulation::updateEntities() {
     uint64_t now = usecTimestampNow();
     expireStaleOwnerships(now);
     stopOwnerlessEntities(now);
+    // the parks at the world's bounds: the measuring aid's line, and the line of the updates dropped because they
+    // would only have parked an entity again (once a minute; once a second while the timing is asked for)
+    bool timing = parkTimingAsked();
+    if (timing) {
+        writeParkTiming(now, getRepeatParksDropped());
+    }
+    logRepeatParksDropped(now, (timing ? 1 : 60) * USECS_PER_SECOND);
 }
 
 void SimpleEntitySimulation::addEntityToInternalLists(EntityItemPointer entity) {
@@ -169,6 +208,7 @@ void SimpleEntitySimulation::sortEntitiesThatMoved() {
 // The entity server has the last word on the world's entities: it parks the one that left the bounds, and the
 // change goes to everyone as any change of the server's own does.
 bool SimpleEntitySimulation::keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) {
+    quint64 start = parkTimingAsked() ? usecTimestampNow() : 0;
     if (!parkEntityAtBounds(entity, domainBounds)) {
         return false;
     }
@@ -177,6 +217,12 @@ bool SimpleEntitySimulation::keepEntityAtBounds(const EntityItemPointer& entity,
     if (auto element = entity->getElement()) {
         DirtyOctreeElementOperator op(element);
         getEntityTree()->recurseTreeWithOperator(&op);
+    }
+    if (parkTimingAsked()) {
+        quint64 took = usecTimestampNow() - start;
+        ++parkTiming.parks;
+        parkTiming.summed += took;
+        parkTiming.longest = glm::max(parkTiming.longest, took);
     }
     return true;
 }

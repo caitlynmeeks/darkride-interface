@@ -661,6 +661,29 @@ bool EntityTree::updateEntity(EntityItemPointer entity, const EntityItemProperti
         }
     } else {
         if (getIsServer()) {
+            // An entity parked at the world's bounds (EntitySimulation::parkEntityAtBounds) stays as it is when a
+            // simulator's update would only park it again where it stands: the update's simulation part is dropped
+            // here, before anything of it is filed, taken or sent on. Only an update that names its sender as the
+            // simulator, from a sender who may change the entity's simulation properties at all; an ordinary edit,
+            // and any place inside the bounds, pass as ever. The tests that read only the update come first: an
+            // ordinary edit leaves at the first line, a simulator's update inside the bounds at the second.
+            if (properties.simulationOwnerChanged() && properties.positionChanged()
+                    && glm::any(glm::greaterThanEqual(glm::abs(properties.getPosition()), glm::vec3((float)HALF_TREE_SCALE)))
+                    && !entity->getDynamic() && entity->isDomainEntity() && !senderID.isNull()
+                    && properties.getSimulationOwner().getID() == senderID
+                    && (allowAnyRez || entity->getGrabProperties().getGrabbable() || entity->getGrabProperties().getEquippable())
+                    && _simulation && _simulation->wouldOnlyParkAgain(entity, properties.getPosition())) {
+                bool parentChanged = properties.parentIDChanged();
+                bool parentJointChanged = properties.parentJointIndexChanged();
+                properties.clearSimulationRestrictedProperties();
+                properties.setParentIDChanged(parentChanged);
+                properties.setParentJointIndexChanged(parentJointChanged);
+                properties.setSimulationOwnerChanged(false);
+                properties.setQueryAACubeChanged(false);
+                if (properties.getChangedProperties().isEmpty()) {
+                    return false;
+                }
+            }
             bool simulationBlocked = !entity->getSimulatorID().isNull();
             if (properties.simulationOwnerChanged()) {
                 QUuid submittedID = properties.getSimulationOwner().getID();
