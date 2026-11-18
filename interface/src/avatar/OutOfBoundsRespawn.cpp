@@ -44,6 +44,8 @@ OutOfBoundsRespawn::OutOfBoundsRespawn() {
 
 void OutOfBoundsRespawn::restartFall() {
     _fallingChecks = 0;
+    _hoverChecks = 0;
+    _droppedDeep = false;
     _nextLookHeight = std::numeric_limits<float>::max();
     if (auto myAvatar = DependencyManager::get<AvatarManager>()->getMyAvatar()) {
         _lastHeight = myAvatar->getWorldPosition().y;
@@ -76,13 +78,21 @@ void OutOfBoundsRespawn::check() {
         _stoodHeight = position.y;
         _respawnedSinceStanding = false;
         _fallingChecks = 0;
+        _hoverChecks = 0;
+        _droppedDeep = false;
         _nextLookHeight = std::numeric_limits<float>::max();
         return;
     }
 
+    const bool deep = position.y < _stoodHeight - BELOW_STOOD;
     // seated (a vehicle's driver or a seat's: the vehicle is the world's), or passing through floors on purpose
     if (myAvatar->isSeated() || !myAvatar->getCollisionsEnabled()) {
+        // a vehicle that carried its driver this deep: when they get out there, it counts as a fall
+        if (deep && myAvatar->isSeated()) {
+            _droppedDeep = true;
+        }
         _fallingChecks = 0;
+        _hoverChecks = 0;
         return;
     }
     const auto* controller = myAvatar->getCharacterController();
@@ -94,17 +104,34 @@ void OutOfBoundsRespawn::check() {
             _stoodHeight = position.y;
             _respawnedSinceStanding = false;
             _fallingChecks = 0;
+            _hoverChecks = 0;
+            _droppedDeep = false;
             _nextLookHeight = std::numeric_limits<float>::max();
             return;
         case CharacterController::State::InAir:
+            _hoverChecks = 0;
+            _droppedDeep = _droppedDeep || deep;
+            _fallingChecks = lower ? _fallingChecks + 1 : 0;
+            if (_fallingChecks < FALLING_CHECKS) {
+                return;
+            }
             break;
-        default:  // taking off, flying or hovering, seated
+        case CharacterController::State::Hover:
+            // the engine hovers an avatar with nothing under it (hover when unsupported): after falling or being carried
+            // this deep, hovering there is as lost as falling. Flying down there on purpose never sets _droppedDeep
             _fallingChecks = 0;
+            _hoverChecks = (_droppedDeep && deep) ? _hoverChecks + 1 : 0;
+            if (_hoverChecks < FALLING_CHECKS) {
+                return;
+            }
+            break;
+        default:  // taking off, seated
+            _fallingChecks = 0;
+            _hoverChecks = 0;
             return;
     }
 
-    _fallingChecks = lower ? _fallingChecks + 1 : 0;
-    if (_fallingChecks < FALLING_CHECKS || position.y > _stoodHeight - BELOW_STOOD || _respawnedSinceStanding) {
+    if (!deep || _respawnedSinceStanding) {
         return;
     }
     if (position.y > _nextLookHeight) {
@@ -119,8 +146,11 @@ void OutOfBoundsRespawn::check() {
     // a world whose arrival point has nothing below it would bring the person back again and again: once, until
     // they stand on something
     _respawnedSinceStanding = true;
+    const bool hovering = _hoverChecks > 0;
     _fallingChecks = 0;
-    qCDebug(interfaceapp) << "Out-of-bounds respawn: nothing solid below" << position << "after falling"
+    _hoverChecks = 0;
+    qCDebug(interfaceapp) << "Out-of-bounds respawn: nothing solid below" << position
+                          << (hovering ? "hovering after a fall or a ride" : "after falling")
                           << (_stoodHeight - position.y) << "m below where the avatar last stood; back to the arrival point";
     DependencyManager::get<AddressManager>()->handleLookupString(INDEX_PATH);
     // mary's words (11-17): no one's fault (often a kart), and where the person is now; nothing left to do

@@ -46,6 +46,10 @@ private:
     float _lastHeight { 0.0f };       // the avatar's height at the last check
     float _stoodHeight { 0.0f };      // where it last stood on something
     int _fallingChecks { 0 };         // checks in a row it was falling, each lower than the one before
+    // got far below where it last stood while falling or seated (a vehicle carried it), not by flying down: a hover
+    // there counts as lost too (the engine hovers an unsupported avatar by default; physics, 11-18)
+    bool _droppedDeep { false };
+    int _hoverChecks { 0 };           // checks in a row it hovered that deep
     // a long fall over something solid: the ray looks again only once the avatar is this low (performance, 11-17)
     float _nextLookHeight { std::numeric_limits<float>::max() };
     bool _respawnedSinceStanding { false };  // once, until the person stands on something again
