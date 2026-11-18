@@ -355,22 +355,34 @@ def outputsHash(commands):
     # bytes), so two machines can show they make the same shaders; written beside the outputs and printed. Scribe's own
     # text output is left out: it carries the time it was generated. The text outputs (.json, .glsl) are hashed with
     # CR LF read as LF, as Windows writes them with CR LF: one number on every platform. The SPIR-V modules are hashed
-    # as they are.
+    # as they are. One more line per dialect, the same hash over that dialect's files alone: a Mac build makes one
+    # dialect and Windows two, so a dialect's line is the one to compare between them.
+    dialectOf = {}
+    for line in commands:
+        dialect, _, outputs = commandOutputs(line)
+        for f in outputs[1:]:
+            dialectOf[f] = dialect
+    files = sorted(dialectOf)
     digest = hashlib.sha256()
-    files = sorted({f for line in commands for f in commandOutputs(line)[2][1:]})
+    perDialect = {}
     for f in files:
-        digest.update(os.path.relpath(f, args.build_dir).replace(os.sep, '/').encode('utf-8') + b'\0')
         with open(f, 'rb') as data:
             content = data.read()
         if f.endswith(('.json', '.glsl')):
             content = content.replace(b'\r\n', b'\n')
-        digest.update(content)
-        digest.update(b'\0')
-    text = 'shader outputs: {} files, sha256 {} (optimizer: {}; cross-compiler: {}; target: {})'.format(
-        len(files), digest.hexdigest(), optimizerVersion(), crossCompilerVersion(), args.spirv_target or 'default')
+        chunk = os.path.relpath(f, args.build_dir).replace(os.sep, '/').encode('utf-8') + b'\0' + content + b'\0'
+        digest.update(chunk)
+        entry = perDialect.setdefault(dialectOf[f], [0, hashlib.sha256()])
+        entry[0] += 1
+        entry[1].update(chunk)
+    lines = ['shader outputs: {} files, sha256 {} (optimizer: {}; cross-compiler: {}; target: {})'.format(
+        len(files), digest.hexdigest(), optimizerVersion(), crossCompilerVersion(), args.spirv_target or 'default')]
+    lines += ['shader outputs {}: {} files, sha256 {}'.format(dialect, count, dialectDigest.hexdigest())
+              for dialect, (count, dialectDigest) in sorted(perDialect.items())]
     with open(os.path.join(args.build_dir, 'shaders-sha256.txt'), 'w') as out:
-        out.write(text + '\n')
-    print(text, flush=True)
+        out.write('\n'.join(lines) + '\n')
+    for text in lines:
+        print(text, flush=True)
 
 def main():
     commands = args.commands.read().splitlines(False)
