@@ -181,6 +181,10 @@ bool EntitySimulation::parkEntityAtBounds(const EntityItemPointer& entity, const
     entity->setAcceleration(Vectors::ZERO);
     entity->setDynamic(false);
     entity->clearSimulationOwnership();
+    // The change carries a new edit time, so that everyone who receives it takes the place and the speeds with the
+    // rest (a receiver keeps its own for a state that is no newer than the last it took).
+    const quint64 now = usecTimestampNow();
+    entity->setLastEdited(std::max(now, entity->getLastEdited() + 1));
     // one decision for the whole family: its entity descendants come with it by their parent, and stop with it
     entity->forEachDescendant([&](const SpatiallyNestablePointer& descendant) {
         if (descendant->getNestableType() == NestableType::Entity) {
@@ -188,6 +192,7 @@ bool EntitySimulation::parkEntityAtBounds(const EntityItemPointer& entity, const
             child->setLocalVelocity(Vectors::ZERO);
             child->setLocalAngularVelocity(Vectors::ZERO);
             child->clearSimulationOwnership();
+            child->setLastEdited(std::max(now, child->getLastEdited() + 1));
             child->markAsChangedOnServer();
             changeEntity(child);
         }
