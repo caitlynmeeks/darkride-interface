@@ -153,9 +153,12 @@ void SimpleEntitySimulation::sortEntitiesThatMoved() {
         entity->updateQueryAACube();
         // A position that arrives from a simulator is held at the bounds, and the cube of a moving entity grows
         // with its speed, so here an entity that left the world is known by its place: at or beyond the bounds.
-        // Parked, it is inside again and is filed with the rest below.
+        // Parked, it is inside again and is filed with the rest below. An entity that already stands there, not
+        // dynamic and without a speed, is at rest: it is left where it is.
         glm::vec3 position = entity->getWorldPosition();
-        if (glm::any(glm::greaterThanEqual(glm::abs(position), glm::vec3(BOUND))) && staysInWorldAtBounds(entity)) {
+        if (glm::any(glm::greaterThanEqual(glm::abs(position), glm::vec3(BOUND)))
+                && (entity->getDynamic() || entity->hasLocalVelocity() || entity->hasLocalAngularVelocity())
+                && staysInWorldAtBounds(entity)) {
             keepEntityAtBounds(entity, domainBounds);
         }
         ++itemItr;
@@ -171,8 +174,10 @@ bool SimpleEntitySimulation::keepEntityAtBounds(const EntityItemPointer& entity,
     }
     _entitiesWithSimulationOwner.remove(entity);
     _entitiesThatNeedSimulationOwner.remove(entity);
-    DirtyOctreeElementOperator op(entity->getElement());
-    getEntityTree()->recurseTreeWithOperator(&op);
+    if (auto element = entity->getElement()) {
+        DirtyOctreeElementOperator op(element);
+        getEntityTree()->recurseTreeWithOperator(&op);
+    }
     return true;
 }
 

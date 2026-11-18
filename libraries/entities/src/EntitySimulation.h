@@ -16,6 +16,8 @@
 #include <unordered_set>
 
 #include <QtCore/QObject>
+#include <QtCore/QSet>
+#include <QtCore/QUuid>
 #include <QtCore/QVariantMap>
 #include <QVector>
 
@@ -107,6 +109,10 @@ protected:
     // (parkEntityAtBounds) and returns true; every other simulation leaves it as it is and returns false.
     virtual bool keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) { return false; }
     bool parkEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds);
+    // the parking's log line is limited (parkEntityAtBounds): the entities named in the current period
+    quint64 _parkLogPeriodStart { 0 };
+    QSet<QUuid> _parkLoggedEntities;
+    int _parkLinesHeld { 0 };
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     QRecursiveMutex _mutex;   // Qt 6 has no QMutex::Recursive; the same lock

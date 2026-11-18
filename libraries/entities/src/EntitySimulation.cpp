@@ -201,8 +201,24 @@ bool EntitySimulation::parkEntityAtBounds(const EntityItemPointer& entity, const
     entity->markAsChangedOnServer();
     changeEntity(entity);
 
-    qCInfo(entities) << "Entity" << entity->getEntityItemID() << "left the world's bounds: kept, parked at"
-        << position.x << position.y << position.z << "with dynamic off";
+    // the line is limited: one for an entity in a minute, and for a limited number of entities in a minute
+    const quint64 PARK_LOG_PERIOD = 60 * USECS_PER_SECOND;
+    const int MAX_PARK_LOG_ENTITIES = 1000;
+    if (now - _parkLogPeriodStart > PARK_LOG_PERIOD) {
+        if (_parkLinesHeld > 0) {
+            qCInfo(entities) << _parkLinesHeld << "more times an entity left the world's bounds and was parked";
+        }
+        _parkLogPeriodStart = now;
+        _parkLoggedEntities.clear();
+        _parkLinesHeld = 0;
+    }
+    if (_parkLoggedEntities.size() < MAX_PARK_LOG_ENTITIES && !_parkLoggedEntities.contains(entity->getID())) {
+        _parkLoggedEntities.insert(entity->getID());
+        qCInfo(entities) << "Entity" << entity->getEntityItemID() << "left the world's bounds: kept, parked at"
+            << position.x << position.y << position.z << "with dynamic off";
+    } else {
+        ++_parkLinesHeld;
+    }
     return true;
 }
 
