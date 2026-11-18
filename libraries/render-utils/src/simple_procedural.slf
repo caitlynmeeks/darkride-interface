@@ -10,6 +10,12 @@
 //  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
 //
 
+// A builder's shader never lights skin: leave subsurface scattering's tables and parameters out of the forward and
+// translucent variants (ShadingModel.slh, LightLocal.slh). They share the reflection probes' texture slot and this
+// template's own standard-inputs buffer slot (PROCEDURAL_BUFFER_INPUTS), and this text is also compiled at run time,
+// with the builder's code pasted in and no optimizer to drop the unused pair.
+<@def SHADING_NO_SCATTERING@>
+
 <@if HIFI_USE_FORWARD@>
     // the forward path lights in place, as model.slf's forward variant does: the sun with its shadow cascades, the point
     // and spot lights of the fragment's cluster, the ambient and the haze (the procedural's draw binds them, having a
