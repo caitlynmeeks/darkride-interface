@@ -203,17 +203,25 @@ protected:
     /// Why no new entity module may start now (the memory total, the number, stopped for memory before); empty
     /// when one may.
     QString entityModuleRefusal(const QString& url) const;
-    /// The linear memory all of the engine's entity module instances hold: running, starting, and stopped but not
-    /// yet released. Each keeps its own fixed limit (WasmInstance::Limits); together they may hold
+    /// The linear memory the engine's entity module instances hold: running, starting, and stopped with a call of
+    /// theirs still running. A stopped one with no call running is left out: it is deleted at the event loop's next
+    /// turn, it can grow no more, and what it holds was counted before it was stopped, so what is really held stays
+    /// within the total and one module's own limit.
+    /// Each has its own fixed limit, ENTITY_MODULE_MEMORY_LIMIT; together they may hold
     /// ENTITY_MODULES_MEMORY_TOTAL, looked at wherever one of them hands control to the host (as it calls a host
-    /// function, and after every call into it, at every depth: WasmInstance::setCheckpointHandler): the one that
-    /// grew past it is stopped and released, the others run on. Between two such looks only that one module runs,
-    /// so the total can be passed by at most one module's own limit, until its next look.
+    /// function, and after every call into it, at every depth: WasmInstance::setCheckpointHandler). Past the total,
+    /// the module holding the most is stopped and released (the one that just grew when several hold as much), and
+    /// the others run on: a script that takes most of the room is the one that goes, not the next one to need a
+    /// page. Between two such looks only one module runs, so the total can be passed by at most one module's own
+    /// limit, until its next look. Once the engine is stopping nothing more is stopped for memory.
     qint64 entityModulesMemory() const;
-    /// How many entity module instances the engine holds (as entityModulesMemory counts them).
+    /// How many entity module instances the engine holds: running, starting, and stopped but not yet deleted.
     int entityModulesHeld() const;
+    static const qint64 ENTITY_MODULE_MEMORY_LIMIT;
     static const qint64 ENTITY_MODULES_MEMORY_TOTAL;
     static const int MAX_ENTITY_MODULES;
+    /// The scripts' end: the scriptEnding signal, each module's stop, everything let go. (Protected for tests.)
+    void stopAll();
 
     /// Which of the engine's instances is reaching into the app's objects on this thread now (HostInterface::calling):
     /// none (the app itself), the engine's main (the JavaScript guest of an entities engine), a .wasm entity script's
@@ -233,7 +241,6 @@ private:
     int endingTimeLeftMs() const;  // of the scripts' ending deadline, counted from the first stop
     void stopInstances();          // stop()'s part for the modules; the caller holds _instancesMutex
     void handOver(const ModuleInstancePointer& instance);  // off the starting list; the caller holds _instancesMutex
-    void stopAll();
     /// For every module's instance; the caller holds _instancesMutex.
     void forEachInstance(const std::function<void(WasmInstance&)>& action);
     void loop();
@@ -243,7 +250,8 @@ private:
     void noteModuleMemory(ModuleInstance* module);
     /// An entity module stops for good: its entity scripts' status an error with the reason, it takes no more calls,
     /// and it is released (the instance and its memory) as soon as no call of its is running.
-    /// False, with nothing done, for an instance that is not one of the engine's started entity modules.
+    /// False, with nothing done, for an instance that is not one of the engine's started entity modules, and once
+    /// the engine is stopping (its lists are being walked to their end).
     bool retireEntityModule(const ModuleInstancePointer& instance, const QString& errorInfo);
     void releaseRetiredModules();
     /// A call into the JavaScript guest ended at the time limit (HostInterface::TimeLimitHandler): the entity script

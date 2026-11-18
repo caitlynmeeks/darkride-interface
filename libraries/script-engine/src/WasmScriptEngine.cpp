@@ -71,7 +71,7 @@ const int RETIRED_MODULE_RETRY_MS = 250;  // a stopped module with a call still 
 // to do (the address comes before it, from the caller)
 const QString MEMORY_TOTAL_STOPPED = QStringLiteral(
     "stopped: this world's WebAssembly scripts together reached the memory a world's scripts may use, and this one "
-    "asked for more. The other scripts run on. Make the script use less memory, then enter the world again");
+    "holds the most. The other scripts run on. Make the script use less memory, then enter the world again");
 const QString MEMORY_TOTAL_NOT_STARTED = QStringLiteral(
     "not started: this world's WebAssembly scripts together already use the memory a world's scripts may use. "
     "Make the scripts use less memory or remove one, then enter the world again");
@@ -168,6 +168,7 @@ QString errorRecordMessage(const QVariant& value) {
 
 // A typical module holds 1-2 MB; the figures are performance's (11-18): what a visitor's 8 GB laptop can give beside
 // the app and the JavaScript guest.
+const qint64 WasmScriptEngine::ENTITY_MODULE_MEMORY_LIMIT = qint64(64) * 1024 * 1024;
 const qint64 WasmScriptEngine::ENTITY_MODULES_MEMORY_TOTAL = qint64(256) * 1024 * 1024;
 const int WasmScriptEngine::MAX_ENTITY_MODULES = 128;
 
@@ -892,7 +893,9 @@ void WasmScriptEngine::stopAll() {
     ++_callDepth;
     emit scriptEnding();
     --_callDepth;
-    for (const ModuleInstancePointer& instance : _entityModules) {
+    // a copy: a module's stop is its code, and the list is not walked while it may change
+    const QList<ModuleInstancePointer> entityModules = _entityModules.values();
+    for (const ModuleInstancePointer& instance : entityModules) {
         stopInstance(instance);
     }
     stopInstance(_main);
@@ -1399,6 +1402,7 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::entityModuleInstance(c
         return nullptr;
     }
     WasmInstance::Limits limits;  // a module's own limits, not the engine's (the guest hosts many scripts; a module hosts its own)
+    limits.memoryBytes = ENTITY_MODULE_MEMORY_LIMIT;
     ModuleInstancePointer instance = makeInstance(url, module, limits, error, true);
     if (!instance) {
         return nullptr;
@@ -1422,7 +1426,9 @@ qint64 WasmScriptEngine::entityModulesMemory() const {
         }
     }
     for (const ModuleInstancePointer& instance : _retiredModules) {
-        held += qint64(instance->heldMemory);
+        if (instance->instance && instance->instance->isInCall()) {
+            held += qint64(instance->heldMemory);
+        }
     }
     return held;
 }
@@ -1445,31 +1451,42 @@ void WasmScriptEngine::noteModuleMemory(ModuleInstance* module) {
         return;
     }
     module->heldMemory = held;
-    if (module->overMemoryTotal || entityModulesMemory() <= ENTITY_MODULES_MEMORY_TOTAL) {
+    // nothing is decided by what a stopped module still does on its way out, nor once the engine is stopping
+    if (module->retired || module->overMemoryTotal || isStopping()) {
         return;
     }
-    module->overMemoryTotal = true;
-    if (!module->running) {
-        return;     // starting: makeInstance ends its start with the reason; retired: stopped already
-    }
-    ModuleInstancePointer instance;
-    for (const ModuleInstancePointer& candidate : _entityModules) {
-        if (candidate.get() == module) {
-            instance = candidate;
-            break;
+    while (entityModulesMemory() > ENTITY_MODULES_MEMORY_TOTAL) {
+        // the started module holding the most; the one that just grew when it holds as much
+        ModuleInstancePointer largest;
+        bool growerStarted = false;
+        for (const ModuleInstancePointer& candidate : _entityModules) {
+            if (!candidate->running) {
+                continue;
+            }
+            const bool isGrower = candidate.get() == module;
+            growerStarted = growerStarted || isGrower;
+            if (!largest || candidate->heldMemory > largest->heldMemory ||
+                (isGrower && candidate->heldMemory == largest->heldMemory)) {
+                largest = candidate;
+            }
         }
-    }
-    // not on the list: still in its start (makeInstance ends it with the reason)
-    if (instance && retireEntityModule(instance, MEMORY_TOTAL_STOPPED)) {
-        _stoppedForMemory.insert(instance->name);
-        scriptErrorMessage(instance->name + " is " + MEMORY_TOTAL_STOPPED);
+        if (!growerStarted && (!largest || module->heldMemory >= largest->heldMemory)) {
+            module->overMemoryTotal = true;     // still in its start, and the largest: makeInstance ends its start
+            return;
+        }
+        if (!largest || !retireEntityModule(largest, MEMORY_TOTAL_STOPPED)) {
+            return;
+        }
+        largest->overMemoryTotal = true;
+        _stoppedForMemory.insert(largest->name);
+        scriptErrorMessage(largest->name + " is " + MEMORY_TOTAL_STOPPED);
     }
 }
 
 // May run inside a call of the module itself (after one of its calls returned, or from its failure's report): it
 // only marks and unlists here; the instance is deleted from the event loop, once none of its calls is on the stack.
 bool WasmScriptEngine::retireEntityModule(const ModuleInstancePointer& instance, const QString& errorInfo) {
-    if (!instance || !instance->entityModule || instance->retired) {
+    if (!instance || !instance->entityModule || instance->retired || isStopping()) {
         return false;
     }
     {
