@@ -78,6 +78,7 @@
 #include <QtCore/QCborValue>
 #include <QtCore/QHash>
 #include <QtCore/QMetaMethod>
+#include <QtCore/QSet>
 #include <QtCore/QString>
 #include <QtCore/QVariant>
 #include <QtCore/QVariantList>
@@ -253,6 +254,7 @@ private:
     ObjectTable& _objects;
     ValueCodec& _codec;
     SignalRelay& _relay;
+    QSet<int> _connections;  // the relay connections this instance made
     /// After a call ended at the module's time limit: the entity script the module names as the one that was
     /// running (its interrupted_entity export, when it has one), cleared in the module.
     QString takeInterruptedEntity();

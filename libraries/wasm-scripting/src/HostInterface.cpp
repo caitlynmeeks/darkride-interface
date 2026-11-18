@@ -127,7 +127,11 @@ HostInterface::HostInterface(WasmInstance& instance, ObjectTable& objects, Value
 }
 
 HostInterface::~HostInterface() {
-    _relay.disconnectAll();
+    // its own connections: the relay is shared by every script instance of the engine, which keep theirs
+    const QSet<int> own = _connections;
+    for (int connection : own) {
+        _relay.disconnect(connection);
+    }
 }
 
 HostInterface* HostInterface::calling() {
@@ -1164,7 +1168,7 @@ int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QS
     // the world's mark (ScriptCaller::markThreadAsWorld), so the read is this script's world's
     const bool endsWithWorld = gated(meta) &&
         !(_gate.keepsDeliveryAfterWorldLeft && _gate.keepsDeliveryAfterWorldLeft(meta, name));
-    return _relay.connect(object, signal, [this, checkEach, endsWithWorld, meta, name](int connection, const QVariantList& arguments) {
+    const int connection = _relay.connect(object, signal, [this, checkEach, endsWithWorld, meta, name](int connection, const QVariantList& arguments) {
         if (endsWithWorld && ScriptCaller::isRetired()) {
             return;
         }
@@ -1174,9 +1178,17 @@ int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QS
         QString deliveryError;
         deliverSignal(connection, arguments, deliveryError);
     }, error);
+    if (connection > 0) {
+        _connections.insert(connection);
+    }
+    return connection;
 }
 
 bool HostInterface::disconnect(int connection) {
+    // only a connection this instance made: the relay's ids run through every instance of the engine
+    if (!_connections.remove(connection)) {
+        return false;
+    }
     return _relay.disconnect(connection);
 }
 

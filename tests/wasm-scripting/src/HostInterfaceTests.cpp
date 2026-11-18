@@ -102,6 +102,7 @@ struct Fixture {
     ObjectTable objects;
     ValueCodec codec { &objects };
     SignalRelay relay;
+    SignalRelay* sharedRelay { nullptr };   // another fixture's, as the instances of one engine share theirs
     std::unique_ptr<HostInterface> host;
     Probe probe;
     QStringList logged;
@@ -114,7 +115,7 @@ struct Fixture {
             return false;
         }
         instance = std::make_unique<WasmInstance>(module);
-        host = std::make_unique<HostInterface>(*instance, objects, codec, relay);
+        host = std::make_unique<HostInterface>(*instance, objects, codec, sharedRelay ? *sharedRelay : relay);
         host->setLogger([this](int level, const QString& text) { logged.append(QString("%1:%2").arg(level).arg(text)); });
         host->setFailureHandler([this](const QString& entry, const QString& failure) { failures.append(entry + ": " + failure); });
         host->install();
@@ -445,6 +446,48 @@ void HostInterfaceTests::testSignals() {
     QVERIFY(f.logged.last().contains("nothing"));
     QCOMPARE(f.connect(999, "countChanged"), 0);
     QCOMPARE(f.host->statistics().signalsDelivered, uint64_t(2));
+}
+
+void HostInterfaceTests::testConnectionsAreAnInstancesOwn() {
+    // two instances on one relay, as an engine's instances are: each ends and disconnects its own connections only
+    Fixture first;
+    QString error;
+    QVERIFY2(first.start(error), qPrintable(error));
+    const int32_t firstProbe = first.probeHandle();
+    const int32_t firstConnection = first.connect(firstProbe, "countChanged");
+    QVERIFY(firstConnection > 0);
+    {
+        Fixture second;
+        second.sharedRelay = &first.relay;
+        QVERIFY2(second.start(error), qPrintable(error));
+        const int32_t secondProbe = second.probeHandle();
+        const int32_t secondConnection = second.connect(secondProbe, "countChanged");
+        QVERIFY(secondConnection > 0);
+        QVERIFY(secondConnection != firstConnection);
+        QCOMPARE(first.relay.connectionCount(), 2);
+        // the other instance's connection, by its number: not this instance's to end
+        std::vector<WasmValue> results;
+        QVERIFY(second.instance->call("disconnect", { firstConnection }, results, error));
+        QVERIFY(!second.host->disconnect(firstConnection));
+        QCOMPARE(first.relay.connectionCount(), 2);
+        first.probe.setCount(1);
+        QCOMPARE(first.i32("events"), 1);
+        // control: its own
+        second.probe.setCount(1);
+        QCOMPARE(second.i32("events"), 1);
+        QVERIFY(second.host->disconnect(secondConnection));
+        QVERIFY(!second.host->disconnect(secondConnection));
+        QCOMPARE(first.relay.connectionCount(), 1);
+        second.probe.setCount(2);
+        QCOMPARE(second.i32("events"), 1);
+        QVERIFY(second.connect(secondProbe, "countChanged") > 0);
+        QCOMPARE(first.relay.connectionCount(), 2);
+    }
+    // the second instance is gone with its connection; the first's still delivers
+    QCOMPARE(first.relay.connectionCount(), 1);
+    first.probe.setCount(2);
+    QCOMPARE(first.i32("events"), 2);
+    QCOMPARE(first.i32("last_id"), firstConnection);
 }
 
 void HostInterfaceTests::testCallbacksAndFailures() {

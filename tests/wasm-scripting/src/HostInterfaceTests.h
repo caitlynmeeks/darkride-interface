@@ -24,6 +24,7 @@ private slots:
     void testEnumResults();
     void testProperties();
     void testSignals();
+    void testConnectionsAreAnInstancesOwn();
     void testCallbacksAndFailures();
     void testHandlesAndRelease();
     void testLog();
