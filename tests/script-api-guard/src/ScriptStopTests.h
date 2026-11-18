@@ -29,6 +29,7 @@ private slots:
     void testHandlersRunAfterAStopEndedACall();
     void testALeftWorldRunsNoHandlers();
     void testAScriptOfALeftWorldDoesntStart();
+    void testAWornAvatarsModuleRunsOnlyWithTheSwitch();
     void testAScriptOfAWorldLeftWhileItWasMadeDoesntStart();
     void testALeftWorldHearsNoSignals();
     void testAnEndlessHandlerEndsAtTheDeadline();

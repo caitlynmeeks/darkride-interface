@@ -228,6 +228,31 @@ void ScriptStopTests::testAScriptOfALeftWorldDoesntStart() {
     QVERIFY2(script.errors().isEmpty(), qPrintable(script.report()));
 }
 
+// A worn avatar's script (an engine given a world, as the app's loadAvatarScripts does) that is a module runs only with
+// the development switch, DARKRIDE_WASM_ENTITY_SCRIPTS=1: it ends before its module is fetched, saying why.
+void ScriptStopTests::testAWornAvatarsModuleRunsOnlyWithTheSwitch() {
+    if (qEnvironmentVariable("DARKRIDE_WASM_ENTITY_SCRIPTS") == "1") {
+        QSKIP("the development switch is on in this test's environment");
+    }
+    RunningScript script(new WasmScriptEngine(ScriptEngine::CLIENT_SCRIPT, QString(), "about:worn-test.wasm"));
+    auto warnings = std::make_shared<QStringList>();
+    auto mutex = std::make_shared<std::mutex>();
+    QObject::connect(script.engine.data(), &ScriptEngine::warningMessage, script.engine.data(),
+                     [warnings, mutex](const QString& message, const QString&) {
+        std::lock_guard<std::mutex> lock(*mutex);
+        *warnings << message;
+    }, Qt::DirectConnection);
+    script.engine->setWorldId(ScriptCaller::newWorld());
+    script.engine->runInThread();
+    QTRY_VERIFY2_WITH_TIMEOUT(script.isDone(), qPrintable(script.report()), SCRIPT_WAIT_MS);
+    script.engine->waitTillDoneRunning();
+    std::lock_guard<std::mutex> lock(*mutex);
+    const QString said = warnings->join(" | ");
+    QVERIFY2(said.contains("A WebAssembly script of a world or a worn avatar is not run") && said.contains("worn-test.wasm"),
+             qPrintable(said + "; " + script.report()));
+    QVERIFY2(script.errors().isEmpty(), qPrintable(script.report()));  // no "No module to run": nothing was fetched
+}
+
 namespace {
 
 // leaves its world after the script was compiled and made, just before its start: a world change while the guest
