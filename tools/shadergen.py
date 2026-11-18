@@ -362,7 +362,9 @@ def outputsHash(commands):
         dialect, _, outputs = commandOutputs(line)
         for f in outputs[1:]:
             dialectOf[f] = dialect
-    files = sorted(dialectOf)
+    # sorted on the relative path with '/', as hashed (Windows' backslash sorts after digits and capitals, '/' before
+    # them, so a native-path sort could order 'gpu/' and 'gpu2' differently on the two platforms)
+    files = sorted(dialectOf, key=lambda f: os.path.relpath(f, args.build_dir).replace(os.sep, '/'))
     digest = hashlib.sha256()
     perDialect = {}
     for f in files:
