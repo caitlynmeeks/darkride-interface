@@ -1578,6 +1578,17 @@ QJsonObject DomainServerSettingsManager::settingsResponseObjectForType(const QSt
         responseObject["oauth"] = groupObject;
     }
 
+    // the settings page learns only whether the metaverse access token is set, never the token itself
+    // (value-hidden in describe-settings.json; security #41). Not in backups or assignment-client replies.
+    if (typeValue.isEmpty() && authentication == Authenticated && settingsBackupFlag != ForBackup &&
+        domainSettingsInclusion == IncludeDomainSettings) {
+        const QString METAVERSE_GROUP_KEY = "metaverse";
+        const QString ACCESS_TOKEN_SET_KEY = "access_token_set";
+        auto groupObject = responseObject[METAVERSE_GROUP_KEY].toObject();
+        groupObject[ACCESS_TOKEN_SET_KEY] = !valueForKeyPath(METAVERSE_GROUP_KEY + ".access_token").toString().isEmpty();
+        responseObject[METAVERSE_GROUP_KEY] = groupObject;
+    }
+
     return responseObject;
 }
 
