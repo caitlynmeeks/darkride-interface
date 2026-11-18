@@ -154,6 +154,19 @@ void SimpleEntitySimulation::sortEntitiesThatMoved() {
     EntitySimulation::sortEntitiesThatMoved();
 }
 
+// The entity server has the last word on the world's entities: it parks the one that left the bounds, and the
+// change goes to everyone as any change of the server's own does.
+bool SimpleEntitySimulation::keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) {
+    if (!parkEntityAtBounds(entity, domainBounds)) {
+        return false;
+    }
+    _entitiesWithSimulationOwner.remove(entity);
+    _entitiesThatNeedSimulationOwner.remove(entity);
+    DirtyOctreeElementOperator op(entity->getElement());
+    getEntityTree()->recurseTreeWithOperator(&op);
+    return true;
+}
+
 void SimpleEntitySimulation::expireStaleOwnerships(uint64_t now) {
     if (now > _nextStaleOwnershipExpiry) {
         _nextStaleOwnershipExpiry = (uint64_t)(-1);

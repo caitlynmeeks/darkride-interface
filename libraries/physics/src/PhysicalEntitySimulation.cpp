@@ -264,6 +264,16 @@ void PhysicalEntitySimulation::processChangedEntity(const EntityItemPointer& ent
     }
 }
 
+// Only in a world without a server does this simulation have the last word on the world's entities and park the
+// one that left the bounds. With a server, the entity server does, and the entity is left as it is here.
+bool PhysicalEntitySimulation::keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) {
+    EntityTreePointer tree = getEntityTree();
+    if (!tree || !tree->isServerlessMode()) {
+        return false;
+    }
+    return parkEntityAtBounds(entity, domainBounds);
+}
+
 void PhysicalEntitySimulation::processDeadEntities() {
     // Note: this override is a complete rewite of the base class's method because we cannot assume all entities
     // are domain entities, and the consequence of trying to delete a domain-entity in this case is very different.

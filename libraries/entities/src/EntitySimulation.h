@@ -97,6 +97,17 @@ protected:
     void callUpdateOnEntitiesThatNeedIt(uint64_t now);
     virtual void sortEntitiesThatMoved();
 
+    // A permanent entity of the world is never deleted for having left the world's bounds: only an entity with a
+    // lifetime, an avatar's or a client-only one is.
+    static bool staysInWorldAtBounds(const EntityItemPointer& entity) {
+        return entity->isDomainEntity() && !entity->isMortal();
+    }
+    // Called under _mutex for an entity that stays (above) and is wholly outside the bounds. The simulation that
+    // has the last word on the world's entities (the entity server; a client whose world has no server) parks it
+    // (parkEntityAtBounds) and returns true; every other simulation leaves it as it is and returns false.
+    virtual bool keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) { return false; }
+    bool parkEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds);
+
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     QRecursiveMutex _mutex;   // Qt 6 has no QMutex::Recursive; the same lock
 #else

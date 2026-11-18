@@ -35,6 +35,7 @@ protected:
     void processChangedEntity(const EntityItemPointer& entity) override;
 
     void sortEntitiesThatMoved() override;
+    bool keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) override;
 
     void expireStaleOwnerships(uint64_t now);
     void stopOwnerlessEntities(uint64_t now);

@@ -127,10 +127,21 @@ void EntitySimulation::sortEntitiesThatMoved() {
         bool success;
         AACube newCube = entity->getQueryAACube(success);
         if (success && !domainBounds.touches(newCube)) {
-            qCDebug(entities) << "Entity " << entity->getEntityItemID() << " moved out of domain bounds.";
             itemItr = _entitiesToSort.erase(itemItr);
-            entity->die();
-            prepareEntityForDelete(entity);
+            if (staysInWorldAtBounds(entity)) {
+                // kept: parked inside the bounds by the simulation that has the last word, and filed at its new
+                // place; left as it is, without a word, by every other simulation and when it has a parent
+                if (keepEntityAtBounds(entity, domainBounds)) {
+                    AACube parkedCube = entity->getQueryAACube(success);
+                    if (success) {
+                        moveOperator.addEntityToMoveList(entity, parkedCube);
+                    }
+                }
+            } else {
+                qCDebug(entities) << "Entity " << entity->getEntityItemID() << " moved out of domain bounds.";
+                entity->die();
+                prepareEntityForDelete(entity);
+            }
         } else {
             moveOperator.addEntityToMoveList(entity, newCube);
             ++itemItr;
@@ -142,6 +153,40 @@ void EntitySimulation::sortEntitiesThatMoved() {
     }
 
     _entitiesToSort.clear();
+}
+
+// protected: _mutex lock is guaranteed
+// Parks an entity that left the world's bounds: once, in one change, it is put inside the bounds, stopped, made
+// non-dynamic and given to no simulator, so that no simulation moves it again until someone makes it dynamic.
+// An entity with a parent is left alone: it follows its parent.
+bool EntitySimulation::parkEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) {
+    if (!entity->getParentID().isNull()) {
+        return false;
+    }
+    bool success;
+    AACube cube = entity->getQueryAACube(success);
+    if (!success) {
+        return false;
+    }
+    // far enough inside that its whole cube is inside: the cube's own size and a metre more
+    const float PARKING_MARGIN = 1.0f;
+    float limit = glm::max(0.5f * domainBounds.getScale() - cube.getScale() - PARKING_MARGIN, 0.0f);
+    glm::vec3 center = domainBounds.calcCenter();
+    glm::vec3 position = center + glm::clamp(entity->getWorldPosition() - center, -limit, limit);
+
+    entity->setWorldPosition(position);
+    entity->setWorldVelocity(Vectors::ZERO);
+    entity->setWorldAngularVelocity(Vectors::ZERO);
+    entity->setAcceleration(Vectors::ZERO);
+    entity->setDynamic(false);
+    entity->clearSimulationOwnership();
+    entity->updateQueryAACube();
+    entity->markAsChangedOnServer();
+    changeEntity(entity);
+
+    qCInfo(entities) << "Entity" << entity->getEntityItemID() << "left the world's bounds: kept, parked at"
+        << position.x << position.y << position.z << "with dynamic off";
+    return true;
 }
 
 void EntitySimulation::addEntityToInternalLists(EntityItemPointer entity) {
