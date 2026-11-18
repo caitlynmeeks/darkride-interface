@@ -698,6 +698,8 @@ void WasmScriptEngine::handOver(const ModuleInstancePointer& instance) {
     _starting.erase(std::remove(_starting.begin(), _starting.end(), instance), _starting.end());
 }
 
+static bool wasmEntityScriptsEnabled();
+
 bool WasmScriptEngine::startMain() {
     QString error;
     std::shared_ptr<WasmModule> module;
@@ -713,6 +715,12 @@ bool WasmScriptEngine::startMain() {
             return false;
         }
     } else {
+        if (holdsWorldRules() && !wasmEntityScriptsEnabled()) {
+            // a module under a world's rules (a worn avatar's script) runs only where a world's entity modules do
+            scriptWarningMessage("A WebAssembly script of a world or a worn avatar is not run: " + getFilename() +
+                                 " (DARKRIDE_WASM_ENTITY_SCRIPTS=1 enables it, for development)");
+            return false;
+        }
         if (_moduleBytes.isEmpty() && !fetchModuleBytes()) {
             scriptErrorMessage("No module to run: " + _fileNameString);
             return false;
@@ -1144,7 +1152,8 @@ void WasmScriptEngine::postCallback(const ModuleInstancePointer& instance, int32
 
 // --- entity scripts -------------------------------------------------------------------------------------------------
 
-// Whether .wasm entity scripts (client and server) run: off unless DARKRIDE_WASM_ENTITY_SCRIPTS=1, for development.
+// Whether a world's .wasm scripts run (entity scripts on a client and on the server, a worn avatar's scripts): off
+// unless DARKRIDE_WASM_ENTITY_SCRIPTS=1, for development. The visitor's own .wasm scripts and an agent's always run.
 static bool wasmEntityScriptsEnabled() {
     static const bool enabled = qEnvironmentVariable("DARKRIDE_WASM_ENTITY_SCRIPTS") == "1";
     return enabled;
