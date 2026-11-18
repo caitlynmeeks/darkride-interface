@@ -595,6 +595,35 @@ void HostInterfaceTests::testCallNote() {
     QCOMPARE(noted[1].method, QByteArray("echo"));
 }
 
+void HostInterfaceTests::testCallingHost() {
+    // what a call runs can ask which host's script is calling: that host for the call's own length, an inner call's
+    // host while it runs and the outer one's after it, none outside a call
+    Fixture outer;
+    Fixture inner;
+    QString error;
+    QVERIFY2(outer.start(error), qPrintable(error));
+    QVERIFY2(inner.start(error), qPrintable(error));
+    const int32_t outerProbe = outer.probeHandle();
+    const int32_t innerProbe = inner.probeHandle();
+    QVERIFY(!HostInterface::calling());
+    QVector<HostInterface*> seen;
+    inner.probe.onPoke = [&] { seen.append(HostInterface::calling()); };
+    outer.probe.onPoke = [&] {
+        seen.append(HostInterface::calling());
+        inner.call(innerProbe, "poke", {});
+        seen.append(HostInterface::calling());
+    };
+    outer.call(outerProbe, "poke", {});
+    QCOMPARE(seen.size(), 3);
+    QCOMPARE(seen[0], outer.host.get());
+    QCOMPARE(seen[1], inner.host.get());
+    QCOMPARE(seen[2], outer.host.get());
+    QVERIFY(!HostInterface::calling());
+    // a call that fails leaves none behind either
+    QVERIFY(HostInterface::isErrorRecord(outer.call(outerProbe, "noSuchMethod", {})));
+    QVERIFY(!HostInterface::calling());
+}
+
 void HostInterfaceTests::testMemberGate() {
     Fixture f;
     QString error;

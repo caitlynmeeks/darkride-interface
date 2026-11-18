@@ -80,6 +80,14 @@ public:
     }
 };
 
+// the same, with a call running from the instance of a .wasm entity script at the address given (no module is run)
+class EntitiesEngineCalledByModule : public EntitiesEngine {
+public:
+    QUrl module;
+protected:
+    QUrl callingModuleUrl() const override { return module; }
+};
+
 // the engine's warning lines, as the script log shows them
 class Warnings {
 public:
@@ -204,6 +212,47 @@ void VerifiedSandboxTests::testClaims() {
         QCOMPARE(engine.verifiedSandbox(claim), ENTITIES);
         QCOMPARE(engine.verifiedScriptOrigin(claim), ENTITIES);
     }
+}
+
+void VerifiedSandboxTests::testAModuleNamesNoOrigin() {
+    // a .wasm entity script is one script in an instance of its own: its requests count as its own address's,
+    // whatever address it names; the JavaScript guest, which hosts many entity scripts, names the one running
+    EntitiesEngineCalledByModule engine;
+    const QUrl moduleScript("https://example.invalid/world/door.wasm");
+    const QUrl localScript = QUrl::fromLocalFile(_root + "/world/entity.js");
+    engine.addEntityScript(NETWORK_SCRIPT, EntityScriptStatus::RUNNING);
+    engine.addEntityScript(moduleScript, EntityScriptStatus::RUNNING);
+    engine.addEntityScript(localScript, EntityScriptStatus::RUNNING);
+
+    // control: no module calling (the guest), a running entity script's address is believed
+    QCOMPARE(engine.verifiedSandbox(NETWORK_SCRIPT.toString()), NETWORK_SCRIPT);
+    QCOMPARE(engine.verifiedScriptOrigin(NETWORK_SCRIPT.toString()), NETWORK_SCRIPT);
+
+    engine.module = moduleScript;
+    const QStringList named {
+        NETWORK_SCRIPT.toString(),      // another running entity script's
+        localScript.toString(),
+        moduleScript.toString(),        // its own
+        QString(),
+        "about:EmbeddedEntityScript",
+        "about:Entities",
+        "file:///a/b.js",
+        "http://127.0.0.1:8000/entity.js",
+    };
+    for (const QString& name : named) {
+        QCOMPARE(engine.verifiedSandbox(name), moduleScript);
+        QCOMPARE(engine.verifiedScriptOrigin(name), moduleScript);
+    }
+    // a module from this machine's files, in a world on the internet: no more than the engine itself (the world rule)
+    const QUrl localModule = QUrl::fromLocalFile(_root + "/world/door.wasm");
+    engine.module = localModule;
+    QCOMPARE(engine.verifiedSandbox(NETWORK_SCRIPT.toString()), ENTITIES);
+    QCOMPARE(engine.verifiedSandbox(localModule.toString()), ENTITIES);
+
+    // the guest calling again: as before
+    engine.module = QUrl();
+    QCOMPARE(engine.verifiedSandbox(NETWORK_SCRIPT.toString()), NETWORK_SCRIPT);
+    QCOMPARE(engine.verifiedSandbox("file:///a/b.js"), ENTITIES);
 }
 
 void VerifiedSandboxTests::testClientEngineIgnoresClaims() {

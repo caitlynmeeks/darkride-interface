@@ -33,6 +33,19 @@ const QString CALL_CALLBACK_EXPORT = QStringLiteral("call_callback");
 const QString INTERRUPTED_ENTITY_EXPORT = QStringLiteral("interrupted_entity");
 const int MAX_INVOKE_ARGUMENTS = 10;  // QMetaMethod::invoke's limit
 
+// HostInterface::calling: the host of the method call running on this thread
+thread_local HostInterface* callingHost = nullptr;
+
+class CallingScope {
+public:
+    explicit CallingScope(HostInterface* host) : _outer(callingHost) { callingHost = host; }
+    ~CallingScope() { callingHost = _outer; }
+    CallingScope(const CallingScope&) = delete;
+    CallingScope& operator=(const CallingScope&) = delete;
+private:
+    HostInterface* _outer;
+};
+
 int64_t pack(int32_t pointer, int32_t length) {
     return (int64_t(uint32_t(pointer)) << 32) | int64_t(uint32_t(length));
 }
@@ -115,6 +128,10 @@ HostInterface::HostInterface(WasmInstance& instance, ObjectTable& objects, Value
 
 HostInterface::~HostInterface() {
     _relay.disconnectAll();
+}
+
+HostInterface* HostInterface::calling() {
+    return callingHost;
 }
 
 QVariantMap HostInterface::errorRecord(const QString& type, const QString& message) {
@@ -894,6 +911,7 @@ QVariant HostInterface::callWithCbor(ObjectTable::Handle handle, const QByteArra
     ++_statistics.calls;
     // a gated host is a world's script's: what the call runs knows it (ScriptCaller)
     ScriptCaller::WorldScope caller(hasMemberGate());
+    CallingScope calling(this);
     // a failure is a TypeError unless every candidate wanted more arguments than were given: QtScript's
     // "too few arguments in call to ..." is a SyntaxError
     _callErrorType = QStringLiteral("TypeError");

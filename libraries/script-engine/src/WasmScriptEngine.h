@@ -69,6 +69,7 @@ public:
         std::shared_ptr<CallbackTarget> target;
         std::unique_ptr<HostInterface> host;
         bool running { false };
+        bool entityModule { false };  // a .wasm entity script's own instance (its name is the script's address)
         ~ModuleInstance();
     };
     using ModuleInstancePointer = std::shared_ptr<ModuleInstance>;
@@ -160,6 +161,8 @@ public:
     /// The guest's claim of the entity script running, checked against the entity scripts this engine loaded: a
     /// claim it did not load counts as the entities engine itself (about:Entities, never local). Empty for a client
     /// script or an agent, which have no entity scripts and whose code is the engine's own.
+    /// Only the JavaScript guest, which hosts many entity scripts, names one: a .wasm entity script is one script in
+    /// an instance of its own, so a call it makes counts as its own address's, whatever it names (callingModuleUrl).
     QUrl verifiedSandbox(const QString& claimed) const;
     /// Script.dumpApi for this engine: the globals record the guest composed, written under the usual root.
     Q_INVOKABLE bool dumpApi(const QString& path, const QVariantMap& globals);
@@ -187,13 +190,17 @@ protected:
     /// Called on the engine's thread just before a module's script start, after it was compiled and instantiated:
     /// nothing here. A test overrides it to leave the world at that moment.
     virtual void beforeScriptStart() {}
+    /// The address of the .wasm entity script whose instance is calling into the app's objects on this thread now
+    /// (HostInterface::calling), while it runs or starts; empty when the caller is the JavaScript guest or the app
+    /// itself. A test names one.
+    virtual QUrl callingModuleUrl() const;
 
 private:
     /// Whether this is a world's script whose world was left (a world change): it does nothing more.
     bool worldWasLeft() const;
     bool fetchModuleBytes();
     ModuleInstancePointer makeInstance(const QString& name, const std::shared_ptr<WasmModule>& module,
-                                       const WasmInstance::Limits& limits, QString& error);
+                                       const WasmInstance::Limits& limits, QString& error, bool entityModule = false);
     bool startMain();
     void stopInstance(const ModuleInstancePointer& instance);
     int endingTimeLeftMs() const;  // of the scripts' ending deadline, counted from the first stop

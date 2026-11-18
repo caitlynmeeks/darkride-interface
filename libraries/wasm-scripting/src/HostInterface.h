@@ -98,6 +98,11 @@ public:
 
     enum LogLevel { Print = 0, Info = 1, Warning = 2, Error = 3, Debug = 4 };
 
+    /// The host whose script is calling a method of the app's objects on this thread now, for the call's own length
+    /// (an inner call's host while it runs, then the outer one's again); none outside such a call. What the call
+    /// runs can ask its engine which instance that is, where it would otherwise take the script's word for it.
+    static HostInterface* calling();
+
     using Logger = std::function<void(int level, const QString& text)>;
     /// Told when a call into the module fails (a trap, a time limit, a missing export): the entry that failed
     /// and the error. The engine decides what to do with the script.

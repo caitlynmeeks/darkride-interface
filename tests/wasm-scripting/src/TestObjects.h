@@ -13,6 +13,8 @@
 #ifndef hifi_TestObjects_h
 #define hifi_TestObjects_h
 
+#include <functional>
+
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
@@ -59,6 +61,8 @@ public:
     Q_INVOKABLE QString add(const QString& a, const QString& b) { return a + b; }
     Q_INVOKABLE glm::vec3 scale(const glm::vec3& v, float by) { return v * by; }
     Q_INVOKABLE QObject* self() { return this; }
+    std::function<void()> onPoke;   // what a test runs inside a call
+    Q_INVOKABLE void poke() { if (onPoke) { onPoke(); } }
     Q_INVOKABLE QVariant echo(const QVariant& value) { return value; }
     Q_INVOKABLE QStringList join(const QStringList& names, const QString& extra) { return QStringList(names) << extra; }
     Q_INVOKABLE QUuid uuidOf(const QString& text) { return QUuid(text); }

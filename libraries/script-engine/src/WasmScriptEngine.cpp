@@ -523,9 +523,11 @@ QString WasmScriptEngine::registeredGlobalClass(const QString& name) const {
 // instance as the callback target), its host interface (logging into this script's log, failures stopping
 // what they must), instantiated with WASI, its C runtime initialised, its script_start called.
 WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QString& name, const std::shared_ptr<WasmModule>& module,
-                                                                       const WasmInstance::Limits& limits, QString& error) {
+                                                                       const WasmInstance::Limits& limits, QString& error,
+                                                                       bool entityModule) {
     auto instance = std::make_shared<ModuleInstance>();
     instance->name = name;
+    instance->entityModule = entityModule;
     instance->module = module;
     instance->codec = std::make_unique<ValueCodec>(_objects.get());
     instance->target = std::make_shared<InstanceCallbackTarget>(this, instance);
@@ -1307,7 +1309,7 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::entityModuleInstance(c
         return nullptr;
     }
     WasmInstance::Limits limits;  // a module's own limits, not the engine's (the guest hosts many scripts; a module hosts its own)
-    ModuleInstancePointer instance = makeInstance(url, module, limits, error);
+    ModuleInstancePointer instance = makeInstance(url, module, limits, error, true);
     if (!instance) {
         return nullptr;
     }
@@ -1629,9 +1631,33 @@ QString WasmScriptEngine::resolvePathFrom(const QString& path, const QString& pa
     return expandScriptUrl(parentURL.resolved(url)).toString();
 }
 
+// Asked on the engine's own thread, inside the call (the two lists change on this thread only).
+QUrl WasmScriptEngine::callingModuleUrl() const {
+    const HostInterface* caller = HostInterface::calling();
+    if (!caller) {
+        return QUrl();
+    }
+    for (const ModuleInstancePointer& instance : _entityModules) {
+        if (instance && instance->entityModule && instance->host.get() == caller) {
+            return QUrl(instance->name);
+        }
+    }
+    for (const ModuleInstancePointer& instance : _starting) {   // its start is its code too
+        if (instance && instance->entityModule && instance->host.get() == caller) {
+            return QUrl(instance->name);
+        }
+    }
+    return QUrl();
+}
+
 QUrl WasmScriptEngine::verifiedSandbox(const QString& claimed) const {
     if (!_isEntitiesEngine) {
         return QUrl();      // a client script or an agent: the code is the engine's own, there is nothing to claim
+    }
+    // a .wasm entity script is one script in its own instance: its address is its origin, and it names no other
+    const QUrl module = callingModuleUrl();
+    if (!module.isEmpty()) {
+        return effectiveSandbox(module);
     }
     if (claimed.isEmpty()) {
         return QUrl("about:Entities");
