@@ -65,6 +65,28 @@ Rectangle {
             color: root.ink
             anchors.horizontalCenter: parent.horizontalCenter
         }
+        // "Made in the Canary Islands" with the Canarian laurel leaf before it (the brand's lockup: a row, the leaf
+        // 16 px in laurel green, the words in the box's secondary text; the leaf is decoration, the words say it)
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            topPadding: 6
+            spacing: 6
+            Image {
+                source: "../../../images/canarias-leaf-laurel.svg"
+                width: 16
+                height: 16
+                sourceSize.width: 64    // drawn large, shown small: sharp at any screen scale
+                sourceSize.height: 64
+                mipmap: true
+                anchors.verticalCenter: madeIn.verticalCenter
+            }
+            RobotoRegular {
+                id: madeIn
+                text: "Made in the Canary Islands"
+                size: 13
+                color: root.muted
+            }
+        }
     }
 
     Rectangle {
