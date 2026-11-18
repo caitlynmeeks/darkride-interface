@@ -904,10 +904,17 @@ void WasmScriptEngine::onCallTimeLimit(const ModuleInstancePointer& instance, co
                                        const QString& reason) {
     if (!entity.isEmpty()) {
         const EntityItemID entityID { QUuid(entity) };
-        if (!entityID.isNull() && hasEntityScriptDetails(entityID)) {
+        // the entity script stopped is one the interrupted module runs
+        if (!entityID.isNull() && hasEntityScriptDetails(entityID) && instance && _entityHosts.value(entityID).lock() == instance) {
             stopEntityScript(entityID, QString("%1, in %2: the entity script is stopped").arg(reason, entry));
             return;
         }
+    }
+    if (instance && instance != _main) {
+        // an entity script module that names none of its own entity scripts as the one running: the module stops,
+        // with all its entity scripts
+        onModuleFailure(instance, entry, reason);
+        return;
     }
     if (_isEntitiesEngine) {
         // outside any entity script (the guest's own code, a handler nobody owns): the call ended; nothing to stop
