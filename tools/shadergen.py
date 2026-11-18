@@ -353,13 +353,18 @@ def validateStoredModules(commands):
 def outputsHash(commands):
     # One hash over the generated modules, reflection and GLSL (sorted by path relative to the build folder, then
     # bytes), so two machines can show they make the same shaders; written beside the outputs and printed. Scribe's own
-    # text output is left out: it carries the time it was generated.
+    # text output is left out: it carries the time it was generated. The text outputs (.json, .glsl) are hashed with
+    # CR LF read as LF, as Windows writes them with CR LF: one number on every platform. The SPIR-V modules are hashed
+    # as they are.
     digest = hashlib.sha256()
     files = sorted({f for line in commands for f in commandOutputs(line)[2][1:]})
     for f in files:
         digest.update(os.path.relpath(f, args.build_dir).replace(os.sep, '/').encode('utf-8') + b'\0')
         with open(f, 'rb') as data:
-            digest.update(data.read())
+            content = data.read()
+        if f.endswith(('.json', '.glsl')):
+            content = content.replace(b'\r\n', b'\n')
+        digest.update(content)
         digest.update(b'\0')
     text = 'shader outputs: {} files, sha256 {} (optimizer: {}; cross-compiler: {}; target: {})'.format(
         len(files), digest.hexdigest(), optimizerVersion(), crossCompilerVersion(), args.spirv_target or 'default')
