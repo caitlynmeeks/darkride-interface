@@ -96,8 +96,9 @@ WAS_RUNNING=0
 stop_sandbox
 RESTORE=1
 settings on
-# the six standard servers and the three agents
-SANDBOX_ASSIGNMENTS=9 "$HOME/git/tivolicloud/domain-sandbox.sh" wasm "$BUILD" 43102 > /dev/null
+# the sandbox's seven servers (the six standard ones and its physics server) and the three agents: with one fewer,
+# the last agent waits about 30 s for a free assignment client
+SANDBOX_ASSIGNMENTS=10 "$HOME/git/tivolicloud/domain-sandbox.sh" wasm "$BUILD" 43102 > /dev/null
 for i in $(seq 1 "$WAIT"); do
     sleep 1
     lines | grep -q "RUST-AGENT done" && break
