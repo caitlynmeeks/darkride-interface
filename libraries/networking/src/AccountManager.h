@@ -113,6 +113,17 @@ public:
 
     void setAccessTokens(const QString& response);
 
+    // Why a sign-in failed, as loginFailedBecause says it just before loginFailed: the sign-in form has words for each
+    // (LoginDialog). The numbers are the form's: never change one.
+    enum LoginFailure {
+        WrongNameOrPassword = 1,  // the sign-in server answered that these aren't an account's name and password
+        CantReach = 2,            // no answer: no network, nothing answers at the address, or none within SIGN_IN_TIMEOUT_MS
+        NotDarkride = 3,          // an answer, but not a sign-in server's (a web page, or a token answer missing its parts)
+        ServerTrouble = 4         // the sign-in server answered with trouble of its own
+    };
+    // how long a sign-in request may take before it counts as no answer
+    static const int SIGN_IN_TIMEOUT_MS = 15000;
+
     AccountSettings& getAccountSettings() { return _settings; }
 
 public slots:
@@ -140,6 +151,8 @@ signals:
     void usernameChanged(const QString& username);
     void profileChanged();
     void loginComplete(const QUrl& authURL);
+    /// Why a sign-in failed (a LoginFailure); always just before loginFailed(), on the same thread.
+    void loginFailedBecause(int reason);
     void loginFailed();
     void logoutComplete();
     /// The metaverse ended this sign-in (setEndsRefusedSignIn); emitted just before the logout() that follows it.
@@ -168,6 +181,8 @@ private:
     void operator=(AccountManager const& other) = delete;
 
     void persistAccountToFile();
+    // a sign-in that failed: why, then loginFailed, back to back
+    void failSignIn(LoginFailure reason, const QString& detail);
 
     void passSuccessToCallback(QNetworkReply* reply);
     void passErrorToCallback(QNetworkReply* reply);

@@ -597,6 +597,7 @@ void AccountManager::requestAccessToken(const QString& login, const QString& pas
 
     request.setUrl(grantURL);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    request.setTransferTimeout(SIGN_IN_TIMEOUT_MS);   // no answer by then counts as none (CantReach)
 
     QNetworkReply* requestReply = networkAccessManager.post(request, postData);
     connect(requestReply, &QNetworkReply::finished, this, &AccountManager::requestAccessTokenFinished);
@@ -627,6 +628,7 @@ void AccountManager::requestAccessTokenWithKey(const QString& username, const QS
 
     request.setUrl(grantURL);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    request.setTransferTimeout(SIGN_IN_TIMEOUT_MS);   // no answer by then counts as none (CantReach)
 
     QNetworkReply* requestReply = networkAccessManager.post(request, postData);
     connect(requestReply, &QNetworkReply::finished, this, &AccountManager::requestAccessTokenFinished);
@@ -651,6 +653,7 @@ void AccountManager::requestAccessTokenWithAuthCode(const QString& authCode, con
 
     request.setUrl(grantURL);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    request.setTransferTimeout(SIGN_IN_TIMEOUT_MS);   // no answer by then counts as none (CantReach)
 
     QNetworkReply* requestReply = networkAccessManager.post(request, postData);
     connect(requestReply, &QNetworkReply::finished, this, &AccountManager::requestAccessTokenFinished);
@@ -703,8 +706,7 @@ void AccountManager::setAccessTokens(const QString& response) {
 
         if (!rootObject.contains("access_token") || !rootObject.contains("expires_in")
             || !rootObject.contains("token_type")) {
-            // TODO: error handling - malformed token response
-            qCDebug(networking) << "Received a response for password grant that is missing one or more expected values.";
+            failSignIn(NotDarkride, "a token answer missing one or more expected values");
         } else {
             // clear the path from the response URL so we have the right root URL for this access token
             QUrl rootURL = rootObject.contains("url") ? rootObject["url"].toString() : _authURL;
@@ -720,25 +722,46 @@ void AccountManager::setAccessTokens(const QString& response) {
             requestProfile();
         }
     } else {
-        // TODO: error handling
-        qCDebug(networking) << "Error in response for password grant -" << rootObject["error_description"].toString();
-        emit loginFailed();
+        failSignIn(rootObject["error"].toString() == "invalid_grant" ? WrongNameOrPassword : ServerTrouble,
+                   "an error in the answer to the grant: " + rootObject["error_description"].toString());
     }
+}
+
+void AccountManager::failSignIn(LoginFailure reason, const QString& detail) {
+    qCDebug(networking) << "Sign-in failed (reason" << (int)reason << "):" << detail;
+    emit loginFailedBecause(reason);
+    emit loginFailed();
 }
 
 void AccountManager::requestAccessTokenFinished() {
     QNetworkReply* requestReply = reinterpret_cast<QNetworkReply*>(sender());
 
+    const int status = requestReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     QJsonDocument jsonResponse = QJsonDocument::fromJson(requestReply->readAll());
     const QJsonObject& rootObject = jsonResponse.object();
+
+    // every failure says why first (loginFailedBecause), so the sign-in form never shows the wrong sentence
+    if (status == 0) {
+        // no answer: no network, nothing answering at the address, a refused secure connection, or none in time
+        failSignIn(CantReach, requestReply->errorString());
+        return;
+    }
+    if (!jsonResponse.isObject()) {
+        // an answer, but not a sign-in server's: a web page (a hotel's sign-in page, a wrong address) or a proxy's
+        failSignIn(status >= 500 ? ServerTrouble : NotDarkride, QString("HTTP %1 without a sign-in answer").arg(status));
+        return;
+    }
 
     if (!rootObject.contains("error")) {
         // construct an OAuthAccessToken from the json object
 
-        if (!rootObject.contains("access_token") || !rootObject.contains("expires_in")
+        if (status >= 500) {
+            failSignIn(ServerTrouble, QString("HTTP %1").arg(status));
+        } else if (status == 400 || status == 401) {
+            failSignIn(WrongNameOrPassword, QString("HTTP %1: ").arg(status) + rootObject["message"].toString());
+        } else if (!rootObject.contains("access_token") || !rootObject.contains("expires_in")
             || !rootObject.contains("token_type")) {
-            // TODO: error handling - malformed token response
-            qCDebug(networking) << "Received a response for password grant that is missing one or more expected values.";
+            failSignIn(NotDarkride, "a token answer missing one or more expected values");
         } else {
             // clear the path from the response URL so we have the right root URL for this access token
             QUrl rootURL = requestReply->url();
@@ -756,9 +779,9 @@ void AccountManager::requestAccessTokenFinished() {
             requestProfile();
         }
     } else {
-        // TODO: error handling
-        qCDebug(networking) <<  "Error in response for password grant -" << rootObject["error_description"].toString();
-        emit loginFailed();
+        const bool refused = rootObject["error"].toString() == "invalid_grant" || status == 400 || status == 401;
+        failSignIn(refused && status < 500 ? WrongNameOrPassword : ServerTrouble,
+                   "an error in the answer to the grant: " + rootObject["error_description"].toString());
     }
 }
 
