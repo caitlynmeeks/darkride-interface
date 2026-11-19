@@ -54,6 +54,8 @@ LoginDialog::LoginDialog(QQuickItem *parent) : OffscreenQmlDialog(parent) {
 #if !defined(Q_OS_ANDROID)
     connect(accountManager.data(), &AccountManager::loginComplete,
         this, &LoginDialog::handleLoginCompleted);
+    // (#168) the reason first: the account manager says why just before each loginFailed, on the same thread
+    connect(accountManager.data(), &AccountManager::loginFailedBecause, this, &LoginDialog::noteLoginFailure);
     connect(accountManager.data(), &AccountManager::loginFailed,
             this, &LoginDialog::handleLoginFailed);
     auto& signInGate = qApp->getSignInGate();
@@ -129,11 +131,12 @@ void LoginDialog::toggleAction() {
 
     if (accountManager->isLoggedIn()) {
         // change the menu item to logout
-        loginAction->setText("Logout " + accountManager->getAccountInfo().getUsername());
+        // the row's words only (mary's voice guide: sign in, never log in); its name for scripts, MenuOption::Login, stays
+        loginAction->setText("Sign Out (" + accountManager->getAccountInfo().getUsername() + ")");
         connection = connect(loginAction, &QAction::triggered, accountManager.data(), &AccountManager::logout);
     } else {
         // change the menu item to login
-        loginAction->setText("Log In / Sign Up");
+        loginAction->setText(QString::fromUtf8("Sign In or Sign Up\u2026"));
         connection = connect(loginAction, &QAction::triggered, [] {
             // if not in login state, show.
             if (!qApp->getLoginDialogPoppedUp()) {
@@ -152,8 +155,18 @@ void LoginDialog::dismissLoginDialog() {
     emit dismissedLoginDialog();
 }
 
+void LoginDialog::noteLoginFailure(int reason) {
+    static const char* const NAMES[] = { "", "refused", "cantReach", "notDarkride", "serverTrouble", "tooManyTries" };
+    const QString name = reason >= 1 && reason <= 5 ? QString::fromLatin1(NAMES[reason]) : QString();
+    if (name != _failureReason) {
+        _failureReason = name;
+        emit failureReasonChanged();
+    }
+}
+
 void LoginDialog::login(const QString& username, const QString& password) const {
-    qDebug() << "Attempting to login " << username;
+    // the name typed can be an email address, and logs get shared: it stays out of the log
+    qDebug() << "Attempting to login";
     DependencyManager::get<AccountManager>()->requestAccessToken(username, password);
 }
 
