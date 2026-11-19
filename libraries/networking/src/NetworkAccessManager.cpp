@@ -72,19 +72,35 @@ LockedNetworkCache::~LockedNetworkCache() {
     }
 }
 
+// An address being written (prepare() done, insert() or remove() not yet) is a miss for every read, whichever manager
+// asks, as prepare() already keeps one write per address: the disk cache is read for it again once the write is in.
+// Only under diskCacheMutex.
+static bool isBeingWritten(const QUrl& url) {
+    return writesInProgress().contains(url);
+}
+
 QNetworkCacheMetaData LockedNetworkCache::metaData(const QUrl& url) {
     QMutexLocker locker(&diskCacheMutex());
+    if (isBeingWritten(url)) {
+        return QNetworkCacheMetaData();
+    }
     return _diskCache->metaData(url);
 }
 
 void LockedNetworkCache::updateMetaData(const QNetworkCacheMetaData& metaData) {
     QMutexLocker locker(&diskCacheMutex());
+    if (isBeingWritten(metaData.url())) {
+        return;
+    }
     _diskCache->updateMetaData(metaData);
 }
 
 QIODevice* LockedNetworkCache::data(const QUrl& url) {
     // the disk cache reads the item through the one item it keeps open and hands back a copy the caller owns
     QMutexLocker locker(&diskCacheMutex());
+    if (isBeingWritten(url)) {
+        return nullptr;
+    }
     return _diskCache->data(url);
 }
 
