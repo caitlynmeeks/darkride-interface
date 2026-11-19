@@ -24,6 +24,7 @@ private slots:
     void testACallPastItsLimitEndsAfterAHostCall();
     void testAnotherModuleRunsOnAfterwards();
     void testAModuleEndedInItsStartIsNeverEnteredAgain();
+    void testAFailureIsAStopOnlyWhenOneWasAsked();
     void testABuiltModuleCalledAsAnEntityScript();
     void testABuiltModuleOfTwoEntitiesNamingOne();
 };

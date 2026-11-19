@@ -589,6 +589,9 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
                 if (!instance->retired && instance->instance && instance->instance->isStopRequested()) {
                     engine->_startEndedByStop = true;  // for stopAll's line: it is on no list by then
                 }
+                if (!instance->retired && instance->instance && instance->instance->isStopAsked()) {
+                    engine->_startStopAsked = true;
+                }
                 engine->handOver(instance);
             }
         }
@@ -778,7 +781,7 @@ bool WasmScriptEngine::startMain() {
     if (!main) {
         if (worldWasLeft()) {
             qCDebug(scriptengine) << "not started, its world was left:" << getFilename();
-        } else if (!error.contains("the script was stopped")) {
+        } else if (!_startStopAsked) {
             scriptErrorMessage(error);  // a stop while it started is what was asked for, not a failure
         }
         return false;
@@ -933,8 +936,12 @@ void WasmScriptEngine::onModuleFailure(const ModuleInstancePointer& instance, co
         return;     // stopped for good already, with its reason said: what its last calls end with is no news
     }
     const QString name = instance ? instance->name : getFilename();
-    if (error.contains("the script was stopped")) {
-        // a stop requested from another thread interrupted a call: what was asked for, not a failure
+    if (instance && instance->instance && instance->instance->isStopAsked()) {
+        // a stop requested from another thread interrupted a call: what was asked for, not a failure. Known by the
+        // instance's own record of the stop, never by what the failure says. An instance that is not retired and has
+        // a stop asked of it means the engine itself is stopping: the engine's own stop asks every instance
+        // (stopInstances), and the two stops of one instance alone (retireEntityModule, and the start-failure path
+        // below) mark it retired first, which returns above. A new stop of one instance must mark it retired first too
         qCDebug(scriptengine) << name << "interrupted in" << entry << "by a stop";
         _isStopping = true;
         if (!_isFinished) {

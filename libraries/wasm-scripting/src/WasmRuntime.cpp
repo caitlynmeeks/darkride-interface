@@ -706,6 +706,10 @@ bool WasmInstance::isStopRequested() const {
     return _impl->stopDue();
 }
 
+bool WasmInstance::isStopAsked() const {
+    return _impl->stopDue() || _impl->closed.load();
+}
+
 void WasmInstance::resumeAfterStop() {
     _impl->closed = false;
     // the deadline was for the call the stop found running: a module out of that call whole is not held to it (one

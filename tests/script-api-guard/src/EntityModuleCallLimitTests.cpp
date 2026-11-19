@@ -61,6 +61,16 @@ const char* START_SPINS_TEXT = R"((module
   (func (export "script_stop"))
   (func (export "answer") (param i32 i32) (result i64) i64.const 0)))";
 
+// A module whose entry point `fail` ends in a trap.
+const char* FAILURE_TEXT = R"((module
+  (memory (export "memory") 1)
+  (func (export "alloc") (param i32) (result i32) i32.const 1024)
+  (func (export "free") (param i32 i32))
+  (func (export "script_start"))
+  (func (export "script_stop"))
+  (func (export "fail") (param i32 i32) (result i64) unreachable)
+  (func (export "answer") (param i32 i32) (result i64) i64.const 0)))";
+
 // an entities engine in which a test starts entity modules as the engine starts them when their bytes arrive (no
 // world, no guest)
 class ModulesEngine : public WasmScriptEngine {
@@ -72,6 +82,11 @@ public:
     ModuleInstancePointer start(const QString& url) {
         lastError.clear();
         auto module = runtime()->compileText(MODULE_TEXT, lastError);
+        return module ? entityModuleInstance(url, module, lastError) : nullptr;
+    }
+    ModuleInstancePointer startText(const QString& url, const char* text) {
+        lastError.clear();
+        auto module = runtime()->compileText(text, lastError);
         return module ? entityModuleInstance(url, module, lastError) : nullptr;
     }
     // a module whose start never returns: no instance comes back, so the one being started is kept here
@@ -245,6 +260,32 @@ void EntityModuleCallLimitTests::testAModuleEndedInItsStartIsNeverEnteredAgain()
     Outcome answer = timedCall(other, "answer", QVariantMap());
     record("start spins, another module afterwards", answer, engine, other);
     QVERIFY2(answer.returned, qPrintable(answer.error));
+}
+
+// A call that fails with no stop asked of its module is a failure of that module alone: it is stopped with a line in
+// the script log, and the engine and its other modules run on.
+void EntityModuleCallLimitTests::testAFailureIsAStopOnlyWhenOneWasAsked() {
+    ModulesEngine engine;
+    auto failing = engine.startText("https://example.invalid/failing.wasm", FAILURE_TEXT);
+    QVERIFY2(failing, qPrintable(engine.lastError));
+    auto other = engine.start("https://example.invalid/other.wasm");
+    QVERIFY2(other, qPrintable(engine.lastError));
+    QVERIFY(!failing->instance->isStopAsked());
+    Outcome failed = timedCall(failing, "fail", QVariantMap());
+    record("failure, no stop asked", failed, engine, failing);
+    qInfo().noquote() << "CALL-LIMIT failure, no stop asked | the engine is stopping:" << (engine.isStopping() ? "YES" : "no");
+    QVERIFY(!failed.endedByTheTest);
+    QVERIFY(!failed.returned);
+    QCoreApplication::processEvents();
+    QVERIFY2(!engine.isStopping(), "the engine was stopped by one module's failure");
+    QVERIFY2(!engine.errors.isEmpty(), "the script log has no line about the failure");
+    QVERIFY(!failing->running);
+    QVERIFY(failing->retired);
+    QVERIFY(other->running);
+    Outcome answer = timedCall(other, "answer", QVariantMap());
+    record("failure, no stop asked: another module afterwards", answer, engine, other);
+    QVERIFY2(answer.returned, qPrintable(answer.error));
+    QVERIFY(!engine.isStopping());
 }
 
 // A module built with the Rust library, its bytes named by DARKRIDE_CALL_LIMIT_MODULE (both rows are skipped without

@@ -166,6 +166,10 @@ public:
     bool isInCall() const;
     /// Whether the module must stop now: requestStop() was called, or requestStopAfter()'s deadline or world came.
     bool isStopRequested() const;
+    /// Whether a stop was asked of the module and not taken back: isStopRequested(), or requestStopAfter() was
+    /// called and its running call may still finish. A call that fails while this holds was ended, or refused, by
+    /// the stop. The host's own record: nothing the module does or says changes it.
+    bool isStopAsked() const;
     /// Takes requestStop() back once the call it ended is over, so the module can be called again. Only a module that
     /// stops by itself (cooperative interruption) comes out of that call whole: one stopped by a trap stays stopped.
     /// After requestStopAfter(), outermost calls are let in again, and its deadline is taken back for a module that

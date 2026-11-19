@@ -294,6 +294,7 @@ private:
     bool _scriptEndingBegun { false };     // stopAll has begun: a stop leaves the handlers to the deadline
     bool _endingDeadlinePassed { false };  // interruptRunningCall: nothing more of the script runs, its handlers included
     bool _stopLetCallFinish { false };     // stop() found a call running and let it finish, to its deadline
+    bool _startStopAsked { false };        // a stop was asked of a module while it started: its start's end is no failure
     bool _startEndedByStop { false };      // a stop ended a module while it started (makeInstance)
     std::vector<ModuleInstancePointer> _starting;  // the instances makeInstance is starting, until handed over
     ModuleInstancePointer _main;

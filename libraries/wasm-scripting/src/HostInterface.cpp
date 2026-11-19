@@ -227,7 +227,7 @@ int64_t HostInterface::writeResult(const QVariant& value) {
     int64_t packed = writeToGuest(value, error);
     if (packed == 0 && !error.isEmpty()) {
         // a stop requested while the module was inside a call makes its alloc trap: expected, not an error
-        log(error.contains("was stopped") ? Debug : Error, "cannot return a value to the module: " + error);
+        log(_instance.isStopAsked() ? Debug : Error, "cannot return a value to the module: " + error);
     }
     return packed;
 }
