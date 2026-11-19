@@ -29,6 +29,10 @@ private slots:
     void testPastedEntitiesTaken();
     // an edit refused for a number that isn't finite takes its own bytes only: the next edit in the packet is read
     void testNotFiniteEditRefusedAlone();
+    // the same in the physics server's own packets of many bodies' updates
+    void testPhysicsServerPacketRefusedAlone();
+    // the Create menu's Go-kart pasted as the menu makes it: all of it is made
+    void testPastedVehicleTaken();
 };
 
 #endif  // hifi_FiniteEditTests_h

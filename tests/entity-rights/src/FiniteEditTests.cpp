@@ -33,7 +33,12 @@
 #include <NodePermissions.h>
 #include <ReceivedMessage.h>
 #include <SharedUtil.h>
+#include <PlainScriptValue.h>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <SimpleEntitySimulation.h>
+#include <SimulationOwner.h>
 #include <SpatialParentFinder.h>
 #include <StreamUtils.h>
 #include <udt/PacketHeaders.h>
@@ -63,6 +68,15 @@ SharedNodePointer makeNode(std::initializer_list<Permission> rights, bool all = 
     for (auto right : rights) {
         permissions.set(right);
     }
+    node->setPermissions(permissions);
+    return node;
+}
+
+// the world's physics server (its rights are not the question here)
+SharedNodePointer physicsServer() {
+    SharedNodePointer node(new Node(QUuid::createUuid(), NodeType::PhysicsServer, HifiSockAddr(), HifiSockAddr()));
+    NodePermissions permissions;
+    permissions.setAll(true);
     node->setPermissions(permissions);
     return node;
 }
@@ -209,6 +223,300 @@ std::vector<UnsetKind> unsetKinds() {
     };
 }
 
+// the Create menu's Go-kart, as interface/resources/editor/vehicles/kart.json ships it (11-19): the kart and its parts
+const char* KART_JSON = R"KART({
+ "DataVersion": 0,
+ "Entities": [
+  {
+   "id": "{1d20b520-ab6a-4b0b-9b4c-e38440171a1e}",
+   "type": "Box",
+   "shape": "Cube",
+   "name": "Go-kart",
+   "position": {
+    "x": 0,
+    "y": 0.25,
+    "z": 0
+   },
+   "dimensions": {
+    "x": 0.7,
+    "y": 0.16,
+    "z": 1.45
+   },
+   "color": {
+    "red": 220,
+    "green": 40,
+    "blue": 40
+   },
+   "dynamic": true,
+   "collisionless": false,
+   "gravity": {
+    "x": 0,
+    "y": -9.8,
+    "z": 0
+   },
+   "damping": 0.02,
+   "angularDamping": 0.3,
+   "friction": 0.6,
+   "restitution": 0.0,
+   "grab": {
+    "grabbable": false
+   },
+   "vehicle": {
+    "type": "wheeled",
+    "mass": 150,
+    "centerOfMass": {
+     "x": 0,
+     "y": -0.12,
+     "z": 0
+    },
+    "wheels": "[{\"name\": \"FL\", \"center\": [-0.37, -0.03, -0.5], \"radius\": 0.14, \"width\": 0.12, \"mass\": 3, \"suspensionDistance\": 0.06, \"targetPosition\": 0.5, \"steer\": 1, \"brake\": 1, \"handBrake\": 0}, {\"name\": \"FR\", \"center\": [0.37, -0.03, -0.5], \"radius\": 0.14, \"width\": 0.12, \"mass\": 3, \"suspensionDistance\": 0.06, \"targetPosition\": 0.5, \"steer\": 1, \"brake\": 1, \"handBrake\": 0}, {\"name\": \"RL\", \"center\": [-0.37, -0.03, 0.5], \"radius\": 0.14, \"width\": 0.12, \"mass\": 3, \"suspensionDistance\": 0.06, \"targetPosition\": 0.5, \"steer\": 0, \"brake\": 1, \"handBrake\": 1}, {\"name\": \"RR\", \"center\": [0.37, -0.03, 0.5], \"radius\": 0.14, \"width\": 0.12, \"mass\": 3, \"suspensionDistance\": 0.06, \"targetPosition\": 0.5, \"steer\": 0, \"brake\": 1, \"handBrake\": 1}]",
+    "seats": "[{\"name\": \"driver\", \"position\": [0, 0.06, 0.12], \"yaw\": 0, \"driver\": true}]",
+    "maxSteerAngle": 50,
+    "maxTorque": 100,
+    "minRPM": 1000,
+    "maxRPM": 3200,
+    "gearRatios": "[1.0]",
+    "reverseGearRatio": 3.0,
+    "finalDriveRatio": 2.8,
+    "maxBrakeTorque": 250,
+    "maxHandBrakeTorque": 250,
+    "driveType": "all",
+    "suspensionFrequency": 3.5,
+    "suspensionDamping": 0.7
+   }
+  },
+  {
+   "id": "{b0df266a-75c3-4e5b-b3b5-952aadcbf143}",
+   "type": "Shape",
+   "shape": "Cylinder",
+   "name": "Go-kart wheel FL",
+   "parentID": "{1d20b520-ab6a-4b0b-9b4c-e38440171a1e}",
+   "position": {
+    "x": -0.37,
+    "y": -0.06,
+    "z": -0.5
+   },
+   "rotation": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.7071067811865475,
+    "w": 0.7071067811865476
+   },
+   "dimensions": {
+    "x": 0.28,
+    "y": 0.12,
+    "z": 0.28
+   },
+   "color": {
+    "red": 16,
+    "green": 16,
+    "blue": 22
+   },
+   "dynamic": false,
+   "collisionless": true,
+   "vehicle": {
+    "type": "wheel",
+    "wheel": "FL",
+    "axle": "y"
+   }
+  },
+  {
+   "id": "{aeeb22b8-f111-4f46-a4c1-aabed4e1fbd4}",
+   "type": "Shape",
+   "shape": "Cylinder",
+   "name": "Go-kart wheel FR",
+   "parentID": "{1d20b520-ab6a-4b0b-9b4c-e38440171a1e}",
+   "position": {
+    "x": 0.37,
+    "y": -0.06,
+    "z": -0.5
+   },
+   "rotation": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.7071067811865475,
+    "w": 0.7071067811865476
+   },
+   "dimensions": {
+    "x": 0.28,
+    "y": 0.12,
+    "z": 0.28
+   },
+   "color": {
+    "red": 16,
+    "green": 16,
+    "blue": 22
+   },
+   "dynamic": false,
+   "collisionless": true,
+   "vehicle": {
+    "type": "wheel",
+    "wheel": "FR",
+    "axle": "y"
+   }
+  },
+  {
+   "id": "{97193118-708e-46cc-b268-dad4425f102d}",
+   "type": "Shape",
+   "shape": "Cylinder",
+   "name": "Go-kart wheel RL",
+   "parentID": "{1d20b520-ab6a-4b0b-9b4c-e38440171a1e}",
+   "position": {
+    "x": -0.37,
+    "y": -0.06,
+    "z": 0.5
+   },
+   "rotation": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.7071067811865475,
+    "w": 0.7071067811865476
+   },
+   "dimensions": {
+    "x": 0.28,
+    "y": 0.12,
+    "z": 0.28
+   },
+   "color": {
+    "red": 16,
+    "green": 16,
+    "blue": 22
+   },
+   "dynamic": false,
+   "collisionless": true,
+   "vehicle": {
+    "type": "wheel",
+    "wheel": "RL",
+    "axle": "y"
+   }
+  },
+  {
+   "id": "{331fad73-e905-4af3-8ff2-00eee13f6b77}",
+   "type": "Shape",
+   "shape": "Cylinder",
+   "name": "Go-kart wheel RR",
+   "parentID": "{1d20b520-ab6a-4b0b-9b4c-e38440171a1e}",
+   "position": {
+    "x": 0.37,
+    "y": -0.06,
+    "z": 0.5
+   },
+   "rotation": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.7071067811865475,
+    "w": 0.7071067811865476
+   },
+   "dimensions": {
+    "x": 0.28,
+    "y": 0.12,
+    "z": 0.28
+   },
+   "color": {
+    "red": 16,
+    "green": 16,
+    "blue": 22
+   },
+   "dynamic": false,
+   "collisionless": true,
+   "vehicle": {
+    "type": "wheel",
+    "wheel": "RR",
+    "axle": "y"
+   }
+  },
+  {
+   "id": "{78861166-c5f1-4715-b95b-de128962524f}",
+   "type": "Box",
+   "shape": "Cube",
+   "name": "Go-kart seat back",
+   "parentID": "{1d20b520-ab6a-4b0b-9b4c-e38440171a1e}",
+   "position": {
+    "x": 0,
+    "y": 0.3,
+    "z": 0.38
+   },
+   "dimensions": {
+    "x": 0.44,
+    "y": 0.45,
+    "z": 0.08
+   },
+   "color": {
+    "red": 30,
+    "green": 30,
+    "blue": 36
+   },
+   "dynamic": false,
+   "collisionless": true,
+   "grab": {
+    "grabbable": false
+   }
+  },
+  {
+   "id": "{9451fdfc-e3a4-48d9-97b7-5cdf4bd069ac}",
+   "type": "Shape",
+   "shape": "Cylinder",
+   "name": "Go-kart steering wheel",
+   "parentID": "{1d20b520-ab6a-4b0b-9b4c-e38440171a1e}",
+   "position": {
+    "x": 0,
+    "y": 0.32,
+    "z": -0.32
+   },
+   "dimensions": {
+    "x": 0.3,
+    "y": 0.03,
+    "z": 0.3
+   },
+   "color": {
+    "red": 30,
+    "green": 30,
+    "blue": 36
+   },
+   "dynamic": false,
+   "collisionless": true,
+   "grab": {
+    "grabbable": false
+   },
+   "rotation": {
+    "x": 0.49999999999999994,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.8660254037844387
+   }
+  },
+  {
+   "id": "{5323b40f-05ca-4506-a42b-bfc1cfdb8e72}",
+   "type": "Box",
+   "shape": "Cube",
+   "name": "Go-kart bumper",
+   "parentID": "{1d20b520-ab6a-4b0b-9b4c-e38440171a1e}",
+   "position": {
+    "x": 0,
+    "y": -0.02,
+    "z": -0.78
+   },
+   "dimensions": {
+    "x": 0.8,
+    "y": 0.1,
+    "z": 0.1
+   },
+   "color": {
+    "red": 240,
+    "green": 200,
+    "blue": 40
+   },
+   "dynamic": false,
+   "collisionless": true,
+   "grab": {
+    "grabbable": false
+   }
+  }
+ ],
+ "Id": "{197f8b41-66dc-4877-b0e8-4565b5313691}",
+ "Version": 141
+})KART";
+
 // an edit as a client's app encodes it; empty if it didn't encode in one go
 QByteArray encoded(PacketType type, const EntityItemID& id, const EntityItemProperties& properties) {
     QByteArray buffer(NLPacket::maxPayloadSize(type) * 10, 0);
@@ -239,6 +547,14 @@ struct ServerWorld {
         properties.setDimensions(glm::vec3(0.5f));
         properties.getGrab().setGrabbable(true);
         tree->withWriteLock([&] { tree->addEntity(id, properties); });
+    }
+
+    // `simulator` takes the entity's simulation at the server's priority, as the physics server does
+    void bid(const EntityItemID& id, const SharedNodePointer& simulator) {
+        EntityItemProperties properties;
+        properties.setSimulationOwner(simulator->getUUID(), SERVER_SIMULATION_PRIORITY);
+        properties.setLastEdited(usecTimestampNow());
+        tree->withWriteLock([&] { tree->updateEntity(id, properties, simulator); });
     }
 
     EntityItemPointer find(const EntityItemID& id) {
@@ -529,4 +845,77 @@ void FiniteEditTests::testNotFiniteEditRefusedAlone() {
     QCOMPARE(world.find(THIRD)->getLocalVelocity(), glm::vec3(3.0f));
     QCOMPARE(world.tree->notFiniteEditsCount(), (uint64_t)2);
     QCOMPARE(world.tree->refusedEditsCount(), (uint64_t)2);
+}
+
+void FiniteEditTests::testPhysicsServerPacketRefusedAlone() {
+    // the physics server packs many bodies' updates into one packet (EntityPhysics): with one body's update not
+    // finite, the bodies before and after it in the packet are still moved; that body is untouched; the count's line
+    // names the physics server
+    const EntityItemID BODIES[] = { EntityItemID(QUuid("{f1000000-0000-0000-0000-0000000000b1}")),
+                                    EntityItemID(QUuid("{f1000000-0000-0000-0000-0000000000b2}")),
+                                    EntityItemID(QUuid("{f1000000-0000-0000-0000-0000000000b3}")) };
+    ServerWorld world;
+    auto server = physicsServer();
+    for (int b = 0; b < 3; b++) {
+        world.addBox(BODIES[b], glm::vec3(100.0f + 10.0f * b, 50.0f, 100.0f));
+        world.bid(BODIES[b], server);
+    }
+    auto update = [](const EntityItemID& id, const glm::vec3& place, const glm::vec3& speed) {
+        EntityItemProperties properties;
+        properties.setType(EntityTypes::Box);
+        properties.setPosition(place);
+        properties.setVelocity(speed);
+        properties.setLastEdited(usecTimestampNow());
+        return encoded(PacketType::EntityPhysics, id, properties);
+    };
+    const float NAN_SPEED = std::numeric_limits<float>::quiet_NaN();
+    QByteArray packet = update(BODIES[0], glm::vec3(101.0f, 50.0f, 100.0f), glm::vec3(1.0f, 0.0f, 0.0f))
+                        + update(BODIES[1], glm::vec3(111.0f, 50.0f, 100.0f), glm::vec3(NAN_SPEED, 0.0f, 0.0f))
+                        + update(BODIES[2], glm::vec3(121.0f, 50.0f, 100.0f), glm::vec3(3.0f, 0.0f, 0.0f));
+    QCOMPARE(world.readPacket(server, PacketType::EntityPhysics, packet, 10), 3);
+    QCOMPARE(world.find(BODIES[0])->getWorldPosition(), glm::vec3(101.0f, 50.0f, 100.0f));
+    QCOMPARE(world.find(BODIES[0])->getLocalVelocity(), glm::vec3(1.0f, 0.0f, 0.0f));
+    QCOMPARE(world.find(BODIES[1])->getWorldPosition(), glm::vec3(110.0f, 50.0f, 100.0f));   // untouched
+    QCOMPARE(world.find(BODIES[1])->getLocalVelocity(), glm::vec3(0.0f));
+    QCOMPARE(world.find(BODIES[2])->getWorldPosition(), glm::vec3(121.0f, 50.0f, 100.0f));
+    QCOMPARE(world.find(BODIES[2])->getLocalVelocity(), glm::vec3(3.0f, 0.0f, 0.0f));
+    QCOMPARE(world.tree->notFiniteEditsCount(), (uint64_t)1);
+}
+
+void FiniteEditTests::testPastedVehicleTaken() {
+    // the Create menu's Go-kart, pasted as the menu makes it (each entity from its file, every property marked
+    // changed, then an add; the parts under the kart): all eight are made, the vehicle group as the file has it
+    QJsonDocument file = QJsonDocument::fromJson(QByteArray(KART_JSON));
+    QJsonArray entities = file.object()["Entities"].toArray();
+    QCOMPARE(entities.size(), 8);
+    ServerWorld world;
+    QHash<QString, EntityItemID> made;
+    EntityItemID kart;
+    for (const auto& value : entities) {
+        QVariantMap entity = value.toObject().toVariantMap();
+        const QString fileID = entity["id"].toString();
+        const QString fileParent = entity["parentID"].toString();
+        entity.remove("id");
+        entity.remove("parentID");
+        EntityItemProperties paste;
+        paste.copyFromScriptValue(PlainScriptValue::fromVariant(entity), false);
+        if (!fileParent.isEmpty()) {
+            QVERIFY2(made.contains(fileParent), qPrintable(fileID + ": its parent wasn't made first"));
+            paste.setParentID(made[fileParent]);
+        } else {
+            paste.setPosition(glm::vec3(100.0f, 50.0f, 100.0f));
+        }
+        paste.markAllChanged();
+        paste.setLastEdited(usecTimestampNow());
+        EntityItemID id(QUuid::createUuid());
+        world.sendFrom(editor(), PacketType::EntityAdd, id, paste);
+        QVERIFY2(world.find(id), qPrintable(entity["name"].toString() + ": not made"));
+        made[fileID] = id;
+        if (fileParent.isEmpty()) {
+            kart = id;
+        }
+    }
+    QVERIFY(!kart.isNull());
+    QCOMPARE(world.find(kart)->getProperties().getVehicle().getMass(), 150.0f);
+    QCOMPARE(world.tree->refusedEditsCount(), (uint64_t)0);
 }
