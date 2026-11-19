@@ -86,6 +86,8 @@ private:
     QJsonArray _incoming;
     QJsonArray _outgoing;
     QString _availability;
+    int _availabilityTurns { 0 };   // requests-timer turns since the availability was last asked for again
+    int _availabilityWait { 1 };    // turns to wait before the next such ask (doubles up to a cap)
     QString _error;
     QTimer _requestsTimer;
     bool _inFront { true };
