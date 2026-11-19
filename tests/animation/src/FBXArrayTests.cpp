@@ -11,6 +11,7 @@
 #include <climits>
 
 #include <QtCore/QBuffer>
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -196,9 +197,34 @@ void FBXArrayTests::comparesTextAndBytesByCharacters() {
 // property matches is the part before the zero byte, on Qt 6 as on Qt 5 (Qt 6's QString keeps a byte array's zero
 // bytes: #172, an override by name matched no texture of a binary FBX model). Read from the app's own key model, whose
 // two textures the keyboard overrides by those names.
+//
+// The model is found from any folder the test is run from: under TIVOLI_SOURCE_DIR when that is set (the source tree's
+// top folder), else by walking up from the test program's own folder, then from the current folder, then from this
+// file's path as the compiler stored it (a build may store that path relative to its build folder).
+static QString keyModelPath() {
+    static const QString RELATIVE { "interface/resources/meshes/keyboard/SM_key.fbx" };
+    const QByteArray sourceDir = qgetenv("TIVOLI_SOURCE_DIR");
+    if (!sourceDir.isEmpty()) {
+        return QDir(QString::fromLocal8Bit(sourceDir)).filePath(RELATIVE);   // set but wrong = a failure that says so
+    }
+    for (const QString& start : { QCoreApplication::applicationDirPath(), QDir::currentPath(),
+                                  QFileInfo(__FILE__).absolutePath() }) {
+        QDir dir(start);
+        do {
+            if (dir.exists(RELATIVE)) {
+                return dir.filePath(RELATIVE);
+            }
+        } while (dir.cdUp());
+    }
+    return QString();
+}
+
 void FBXArrayTests::textureNameEndsAtItsZeroByte() {
-    QFile file(QFileInfo(__FILE__).dir().filePath("../../../interface/resources/meshes/keyboard/SM_key.fbx"));
-    QVERIFY2(file.open(QIODevice::ReadOnly), "the key model is not where this test looks for it");
+    const QString path = keyModelPath();
+    QVERIFY2(!path.isEmpty(), "interface/resources/meshes/keyboard/SM_key.fbx was not found above the test program's "
+                              "folder or the current folder: set TIVOLI_SOURCE_DIR to the source tree's top folder");
+    QFile file(path);
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable("the key model could not be opened: " + path));
     const HFMModel::Pointer model = FBXSerializer().read(file.readAll(), hifi::VariantMultiHash(), QUrl("file:///SM_key.fbx"));
     QVERIFY(model);
     QStringList names;
