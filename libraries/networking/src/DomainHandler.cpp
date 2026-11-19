@@ -133,6 +133,7 @@ void DomainHandler::hardReset(QString reason) {
     qCDebug(networking) << "Hard reset in NodeList DomainHandler.";
     _pendingDomainID = QUuid();
     _iceServerSockAddr = HifiSockAddr();
+    endHostLookup();
     _sockAddr.clear();
     _domainURL = QUrl();
 
@@ -142,6 +143,14 @@ void DomainHandler::hardReset(QString reason) {
 
     // clear any pending path we may have wanted to ask the previous DS about
     _pendingPath.clear();
+}
+
+void DomainHandler::endHostLookup() {
+    if (_hostLookupID != -1) {
+        QHostInfo::abortHostLookup(_hostLookupID);
+    }
+    _hostLookupID = -1;
+    _hostLookupHost.clear();
 }
 
 void DomainHandler::leave(QString reason) {
@@ -238,7 +247,9 @@ void DomainHandler::setURLAndID(QUrl domainURL, QUuid domainID) {
                 if (domainURL.scheme() == URL_SCHEME_HIFI) {
                     // re-set the sock addr to null and fire off a lookup of the IP address for this domain-server's hostname
                     qCDebug(networking, "Looking up DS hostname %s.", domainURL.host().toLocal8Bit().constData());
-                    QHostInfo::lookupHost(domainURL.host(), this, SLOT(completedHostnameLookup(const QHostInfo&)));
+                    _hostLookupHost = domainURL.host();
+                    _hostLookupID = QHostInfo::lookupHost(_hostLookupHost, this,
+                                                          SLOT(completedHostnameLookup(const QHostInfo&)));
                 }
 
                 DependencyManager::get<NodeList>()->flagTimeForConnectionStep(
@@ -331,6 +342,15 @@ QString DomainHandler::getViewPointFromNamedPath(QString namedPath) {
 }
 
 void DomainHandler::completedHostnameLookup(const QHostInfo& hostInfo) {
+    // only the lookup under way, for the host the domain URL names now, sets the address
+    if (_hostLookupID == -1 || hostInfo.lookupId() != _hostLookupID
+        || _hostLookupHost.compare(_domainURL.host(), Qt::CaseInsensitive) != 0) {
+        qCDebug(networking) << "Ignoring an earlier hostname lookup's result for" << hostInfo.hostName();
+        return;
+    }
+    _hostLookupID = -1;
+    _hostLookupHost.clear();
+
     for (int i = 0; i < hostInfo.addresses().size(); i++) {
         if (hostInfo.addresses()[i].protocol() == QAbstractSocket::IPv4Protocol) {
             _sockAddr.setAddress(hostInfo.addresses()[i]);
