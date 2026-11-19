@@ -18,6 +18,7 @@
 
 #include <QtCore/QByteArray>
 #include <QtCore/QUrl>
+#include <QtNetwork/QNetworkCacheMetaData>
 
 namespace AssetUtils {
 
@@ -83,6 +84,9 @@ QByteArray hashData(const QByteArray& data);
 
 QByteArray loadFromCache(const QUrl& url);
 bool saveToCache(const QUrl& url, const QByteArray& file);
+// The header every item Darkride itself puts in the disk cache carries: a neutral type, application/octet-stream (an item
+// without any header isn't read back by Qt 6's disk cache)
+void setCacheItemHeaders(QNetworkCacheMetaData& metaData);
 
 bool isValidFilePath(const AssetPath& path);
 bool isValidPath(const AssetPath& path);

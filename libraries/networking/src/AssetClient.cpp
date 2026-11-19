@@ -359,6 +359,7 @@ MiniPromise::Promise AssetClient::saveToCacheAsync(const QUrl& url, const QByteA
             metaData.setSaveToDisk(true);
             metaData.setLastModified(getHttpDateValue(headers, "last-modified", QDateTime::currentDateTimeUtc()));
             metaData.setExpirationDate(getHttpDateValue(headers, "expires", QDateTime())); // nil defaultValue == never expires
+            AssetUtils::setCacheItemHeaders(metaData);
             auto ioDevice = cache->prepare(metaData);
             if (ioDevice) {
                 ioDevice->write(data);
