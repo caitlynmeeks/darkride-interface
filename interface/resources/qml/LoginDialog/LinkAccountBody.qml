@@ -135,7 +135,9 @@ Item {
                 keepMeLoggedInCheckbox.height + loginButton.height + createAccountButton.height + cantAccessTextMetrics.height
             anchors {
                 top: parent.top
-                topMargin: root.bannerHeight + 0.25 * parent.height
+                // 16 px lower than a quarter of the height: a three-line failure sentence above the fields keeps air
+                // under the wordmark's tagline. The same number in ContinueBody.qml, so the two stay in line
+                topMargin: root.bannerHeight + 0.25 * parent.height + 16
                 left: parent.left
                 leftMargin: (parent.width - emailField.width) / 2
             }
