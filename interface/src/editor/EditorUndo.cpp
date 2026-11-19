@@ -43,17 +43,20 @@ namespace {
             // again: a change kept "back on parent P" named P's ID as it was, and after P was deleted and brought back
             // by undo (with a new ID) undoing the reparent put the entity on a parent no one has (#175). Only a
             // reference that is set and whose target was made again is touched; the stored change itself stays as it was
-            EntityItemProperties edit = properties[i];
+            EntityItemProperties edit;
             bool changed = false;
             for (const EntityReference& reference : references) {
-                const QUuid target = reference.get(edit);
+                const QUuid target = reference.get(properties[i]);
                 if (target.isNull()) {
                     continue;
                 }
                 const QUuid current = undo->resolve(target);
                 if (current != target) {
+                    if (!changed) {
+                        edit = properties[i];   // a copy only for a change that names an entity made again
+                        changed = true;
+                    }
                     reference.set(edit, current);
-                    changed = true;
                 }
             }
             entities->editEntity(undo->resolve(ids[i]), changed ? edit : properties[i]);
