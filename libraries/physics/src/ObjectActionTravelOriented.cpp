@@ -118,7 +118,11 @@ void ObjectActionTravelOriented::updateActionWorker(float deltaTimeStep) {
             }
         }
         // this action is aggresively critically damped and defeats the current velocity
-        motionState->setBodyAngularVelocity(targetAngularVelocity);
+        if (finiteForBody(targetAngularVelocity)) {
+            motionState->setBodyAngularVelocity(targetAngularVelocity);
+        } else {
+            bodyLeftAsItIs();
+        }
     });
 }
 

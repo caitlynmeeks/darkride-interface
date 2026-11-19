@@ -12,7 +12,12 @@
 #ifndef hifi_ObjectAction_h
 #define hifi_ObjectAction_h
 
+#include <cmath>
+
 #include <QUuid>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include "ObjectDynamic.h"
 
@@ -26,6 +31,22 @@ public:
 
     virtual void updateActionWorker(float deltaTimeStep) = 0;
     void updateAction(float deltaTimeStep);
+
+    /// The last test before an action hands its body a velocity or a place: every number in it is finite. What an
+    /// action reads is held to a rule (ActionDataCheck.h), so its arithmetic gives finite values; this is the net
+    /// behind that. An action tests what it worked out and, when the test fails, leaves the body as it is for that
+    /// step (bodyLeftAsItIs): one value that isn't finite in one body spreads through a simulation from the next
+    /// step on.
+    static bool finiteForBody(const glm::vec3& value) {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+    static bool finiteForBody(const glm::quat& value) {
+        return std::isfinite(value.w) && std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+
+protected:
+    /// says, once in a while, that this action left its body as it was because a value it worked out wasn't finite
+    void bodyLeftAsItIs() const;
 };
 
 #endif // hifi_ObjectAction_h

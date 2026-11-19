@@ -324,8 +324,12 @@ void AvatarActionHold::doKinematicUpdate(float deltaTimeStep) {
                                           // - 3  // 3 because of the 3 we skipped, above
                                           );
 
-            motionState->setBodyLinearVelocity(measuredLinearVelocity);
-            motionState->setBodyAngularVelocity(_angularVelocityTarget);
+            if (finiteForBody(measuredLinearVelocity) && finiteForBody(_angularVelocityTarget)) {
+                motionState->setBodyLinearVelocity(measuredLinearVelocity);
+                motionState->setBodyAngularVelocity(_angularVelocityTarget);
+            } else {
+                bodyLeftAsItIs();
+            }
         } else if (body->IsKinematic()) {
             // Bullet measured a kinematic body's velocity from how far it had been moved (saveKinematicState); Jolt
             // keeps whatever velocity the body last had, so measure it here from this substep's move.
@@ -339,8 +343,12 @@ void AvatarActionHold::doKinematicUpdate(float deltaTimeStep) {
                 }
                 angularVelocity = (glm::angle(deltaRotation) / deltaTimeStep) * glm::axis(deltaRotation);
             }
-            motionState->setBodyLinearVelocity(linearVelocity);
-            motionState->setBodyAngularVelocity(angularVelocity);
+            if (finiteForBody(linearVelocity) && finiteForBody(angularVelocity)) {
+                motionState->setBodyLinearVelocity(linearVelocity);
+                motionState->setBodyAngularVelocity(angularVelocity);
+            } else {
+                bodyLeftAsItIs();
+            }
         }
 
         // Bullet left the body where an action put it; Jolt carries it on by its velocity over the substep (a
@@ -354,7 +362,11 @@ void AvatarActionHold::doKinematicUpdate(float deltaTimeStep) {
         if (angle > EPSILON) {
             rotation = glm::normalize(glm::angleAxis(-angle, angularVelocity / glm::length(angularVelocity)) * rotation);
         }
-        motionState->setBodyTransform(position, rotation, false);
+        if (finiteForBody(position) && finiteForBody(rotation)) {
+            motionState->setBodyTransform(position, rotation, false);
+        } else {
+            bodyLeftAsItIs();
+        }
 
         motionState->dirtyInternalKinematicChanges();
 
@@ -627,6 +639,11 @@ void AvatarActionHold::lateAvatarUpdate(const AnimPose& prePhysicsRoomPose, cons
     // transform the body transform into sensor space with the prePhysics sensor-to-world matrix.
     // then transform it back into world uisng the postAvatarUpdate sensor-to-world matrix.
     AnimPose newWorldBodyPose = postAvatarUpdateRoomPose * prePhysicsRoomPose.inverse() * worldBodyPose;
+    if (!finiteForBody(newWorldBodyPose.trans()) || !finiteForBody(newWorldBodyPose.rot())) {
+        // the room poses gave a place that isn't finite: neither the body nor the entity takes it
+        bodyLeftAsItIs();
+        return;
+    }
 
     motionState->setBodyTransform(newWorldBodyPose.trans(), newWorldBodyPose.rot(), false);
 

@@ -81,7 +81,12 @@ void ObjectActionOffset::updateActionWorker(float deltaTimeStep) {
                 if (blend > 1.0f) {
                     blend = 1.0f;
                 }
-                motionState->setBodyLinearVelocity(currentVelocity + blend * (targetVelocity - parallelVelocity));
+                const glm::vec3 newVelocity = currentVelocity + blend * (targetVelocity - parallelVelocity);
+                if (finiteForBody(newVelocity)) {
+                    motionState->setBodyLinearVelocity(newVelocity);
+                } else {
+                    bodyLeftAsItIs();
+                }
             }
         }
     });

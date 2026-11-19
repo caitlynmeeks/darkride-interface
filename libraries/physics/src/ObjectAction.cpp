@@ -11,12 +11,19 @@
 
 #include "ObjectAction.h"
 
+#include <LogHandler.h>
+
 #include "EntitySimulation.h"
 #include "PhysicsLogging.h"
 
 ObjectAction::ObjectAction(EntityDynamicType type, const QUuid& id, EntityItemPointer ownerEntity) :
     ObjectDynamic(type, id, ownerEntity)
 {
+}
+
+void ObjectAction::bodyLeftAsItIs() const {
+    HIFI_FCDEBUG(physics(), "an action left its body as it was: a value it worked out for it was not finite:"
+        << EntityDynamicInterface::dynamicTypeToString(getType()) << getID());
 }
 
 void ObjectAction::updateAction(float deltaTimeStep) {

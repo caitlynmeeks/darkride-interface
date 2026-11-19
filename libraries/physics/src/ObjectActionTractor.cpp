@@ -250,7 +250,12 @@ void ObjectActionTractor::updateActionWorker(float deltaTimeStep) {
                 }
             }
             // this action is aggresively critically damped and defeats the current velocity
-            motionState->setBodyLinearVelocity(_linearVelocityTarget + offsetVelocity);
+            const glm::vec3 newVelocity = _linearVelocityTarget + offsetVelocity;
+            if (finiteForBody(newVelocity)) {
+                motionState->setBodyLinearVelocity(newVelocity);
+            } else {
+                bodyLeftAsItIs();
+            }
         }
 
         if (_angularTimeScale < MAX_TRACTOR_TIMESCALE) {
@@ -280,7 +285,11 @@ void ObjectActionTractor::updateActionWorker(float deltaTimeStep) {
                 }
             }
             // this action is aggresively critically damped and defeats the current velocity
-            motionState->setBodyAngularVelocity(targetVelocity);
+            if (finiteForBody(targetVelocity)) {
+                motionState->setBodyAngularVelocity(targetVelocity);
+            } else {
+                bodyLeftAsItIs();
+            }
         }
     });
 }
