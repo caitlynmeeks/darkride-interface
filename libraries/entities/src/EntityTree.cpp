@@ -2142,6 +2142,7 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
             // properties are the original's, copied here.
             bool suppressScriptsOfVisitor = false;
             bool suppressParentOfVisitor = false;
+            bool suppressActionData = false;
             bool onlyTemporaryRights = !isClone && senderNode && !senderNode->isAllowedEditor() &&
                 !senderNode->getCanRez() && !senderNode->getCanRezCertified();
 
@@ -2201,6 +2202,26 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
                                 suppressParentOfVisitor = true;
                             }
                         }
+                    }
+                }
+            }
+
+            // An add, an edit or a simulation update carrying action data (an entity's actions and constraints) that
+            // isn't sound (ActionDataCheck.h) changes nothing of the entity's actions: an add is made without, an edit
+            // keeps the entity's own (and goes back out later than the sender's, so its app drops what it tried); the
+            // rest is taken. Only what an edit carries is judged: a world's load, and an edit carrying none, never meet
+            // this (an entity loaded with older bytes keeps them, and its other edits are taken).
+            if (validEditPacket && properties.actionDataChanged() && !properties.getActionData().isEmpty()) {
+                QString why;
+                if (!actionDataIsSound(properties.getActionData(), &why)) {
+                    HIFI_FCDEBUG(entities(), "User [" << (senderNode ? senderNode->getUUID() : QUuid())
+                        << "] sent action data that isn't sound (" << why << ") for" << entityItemID
+                        << (isAdd ? "; added without it" : "; kept its own"));
+                    if (isAdd) {
+                        properties.setActionData(QByteArray());
+                        bumpTimestamp(properties);
+                    } else {
+                        suppressActionData = true;
                     }
                 }
             }
@@ -2320,6 +2341,12 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
                         bumpTimestamp(properties);
                         properties.setParentID(existingEntity->getParentID());
                         properties.setParentJointIndex(existingEntity->getParentJointIndex());
+                    }
+
+                    if (suppressActionData) {
+                        // the property left out of the edit: the entity's own actions stay, unread again
+                        bumpTimestamp(properties);
+                        properties.setActionDataChanged(false);
                     }
 
                     // if the EntityItem exists, then update it
