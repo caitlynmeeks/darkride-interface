@@ -902,13 +902,13 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
     }
     QVERIFY(!ScriptApiPolicy::deniesSignal(audio, "mutedByMixer"));
     QVERIFY(!ScriptApiPolicy::deniesSignal(audio, "isStereoInputChanged"));
-    // the app's Audio: the microphone's level, clipping and volume setting, and the device list
+    // the app's Audio: the microphone's level, clipping and volume setting, the noise gate's state, and the device list
     const QMetaObject* appAudio = &scripting::Audio::staticMetaObject;
     QVERIFY(ScriptApiPolicy::allowsClass(appAudio));
-    for (const char* member : { "inputLevelChanged", "clippingChanged", "inputVolumeChanged" }) {
+    for (const char* member : { "inputLevelChanged", "clippingChanged", "inputVolumeChanged", "noiseGateOpenChanged" }) {
         QVERIFY2(ScriptApiPolicy::deniesSignal(appAudio, member), member);
     }
-    for (const char* member : { "devices", "inputVolume", "inputLevel", "clipping" }) {
+    for (const char* member : { "devices", "inputVolume", "inputLevel", "clipping", "noiseGateOpen" }) {
         QVERIFY2(ScriptApiPolicy::deniesPropertyRead(appAudio, member), member);
     }
     QVERIFY(!ScriptApiPolicy::deniesSignal(appAudio, "mutedByMixer"));

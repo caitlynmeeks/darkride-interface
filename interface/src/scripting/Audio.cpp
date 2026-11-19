@@ -43,6 +43,11 @@ Audio::Audio() : _devices(_contextIsHMD) {
     connect(client, &AudioClient::warnWhenMutedChanged, this, &Audio::enableWarnWhenMuted);
     connect(client, &AudioClient::acousticEchoCancellationChanged, this, &Audio::enableAcousticEchoCancellation);
     connect(client, &AudioClient::inputLoudnessChanged, this, &Audio::onInputLoudnessChanged);
+    // the gate's state as a property, so a page that loads after the last open or close still reads it (the mic pill:
+    // in a quiet room the gate may close once, before the page is there, and stay closed); connected before the read
+    connect(client, &AudioClient::noiseGateOpened, this, [this] { setNoiseGateOpen(true); });
+    connect(client, &AudioClient::noiseGateClosed, this, [this] { setNoiseGateOpen(false); });
+    setNoiseGateOpen(client->getNoiseGateOpen());
     connect(client, &AudioClient::inputVolumeChanged, this, &Audio::setInputVolume);
     connect(this, &Audio::contextChanged, &_devices, &AudioDevices::onContextChanged);
     connect(this, &Audio::pushingToTalkChanged, this, &Audio::handlePushedToTalk);
@@ -369,6 +374,25 @@ bool Audio::isClipping() const {
     return resultWithReadLock<bool>([&] {
         return _isClipping;
     });
+}
+
+bool Audio::isNoiseGateOpen() const {
+    return resultWithReadLock<bool>([&] {
+        return _noiseGateOpen;
+    });
+}
+
+void Audio::setNoiseGateOpen(bool open) {
+    bool changed = resultWithWriteLock<bool>([&] {
+        if (_noiseGateOpen == open) {
+            return false;
+        }
+        _noiseGateOpen = open;
+        return true;
+    });
+    if (changed) {
+        emit noiseGateOpenChanged(open);
+    }
 }
 
 void Audio::onInputLoudnessChanged(float loudness, bool isClipping) {

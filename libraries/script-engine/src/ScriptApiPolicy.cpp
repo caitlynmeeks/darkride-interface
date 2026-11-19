@@ -199,9 +199,10 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_WRITES {
 // Properties a world's script may not read.
 const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_READS {
     // the visitor's audio devices, the microphone's volume setting (the visitor's own; a change of it can hint at a
-    // Bluetooth headset), the microphone's level and clipping, and whether a recording the visitor plays on their own
-    // avatar is sending, as their signals (DENIED_SIGNALS)
-    { "scripting::Audio", { "devices", "inputVolume", "inputLevel", "clipping", "playingRecording" } },
+    // Bluetooth headset), the microphone's level and clipping, whether the noise gate is open (when the visitor
+    // speaks), and whether a recording the visitor plays on their own avatar is sending, as their signals
+    // (DENIED_SIGNALS)
+    { "scripting::Audio", { "devices", "inputVolume", "inputLevel", "clipping", "noiseGateOpen", "playingRecording" } },
     { "TabletProxy", { "buttons" } }          // the visitor's buttons
 };
 
@@ -209,7 +210,8 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_READS {
 const QHash<QByteArray, QSet<QByteArray>> DENIED_SIGNALS {
     // the microphone's samples and level, and when the visitor speaks or clips
     { "AudioScriptingInterface", { "inputReceived", "noiseGateOpened", "noiseGateClosed" } },
-    { "scripting::Audio", { "inputLevelChanged", "clippingChanged", "inputVolumeChanged", "playingRecordingChanged" } },
+    { "scripting::Audio", { "inputLevelChanged", "clippingChanged", "inputVolumeChanged", "noiseGateOpenChanged",
+                            "playingRecordingChanged" } },
     // the app's own dialogs' answers (the full local path of what the visitor picks, the prompt's text) and the
     // visitor's snapshots
     { "WindowScriptingInterface", {
