@@ -34,6 +34,8 @@ private slots:
     void testTimeLimitCountsModuleTimeOnly();
     void testMemoryLimit();
     void testCheckpointHandler();
+    void testOneLinearMemory();
+    void testTableLimit();
     void testMemoryReadWrite();
     void testWasiImports();
     void testImportsAndExports();

@@ -168,13 +168,9 @@ $(document).ready(function(){
   });
 
   function accessTokenIsSet() {
-    if (typeof Settings.data.values.metaverse !== 'undefined' &&
-      typeof Settings.data.values.metaverse.access_token !== 'undefined') {
-
-      return Settings.data.values.metaverse.access_token.length > 0;
-    } else {
-      return false;
-    }
+    // the server never sends the token back, only whether one is saved (security #41)
+    return typeof Settings.data.values.metaverse !== 'undefined' &&
+      Settings.data.values.metaverse.access_token_set === true;
   }
 
   function getShareName(callback) {
@@ -292,6 +288,10 @@ $(document).ready(function(){
 
     // add the button group to the top of the metaverse panel
     $('#metaverse .panel-body').prepend(el);
+
+    // the token field stays empty: say whether one is saved (pasting a new one replaces it)
+    $(Settings.ACCESS_TOKEN_SELECTOR).attr('placeholder',
+      hasAccessToken ? 'Saved (hidden). Paste a new token to replace it.' : 'Not set');
   }
 
   function disonnectHighFidelityAccount() {
@@ -917,7 +917,7 @@ $(document).ready(function(){
       var addRow = $("<tr> <td></td> <td></td> <td class='buttons'><a href='#' class='place-add glyphicon glyphicon-plus'></a></td> </tr>");
       addRow.find(".place-add").click(function(ev) {
         ev.preventDefault();
-        chooseFromHighFidelityPlaces(Settings.initialValues.metaverse.access_token, null, function(placeName, newDomainID) {
+        chooseFromHighFidelityPlaces(accessTokenIsSet(), null, function(placeName, newDomainID) {
           if (newDomainID) {
             Settings.data.values.metaverse.id = newDomainID;
             var domainIDEl = $("[data-keypath='metaverse.id']");
@@ -933,7 +933,7 @@ $(document).ready(function(){
 
   function chooseFromHighFidelityDomains(clickedButton) {
     // setup the modal to help user pick their domain
-    if (Settings.initialValues.metaverse.access_token) {
+    if (accessTokenIsSet()) {
 
       // add a spinner to the choose button
       clickedButton.html("Fetching your worlds…");

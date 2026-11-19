@@ -86,8 +86,13 @@ lock_take "run-client $NAME" $((SECONDS_MAX / 60 + 2)) || exit 1
 # a client of ours left from an earlier run goes now, under the lock (stop-clients.sh touches only our own)
 "$D/stop-clients.sh" > /dev/null
 LOG="$R/client.log"
-XDG_CONFIG_HOME="$R/config" TIVOLI_APP_DATA_DIR="$R/data" CLIENT_FOREGROUND=$CLIENT_FOREGROUND \
-    client_start "$LOG" --allowMultipleInstances "$@" &
+# client_start runs without this script's `set -e`: its end step (the end lines, the walled-off compare, stopping the
+# helper services) has checks that may find nothing, and a non-zero status there must not end it early
+{
+    set +e
+    XDG_CONFIG_HOME="$R/config" TIVOLI_APP_DATA_DIR="$R/data" CLIENT_FOREGROUND=$CLIENT_FOREGROUND \
+        client_start "$LOG" --allowMultipleInstances "$@"
+} &
 STARTER=$!
 # client_start knows its client by the -DarkrideTestRun <log> it passes; so does the time limit here
 PID=""

@@ -666,6 +666,75 @@ void WasmRuntimeTests::testCheckpointHandler() {
     QCOMPARE(pages.size(), told);
 }
 
+void WasmRuntimeTests::testOneLinearMemory() {
+    // the memory limit is the module's whole linear memory: a module has one, and one that declares more is not made
+    auto runtime = makeRuntime();
+    WasmInstance::Limits limits;
+    limits.memoryBytes = 16 * 1024 * 1024;
+    QString error;
+    auto module = runtime->compileText(R"((module
+      (memory (export "memory") 1)
+      (memory 1)))", error);
+    if (module) {   // a runtime that takes no such module at all is as good
+        WasmInstance instance(module, limits);
+        QVERIFY2(!instance.instantiate(error), "a module with two memories was made");
+        QVERIFY2(!error.isEmpty(), "no reason given");
+    }
+    // control: the same with one memory is made and grows to its limit
+    auto instance = makeInstance(runtime, R"((module
+      (memory (export "memory") 1)
+      (func (export "grow") (param i32) (result i32) (memory.grow (local.get 0)))))", limits);
+    QVERIFY(instance);
+    std::vector<WasmValue> results;
+    QVERIFY2(instance->call("grow", { int32_t(255) }, results, error), qPrintable(error));
+    QCOMPARE(std::get<int32_t>(results[0]), 1);
+    QVERIFY2(instance->call("grow", { int32_t(1) }, results, error), qPrintable(error));
+    QCOMPARE(std::get<int32_t>(results[0]), -1);
+}
+
+void WasmRuntimeTests::testTableLimit() {
+    // a module's table (its functions called by number) has a limit too: growth past it fails inside the module, a
+    // module that declares more, or a second table, is not made
+    auto runtime = makeRuntime();
+    WasmInstance::Limits limits;
+    QCOMPARE(limits.tableElements, int64_t(16 * 1024));
+    const QString growing = R"((module
+      (memory (export "memory") 1)
+      (table $t %1 funcref)
+      (func (export "growTable") (param i32) (result i32) (table.grow $t (ref.null func) (local.get 0)))
+      (func (export "tableSize") (result i32) (table.size $t))))";
+    auto instance = makeInstance(runtime, growing.arg(8), limits);
+    QVERIFY(instance);
+    std::vector<WasmValue> results;
+    QString error;
+    // control: under the limit it grows
+    QVERIFY2(instance->call("growTable", { int32_t(1000) }, results, error), qPrintable(error));
+    QCOMPARE(std::get<int32_t>(results[0]), 8);
+    // twenty million elements: refused, the table as it was
+    QVERIFY2(instance->call("growTable", { int32_t(20000000) }, results, error), qPrintable(error));
+    QCOMPARE(std::get<int32_t>(results[0]), -1);
+    QVERIFY2(instance->call("tableSize", {}, results, error), qPrintable(error));
+    QCOMPARE(std::get<int32_t>(results[0]), 1008);
+    // to the limit exactly, and not one past it
+    QVERIFY2(instance->call("growTable", { int32_t(16 * 1024 - 1008) }, results, error), qPrintable(error));
+    QCOMPARE(std::get<int32_t>(results[0]), 1008);
+    QVERIFY2(instance->call("growTable", { int32_t(1) }, results, error), qPrintable(error));
+    QCOMPARE(std::get<int32_t>(results[0]), -1);
+
+    // declared larger than the limit, or a second table: not made
+    auto tooLarge = runtime->compileText(growing.arg(20000), error);
+    QVERIFY2(tooLarge, qPrintable(error));
+    WasmInstance large(tooLarge, limits);
+    QVERIFY(!large.instantiate(error));
+    auto twoTables = runtime->compileText(R"((module
+      (memory (export "memory") 1)
+      (table $a 8 funcref)
+      (table $b 8 funcref)))", error);
+    QVERIFY2(twoTables, qPrintable(error));
+    WasmInstance two(twoTables, limits);
+    QVERIFY(!two.instantiate(error));
+}
+
 void WasmRuntimeTests::testMemoryReadWrite() {
     auto runtime = makeRuntime();
     auto instance = makeInstance(runtime, R"((module

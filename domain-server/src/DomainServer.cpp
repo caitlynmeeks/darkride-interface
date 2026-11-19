@@ -11,6 +11,7 @@
 
 #include "DomainServer.h"
 
+#include <atomic>
 #include <memory>
 #include <random>
 #include <iostream>
@@ -2010,6 +2011,24 @@ bool DomainServer::handleHTTPRequest(HTTPConnection* connection, const QUrl& url
 
         // don't handle if we don't have node data for this node
         if (!nodeData) {
+            connection->respond(HTTPConnection::StatusCode404, "Resource not found.");
+            return true;
+        }
+
+        // only that agent's own computer gets its script: the connection's own peer address (never a header) must be
+        // one of the node's addresses; the same answer as an unknown id (security #131)
+        const QList<QHostAddress> nodeAddresses {
+            matchingNode->getPublicSocket().getAddress(),
+            matchingNode->getLocalSocket().getAddress(),
+            nodeData->getSendingSockAddr().getAddress()
+        };
+        if (!isAddressOfNode(connection->peerAddress(), nodeAddresses)) {
+            static std::atomic<int> refusalsLogged { 0 };
+            if (refusalsLogged.fetch_add(1) < 20) {
+                qWarning() << "Agent script request for node" << uuidStringWithoutCurlyBraces(nodeUUID)
+                           << "refused: it came from" << connection->peerAddress().toString()
+                           << "which isn't that agent's own address";
+            }
             connection->respond(HTTPConnection::StatusCode404, "Resource not found.");
             return true;
         }

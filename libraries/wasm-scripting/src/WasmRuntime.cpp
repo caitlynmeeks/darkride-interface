@@ -511,7 +511,10 @@ WasmInstance::WasmInstance(std::shared_ptr<WasmModule> module, const Limits& lim
     _impl->context = wasmtime_store_context(_impl->store);
     _impl->callTimeout = limits.callTimeout;
     _impl->callWarning = limits.callWarning;
-    wasmtime_store_limiter(_impl->store, limits.memoryBytes, -1, -1, -1, -1);
+    // one linear memory and one limited table; the number of instances is the runtime's default (this store
+    // gets one)
+    const int64_t ONE = 1;
+    wasmtime_store_limiter(_impl->store, limits.memoryBytes, limits.tableElements, -1, ONE, ONE);
     wasmtime_store_epoch_deadline_callback(_impl->store, &Impl::onDeadline, _impl.get(), nullptr);
     _impl->linker = wasmtime_linker_new(engine);
 }

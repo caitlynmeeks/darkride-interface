@@ -752,6 +752,8 @@ void WasmScriptEngine::handOver(const ModuleInstancePointer& instance) {
     _starting.erase(std::remove(_starting.begin(), _starting.end(), instance), _starting.end());
 }
 
+static bool wasmEntityScriptsEnabled();
+
 bool WasmScriptEngine::startMain() {
     QString error;
     std::shared_ptr<WasmModule> module;
@@ -767,6 +769,12 @@ bool WasmScriptEngine::startMain() {
             return false;
         }
     } else {
+        if (holdsWorldRules() && !wasmEntityScriptsEnabled()) {
+            // a module under a world's rules (a worn avatar's script) runs only where a world's entity modules do
+            scriptWarningMessage("A WebAssembly script of a world or a worn avatar is not run: " + getFilename() +
+                                 " (DARKRIDE_WASM_ENTITY_SCRIPTS=1 enables it, for development)");
+            return false;
+        }
         if (_moduleBytes.isEmpty() && !fetchModuleBytes()) {
             scriptErrorMessage("No module to run: " + _fileNameString);
             return false;
@@ -982,10 +990,17 @@ void WasmScriptEngine::onCallTimeLimit(const ModuleInstancePointer& instance, co
     }
     if (!entity.isEmpty()) {
         const EntityItemID entityID { QUuid(entity) };
-        if (!entityID.isNull() && hasEntityScriptDetails(entityID)) {
+        // the entity script stopped is one the interrupted module runs
+        if (!entityID.isNull() && hasEntityScriptDetails(entityID) && instance && _entityHosts.value(entityID).lock() == instance) {
             stopEntityScript(entityID, QString("%1, in %2: the entity script is stopped").arg(reason, entry));
             return;
         }
+    }
+    if (instance && instance != _main) {
+        // an entity script module that names none of its own entity scripts as the one running: the module stops,
+        // with all its entity scripts
+        onModuleFailure(instance, entry, reason);
+        return;
     }
     if (_isEntitiesEngine) {
         // outside any entity script (the guest's own code, a handler nobody owns): the call ended; nothing to stop
@@ -1222,7 +1237,8 @@ void WasmScriptEngine::postCallback(const ModuleInstancePointer& instance, int32
 
 // --- entity scripts -------------------------------------------------------------------------------------------------
 
-// Whether .wasm entity scripts (client and server) run: off unless DARKRIDE_WASM_ENTITY_SCRIPTS=1, for development.
+// Whether a world's .wasm scripts run (entity scripts on a client and on the server, a worn avatar's scripts): off
+// unless DARKRIDE_WASM_ENTITY_SCRIPTS=1, for development. The visitor's own .wasm scripts and an agent's always run.
 static bool wasmEntityScriptsEnabled() {
     static const bool enabled = qEnvironmentVariable("DARKRIDE_WASM_ENTITY_SCRIPTS") == "1";
     return enabled;

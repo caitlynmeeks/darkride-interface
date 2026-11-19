@@ -9,8 +9,10 @@
         {
           "name": "access_token",
           "label": "Access token",
-          "help": "Links this server to your Darkride account. The <strong>Connect</strong> button above fills it in; you can also make one on your account's page at <a href='https://vr.darkride.ai' target='_blank'>vr.darkride.ai</a> and paste it here.",
+          "type": "password",
+          "help": "Links this server to your Darkride account. The <strong>Connect</strong> button above fills it in; you can also make one on your account's page at <a href='https://vr.darkride.ai' target='_blank'>vr.darkride.ai</a> and paste it here. Once saved, it is never shown again: paste a new one to replace it.",
           "advanced": true,
+          "value-hidden": true,
           "backup": false
         },
         {

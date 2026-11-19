@@ -114,8 +114,13 @@ private:
 class WasmInstance {
 public:
     struct Limits {
-        /// The most linear memory the instance may have; growth past it fails inside the module.
+        /// The most linear memory the instance may have; growth past it fails inside the module. An instance has
+        /// one linear memory and one table: a module that declares more is not instantiated.
         int64_t memoryBytes { 256 * 1024 * 1024 };
+        /// The most elements the instance's table may have (the functions a module calls by number: a few hundred
+        /// for the JavaScript guest, under a hundred for a typical Rust script); growth past it fails inside the
+        /// module, a module that declares more is not instantiated.
+        int64_t tableElements { 16 * 1024 };
         /// A call into the instance that runs longer than this is interrupted (a trap, or for a cooperative module
         /// the module's own unwinding); zero is no limit (a requested stop still interrupts the call). The time is
         /// the module's own: what it spends in host functions does not count, so a slow download or a long host

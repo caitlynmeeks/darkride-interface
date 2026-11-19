@@ -65,6 +65,26 @@ Rectangle {
             color: root.ink
             anchors.horizontalCenter: parent.horizontalCenter
         }
+        // where Darkride is made, with the Canarian laurel leaf above the words (the brand's stacked lockup: the leaf
+        // in laurel green, the words in the box's secondary text; the leaf is decoration, the words say it)
+        Item { width: 1; height: 6 }
+        Image {
+            source: "../../../images/canarias-leaf-laurel.svg"
+            width: 20
+            height: 20
+            sourceSize.width: 80    // drawn large, shown small: sharp at any screen scale
+            sourceSize.height: 80
+            mipmap: true
+            anchors.horizontalCenter: parent.horizontalCenter
+        }
+        RobotoRegular {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: "Darkride is made in the Canary Islands, on solar power,\nby Caitlyn Meeks, a small team of AI helpers,\nand brilliant community contributors worldwide."
+            size: 13
+            color: root.muted
+        }
     }
 
     Rectangle {

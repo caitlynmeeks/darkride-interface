@@ -1016,7 +1016,10 @@ void EntityScriptingInterface::deleteEntity(const QUuid& id) {
                 getEntityPacketSender()->queueEraseEntityMessage(id);
             } else {
                 entitiesToDeleteImmediately.push_back(entity);
-                const auto sessionID = DependencyManager::get<NodeList>()->getSessionUUID();
+                // A world's entity in a world loaded from a file: no server deletes its children, so all of them go
+                // with it here (a null id collects every child). Otherwise only the local and my-avatar ones.
+                const QUuid sessionID = entity->isDomainEntity() ? QUuid()
+                                                                 : DependencyManager::get<NodeList>()->getSessionUUID();
                 entity->collectChildrenForDelete(entitiesToDeleteImmediately, sessionID);
                 _entityTree->deleteEntitiesByPointer(entitiesToDeleteImmediately);
             }

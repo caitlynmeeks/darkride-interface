@@ -6,7 +6,7 @@
 # host calls.
 set -e
 D=$(cd "$(dirname "$0")" && pwd)
-for name in orbit faults clicks button; do
+for name in orbit faults clicks button agent; do
     (cd "$D/$name" && cargo build --release --target wasm32-wasip1)
     cp "$D/$name/target/wasm32-wasip1/release/$name.wasm" "$D/$name.wasm"
     echo "$name.wasm: $(wc -c < "$D/$name.wasm") bytes"
