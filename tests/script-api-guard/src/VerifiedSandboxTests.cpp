@@ -1243,6 +1243,9 @@ void VerifiedSandboxTests::testWorldReadsItsOwnAddress() {
     QVERIFY(!chatHeld(busy));
     QVERIFY(addressManager->handleLookupString("hifi://127.0.0.4:40444"));
     QVERIFY(!ScriptApiPolicy::worldAddressIsFixed(world));
+    // the test ends once the last address answer has arrived
+    QTRY_COMPARE(DependencyManager::get<NodeList>()->getDomainHandler().getIP(), QHostAddress("127.0.0.4"));
+    QCoreApplication::processEvents();
     setWorld(PUBLIC_WORLD);
 }
 
