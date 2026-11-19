@@ -49,8 +49,9 @@
     // s: a new instance's server that never comes. The metaverse answers within ~8 min (its front keeps the request
     // open 10 min), so this is only a backstop
     var STARTING_LIMIT = 660;
-    // a place's lookup was refused: because the sign-in ended on the way, or (the first) for a reason not known here
-    var LOOKUP_REFUSED = "Couldn't open that world just now. Try again in a moment.";
+    // a place's lookup was refused: because the sign-in ended on the way, or (lookupRefusedText) for a reason not
+    // known here, which may last (mary, 11-19: so it doesn't say "try again"; Explore opens again by itself)
+    var LOOKUP_REFUSED_NAME_LIMIT = 60;
     var LOOKUP_REFUSED_SIGNED_OUT = "Couldn't open that world: you've been signed out.";
     var FAILED_SHOWN = 3000;      // ms: why a new instance couldn't start, on the screen before it lifts
     // the world a start-up went to (Settings > General > Start in) didn't answer, and the viewer goes to the entry world
@@ -650,12 +651,18 @@
     // when its own current token is refused): "signed out" is said only when someone was signed in as this way began
     // and no one is now; then no Explore after it, as the sign-in screen comes back. Otherwise a sentence that blames
     // no one, and Explore opens again as after any way that failed
+    // with the world's name when it is known: one line and cut short, as a hop started by a world's script names it
+    function lookupRefusedText() {
+        var name = way && way.world ? String(way.world).replace(/\s+/g, " ").trim().slice(0, LOOKUP_REFUSED_NAME_LIMIT) : "";
+        return "Couldn't open " + (name || "that world") + " right now.";
+    }
+
     function onLookupRefused() {
         if (way && !way.left && !way.failed) {
             var signedOut = way.signedInAtStart && !Account.isLoggedIn();
             print("World loading: the place's lookup was refused (" + (signedOut ? "signed out" : "still signed in, or never was") + ")");
             way.starting = false;
-            way.failed = { text: signedOut ? LOOKUP_REFUSED_SIGNED_OUT : LOOKUP_REFUSED, at: Date.now(),
+            way.failed = { text: signedOut ? LOOKUP_REFUSED_SIGNED_OUT : lookupRefusedText(), at: Date.now(),
                            refused: true, signedOut: signedOut };
             tick();
         }
