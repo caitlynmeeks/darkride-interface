@@ -265,12 +265,13 @@ QUrl TextureCache::defaultAmbientUrl() {
 // own resources are answered this way: a picture of that name on someone's own server is theirs.
 static QUrl currentAddressOfFormerDefaultSky(const QUrl& url, image::TextureUsage::Type type) {
     static const QString FORMER_FOLDER { "/images/aurorasky/" };
-    if (!url.path().startsWith(FORMER_FOLDER) || url.scheme() != URL_SCHEME_QRC) {
+    // (the scheme first: an http or atp address, nearly every request, never has its path built here)
+    if (url.scheme() != URL_SCHEME_QRC || !url.path().startsWith(FORMER_FOLDER)) {
         return url;
     }
     static std::once_flag once;
     std::call_once(once, [&url] {
-        qCInfo(materialnetworking) << "A zone or material names the app's former default sky picture" << url.toString()
+        qCInfo(materialnetworking) << "A zone or material names the app's former default sky picture" << url.path()
             << ": the current default sky is shown in its place (a zone's sky set to Inherit does the same)";
     });
     return type == image::TextureUsage::AMBIENT_TEXTURE ? TextureCache::defaultAmbientUrl() : TextureCache::defaultSkyUrl();
