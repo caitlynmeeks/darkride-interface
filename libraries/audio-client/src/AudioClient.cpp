@@ -1521,6 +1521,28 @@ void AudioClient::handleDummyAudioInput() {
     handleAudioInput(audioBuffer);
 }
 
+// MyAvatar calls this on the main thread when a recording starts, pauses or ends on your own avatar. The microphone and
+// the silent dummy frames stand aside at once. The "sending" state (Audio.playingRecording, the mic button's) turns on
+// at the recording's first audio frame (handleRecordedAudioInput) and is cleared here, queued behind the frames already
+// handed to the audio thread, so its last word is always right; a motion-only recording never turns it on.
+void AudioClient::setIsPlayingBackRecording(bool isPlayingBackRecording) {
+    if (_isPlayingBackRecording.exchange(isPlayingBackRecording) == isPlayingBackRecording) {
+        return;
+    }
+    QMetaObject::invokeMethod(this, [this] {
+        if (!_isPlayingBackRecording) {
+            setSendingRecordedAudio(false);
+        }
+    }, Qt::QueuedConnection);
+}
+
+// on the audio thread only; a signal on a change only, never per frame
+void AudioClient::setSendingRecordedAudio(bool sending) {
+    if (_sendingRecordedAudio.exchange(sending) != sending) {
+        emit sendingRecordedAudioChanged(sending);
+    }
+}
+
 // A recording playing on your own avatar (the Recording API's player takes your avatar over). Its audio was recorded
 // after the noise gate, and playing it is your choice, not your live microphone, so mute and the gate don't apply to
 // it; it's sent with echo, so you hear your recording as others do (GitHub #3). The player calls this on the main
@@ -1531,8 +1553,17 @@ void AudioClient::handleRecordedAudioInput(const QByteArray& audio) {
         QMetaObject::invokeMethod(this, [this, audio] { handleRecordedAudioInput(audio); }, Qt::QueuedConnection);
         return;
     }
-    if (_audioPaused || audio.isEmpty()) {
+    if (audio.isEmpty()) {
         return;
+    }
+    if (_audioPaused) {
+        setSendingRecordedAudio(false);  // nothing of it goes out while audio is paused for a world change
+        return;
+    }
+    // the last frames, handed over just before the playback ended, still go out but don't turn the state on again:
+    // the clear queued behind them (setIsPlayingBackRecording) has the last word
+    if (_isPlayingBackRecording) {
+        setSendingRecordedAudio(true);
     }
 
     QByteArray audioBuffer(audio);

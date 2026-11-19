@@ -80,6 +80,10 @@ class Audio : public AudioScriptingInterface, protected ReadWriteLockable {
      * @property {boolean} acousticEchoCancellation - <code>true</code> if acoustic echo cancellation is enabled, otherwise
      *     <code>false</code>. When enabled, sound from the audio output is suppressed when it echos back to the input audio 
      *     signal.
+     * @property {boolean} playingRecording - <code>true</code> while a recording playing on your own avatar (see
+     *     {@link Recording.startPlaying}) is sending its sound to the world, even when your microphone is muted;
+     *     <code>false</code> once it pauses or ends, and for a recording with no sound. <em>Read-only.</em> Not available
+     *     to a world's scripts.
      *
      * @comment The following properties are from AudioScriptingInterface.h.
      * @property {boolean} isStereoInput - <code>true</code> if the input audio is being used in stereo, otherwise
@@ -112,6 +116,7 @@ class Audio : public AudioScriptingInterface, protected ReadWriteLockable {
     Q_PROPERTY(float localInjectorGain READ getLocalInjectorGain WRITE setLocalInjectorGain NOTIFY localInjectorGainChanged)
     Q_PROPERTY(float serverInjectorGain READ getInjectorGain WRITE setInjectorGain NOTIFY serverInjectorGainChanged)
     Q_PROPERTY(float systemInjectorGain READ getSystemInjectorGain WRITE setSystemInjectorGain NOTIFY systemInjectorGainChanged)
+    Q_PROPERTY(bool playingRecording READ isPlayingRecording NOTIFY playingRecordingChanged)
 
 public:
     static QString AUDIO;
@@ -138,6 +143,9 @@ public:
     bool getMutedDesktop() const;
     void setMutedHMD(bool isMuted);
     bool getMutedHMD() const;
+
+    bool isPlayingRecording() const;
+
     void setPTT(bool enabled);
     bool getPTT();
     void setPushingToTalk(bool pushingToTalk);
@@ -499,6 +507,17 @@ signals:
      */
     void pushingToTalkOutputGainDesktopChanged(float gain);
 
+    /**jsdoc
+     * Triggered when a recording playing on your own avatar starts or stops sending its sound: the state of
+     * <code>playingRecording</code>, which a page reads at load. Not available to a world's scripts.
+     * @function Audio.playingRecordingChanged
+     * @param {boolean} playing - <code>true</code> if a recording's sound now goes out from your avatar, otherwise
+     *     <code>false</code>.
+     * @returns {Signal}
+     * @hifi-interface
+     */
+    void playingRecordingChanged(bool playing);
+
 public slots:
 
     /**jsdoc
@@ -511,6 +530,7 @@ public slots:
 
 private slots:
     void setMuted(bool muted);
+    void setPlayingRecording(bool playing);
     void enableNoiseReduction(bool enable);
     void enableWarnWhenMuted(bool enable);
     void enableAcousticEchoCancellation(bool enable);
@@ -538,6 +558,7 @@ private:
     bool _enableWarnWhenMuted { true };
     bool _enableAcousticEchoCancellation { true }; // AudioClient::_isAECEnabled
     bool _contextIsHMD { false };
+    bool _playingRecording { false };  // AudioClient's sending state, mirrored on this (the main) thread
     AudioDevices* getDevices() { return &_devices; }
     AudioDevices _devices;
     Setting::Handle<bool> _mutedDesktopSetting{ QStringList { Audio::AUDIO, "mutedDesktop" }, true };

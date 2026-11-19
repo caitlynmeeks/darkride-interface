@@ -913,6 +913,9 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
     }
     QVERIFY(!ScriptApiPolicy::deniesSignal(appAudio, "mutedByMixer"));
     QVERIFY(!ScriptApiPolicy::deniesPropertyRead(appAudio, "context"));
+    // whether a recording the visitor plays on their own avatar is sending (the mic button's; GitHub #3)
+    QVERIFY(ScriptApiPolicy::deniesPropertyRead(appAudio, "playingRecording"));
+    QVERIFY(ScriptApiPolicy::deniesSignal(appAudio, "playingRecordingChanged"));
     // the app's own classes are listed by name (the test does not link the app)
     QVERIFY(ScriptApiPolicy::allowsClass(&WindowScriptingInterface::staticMetaObject));
     for (const char* member : { "browseChanged", "browseDirChanged", "saveFileChanged", "assetsDirChanged", "promptTextChanged",
