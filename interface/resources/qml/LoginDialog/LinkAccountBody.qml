@@ -143,8 +143,9 @@ Item {
             Item {
                 id: errorContainer
                 width: parent.width
-                // as tall as the sentence, which wraps at the fields' width (one line when it fits)
-                height: Math.max(loginErrorMessageTextMetrics.height, loginErrorMessage.visible ? loginErrorMessage.implicitHeight : 0)
+                // one line's room, whatever the sentence: a longer one wraps at the fields' width and grows upward
+                // into the gap under the wordmark, so the fields never move when a failure appears
+                height: loginErrorMessageTextMetrics.height
                 anchors {
                     bottom: emailField.top;
                     bottomMargin: hifi.dimensions.contentSpacing.y;
@@ -164,6 +165,7 @@ Item {
                     color: "#f4f6f8";
                     width: emailField.width
                     wrapMode: Text.WordWrap
+                    anchors.bottom: parent.bottom
                     font.family: linkAccountBody.fontFamily
                     font.pixelSize: linkAccountBody.textFieldFontSize
                     font.bold: false
