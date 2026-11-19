@@ -29,7 +29,9 @@
 #                                    over; the client's exit status isn't, so the system log's record of its end is
 #                                    read instead (client_exit_line). That record stays in the log's memory for a few
 #                                    seconds only, so a `log stream` started just before the launch catches it as it
-#                                    happens, in <log>.ends (deleted after; the client's own record is in the end line).
+#                                    happens, in <log>.ends (mode 600, the stream's pid in <log>.ends.pid; both deleted
+#                                    after, and the client's own record is in the end line; see client_start's body for
+#                                    a run killed before its end). CLIENT_END_STREAM=0 leaves the stream out.
 #                                    A caller's set -e is switched off for the call and put back after it: one grep
 #                                    finding nothing would otherwise end the caller before the end lines (11-18).
 #                                    A release build (bundle id com.tivolicloud.interface: 1.0.x, PRODUCTION builds)
@@ -437,14 +439,32 @@ _client_start_run() {
     [ -z "$_wallhome" ] || set -- --env "CFFIXED_USER_HOME=$_wallhome" "$@"
     # RunningBoard's record of the client's end, and its helpers' lines, as they happen (see client_exit_line): every
     # app's end record goes in, as the client's pid isn't known yet; the file is deleted once read. Started before the
-    # launch, and the launch waits (up to 3 s) for its first line, so even a client that quits at once is caught
-    : > "$_log.ends"
-    /usr/bin/log stream --style compact --predicate \
-        '(process == "runningboardd" AND eventMessage CONTAINS "termination reported by launchd") OR ((process == "VTDecoderXPCService" OR process == "VTEncoderXPCService" OR process == "com.apple.SafariPlatformSupport.Helper" OR process == "MTLCompilerService") AND eventMessage CONTAINS "client process (pid ")' \
-        > "$_log.ends" 2>/dev/null &
-    _streamer=$!
-    _i=0
-    while [ ! -s "$_log.ends" ] && [ "$_i" -lt 30 ] && kill -0 "$_streamer" 2>/dev/null; do _i=$((_i + 1)); sleep 0.1; done
+    # launch, and the launch waits (up to 3 s) for its first line, so even a client that quits at once is caught.
+    # Bounded for a runner killed before its end step (security, 11-19): the file is the user's alone (mode 600), the
+    # stream ends by itself 2 minutes after CLIENT_TIMEOUT (60 minutes without one, performance's MUST; a longer
+    # client's record then comes from `log show`), and the next client_start in the same folder stops a stream whose
+    # shell has gone (re-parented to launchd, pid 1) and removes its file; a live one (another client of the same run)
+    # is left alone. CLIENT_END_STREAM=0: no stream and no file, the record from `log show` alone (performance, to take
+    # it out of one side of a pair without a code change)
+    find "$(dirname "$_log")" -maxdepth 1 -name '*.ends.pid' 2>/dev/null | while IFS= read -r _old; do
+        _opid=$(cat "$_old" 2>/dev/null) || :
+        if [ -n "$_opid" ] && ps -ww -o command= -p "$_opid" 2>/dev/null | grep -q '^/usr/bin/log stream .*termination reported by launchd'; then
+            [ "$(ps -o ppid= -p "$_opid" 2>/dev/null | tr -d ' ')" = 1 ] || continue
+            kill "$_opid" 2>/dev/null && echo "client_start: stopped log stream $_opid, left running by an earlier client_start killed before its end step" >&2
+        fi
+        rm -f "${_old%.pid}" "$_old" && echo "client_start: removed ${_old%.pid}, left by an earlier client_start killed before its end step" >&2
+    done
+    _streamer=""
+    if [ "${CLIENT_END_STREAM:-1}" != 0 ]; then
+        (umask 077 && : > "$_log.ends")
+        /usr/bin/log stream --style compact --timeout "$(( ${CLIENT_TIMEOUT:-3480} + 120 ))s" --predicate \
+            '(process == "runningboardd" AND eventMessage CONTAINS "termination reported by launchd") OR ((process == "VTDecoderXPCService" OR process == "VTEncoderXPCService" OR process == "com.apple.SafariPlatformSupport.Helper" OR process == "MTLCompilerService") AND eventMessage CONTAINS "client process (pid ")' \
+            > "$_log.ends" 2>/dev/null &
+        _streamer=$!
+        echo "$_streamer" > "$_log.ends.pid"
+        _i=0
+        while [ ! -s "$_log.ends" ] && [ "$_i" -lt 30 ] && kill -0 "$_streamer" 2>/dev/null; do _i=$((_i + 1)); sleep 0.1; done
+    fi
     : > "$_log"
     if [ -n "${CLIENT_FOREGROUND:-}" ]; then
         # in front, for a client someone plays: macOS and Qt activate it as a normal launch would
@@ -490,8 +510,10 @@ _client_start_run() {
     [ -z "$_watch" ] || kill "$_watch" 2>/dev/null
     [ -z "$_cpid" ] || client_exit_line "$_cpid" "$_log" "$_since"
     [ -z "$_cpid" ] || stop_client_helpers "$_cpid" "$_since" "$_log.ends"
-    kill "$_streamer" 2>/dev/null; wait "$_streamer" 2>/dev/null
-    rm -f "$_log.ends"
+    if [ -n "$_streamer" ]; then
+        kill "$_streamer" 2>/dev/null; wait "$_streamer" 2>/dev/null
+        rm -f "$_log.ends" "$_log.ends.pid"
+    fi
     if [ -z "$_cpid" ]; then
         echo "client_start: no client started from $_app (open's status $_status); see above and $_log" >&2
         [ "$_status" != 0 ] || _status=1
