@@ -249,16 +249,45 @@ namespace std {
     };
 }
 
+QUrl TextureCache::defaultSkyUrl() {
+    return PathUtils::resourcesUrl("images/darkride-sky/darkride-sky-1115.texmeta.json");
+}
+
+QUrl TextureCache::defaultAmbientUrl() {
+    return PathUtils::resourcesUrl("images/darkride-sky/gradient-1115.texmeta.json");
+}
+
+// Until 1.1.5 the app's default sky was a picture kept in its resources at images/aurorasky/, and a world's zone could
+// name it by that address (qrc:///images/aurorasky/aurorasky.texmeta.json). The picture left the app with 1.1.5. Such
+// an address now answers with today's default, paired as the default lighting pairs them: the star chart where a sky
+// is asked for, the plain gradient where an ambient map is (a zone with no ambient picture of its own borrows its
+// sky's address, so it is lit by the gradient too). No world loses its sky; nobody has to edit a zone. Only the app's
+// own resources are answered this way: a picture of that name on someone's own server is theirs.
+static QUrl currentAddressOfFormerDefaultSky(const QUrl& url, image::TextureUsage::Type type) {
+    static const QString FORMER_FOLDER { "/images/aurorasky/" };
+    if (!url.path().startsWith(FORMER_FOLDER) || url.scheme() != URL_SCHEME_QRC) {
+        return url;
+    }
+    static std::once_flag once;
+    std::call_once(once, [&url] {
+        qCInfo(materialnetworking) << "A zone or material names the app's former default sky picture" << url.toString()
+            << ": the current default sky is shown in its place (a zone's sky set to Inherit does the same)";
+    });
+    return type == image::TextureUsage::AMBIENT_TEXTURE ? TextureCache::defaultAmbientUrl() : TextureCache::defaultSkyUrl();
+}
+
 ScriptableResource* TextureCache::prefetch(const QUrl& url, int type, int maxNumPixels, image::ColorChannel sourceChannel) {
     auto byteArray = QByteArray();
     TextureExtra extra = { (image::TextureUsage::Type)type, byteArray, maxNumPixels, sourceChannel };
-    return ResourceCache::prefetch(url, &extra, std::hash<TextureExtra>()(extra));
+    return ResourceCache::prefetch(currentAddressOfFormerDefaultSky(url, (image::TextureUsage::Type)type), &extra,
+                                   std::hash<TextureExtra>()(extra));
 }
 
-NetworkTexturePointer TextureCache::getTexture(const QUrl& url, image::TextureUsage::Type type, const QByteArray& content, int maxNumPixels, image::ColorChannel sourceChannel) {
-    if (url.scheme() == RESOURCE_SCHEME) {
-        return getResourceTexture(url);
+NetworkTexturePointer TextureCache::getTexture(const QUrl& askedUrl, image::TextureUsage::Type type, const QByteArray& content, int maxNumPixels, image::ColorChannel sourceChannel) {
+    if (askedUrl.scheme() == RESOURCE_SCHEME) {
+        return getResourceTexture(askedUrl);
     }
+    const QUrl url = currentAddressOfFormerDefaultSky(askedUrl, type);
     auto modifiedUrl = url;
     if (type == image::TextureUsage::SKY_TEXTURE) {
         QUrlQuery query { url.query() };
