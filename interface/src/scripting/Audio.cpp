@@ -50,6 +50,10 @@ Audio::Audio() : _devices(_contextIsHMD) {
     enableWarnWhenMuted(enableWarnWhenMutedSetting.get());
     enableAcousticEchoCancellation(enableAcousticEchoCancellationSetting.get());
     onContextChanged();
+    // a recording's sound going out from your avatar (the mic button shows it, even when muted); the client's signal
+    // comes from the audio thread and lands here on this thread; connected before the read, for a page loaded later
+    connect(client, &AudioClient::sendingRecordedAudioChanged, this, &Audio::setPlayingRecording);
+    setPlayingRecording(client->getSendingRecordedAudio());
 }
 
 bool Audio::startRecording(const QString& filepath) {
@@ -590,4 +594,23 @@ void Audio::setPushingToTalkOutputGainDesktop(float gain) {
 
 float Audio::getPushingToTalkOutputGainDesktop() {
     return resultWithReadLock<float>([&] { return _pttOutputGainDesktop; });
+}
+
+bool Audio::isPlayingRecording() const {
+    return resultWithReadLock<bool>([&] {
+        return _playingRecording;
+    });
+}
+
+void Audio::setPlayingRecording(bool playing) {
+    bool changed = resultWithWriteLock<bool>([&] {
+        if (_playingRecording == playing) {
+            return false;
+        }
+        _playingRecording = playing;
+        return true;
+    });
+    if (changed) {
+        emit playingRecordingChanged(playing);
+    }
 }

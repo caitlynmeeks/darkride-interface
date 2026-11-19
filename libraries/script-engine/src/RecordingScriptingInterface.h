@@ -70,6 +70,10 @@ public slots:
 
     /**jsdoc
      * Starts playing the recording currently loaded or paused.
+     * <p>While a recording plays on your own avatar, other people hear its sound even when your microphone is muted: mute
+     * turns off only your live microphone. Your live microphone isn't sent while a recording plays, even unmuted (a
+     * motion-only recording too); your voice comes back when the recording pauses or stops. A recording with no sound
+     * (motion only) sends no sound while it plays.</p>
      * @function Recording.startPlaying
      */
     void startPlaying();
