@@ -8,7 +8,8 @@ Overlay {
     Rectangle {
         id: background;
         anchors.fill: parent
-        color: "#B2000000"
+        // solid unless the script sets backgroundAlpha itself: words keep their contrast over a bright sky
+        color: "#FF000000"
 
         Text {
             id: textField;

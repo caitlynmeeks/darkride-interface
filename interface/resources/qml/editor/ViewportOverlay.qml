@@ -89,7 +89,7 @@ Item {
                     } else {
                         ctx.lineWidth = 1.5;
                         ctx.strokeStyle = color;
-                        ctx.fillStyle = Qt.rgba(0.18, 0.18, 0.18, 0.85);
+                        ctx.fillStyle = Qt.rgba(0.18, 0.18, 0.18, 1.0);
                         ctx.beginPath();
                         ctx.arc(t.x, t.y, gizmo.tipRadius * 0.7, 0, 2 * Math.PI);
                         ctx.fill();
@@ -142,7 +142,7 @@ Item {
         width: speedText.implicitWidth + 16
         height: 22
         radius: 3
-        color: Qt.rgba(0.16, 0.16, 0.16, 0.8)
+        color: Qt.rgba(0.16, 0.16, 0.16, 1.0) // solid: words never sit on a see-through fill over the 3D view
         Text {
             id: speedText
             anchors.centerIn: parent

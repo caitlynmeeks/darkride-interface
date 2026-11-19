@@ -21,7 +21,7 @@ Hifi.Tooltip {
 
     Rectangle {
         id: border
-        color: "#BF000000"
+        color: "#171b2d" // solid: words never sit on a see-through fill over the 3D view
         width: 330
         height: col.height + hifi.layout.spacing * 2
 
