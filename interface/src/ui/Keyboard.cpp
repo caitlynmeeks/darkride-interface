@@ -1013,6 +1013,10 @@ void Keyboard::loadKeyboardFile(const QString& keyboardFile) {
         _ignoreItemsLock.withWriteLock([&] {
             _itemsToIgnore.insert(_textDisplay.entityID);
             _itemsToIgnore.insert(_anchor.entityID);
+            // the plate behind the keys too: a press between keys would tell a script where on the keyboard it landed
+            if (!_backPlate.entityID.isNull()) {
+                _itemsToIgnore.insert(_backPlate.entityID);
+            }
         });
         _layerIndex = 0;
         addIncludeItemsToMallets();
