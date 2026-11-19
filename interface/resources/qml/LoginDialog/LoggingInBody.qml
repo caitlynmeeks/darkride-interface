@@ -98,6 +98,8 @@ Item {
     //   "serverTrouble": the server answered with an error of its own
     //   "tooManyTries": the server is refusing sign-ins for a while after too many in a short time; waitMinutes is
     //       the wait it asked (LoginDialog.failureWaitMinutes: 1 to 15), 0 or left out when it said none
+    //   "busy": the sign-in server is busy for a moment and asks for another try shortly; waitMinutes as above,
+    //       where 0 or left out means under half a minute
     function failureWords(reason, waitMinutes) {
         switch (reason) {
             case "cantReach":
@@ -116,6 +118,12 @@ Item {
                     : minutes === 1 ? "Wait a minute" : "Wait " + Math.min(minutes, 15) + " minutes";
                 return "Couldn't sign in: too many tries in a short time. " + wait
                     + ", then try again, or reset your password from darkride.ai.";
+            case "busy":
+                // nothing wrong with the name or password, and nothing to fix: only a short wait
+                var busyMinutes = Math.floor(Number(waitMinutes));
+                var busyWait = !(busyMinutes >= 1) ? "Wait a few seconds"
+                    : busyMinutes === 1 ? "Wait a minute" : "Wait " + Math.min(busyMinutes, 15) + " minutes";
+                return "Couldn't sign in: Darkride's sign-in is busy right now. " + busyWait + ", then try again.";
             default:
                 return "Username or password is incorrect.";
         }

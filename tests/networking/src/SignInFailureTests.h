@@ -31,6 +31,8 @@ private slots:
     void theServersOwnTroubleSaysSo();
     void tooManyTriesSaysSo();
     void tooManyTriesSaysTheWaitAsked();
+    void aBusyServerSaysSoWithItsWait();
+    void onlyABusyReasonOnA429Or5xxSaysBusy();
     void aGoodAnswerSignsIn();
     void aServerThatNeverAnswersSaysCantReachInTime();
 

@@ -156,16 +156,21 @@ void LoginDialog::dismissLoginDialog() {
 }
 
 void LoginDialog::noteLoginFailure(int reason) {
-    static const char* const NAMES[] = { "", "refused", "cantReach", "notDarkride", "serverTrouble", "tooManyTries" };
-    const QString name = reason >= 1 && reason <= 5 ? QString::fromLatin1(NAMES[reason]) : QString();
+    static const char* const NAMES[] = { "", "refused", "cantReach", "notDarkride", "serverTrouble", "tooManyTries",
+                                         "busy" };
+    const int TOO_MANY_TRIES = 5;
+    const int BUSY = 6;
+    const QString name = reason >= 1 && reason <= BUSY ? QString::fromLatin1(NAMES[reason]) : QString();
     // the wait asked with "too many tries", as the website words it: up to a minute is "a minute" (1), longer is
-    // whole minutes rounded up; 0 when the server said none. The account manager sets its seconds before this signal
+    // whole minutes rounded up; 0 when the server said none. With "busy" a wait under half a minute (or none said)
+    // is 0, which the form words as "a few seconds". The account manager sets its seconds before this signal
     int minutes = 0;
-    if (reason == 5) {
+    if (reason == TOO_MANY_TRIES || reason == BUSY) {
         const int SECONDS_PER_MINUTE = 60;
         const int MAX_WAIT_MINUTES = 15;
+        const int BUSY_FEW_SECONDS_BELOW = 30;
         const int seconds = DependencyManager::get<AccountManager>()->loginRetryAfterSeconds();
-        if (seconds > 0) {
+        if (seconds > 0 && !(reason == BUSY && seconds < BUSY_FEW_SECONDS_BELOW)) {
             minutes = qBound(1, (seconds + SECONDS_PER_MINUTE - 1) / SECONDS_PER_MINUTE, MAX_WAIT_MINUTES);
         }
     }

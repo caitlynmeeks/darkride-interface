@@ -753,18 +753,25 @@ void AccountManager::requestAccessTokenFinished() {
         failSignIn(CantReach, requestReply->errorString());
         return;
     }
-    if (status == 429) {
-        // a limiter's answer, whatever its body (one in front of the server may not send JSON); the wait it asks is
-        // taken only from a JSON answer's whole number of seconds
-        int retryAfter = 0;
+    // the wait an answer asks: only a JSON answer's whole number of seconds, at most MAX_RETRY_AFTER_SECONDS; else none
+    auto retryAfterAsked = [&]() {
         const QJsonValue asked = rootObject["retry_after"];
         if (jsonResponse.isObject() && asked.isDouble()) {
             const double seconds = asked.toDouble();
             if (seconds >= 1.0 && seconds == std::floor(seconds)) {
-                retryAfter = (int)std::min(seconds, (double)MAX_RETRY_AFTER_SECONDS);
+                return (int)std::min(seconds, (double)MAX_RETRY_AFTER_SECONDS);
             }
         }
-        failSignIn(TooManyTries, "HTTP 429", retryAfter);
+        return 0;
+    };
+    if ((status == 429 || status >= 500) && jsonResponse.isObject() && rootObject["reason"].toString() == "busy") {
+        // the sign-in server busy for a moment, as it says itself: nothing about the caller or the account
+        failSignIn(Busy, QString("HTTP %1, busy").arg(status), retryAfterAsked());
+        return;
+    }
+    if (status == 429) {
+        // a limiter's answer, whatever its body (one in front of the server may not send JSON)
+        failSignIn(TooManyTries, "HTTP 429", retryAfterAsked());
         return;
     }
     if (!jsonResponse.isObject()) {
