@@ -35,6 +35,8 @@ Item {
     property bool punctuationMode: false
 
     property string errorString: errorString
+    // what was typed in the name field before a sign-in that failed: put back, so only the password is typed again
+    property string typedName: ""
     property bool lostFocus: false
 
     readonly property bool loginDialogPoppedUp: loginDialog.getLoginDialogPoppedUp()
@@ -80,7 +82,8 @@ Item {
 
     function login() {
         loginDialog.login(emailField.text, passwordField.text);
-        bodyLoader.setSource("LoggingInBody.qml", { "loginDialog": loginDialog, "root": root, "bodyLoader": bodyLoader });
+        bodyLoader.setSource("LoggingInBody.qml", { "loginDialog": loginDialog, "root": root, "bodyLoader": bodyLoader,
+            "typedName": emailField.text });
     }
 
     function init() {
@@ -106,6 +109,9 @@ Item {
         emailField.placeholderText = "Username or Email";
         var savedUsername = Settings.getValue("keepMeLoggedIn/savedUsername", "");
         emailField.text = keepMeLoggedInCheckbox.checked ? savedUsername === "Unknown user" ? "" : savedUsername : "";
+        if (typedName !== "") {
+            emailField.text = typedName;
+        }
         if (emailField.text === "" && endedName !== "") {
             emailField.text = endedName;
         }

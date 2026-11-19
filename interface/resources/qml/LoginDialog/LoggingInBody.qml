@@ -87,6 +87,8 @@ Item {
     }
     // opened by the form when a sign-in it had given up on came through after all: straight to the result
     property bool alreadySignedIn: false
+    // the name as typed, kept for the form should the sign-in fail (the password is never kept)
+    property string typedName: ""
 
     // The form's sentence for each reason a sign-in failed (mary's words, ERROR-MESSAGES.md: what happened, why, what
     // to do next). Only these sentences are shown: nothing a server sent.
@@ -118,7 +120,7 @@ Item {
         stillWaitingTimer.stop();
         loggingInSpinner.visible = false;
         bodyLoader.setSource("LinkAccountBody.qml", { "loginDialog": loginDialog, "root": root, "bodyLoader": bodyLoader,
-            "errorString": words });
+            "errorString": words, "typedName": typedName });
     }
 
     function init() {
