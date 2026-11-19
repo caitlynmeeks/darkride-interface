@@ -30,6 +30,11 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <QRect>
+#include <QString>
+#include <QUuid>
+#include <type_traits>
+
 #include <AACube.h>
 
 #include "EntityItemID.h"
@@ -40,8 +45,21 @@
 // The edit decoders below take only finite numbers: an edit holding a NaN or an infinity in any float, vector,
 // rotation, cube or list of them is refused, from every sender (the entity server never stores one). The decoder
 // reads such an edit to its end and applies nothing of it (EntityItemProperties::noteNotFiniteInEdit), so the edit is
-// refused alone and the next edit in its packet is read. A value with no float in it is always finite.
-template <typename T> inline bool isFiniteEditValue(const T&) { return true; }
+// refused alone and the next edit in its packet is read.
+// The types with no float in them are named, so a type holding one that a read macro starts using fails to compile
+// here instead of passing unchecked: integers, enums and the types below.
+template <typename T>
+inline typename std::enable_if<std::is_integral<T>::value || std::is_enum<T>::value, bool>::type
+isFiniteEditValue(const T&) {
+    return true;
+}
+inline bool isFiniteEditValue(const QString&) { return true; }
+inline bool isFiniteEditValue(const QUuid&) { return true; }
+inline bool isFiniteEditValue(const QRect&) { return true; }
+inline bool isFiniteEditValue(const glm::u8vec3&) { return true; }
+// a byte array on purpose: an edit's byte arrays are the simulation owner (an id and a priority), an entity's action
+// data and a line's packed normals and colours, each read by its own decoder afterwards
+inline bool isFiniteEditValue(const QByteArray&) { return true; }
 inline bool isFiniteEditValue(float v) { return std::isfinite(v); }
 inline bool isFiniteEditValue(double v) { return std::isfinite(v); }
 inline bool isFiniteEditValue(const glm::vec2& v) { return std::isfinite(v.x) && std::isfinite(v.y); }
