@@ -24,6 +24,7 @@ private slots:
     void refusesStringBeyondFile();
     void refusesArrayHeaderCutShort();
     void comparesTextAndBytesByCharacters();
+    void textureNameEndsAtItsZeroByte();
 };
 
 #endif // hifi_FBXArrayTests_h

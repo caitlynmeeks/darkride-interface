@@ -11,6 +11,9 @@
 #include <climits>
 
 #include <QtCore/QBuffer>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 
 #include <FBXSerializer.h>
 
@@ -188,3 +191,29 @@ void FBXArrayTests::comparesTextAndBytesByCharacters() {
     QVERIFY(root.children[0].properties[0] == "Mesh");
 }
 
+
+// A binary file stores a texture's name as "file9", a zero byte, 0x01 and "Texture". The name a model's textures
+// property matches is the part before the zero byte, on Qt 6 as on Qt 5 (Qt 6's QString keeps a byte array's zero
+// bytes: #172, an override by name matched no texture of a binary FBX model). Read from the app's own key model, whose
+// two textures the keyboard overrides by those names.
+void FBXArrayTests::textureNameEndsAtItsZeroByte() {
+    QFile file(QFileInfo(__FILE__).dir().filePath("../../../interface/resources/meshes/keyboard/SM_key.fbx"));
+    QVERIFY2(file.open(QIODevice::ReadOnly), "the key model is not where this test looks for it");
+    const HFMModel::Pointer model = FBXSerializer().read(file.readAll(), hifi::VariantMultiHash(), QUrl("file:///SM_key.fbx"));
+    QVERIFY(model);
+    QStringList names;
+    for (const auto& material : model->materials) {
+        for (const hfm::Texture* texture : { &material.albedoTexture, &material.emissiveTexture, &material.normalTexture,
+                                             &material.roughnessTexture, &material.metallicTexture,
+                                             &material.occlusionTexture }) {
+            if (!texture->name.isEmpty()) {
+                names << texture->name;
+            }
+        }
+    }
+    QVERIFY(names.contains("file9"));
+    QVERIFY(names.contains("file10"));
+    for (const QString& name : names) {
+        QVERIFY2(!name.contains(QChar('\0')), "a texture name holds a zero byte");
+    }
+}
