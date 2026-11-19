@@ -271,7 +271,8 @@ static QUrl currentAddressOfFormerDefaultSky(const QUrl& url, image::TextureUsag
     }
     static std::once_flag once;
     std::call_once(once, [&url] {
-        qCInfo(materialnetworking) << "A zone or material names the app's former default sky picture" << url.path()
+        // (a warning: the app's log shows no info lines unless Verbose Logging is on, and a builder should see this one)
+        qCWarning(materialnetworking) << "A zone or material names the app's former default sky picture" << url.path()
             << ": the current default sky is shown in its place (a zone's sky set to Inherit does the same)";
     });
     return type == image::TextureUsage::AMBIENT_TEXTURE ? TextureCache::defaultAmbientUrl() : TextureCache::defaultSkyUrl();
