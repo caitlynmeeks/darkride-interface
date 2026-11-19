@@ -119,6 +119,28 @@ QStringList signInAt(const QUrl& url, int waitMs = WAIT_MS) {
     return said;
 }
 
+// tokens given at launch (--tokens), with `url` as the account's address: what the account manager said, in order
+QStringList tokensAtLaunch(const QUrl& url, const QString& tokens, bool* signedIn = nullptr) {
+    // a path of its own for each call: the account file is keyed by the address, so no account another row saved
+    // (a stand-in's port can come round again) is loaded here
+    static int launches = 0;
+    QUrl ownURL = url;
+    ownURL.setPath(QString("/launch-%1").arg(++launches));
+    AccountManager accountManager;
+    accountManager.setAuthURL(ownURL);
+    QStringList said;
+    QObject::connect(&accountManager, &AccountManager::loginFailedBecause,
+                     [&said](int reason) { said << QString("because %1").arg(reason); });
+    QObject::connect(&accountManager, &AccountManager::loginFailed, [&said] { said << "failed"; });
+    QObject::connect(&accountManager, &AccountManager::loginComplete, [&said] { said << "complete"; });
+    accountManager.setAccessTokens(tokens);
+    QTest::qWait(SETTLE_MS);
+    if (signedIn) {
+        *signedIn = accountManager.isLoggedIn();
+    }
+    return said;
+}
+
 // password sign-ins against each address in turn, on one account manager: the wait it says at each loginFailedBecause
 QList<int> waitsSaid(const QList<QUrl>& urls) {
     AccountManager accountManager;
@@ -268,4 +290,29 @@ void SignInFailureTests::aServerThatNeverAnswersSaysCantReachInTime() {
     QCOMPARE(said, failedBecause(AccountManager::CantReach));
     QVERIFY2(took >= AccountManager::SIGN_IN_TIMEOUT_MS - 500 && took <= AccountManager::SIGN_IN_TIMEOUT_MS + 3000,
              qPrintable(QString("took %1 ms").arg(took)));
+}
+
+void SignInFailureTests::tokensAtLaunchWithoutAllTheirPartsSayNothing() {
+    // the test harnesses start with --tokens "{}": signed out, no sign-in screen, and no "Sign-in failed" (#187)
+    StandIn standIn(answer(200, NEW_TOKEN));
+    for (const QString& tokens : { QString("{}"), QString(), QString("not json"),
+                                   QString(R"({"access_token":"tok-2","expires_in":2592000})") }) {
+        bool signedIn = true;
+        QCOMPARE(tokensAtLaunch(standIn.url(), tokens, &signedIn), QStringList());
+        QVERIFY2(!signedIn, qPrintable(tokens));
+    }
+}
+
+void SignInFailureTests::wholeTokensAtLaunchSignIn() {
+    StandIn standIn(answer(200, NEW_TOKEN));
+    bool signedIn = false;
+    QCOMPARE(tokensAtLaunch(standIn.url(), NEW_TOKEN, &signedIn), QStringList { "complete" });
+    QVERIFY(signedIn);
+}
+
+void SignInFailureTests::tokensAtLaunchWithAnErrorStillFail() {
+    StandIn standIn(answer(200, NEW_TOKEN));
+    QCOMPARE(tokensAtLaunch(standIn.url(), REFUSED_GRANT), failedBecause(AccountManager::WrongNameOrPassword));
+    QCOMPARE(tokensAtLaunch(standIn.url(), R"({"error":"temporarily_unavailable"})"),
+             failedBecause(AccountManager::ServerTrouble));
 }

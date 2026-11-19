@@ -710,7 +710,9 @@ void AccountManager::setAccessTokens(const QString& response) {
 
         if (!rootObject.contains("access_token") || !rootObject.contains("expires_in")
             || !rootObject.contains("token_type")) {
-            failSignIn(NotDarkride, "a token answer missing one or more expected values");
+            // tokens given at launch (--tokens), not a sign-in: "{}" means start signed out with no sign-in screen
+            // (the test harnesses), so nothing failed and no failure is said (#187)
+            qCDebug(networking) << "Tokens given at launch are missing one or more expected values: not signed in.";
         } else {
             // clear the path from the response URL so we have the right root URL for this access token
             QUrl rootURL = rootObject.contains("url") ? rootObject["url"].toString() : _authURL;

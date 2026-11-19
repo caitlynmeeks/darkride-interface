@@ -35,6 +35,9 @@ private slots:
     void onlyABusyReasonOnA429Or5xxSaysBusy();
     void aGoodAnswerSignsIn();
     void aServerThatNeverAnswersSaysCantReachInTime();
+    void tokensAtLaunchWithoutAllTheirPartsSayNothing();
+    void wholeTokensAtLaunchSignIn();
+    void tokensAtLaunchWithAnErrorStillFail();
 
 private:
     QTemporaryDir _appData;
