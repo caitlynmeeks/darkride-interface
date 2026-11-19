@@ -257,6 +257,12 @@ glm::vec3 EntityDynamicInterface::extractVec3Argument(QString objectName, QVaria
         return glm::vec3(0.0f);
     }
 
+    if (std::abs(x) > MAX_ACTION_DATA_LENGTH || std::abs(y) > MAX_ACTION_DATA_LENGTH || std::abs(z) > MAX_ACTION_DATA_LENGTH) {
+        // larger than any vector in action data may be (ActionDataCheck.h): not taken, as a value that isn't finite
+        ok = false;
+        return glm::vec3(0.0f);
+    }
+
     return glm::vec3(x, y, z);
 }
 
@@ -395,7 +401,24 @@ QDataStream& operator<<(QDataStream& stream, const EntityDynamicType& entityDyna
 QDataStream& operator>>(QDataStream& stream, EntityDynamicType& entityDynamicType) {
     quint16 dynamicTypeAsInt;
     stream >> dynamicTypeAsInt;
-    entityDynamicType = (EntityDynamicType)dynamicTypeAsInt;
+    // the number is only a number in the bytes: it becomes a type when it is one of the types, and no type otherwise
+    switch (dynamicTypeAsInt) {
+        case DYNAMIC_TYPE_OFFSET:
+        case DYNAMIC_TYPE_SPRING:
+        case DYNAMIC_TYPE_TRACTOR:
+        case DYNAMIC_TYPE_HOLD:
+        case DYNAMIC_TYPE_TRAVEL_ORIENTED:
+        case DYNAMIC_TYPE_HINGE:
+        case DYNAMIC_TYPE_FAR_GRAB:
+        case DYNAMIC_TYPE_SLIDER:
+        case DYNAMIC_TYPE_BALL_SOCKET:
+        case DYNAMIC_TYPE_CONE_TWIST:
+            entityDynamicType = (EntityDynamicType)dynamicTypeAsInt;
+            break;
+        default:
+            entityDynamicType = DYNAMIC_TYPE_NONE;
+            break;
+    }
     return stream;
 }
 

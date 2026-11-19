@@ -109,12 +109,17 @@ bool ObjectActionOffset::updateArguments(QVariantMap arguments) {
             EntityDynamicInterface::extractFloatArgument("offset action", arguments, "linearTimeScale", ok, false);
         if (!ok) {
             linearTimeScale = _linearTimeScale;
+        } else {
+            // the step divides by the time scale: held to the limit the tractor holds its own to (ActionDataCheck.h)
+            const float MIN_LINEAR_TIMESCALE = 0.1f;
+            linearTimeScale = glm::max(MIN_LINEAR_TIMESCALE, glm::abs(linearTimeScale));
         }
 
         ok = true;
         linearDistance =
             EntityDynamicInterface::extractFloatArgument("offset action", arguments, "linearDistance", ok, false);
-        if (!ok) {
+        if (!ok || glm::abs(linearDistance) > MAX_ACTION_DATA_LENGTH) {
+            // not given, not a finite number, or larger than a length in action data may be: the one held stays
             linearDistance = _linearDistance;
         }
 

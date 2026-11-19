@@ -73,6 +73,9 @@ public:
     /// true when every field asked for so far was there and nothing follows the last one read
     bool readWhole() const { return _stream.status() == QDataStream::Ok && _stream.atEnd(); }
 
+    /// true when a field asked for was not there: the bytes ended before it
+    bool cutShort() const { return _stream.status() != QDataStream::Ok; }
+
 private:
     template <typename T> ActionDataReader& unchecked(T& value) {
         _stream >> value;

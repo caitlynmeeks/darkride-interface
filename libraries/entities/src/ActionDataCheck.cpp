@@ -34,7 +34,7 @@ const quint16 VERSION_WITH_UNUSED_PARAMETERS = 1;   // the hinge and the cone tw
 const quint16 HINGE_VERSION = 2;
 const quint16 CONE_TWIST_VERSION = 2;
 
-// what the argument readers of the tractor, far grab, hold and travel-oriented actions hold a time scale to
+// what the argument readers of the offset, tractor, far grab, hold and travel-oriented actions hold a time scale to
 const float MIN_ACTION_TIMESCALE = 0.1f;
 
 // how far from 1 a rotation's squared length may be: what float arithmetic leaves of a normalized rotation, and room
@@ -52,11 +52,21 @@ public:
         }
         return *this;
     }
+    // every vector in action data comes through here, so none is without the size limit
     Walk& vectors(int count) {
         glm::vec3 vector;
         for (int i = 0; i < count; i++) {
             _reader >> vector;
+            within(vector.x);
+            within(vector.y);
+            within(vector.z);
         }
+        return *this;
+    }
+    Walk& length() {
+        float length;
+        _reader >> length;
+        within(length);
         return *this;
     }
     Walk& rotation() {
@@ -64,13 +74,18 @@ public:
         _reader >> rotation;
         // written so that a length that isn't a number fails it too
         const float lengthSquared = glm::dot(rotation, rotation);
-        _ok = _ok && (std::abs(lengthSquared - 1.0f) <= UNIT_LENGTH_TOLERANCE);
+        if (!(std::abs(lengthSquared - 1.0f) <= UNIT_LENGTH_TOLERANCE)) {
+            failed(ActionDataNotSound::ROTATION);
+        }
         return *this;
     }
     Walk& timeScale() {
         float timeScale;
         _reader >> timeScale;
-        _ok = _ok && (timeScale >= MIN_ACTION_TIMESCALE);
+        // written so that a time scale that isn't a number fails it too
+        if (!(timeScale >= MIN_ACTION_TIMESCALE)) {
+            failed(ActionDataNotSound::TIME_SCALE);
+        }
         return *this;
     }
     Walk& flag() {
@@ -95,52 +110,89 @@ public:
         return *this;
     }
 
-    // every field was there, nothing follows the last one, and every rule held
-    bool sound() const { return _ok && _reader.allFinite() && _reader.readWhole(); }
+    // every field was there, every number is finite, every named rule held and nothing follows the last field; when
+    // not, why is given the first of these that failed, in that order (what was read after the bytes ended is not a
+    // value from them, so a missing field is named before anything else)
+    bool sound(QString* why) const {
+        const char* reason = nullptr;
+        if (_reader.cutShort()) {
+            reason = ActionDataNotSound::CUT_SHORT;
+        } else if (!_reader.allFinite()) {
+            reason = ActionDataNotSound::NUMBER;
+        } else if (_failed) {
+            reason = _failed;
+        } else if (!_reader.readWhole()) {
+            reason = ActionDataNotSound::TRAILING;
+        }
+        return reason ? notSound(why, reason) : true;
+    }
+
+    static bool notSound(QString* why, const char* reason) {
+        if (why) {
+            *why = reason;
+        }
+        return false;
+    }
 
 private:
+    void failed(const char* reason) {
+        if (!_failed) {
+            _failed = reason;
+        }
+    }
+    // written so that a value that isn't a number fails it too
+    void within(float value) {
+        if (!(std::abs(value) <= MAX_ACTION_DATA_LENGTH)) {
+            failed(ActionDataNotSound::SIZE);
+        }
+    }
+
     ActionDataReader& _reader;
-    bool _ok { true };
+    const char* _failed { nullptr };   // the first named rule (a rotation's, a time scale's, a size's) that didn't hold
 };
 
 }
 
-bool actionEntryIsSound(const QByteArray& entry) {
+bool actionEntryIsSound(const QByteArray& entry, QString* why) {
     ActionDataReader reader(entry);
     EntityDynamicType type;
     QUuid id;
     quint16 version;
     reader >> type >> id >> version;
+    if (reader.cutShort()) {
+        // too short to hold a type, an id and a version: not sound whatever the switch below would make of the zeros
+        return Walk::notSound(why, ActionDataNotSound::CUT_SHORT);
+    }
 
     Walk walk(reader);
     switch (type) {
         case DYNAMIC_TYPE_OFFSET:
             if (version != OFFSET_VERSION) {
-                return false;
+                return Walk::notSound(why, ActionDataNotSound::VERSION);
             }
             // the point, the distance, the time scale, "target set", expiry, tag
-            walk.vectors(1).numbers(2).flag().expiryAndTag();
-            return walk.sound();
+            walk.vectors(1).length().timeScale().flag().expiryAndTag();
+            return walk.sound(why);
 
         case DYNAMIC_TYPE_SPRING:
         case DYNAMIC_TYPE_TRACTOR:
         case DYNAMIC_TYPE_FAR_GRAB:
             if (version != TRACTOR_VERSION) {
-                return false;
+                return Walk::notSound(why, ActionDataNotSound::VERSION);
             }
             // target position, its time scale, "set"; target rotation, its time scale, "set"; expiry, tag
             walk.vectors(1).timeScale().flag().rotation().timeScale().flag().expiryAndTag();
             if (type == DYNAMIC_TYPE_SPRING && reader.readWhole()) {
                 // the spring as it was first written, before a tractor could follow another entity
-                return walk.sound();
+                return walk.sound(why);
             }
             // the other entity and its joint
             walk.id().index();
-            return walk.sound();
+            return walk.sound(why);
 
         case DYNAMIC_TYPE_HOLD:
             if (version != HOLD_VERSION) {
-                return false;
+                return Walk::notSound(why, ActionDataNotSound::VERSION);
             }
             // the holder; relative position and rotation, the time scale, the hand; expiry, tag; two switches
             walk.id().vectors(1).rotation().timeScale();
@@ -149,19 +201,19 @@ bool actionEntryIsSound(const QByteArray& entry) {
                 reader >> hand;
             }
             walk.expiryAndTag().flag().flag();
-            return walk.sound();
+            return walk.sound(why);
 
         case DYNAMIC_TYPE_TRAVEL_ORIENTED:
             if (version != TRAVEL_ORIENTED_VERSION) {
-                return false;
+                return Walk::notSound(why, ActionDataNotSound::VERSION);
             }
             // forward, the time scale, expiry, tag
             walk.vectors(1).timeScale().expiryAndTag();
-            return walk.sound();
+            return walk.sound(why);
 
         case DYNAMIC_TYPE_HINGE:
             if (version != HINGE_VERSION && version != VERSION_WITH_UNUSED_PARAMETERS) {
-                return false;
+                return Walk::notSound(why, ActionDataNotSound::VERSION);
             }
             // pivot and axis, the other entity, its pivot and axis, low and high
             walk.vectors(2).id().vectors(2).numbers(2);
@@ -169,40 +221,40 @@ bool actionEntryIsSound(const QByteArray& entry) {
                 walk.numbers(3);
             }
             walk.expiryAndTag();
-            return walk.sound();
+            return walk.sound(why);
 
         case DYNAMIC_TYPE_SLIDER:
             if (version != SLIDER_VERSION) {
-                return false;
+                return Walk::notSound(why, ActionDataNotSound::VERSION);
             }
             // expiry, tag; point and axis, the other entity, its point and axis; the four limits
             walk.expiryAndTag().vectors(2).id().vectors(2).numbers(4);
-            return walk.sound();
+            return walk.sound(why);
 
         case DYNAMIC_TYPE_BALL_SOCKET:
             if (version != BALL_SOCKET_VERSION) {
-                return false;
+                return Walk::notSound(why, ActionDataNotSound::VERSION);
             }
             // expiry, tag; the pivot, the other entity, its pivot
             walk.expiryAndTag().vectors(1).id().vectors(1);
-            return walk.sound();
+            return walk.sound(why);
 
         case DYNAMIC_TYPE_CONE_TWIST:
             if (version != CONE_TWIST_VERSION && version != VERSION_WITH_UNUSED_PARAMETERS) {
-                return false;
+                return Walk::notSound(why, ActionDataNotSound::VERSION);
             }
             // expiry, tag; pivot and axis, the other entity, its pivot and axis; the three spans
             walk.expiryAndTag().vectors(2).id().vectors(2).numbers(3);
             if (version == VERSION_WITH_UNUSED_PARAMETERS) {
                 walk.numbers(3);
             }
-            return walk.sound();
+            return walk.sound(why);
 
         case DYNAMIC_TYPE_NONE:
             break;
     }
     // not a type this code reads
-    return false;
+    return Walk::notSound(why, ActionDataNotSound::TYPE);
 }
 
 bool readActionDataEntries(const QByteArray& actionData, QVector<QByteArray>& entries) {
@@ -239,13 +291,16 @@ bool readActionDataEntries(const QByteArray& actionData, QVector<QByteArray>& en
     return true;
 }
 
-bool actionDataIsSound(const QByteArray& actionData) {
+bool actionDataIsSound(const QByteArray& actionData, QString* why) {
     QVector<QByteArray> entries;
     if (!readActionDataEntries(actionData, entries)) {
+        if (why) {
+            *why = ActionDataNotSound::LIST;
+        }
         return false;
     }
     for (const QByteArray& entry : entries) {
-        if (!actionEntryIsSound(entry)) {
+        if (!actionEntryIsSound(entry, why)) {
             return false;
         }
     }
