@@ -1694,7 +1694,7 @@ void Application::finishStartup() {
     // Preload Tablet sounds
     DependencyManager::get<EntityScriptingInterface>()->setEntityTree(qApp->getEntities()->getTree());
     DependencyManager::get<TabletScriptingInterface>()->preloadSounds();
-    DependencyManager::get<Keyboard>()->createKeyboard();
+    DependencyManager::get<Keyboard>()->reset();
 
     FileDialogHelper::setOpenDirectoryOperator([this](const QString& path) { openDirectory(path); });
     QDesktopServices::setUrlHandler("file", this, "showUrlHandler");
