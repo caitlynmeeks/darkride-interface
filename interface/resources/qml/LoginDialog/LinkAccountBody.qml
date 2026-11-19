@@ -143,9 +143,10 @@ Item {
             Item {
                 id: errorContainer
                 width: parent.width
-                // one line's room, whatever the sentence: a longer one wraps at the fields' width and grows upward
-                // into the gap under the wordmark, so the fields never move when a failure appears
-                height: loginErrorMessageTextMetrics.height
+                // no room of its own: the sentence sits on the fields' top edge and grows upward into the gap under
+                // the wordmark (three lines fit), so the fields are in the same place with or without a failure
+                // (a line's room that only appeared with the sentence moved them 18 px: 11-19's pictures)
+                height: 0
                 anchors {
                     bottom: emailField.top;
                     bottomMargin: hifi.dimensions.contentSpacing.y;
