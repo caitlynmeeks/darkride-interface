@@ -90,7 +90,9 @@ Item {
         height: continueButton.height + notYouText.height + 2 * hifi.dimensions.contentSpacing.y
         anchors {
             top: parent.top
-            topMargin: root.bannerHeight + 0.25 * parent.height
+            // 16 px lower than a quarter of the height: a three-line failure sentence above the fields keeps air
+            // under the wordmark's tagline. The same number in LinkAccountBody.qml, so the two stay in line
+            topMargin: root.bannerHeight + 0.25 * parent.height + 16
             horizontalCenter: parent.horizontalCenter
         }
 
