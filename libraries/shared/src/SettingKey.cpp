@@ -20,7 +20,8 @@ const QStringList NEVER_TO_SCRIPTS { "private/domainIdSecret" };
 // would install itself for good), where the client goes, whose avatar it wears, what scripting and development
 // allow, the client's own options, where its files are, and what the input plugins keep (which devices are on and
 // how they are set up: the camera for face tracking, game controllers, VR controllers). Everything under "private/"
-// too (what the app keeps for itself, such as which computers of the network the person trusts).
+// too (what the app keeps for itself, such as which computers of the network the person trusts). A name in the exact
+// list covers the settings kept under it as well ("keepMeLoggedIn/...").
 const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keepMeLoggedIn", "address" };
 const QStringList PROTECTED_PREFIXES { "RunningScripts/", "AddressManager/", "Start-Up Location/", "Avatar/", "Scripting/",
                                        "Settings/", "Developer/", "Darkride Options/", "private/", "Networking/",
@@ -62,6 +63,11 @@ bool Setting::isProtected(const QString& key) {
     const QString setting = normalizedKey(key);
     for (const QString& exact : PROTECTED_EXACT) {
         if (setting.compare(exact, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+        // and every setting kept under that name ("name/..."), so the list needs no second entry for them
+        if (setting.size() > exact.size() && setting.at(exact.size()) == QLatin1Char('/') &&
+            setting.startsWith(exact, Qt::CaseInsensitive)) {
             return true;
         }
     }

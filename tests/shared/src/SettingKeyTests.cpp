@@ -72,7 +72,13 @@ void SettingKeyTests::protectedKeys() {
                              "private/make/filesPlace", "snapshotsLocation", "Networking/x", "/OpenVR//pad" }) {
         QVERIFY2(Setting::isProtected(key), key);
     }
-    for (const char* key : { "myWorld/score", "privateX/y", "Avatars", "LocationNote", "game/level" }) {
+    // a name of the exact list covers what is kept under it, however it is written
+    for (const char* key : { "keepMeLoggedIn", "keepMeLoggedIn/savedUsername", "KEEPMELOGGEDIN\\savedusername",
+                             "/keepMeLoggedIn//x/y/", "address/x", "Start-Up Location/Home", "RunningScripts/2/path" }) {
+        QVERIFY2(Setting::isProtected(key), key);
+    }
+    for (const char* key : { "myWorld/score", "privateX/y", "Avatars", "LocationNote", "game/level", "keepMeLoggedInX",
+                             "keepMeLoggedIn2/x", "addressBook/x", "myWorld/keepMeLoggedIn/x" }) {
         QVERIFY2(!Setting::isProtected(key), key);
     }
 }
