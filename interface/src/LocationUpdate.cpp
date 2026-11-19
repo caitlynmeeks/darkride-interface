@@ -19,7 +19,9 @@ bool LocationUpdate::isDiscoverable(bool accountAvailabilityKnown, bool settingI
 QJsonObject LocationUpdate::body(bool discoverable, bool connected, const QString& availability, const Place& place) {
     QJsonObject location;
     location.insert("connected", discoverable && connected);
-    location.insert("availability", availability);
+    if (!availability.isEmpty()) {
+        location.insert("availability", availability);
+    }
     if (!discoverable) {
         // nothing about where the person is, on the first update as on every other
         return location;
@@ -31,4 +33,12 @@ QJsonObject LocationUpdate::body(bool discoverable, bool connected, const QStrin
     }
     location.insert("node_id", uuidStringWithoutCurlyBraces(place.nodeID));
     return location;
+}
+
+QJsonObject LocationUpdate::update(bool accountAvailabilityKnown, const QString& availability, bool fileWorld,
+                                   bool connected, const Place& place) {
+    if (!accountAvailabilityKnown) {
+        return body(false, false, QString(), Place());
+    }
+    return body(isDiscoverable(true, availability == "none", fileWorld), connected, availability, place);
 }

@@ -36,7 +36,14 @@ namespace LocationUpdate {
 
     // The update's "location" object. Not discoverable: exactly "connected" (false) and "availability". Discoverable:
     // those two (connected as given) and the place: only what the metaverse reads ("path", "domain_id", "node_id").
+    // An empty availability (not known yet) is left out: then the body is "connected" (false) alone.
     QJsonObject body(bool discoverable, bool connected, const QString& availability, const Place& place);
+
+    // The whole rule, as the app sends it. Until the account's availability is known in this run the body is
+    // "connected" (false) alone: neither a place nor the app's stored copy of the setting, which may be older than
+    // the account's. From then on: body() with the setting, and the place only when isDiscoverable.
+    QJsonObject update(bool accountAvailabilityKnown, const QString& availability, bool fileWorld, bool connected,
+                       const Place& place);
 
 }
 

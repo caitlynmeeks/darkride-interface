@@ -47,12 +47,14 @@ void DiscoverabilityManager::updateLocation() {
     auto accountManager = DependencyManager::get<AccountManager>();
     auto addressManager = DependencyManager::get<AddressManager>();
     auto& domainHandler = DependencyManager::get<NodeList>()->getDomainHandler();
-    bool discoverable = LocationUpdate::isDiscoverable(_accountAvailabilityKnown, _mode.get() == Discoverability::None,
+    bool known = _accountAvailabilityKnown;   // read once: the place below and the body agree
+    bool discoverable = LocationUpdate::isDiscoverable(known, _mode.get() == Discoverability::None,
                                                        domainHandler.isServerless());
 
 
     if (accountManager->isLoggedIn()) {
-        // the update's body (LocationUpdate.h): when not discoverable it carries the availability only
+        // the update's body (LocationUpdate.h): when not discoverable it carries the availability only, and until
+        // the account's availability is known in this run not even that
         QJsonObject rootObject;
 
         LocationUpdate::Place place;
@@ -61,9 +63,9 @@ void DiscoverabilityManager::updateLocation() {
             place.domainID = domainHandler.getUUID();
             place.nodeID = DependencyManager::get<NodeList>()->getSessionUUID();
         }
-        QJsonObject locationObject = LocationUpdate::body(
-            discoverable, domainHandler.isConnected(),
-            findableByString(static_cast<Discoverability::Mode>(_mode.get())), place);
+        QJsonObject locationObject = LocationUpdate::update(
+            known, findableByString(static_cast<Discoverability::Mode>(_mode.get())),
+            domainHandler.isServerless(), domainHandler.isConnected(), place);
 
         JSONCallbackParameters callbackParameters;
         callbackParameters.callbackReceiver = this;
