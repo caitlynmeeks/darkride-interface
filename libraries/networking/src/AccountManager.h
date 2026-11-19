@@ -124,6 +124,11 @@ public:
     };
     // how long a sign-in request may take before it counts as no answer
     static const int SIGN_IN_TIMEOUT_MS = 15000;
+    // With TooManyTries: how many seconds the sign-in server asks the caller to wait (its JSON answer's whole number
+    // "retry_after", at most MAX_RETRY_AFTER_SECONDS), or 0 when it said none. Set just before loginFailedBecause; 0
+    // after any other failure and from each new try. Only the number is kept, never the server's text.
+    int loginRetryAfterSeconds() const { return _loginRetryAfterSeconds; }
+    static const int MAX_RETRY_AFTER_SECONDS = 900;
 
     AccountSettings& getAccountSettings() { return _settings; }
 
@@ -182,8 +187,9 @@ private:
     void operator=(AccountManager const& other) = delete;
 
     void persistAccountToFile();
-    // a sign-in that failed: why, then loginFailed, back to back
-    void failSignIn(LoginFailure reason, const QString& detail);
+    // a sign-in that failed: why (with the wait asked, for TooManyTries), then loginFailed, back to back
+    void failSignIn(LoginFailure reason, const QString& detail, int retryAfterSeconds = 0);
+    int _loginRetryAfterSeconds { 0 };
 
     void passSuccessToCallback(QNetworkReply* reply);
     void passErrorToCallback(QNetworkReply* reply);
