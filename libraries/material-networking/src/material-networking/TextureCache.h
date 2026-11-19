@@ -187,6 +187,11 @@ public:
     /// Returns a texture version of an image file
     static gpu::TexturePointer getImageTexture(const QString& path, image::TextureUsage::Type type = image::TextureUsage::DEFAULT_TEXTURE);
 
+    /// The app's default sky picture and the picture that lights a world with no ambient light of its own (their
+    /// texmeta files in the app's resources). An address of the former default sky answers with these too (getTexture).
+    static QUrl defaultSkyUrl();
+    static QUrl defaultAmbientUrl();
+
     /// Loads a texture from the specified URL.
     NetworkTexturePointer getTexture(const QUrl& url, image::TextureUsage::Type type = image::TextureUsage::DEFAULT_TEXTURE,
         const QByteArray& content = QByteArray(), int maxNumPixels = ABSOLUTE_MAX_TEXTURE_NUM_PIXELS,
