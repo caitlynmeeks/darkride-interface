@@ -60,6 +60,7 @@ public:
 
 private slots:
     void handleHeartbeatResponse(QNetworkReply* requestReply);
+    void forgetLastLocation();
     
 private:
     DiscoverabilityManager();

@@ -107,9 +107,19 @@ void DiscoverabilityManager::removeLocation() {
 }
 
 void DiscoverabilityManager::setAccountAvailabilityKnown(bool known) {
-    if (_accountAvailabilityKnown.exchange(known) != known && known) {
-        updateLocation();  // the place may go with the update from here on: right away
+    if (_accountAvailabilityKnown.exchange(known) == known) {
+        return;
     }
+    if (known) {
+        updateLocation();  // the place may go with the update from here on: right away
+    } else {
+        // signed out, or a new sign-in: the next update is compared with nothing of the sign-in before
+        QMetaObject::invokeMethod(this, "forgetLastLocation");
+    }
+}
+
+void DiscoverabilityManager::forgetLastLocation() {
+    _lastLocationObject = QJsonObject();
 }
 
 void DiscoverabilityManager::setDiscoverabilityMode(Discoverability::Mode discoverabilityMode) {
