@@ -583,6 +583,12 @@ void OtherAvatar::handleChangedAvatarEntityData() {
                 properties.setHref(noHref);
             }
 
+            // another avatar's entities run no actions on this computer: its own client runs them, and their result
+            // arrives in its updates, as with the script above
+            if (!isMyAvatar() && !properties.getActionData().isEmpty()) {
+                properties.setActionData(QByteArray());
+            }
+
             // When grabbing avatar entities, they are parented to the joint moving them, then when un-grabbed
             // they go back to the default parent (null uuid).  When un-gripped, others saw the entity disappear.
             // The thinking here is the local position was noticed as changing, but not the parentID (since it is now
