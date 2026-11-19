@@ -20,6 +20,7 @@
 #include <NodeList.h>
 #include <UUID.h>
 
+#include "LocationUpdate.h"
 #include "Menu.h"
 
 const Discoverability::Mode DEFAULT_DISCOVERABILITY_MODE = Discoverability::Connections;
@@ -50,47 +51,22 @@ void DiscoverabilityManager::updateLocation() {
 
 
     if (accountManager->isLoggedIn()) {
-        // construct a QJsonObject given the user's current address information
+        // the update's body (LocationUpdate.h): when not discoverable it carries the availability only
         QJsonObject rootObject;
 
-        QJsonObject locationObject;
-
-        QString pathString = addressManager->currentPath();
-
-        const QString CONNECTED_KEY_IN_LOCATION = "connected";
-        locationObject.insert(CONNECTED_KEY_IN_LOCATION, discoverable && domainHandler.isConnected());
-
-        if (discoverable || _lastLocationObject.isEmpty()) { // Don't consider changes to these as update-worthy if we're not discoverable.
-            const QString PATH_KEY_IN_LOCATION = "path";
-            locationObject.insert(PATH_KEY_IN_LOCATION, pathString);
-
-            if (!addressManager->getRootPlaceID().isNull()) {
-                const QString PLACE_ID_KEY_IN_LOCATION = "place_id";
-                locationObject.insert(PLACE_ID_KEY_IN_LOCATION,
-                                      uuidStringWithoutCurlyBraces(addressManager->getRootPlaceID()));
-            }
-
-            if (!domainHandler.getUUID().isNull()) {
-                const QString DOMAIN_ID_KEY_IN_LOCATION = "domain_id";
-                locationObject.insert(DOMAIN_ID_KEY_IN_LOCATION,
-                                      uuidStringWithoutCurlyBraces(domainHandler.getUUID()));
-            }
-
-            // in case the place/domain isn't in the database, we send the network address and port
+        LocationUpdate::Place place;
+        if (discoverable) {
+            place.path = addressManager->currentPath();
+            place.placeID = addressManager->getRootPlaceID();
+            place.domainID = domainHandler.getUUID();
             auto& domainSockAddr = domainHandler.getSockAddr();
-            const QString NETWORK_ADDRESS_KEY_IN_LOCATION = "network_address";
-            locationObject.insert(NETWORK_ADDRESS_KEY_IN_LOCATION, domainSockAddr.getAddress().toString());
-
-            const QString NETWORK_ADDRESS_PORT_IN_LOCATION = "network_port";
-            locationObject.insert(NETWORK_ADDRESS_PORT_IN_LOCATION, domainSockAddr.getPort());
-
-            const QString NODE_ID_IN_LOCATION = "node_id";
-            const int UUID_REAL_LENGTH = 36;
-            locationObject.insert(NODE_ID_IN_LOCATION, DependencyManager::get<NodeList>()->getSessionUUID().toString().mid(1, UUID_REAL_LENGTH));
+            place.networkAddress = domainSockAddr.getAddress().toString();
+            place.networkPort = domainSockAddr.getPort();
+            place.nodeID = DependencyManager::get<NodeList>()->getSessionUUID();
         }
-
-        const QString AVAILABILITY_KEY_IN_LOCATION = "availability";
-        locationObject.insert(AVAILABILITY_KEY_IN_LOCATION, findableByString(static_cast<Discoverability::Mode>(_mode.get())));
+        QJsonObject locationObject = LocationUpdate::body(
+            discoverable, domainHandler.isConnected(),
+            findableByString(static_cast<Discoverability::Mode>(_mode.get())), place);
 
         JSONCallbackParameters callbackParameters;
         callbackParameters.callbackReceiver = this;
