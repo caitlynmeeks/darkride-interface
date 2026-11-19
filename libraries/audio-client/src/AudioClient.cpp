@@ -1532,13 +1532,21 @@ void AudioClient::handleDummyAudioInput() {
 // at the first audio frame of the playback now on (sendRecordedAudio); every start, pause or end begins a new playback
 // number and clears the state, queued behind the frames already handed to the audio thread. Frames of an earlier
 // playback (its last few, even when it is stopped and another started in the same pass) still go out but can't turn
-// the state on, so a motion-only recording never shows it.
+// the state on, so a motion-only recording never shows it. While a playback runs, the noise gate reads closed (as on
+// pause): nothing of the live microphone goes out. The close is queued on the audio thread too, behind any microphone
+// block already in flight, so that block can't open the gate again after it; the first block after the playback ends
+// opens it again if the visitor is speaking.
 void AudioClient::setIsPlayingBackRecording(bool isPlayingBackRecording) {
     if (_isPlayingBackRecording.exchange(isPlayingBackRecording) == isPlayingBackRecording) {
         return;
     }
     _recordingPlayback++;
-    QMetaObject::invokeMethod(this, [this] { setSendingRecordedAudio(false); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, isPlayingBackRecording] {
+        setSendingRecordedAudio(false);
+        if (isPlayingBackRecording && _audioGateOpen.exchange(false)) {
+            emit noiseGateClosed();
+        }
+    }, Qt::QueuedConnection);
 }
 
 // on the audio thread only; a signal on a change only, never per frame
