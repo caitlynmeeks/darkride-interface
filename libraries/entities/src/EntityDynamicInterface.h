@@ -68,7 +68,9 @@ public:
     virtual QVariantMap getArguments() = 0;
 
     virtual QByteArray serialize() const = 0;
-    virtual void deserialize(QByteArray serializedArguments) = 0;
+    /// Takes the action's state from its bytes. false = refused: the bytes aren't sound (ActionDataCheck.h), and the
+    /// action is left as it was. Sound bytes that are another action's are left unread, which is not a refusal.
+    virtual bool deserialize(QByteArray serializedArguments) = 0;
 
     static EntityDynamicType dynamicTypeFromString(QString dynamicTypeString);
     static QString dynamicTypeToString(EntityDynamicType dynamicType);

@@ -17,6 +17,8 @@
 #include <PhysicsHelpers.h>
 #include <QVariantGLM.h>
 
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <shared/WireStream.h>
 #include "PhysicsLogging.h"
 
@@ -116,7 +118,11 @@ void ObjectActionTravelOriented::updateActionWorker(float deltaTimeStep) {
             }
         }
         // this action is aggresively critically damped and defeats the current velocity
-        motionState->setBodyAngularVelocity(targetAngularVelocity);
+        if (finiteForBody(targetAngularVelocity)) {
+            motionState->setBodyAngularVelocity(targetAngularVelocity);
+        } else {
+            bodyLeftAsItIs();
+        }
     });
 }
 
@@ -208,35 +214,46 @@ QByteArray ObjectActionTravelOriented::serialize() const {
     return serializedActionArguments;
 }
 
-void ObjectActionTravelOriented::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool ObjectActionTravelOriented::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType());
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
-    assert(id == getID());
+    reader >> id;
+
+    if (type != getType() || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion != ObjectActionTravelOriented::actionVersion) {
         assert(false);
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    glm::vec3 forward;
+    float angularTimeScale;
+    quint64 serverExpires;
+    QString tag;
+    reader >> forward >> angularTimeScale >> serverExpires >> tag;
+    if (!reader.allFinite()) {
+        return dataNotTaken();
     }
 
     withWriteLock([&] {
-        dataStream >> _forward;
-        dataStream >> _angularTimeScale;
-
-        quint64 serverExpires;
-        dataStream >> serverExpires;
+        _forward = forward;
+        _angularTimeScale = angularTimeScale;
         _expires = serverTimeToLocalTime(serverExpires);
-
-        dataStream >> _tag;
+        _tag = tag;
 
         _active = (_forward != glm::vec3());
     });
+    return true;
 }

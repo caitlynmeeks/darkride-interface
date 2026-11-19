@@ -18,6 +18,8 @@
 #include "QVariantGLM.h"
 
 #include "EntityTree.h"
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <shared/WireStream.h>
 #include "PhysicsLogging.h"
 
@@ -252,35 +254,49 @@ QByteArray ObjectConstraintBallSocket::serialize() const {
     return serializedConstraintArguments;
 }
 
-void ObjectConstraintBallSocket::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool ObjectConstraintBallSocket::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType());
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
-    assert(id == getID());
+    reader >> id;
+
+    if (type != getType() || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion != ObjectConstraintBallSocket::constraintVersion) {
         assert(false);
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    quint64 serverExpires;
+    QString tag;
+    glm::vec3 pivotInA;
+    QUuid otherID;
+    glm::vec3 pivotInB;
+    reader >> serverExpires >> tag >> pivotInA >> otherID >> pivotInB;
+    if (!reader.allFinite()) {
+        return dataNotTaken();
     }
 
     withWriteLock([&] {
-        quint64 serverExpires;
-        dataStream >> serverExpires;
         _expires = serverTimeToLocalTime(serverExpires);
-        dataStream >> _tag;
+        _tag = tag;
 
-        dataStream >> _pivotInA;
-        dataStream >> _otherID;
-        dataStream >> _pivotInB;
+        _pivotInA = pivotInA;
+        _otherID = otherID;
+        _pivotInB = pivotInB;
 
         _active = true;
     });
+    return true;
 }

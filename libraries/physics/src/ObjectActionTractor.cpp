@@ -17,6 +17,8 @@
 #include <PhysicsHelpers.h>
 #include <QVariantGLM.h>
 
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <shared/WireStream.h>
 #include "PhysicsLogging.h"
 
@@ -248,7 +250,12 @@ void ObjectActionTractor::updateActionWorker(float deltaTimeStep) {
                 }
             }
             // this action is aggresively critically damped and defeats the current velocity
-            motionState->setBodyLinearVelocity(_linearVelocityTarget + offsetVelocity);
+            const glm::vec3 newVelocity = _linearVelocityTarget + offsetVelocity;
+            if (finiteForBody(newVelocity)) {
+                motionState->setBodyLinearVelocity(newVelocity);
+            } else {
+                bodyLeftAsItIs();
+            }
         }
 
         if (_angularTimeScale < MAX_TRACTOR_TIMESCALE) {
@@ -278,7 +285,11 @@ void ObjectActionTractor::updateActionWorker(float deltaTimeStep) {
                 }
             }
             // this action is aggresively critically damped and defeats the current velocity
-            motionState->setBodyAngularVelocity(targetVelocity);
+            if (finiteForBody(targetVelocity)) {
+                motionState->setBodyAngularVelocity(targetVelocity);
+            } else {
+                bodyLeftAsItIs();
+            }
         }
     });
 }
@@ -436,47 +447,67 @@ QByteArray ObjectActionTractor::serialize() const {
     return serializedActionArguments;
 }
 
-void ObjectActionTractor::deserializeParameters(QByteArray serializedArguments, QDataStream& dataStream) {
+bool ObjectActionTractor::deserializeParameters(ActionDataReader& reader) {
+    glm::vec3 desiredPositionalTarget;
+    float linearTimeScale;
+    bool positionalTargetSet;
+    glm::quat desiredRotationalTarget;
+    float angularTimeScale;
+    bool rotationalTargetSet;
+    quint64 serverExpires;
+    QString tag;
+    QUuid otherID;
+    qint32 otherJointIndex;
+    reader >> desiredPositionalTarget >> linearTimeScale >> positionalTargetSet;
+    reader >> desiredRotationalTarget >> angularTimeScale >> rotationalTargetSet;
+    reader >> serverExpires >> tag >> otherID >> otherJointIndex;
+    if (!reader.allFinite()) {
+        return dataNotTaken();
+    }
+
     withWriteLock([&] {
-        dataStream >> _desiredPositionalTarget;
-        dataStream >> _linearTimeScale;
-        dataStream >> _positionalTargetSet;
+        _desiredPositionalTarget = desiredPositionalTarget;
+        _linearTimeScale = linearTimeScale;
+        _positionalTargetSet = positionalTargetSet;
 
-        dataStream >> _desiredRotationalTarget;
-        dataStream >> _angularTimeScale;
-        dataStream >> _rotationalTargetSet;
+        _desiredRotationalTarget = desiredRotationalTarget;
+        _angularTimeScale = angularTimeScale;
+        _rotationalTargetSet = rotationalTargetSet;
 
-        quint64 serverExpires;
-        dataStream >> serverExpires;
         _expires = serverTimeToLocalTime(serverExpires);
+        _tag = tag;
 
-        dataStream >> _tag;
-
-        dataStream >> _otherID;
-        dataStream >> _otherJointIndex;
+        _otherID = otherID;
+        _otherJointIndex = otherJointIndex;
 
         _active = true;
     });
+    return true;
 }
 
-void ObjectActionTractor::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
-
-    EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType() || type == DYNAMIC_TYPE_SPRING);
-
-    QUuid id;
-    dataStream >> id;
-    assert(id == getID());
-
-    uint16_t serializationVersion;
-    dataStream >> serializationVersion;
-    if (serializationVersion != ObjectActionTractor::tractorVersion) {
-        assert(false);
-        return;
+bool ObjectActionTractor::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
     }
 
-    deserializeParameters(serializedArguments, dataStream);
+    ActionDataReader reader(serializedArguments);
+
+    EntityDynamicType type;
+    reader >> type;
+
+    QUuid id;
+    reader >> id;
+
+    if ((type != getType() && type != DYNAMIC_TYPE_SPRING) || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
+
+    uint16_t serializationVersion;
+    reader >> serializationVersion;
+    if (serializationVersion != ObjectActionTractor::tractorVersion) {
+        assert(false);
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    return deserializeParameters(reader);
 }

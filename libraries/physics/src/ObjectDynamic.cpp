@@ -11,6 +11,8 @@
 
 #include "ObjectDynamic.h"
 
+#include <LogHandler.h>
+
 #include "EntitySimulation.h"
 
 #include "PhysicsLogging.h"
@@ -22,6 +24,13 @@ ObjectDynamic::ObjectDynamic(EntityDynamicType type, const QUuid& id, EntityItem
 }
 
 ObjectDynamic::~ObjectDynamic() {
+}
+
+bool ObjectDynamic::dataNotTaken() const {
+    const QString line = QString("action data that isn't sound (ActionDataCheck.h) was not taken: %1 %2")
+        .arg(EntityDynamicInterface::dynamicTypeToString(getType()), getID().toString());
+    HIFI_FCDEBUG(physics(), line);
+    return false;
 }
 
 void ObjectDynamic::remapIDs(QHash<EntityItemID, EntityItemID>& map) {
