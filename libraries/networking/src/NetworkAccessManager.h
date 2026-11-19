@@ -72,7 +72,9 @@ private:
 
     QNetworkDiskCache* _diskCache;
     // the address prepare() just declined because it is being written: the very next call, if it is remove() of that
-    // address (Qt's reply sends it, QNetworkReplyHttpImpl), is passed over. Only under diskCacheMutex
+    // address (Qt's reply sends it, QNetworkReplyHttpImpl), is passed over. The asset cache's writers (AssetUtils,
+    // AssetClient) send no remove() after a decline, so theirs stays until the next call; no reply ever writes an atp:
+    // or cache: address, so no owner's remove() of one can be passed over. Only under diskCacheMutex
     mutable QUrl _declinedUrl;
 };
 
