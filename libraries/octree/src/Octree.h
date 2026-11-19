@@ -113,6 +113,9 @@ public:
     // set by an entity reader when a field claims more bytes than the packet holds: the rest of the packet is
     // abandoned (EntityItemPropertiesMacros.h, EntityTree::readEntityDataFromBuffer)
     bool readFailed = false;
+    // set by the tree around data it reads only to find where the next entity's starts (into a throwaway item that is
+    // dropped): the entity reader applies none of it (EntityItem::readEntityDataFromBuffer)
+    bool readPastOnly = false;
     // set by the client's tree when the world isn't local (EntityTree::setRefusesContentFromThisComputer): an entity
     // reader empties a content address that names a file on this computer and records the property's script name
     // here for the tree's one-time warning (READ_ENTITY_ADDRESS_PROPERTY)
