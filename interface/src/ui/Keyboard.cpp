@@ -17,6 +17,7 @@
 #include <glm/gtx/quaternion.hpp>
 #include <QtGui/qevent.h>
 #include <QFile>
+#include <QThread>
 #include <QTextStream>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -221,7 +222,13 @@ Keyboard::Keyboard() {
     connect(pointerManager.data(), &PointerManager::hoverEndOverlay, this, &Keyboard::handleHoverEnd, Qt::QueuedConnection);
     connect(myAvatar.get(), &MyAvatar::sensorToWorldScaleChanged, this, &Keyboard::scaleKeyboard, Qt::QueuedConnection);
     connect(windowScriptingInterface.data(), &WindowScriptingInterface::domainChanged, [&]() { setRaised(false); });
-    connect(hmdScriptingInterface.data(), &HMDScriptingInterface::displayModeChanged, [&]() { setRaised(false); });
+    connect(hmdScriptingInterface.data(), &HMDScriptingInterface::displayModeChanged, this, [this](bool isHMDMode) {
+        setRaised(false);
+        if (isHMDMode) {
+            // a headset came on: build now, so the first raise in VR has no wait
+            ensureCreated();
+        }
+    });
 }
 
 void Keyboard::registerKeyboardHighlighting() {
@@ -254,14 +261,73 @@ void Keyboard::setUse3DKeyboard(bool use) {
     });
 }
 
-void Keyboard::createKeyboard() {
-    auto pointerManager = DependencyManager::get<PointerManager>();
+// The keyboard (its two mallets, 94 key entities and their pictures) is built when it is first needed: when a headset
+// comes on, or at the first raise. A desktop client that never raises it builds nothing.
+void Keyboard::reset() {
+    Q_ASSERT(QThread::currentThread() == thread());
+
+    setRaised(false);
+    _raiseWhenReady = false;
+    // a keyboard file still on its way belongs to the keyboard before this reset: its reply is dropped
+    ++_loadGeneration;
 
     if (_created) {
-        pointerManager->removePointer(_leftHandStylus);
-        pointerManager->removePointer(_rightHandStylus);
+        qCDebug(interfaceapp) << "Keyboard: cleared";
         clearKeyboardKeys();
+        _created = false;
     }
+    removeMallets();
+
+    if (qApp->isHMDMode()) {
+        ensureCreated();
+    }
+}
+
+void Keyboard::ensureCreated() {
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, "ensureCreated", Qt::QueuedConnection);
+        return;
+    }
+
+    if (!_created) {
+        // one build at a time: _created holds from here until reset() or a failed load
+        createKeyboard();
+    } else if (!_keyboardLayers.empty() && _raiseWhenReady.exchange(false)) {
+        // a raise asked from another thread just as the build ended
+        setRaised(true);
+    }
+}
+
+void Keyboard::createKeyboard() {
+    qCDebug(interfaceapp) << "Keyboard: building" << (qApp->isHMDMode() ? "(a headset is on)" : "(first raise)");
+    ensureMallets();
+
+    QString keyboardSvg = PathUtils::resourcesUrl() + "config/keyboard.json";
+    loadKeyboardFile(keyboardSvg);
+
+    _keySound = DependencyManager::get<SoundCache>()->getSound(SOUND_FILE);
+
+    _created = true;
+}
+
+void Keyboard::removeMallets() {
+    auto pointerManager = DependencyManager::get<PointerManager>();
+    if (_leftHandStylus != PointerEvent::INVALID_POINTER_ID) {
+        pointerManager->removePointer(_leftHandStylus);
+        _leftHandStylus = PointerEvent::INVALID_POINTER_ID;
+    }
+    if (_rightHandStylus != PointerEvent::INVALID_POINTER_ID) {
+        pointerManager->removePointer(_rightHandStylus);
+        _rightHandStylus = PointerEvent::INVALID_POINTER_ID;
+    }
+}
+
+void Keyboard::ensureMallets() {
+    if (_leftHandStylus != PointerEvent::INVALID_POINTER_ID || _rightHandStylus != PointerEvent::INVALID_POINTER_ID) {
+        return;
+    }
+
+    auto pointerManager = DependencyManager::get<PointerManager>();
 
     QVariantMap modelProperties {
         { "url", MALLET_MODEL_URL }
@@ -288,13 +354,6 @@ void Keyboard::createKeyboard() {
 
     pointerManager->disablePointer(_rightHandStylus);
     pointerManager->disablePointer(_leftHandStylus);
-
-    QString keyboardSvg = PathUtils::resourcesUrl() + "config/keyboard.json";
-    loadKeyboardFile(keyboardSvg);
-
-    _keySound = DependencyManager::get<SoundCache>()->getSound(SOUND_FILE);
-
-    _created = true;
 }
 
 bool Keyboard::isRaised() const {
@@ -302,6 +361,14 @@ bool Keyboard::isRaised() const {
 }
 
 void Keyboard::setRaised(bool raised) {
+    if (!raised) {
+        _raiseWhenReady = false;
+    } else if (_keyboardLayers.empty()) {
+        // not built yet (or its file is still on its way): build it, and raise when the whole keyboard is there
+        _raiseWhenReady = true;
+        ensureCreated();
+        return;
+    }
 
     bool isRaised;
     withReadLock([&] { isRaised = _raised; });
@@ -751,12 +818,29 @@ void Keyboard::loadKeyboardFile(const QString& keyboardFile) {
 
     if (!request) {
         qCWarning(interfaceapp) << "Could not create resource for Keyboard file" << keyboardFile;
+        return;
     }
 
+    // only the newest file asked for is built; reset() also moves this on
+    const int generation = ++_loadGeneration;
 
     connect(request, &ResourceRequest::finished, this, [=]() {
+        request->deleteLater();
+        if (generation != _loadGeneration) {
+            return;
+        }
+
+        // nothing was built: the next raise or headset start tries again
+        auto failed = [this] {
+            if (_keyboardLayers.empty()) {
+                _created = false;
+                _raiseWhenReady = false;
+            }
+        };
+
         if (request->getResult() != ResourceRequest::Success) {
             qCWarning(interfaceapp) << "Keyboard file failed to download";
+            failed();
             return;
         }
 
@@ -768,6 +852,7 @@ void Keyboard::loadKeyboardFile(const QString& keyboardFile) {
 
         if (parseError.error != QJsonParseError::NoError) {
             qCWarning(interfaceapp) << "Failed to parse keyboard json file - Error: " << parseError.errorString();
+            failed();
             return;
         }
         QJsonObject jsonObject = jsonDoc.object();
@@ -779,6 +864,7 @@ void Keyboard::loadKeyboardFile(const QString& keyboardFile) {
 
         if (anchorObject.isEmpty()) {
             qCWarning(interfaceapp) << "No Anchor specified. Not creating keyboard";
+            failed();
             return;
         }
 
@@ -935,6 +1021,17 @@ void Keyboard::loadKeyboardFile(const QString& keyboardFile) {
         _appliedScale = 0.0f;
         auto myAvatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
         scaleKeyboard(myAvatar->getSensorToWorldScale());
+
+        qCDebug(interfaceapp) << "Keyboard: built," << _keyboardLayers.size() << "layers";
+
+        // a file a script loaded before any raise counts as the build too
+        ensureMallets();
+        _created = true;
+
+        // every key exists and is in the ignore set: only now may a waiting raise show it
+        if (_raiseWhenReady.exchange(false)) {
+            setRaised(true);
+        }
     });
 
     request->send();

@@ -1319,7 +1319,7 @@ void DomainSession::reloadResourceCaches() {
     DependencyManager::get<ScriptEngines>()->reloadAllScripts();
     getOffscreenUI()->clearCache();
 
-    DependencyManager::get<Keyboard>()->createKeyboard();
+    DependencyManager::get<Keyboard>()->reset();
 
     getMyAvatar()->resetFullAvatarURL();
 }

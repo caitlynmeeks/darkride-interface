@@ -91,7 +91,8 @@ class Keyboard : public QObject, public Dependency, public ReadWriteLockable {
     Q_OBJECT
 public:
     Keyboard();
-    void createKeyboard();
+    // start-up and Reload Content: clears a built keyboard; builds again only while a headset is on
+    void reset();
     void registerKeyboardHighlighting();
     bool isRaised() const;
     void setRaised(bool raised);
@@ -119,6 +120,8 @@ public:
     QUuid getAnchorID();
 
 public slots:
+    // builds the keyboard if it isn't built yet (a headset came on, or the first raise); any thread
+    void ensureCreated();
     void handleTriggerBegin(const QUuid& id, const PointerEvent& event);
     void handleTriggerEnd(const QUuid& id, const PointerEvent& event);
     void handleTriggerContinue(const QUuid& id, const PointerEvent& event);
@@ -144,6 +147,9 @@ private:
         glm::vec3 dimensions;
     };
 
+    void createKeyboard();
+    void ensureMallets();
+    void removeMallets();
     void raiseKeyboard(bool raise) const;
     void raiseKeyboardAnchor(bool raise) const;
     void applyWantedScale();
@@ -196,7 +202,12 @@ private:
     QSet<QUuid> _itemsToIgnore;
     std::vector<QHash<QUuid, Key>> _keyboardLayers;
 
+    // true from the start of a build until reset() or a failed load: one build at a time
     bool _created { false };
+    // a raise asked before the keyboard was built; it shows when the build ends
+    std::atomic<bool> _raiseWhenReady { false };
+    // which keyboard file request is the current one; a reply from an older one is dropped
+    std::atomic<int> _loadGeneration { 0 };
 };
 
 #endif
