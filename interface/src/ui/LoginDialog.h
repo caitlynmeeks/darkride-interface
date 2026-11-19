@@ -24,14 +24,14 @@ class LoginDialog : public OffscreenQmlDialog {
     Q_OBJECT
     HIFI_QML_DECL
     // why the last sign-in failed, for the form's sentence (LoggingInBody.qml failureWords): "refused", "cantReach",
-    // "notDarkride" or "serverTrouble"; "" when the account manager gave no reason. Set before handleLoginFailed
+    // "notDarkride", "serverTrouble" or "tooManyTries"; "" when the account manager gave no reason. Set before handleLoginFailed
     Q_PROPERTY(QString failureReason READ failureReason NOTIFY failureReasonChanged)
 
 public:
     static void toggleAction();
     QString failureReason() const { return _failureReason; }
     // the account manager's reason (AccountManager::LoginFailure: 1 the name or password refused, 2 the server not
-    // reached, 3 something else answered in its place, 4 the server's own error); it comes just before its loginFailed
+    // reached, 3 something else answered in its place, 4 the server's own error, 5 too many tries); it comes just before its loginFailed
     void noteLoginFailure(int reason);
 
     LoginDialog(QQuickItem* parent = nullptr);

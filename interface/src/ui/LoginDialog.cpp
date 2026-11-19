@@ -54,9 +54,8 @@ LoginDialog::LoginDialog(QQuickItem *parent) : OffscreenQmlDialog(parent) {
 #if !defined(Q_OS_ANDROID)
     connect(accountManager.data(), &AccountManager::loginComplete,
         this, &LoginDialog::handleLoginCompleted);
-    // (#168) the reason first, when the account manager gives one: connected before loginFailed, which it emits after.
-    // HELD: this line goes in with servers' AccountManager::loginFailedBecause(int)
-    // connect(accountManager.data(), &AccountManager::loginFailedBecause, this, &LoginDialog::noteLoginFailure);
+    // (#168) the reason first: the account manager says why just before each loginFailed, on the same thread
+    connect(accountManager.data(), &AccountManager::loginFailedBecause, this, &LoginDialog::noteLoginFailure);
     connect(accountManager.data(), &AccountManager::loginFailed,
             this, &LoginDialog::handleLoginFailed);
     auto& signInGate = qApp->getSignInGate();
@@ -157,8 +156,8 @@ void LoginDialog::dismissLoginDialog() {
 }
 
 void LoginDialog::noteLoginFailure(int reason) {
-    static const char* const NAMES[] = { "", "refused", "cantReach", "notDarkride", "serverTrouble" };
-    const QString name = reason >= 1 && reason <= 4 ? QString::fromLatin1(NAMES[reason]) : QString();
+    static const char* const NAMES[] = { "", "refused", "cantReach", "notDarkride", "serverTrouble", "tooManyTries" };
+    const QString name = reason >= 1 && reason <= 5 ? QString::fromLatin1(NAMES[reason]) : QString();
     if (name != _failureReason) {
         _failureReason = name;
         emit failureReasonChanged();

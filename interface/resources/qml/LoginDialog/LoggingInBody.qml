@@ -94,6 +94,7 @@ Item {
     //   "cantReach": no connection, the server not found, or no answer in time
     //   "notDarkride": something in between answered in the server's place (a network's own sign-in page, a proxy)
     //   "serverTrouble": the server answered with an error of its own
+    //   "tooManyTries": the server is refusing sign-ins for a while after too many in a row
     function failureWords(reason) {
         switch (reason) {
             case "cantReach":
@@ -104,6 +105,9 @@ Item {
             case "serverTrouble":
                 return "Couldn't sign in: Darkride's server had a problem on its side. Try again in a minute. If it "
                     + "happens again, ask for help on the Darkride Discord.";
+            case "tooManyTries":
+                // says nothing of whether the password was right. (If the server ever says how long: whole minutes.)
+                return "Couldn't sign in: too many tries in a row. Wait a few minutes, then try again.";
             default:
                 return "Username or password is incorrect.";
         }
