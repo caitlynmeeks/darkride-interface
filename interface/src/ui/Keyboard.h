@@ -204,6 +204,8 @@ private:
 
     // true from the start of a build until reset() or a failed load: one build at a time
     bool _created { false };
+    // every key entity exists and is in the ignore set; read by setRaised from any thread
+    std::atomic<bool> _built { false };
     // a raise asked before the keyboard was built; it shows when the build ends
     std::atomic<bool> _raiseWhenReady { false };
     // which keyboard file request is the current one; a reply from an older one is dropped

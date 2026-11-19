@@ -292,7 +292,7 @@ void Keyboard::ensureCreated() {
     if (!_created) {
         // one build at a time: _created holds from here until reset() or a failed load
         createKeyboard();
-    } else if (!_keyboardLayers.empty() && _raiseWhenReady.exchange(false)) {
+    } else if (_built && _raiseWhenReady.exchange(false)) {
         // a raise asked from another thread just as the build ended
         setRaised(true);
     }
@@ -363,7 +363,7 @@ bool Keyboard::isRaised() const {
 void Keyboard::setRaised(bool raised) {
     if (!raised) {
         _raiseWhenReady = false;
-    } else if (_keyboardLayers.empty()) {
+    } else if (!_built) {
         // not built yet (or its file is still on its way): build it, and raise when the whole keyboard is there
         _raiseWhenReady = true;
         ensureCreated();
@@ -1031,6 +1031,7 @@ void Keyboard::loadKeyboardFile(const QString& keyboardFile) {
         // a file a script loaded before any raise counts as the build too
         ensureMallets();
         _created = true;
+        _built = true;
 
         // every key exists and is in the ignore set: only now may a waiting raise show it
         if (_raiseWhenReady.exchange(false)) {
@@ -1059,6 +1060,7 @@ QSet<QUuid> Keyboard::getKeyIDs() {
 }
 
 void Keyboard::clearKeyboardKeys() {
+    _built = false;
     auto entityScriptingInterface = DependencyManager::get<EntityScriptingInterface>();
     for (const auto& keyboardLayer: _keyboardLayers) {
         for (auto iter = keyboardLayer.begin(); iter != keyboardLayer.end(); iter++) {
