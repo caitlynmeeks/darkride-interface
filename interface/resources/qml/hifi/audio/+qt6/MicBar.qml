@@ -122,7 +122,8 @@ Item {
         width: micBar.mode === "quiet" ? height : content.width + 22 * micBar.scale
         radius: height / 2
         clip: true
-        color: micBar.mode === "muted" ? Qt.rgba(60 / 255, 18 / 255, 28 / 255, 0.9) : Qt.rgba(23 / 255, 27 / 255, 45 / 255, 0.88)
+        // solid: a see-through fill went pale over a bright sky and the words lost their contrast
+        color: micBar.mode === "muted" ? "#3c121c" : "#171b2d"
         border.width: 1
         border.color: micBar.mode === "muted" ? (mouseArea.containsMouse ? "#ff8a8a" : Qt.rgba(1, 85 / 255, 85 / 255, 0.55))
             : (mouseArea.containsMouse ? "#4a5175" : "#262c47")
