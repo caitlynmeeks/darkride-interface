@@ -12,6 +12,10 @@
 
 #include <UUID.h>
 
+bool LocationUpdate::isDiscoverable(bool accountAvailabilityKnown, bool settingIsNoOne, bool fileWorld) {
+    return accountAvailabilityKnown && !settingIsNoOne && !fileWorld;
+}
+
 QJsonObject LocationUpdate::body(bool discoverable, bool connected, const QString& availability, const Place& place) {
     QJsonObject location;
     location.insert("connected", discoverable && connected);

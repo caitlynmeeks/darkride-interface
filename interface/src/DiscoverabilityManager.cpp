@@ -47,7 +47,8 @@ void DiscoverabilityManager::updateLocation() {
     auto accountManager = DependencyManager::get<AccountManager>();
     auto addressManager = DependencyManager::get<AddressManager>();
     auto& domainHandler = DependencyManager::get<NodeList>()->getDomainHandler();
-    bool discoverable = (_mode.get() != Discoverability::None) && !domainHandler.isServerless();
+    bool discoverable = LocationUpdate::isDiscoverable(_accountAvailabilityKnown, _mode.get() == Discoverability::None,
+                                                       domainHandler.isServerless());
 
 
     if (accountManager->isLoggedIn()) {
@@ -103,6 +104,12 @@ void DiscoverabilityManager::handleHeartbeatResponse(QNetworkReply* requestReply
 void DiscoverabilityManager::removeLocation() {
     auto accountManager = DependencyManager::get<AccountManager>();
     accountManager->sendRequest(API_USER_LOCATION_PATH, AccountManagerAuth::Required, QNetworkAccessManager::DeleteOperation);
+}
+
+void DiscoverabilityManager::setAccountAvailabilityKnown(bool known) {
+    if (_accountAvailabilityKnown.exchange(known) != known && known) {
+        updateLocation();  // the place may go with the update from here on: right away
+    }
 }
 
 void DiscoverabilityManager::setDiscoverabilityMode(Discoverability::Mode discoverabilityMode) {

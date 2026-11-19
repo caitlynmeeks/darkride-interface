@@ -19,6 +19,8 @@
 class LocationUpdateTests : public QObject {
     Q_OBJECT
 private slots:
+    void testDiscoverableOnlyOnceTheAccountsValueIsKnown_data();
+    void testDiscoverableOnlyOnceTheAccountsValueIsKnown();
     void testNotDiscoverableHasExactlyTwoKeys_data();
     void testNotDiscoverableHasExactlyTwoKeys();
     void testNotDiscoverableIsNeverConnected();

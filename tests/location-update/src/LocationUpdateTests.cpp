@@ -36,6 +36,38 @@ namespace {
     const QStringList TWO_KEYS { "availability", "connected" };
 }
 
+void LocationUpdateTests::testDiscoverableOnlyOnceTheAccountsValueIsKnown_data() {
+    QTest::addColumn<bool>("known");
+    QTest::addColumn<QString>("setting");
+    QTest::addColumn<bool>("fileWorld");
+    QTest::addColumn<bool>("hasPlace");
+    // before the account's value has been read in this run, whatever the app has stored
+    QTest::newRow("not known, stored friends") << false << "friends" << false << false;
+    QTest::newRow("not known, stored all") << false << "all" << false << false;
+    QTest::newRow("not known, stored none") << false << "none" << false << false;
+    // once it has been read
+    QTest::newRow("known, friends") << true << "friends" << false << true;
+    QTest::newRow("known, all") << true << "all" << false << true;
+    QTest::newRow("known, none") << true << "none" << false << false;
+    QTest::newRow("known, friends, a file world") << true << "friends" << true << false;
+}
+
+void LocationUpdateTests::testDiscoverableOnlyOnceTheAccountsValueIsKnown() {
+    QFETCH(bool, known);
+    QFETCH(QString, setting);
+    QFETCH(bool, fileWorld);
+    QFETCH(bool, hasPlace);
+    bool discoverable = LocationUpdate::isDiscoverable(known, setting == "none", fileWorld);
+    QCOMPARE(discoverable, hasPlace);
+    QJsonObject body = LocationUpdate::body(discoverable, true, setting, fullPlace());
+    if (hasPlace) {
+        QCOMPARE(sortedKeys(body), QStringList({ "availability", "connected", "domain_id", "node_id", "path" }));
+    } else {
+        QCOMPARE(sortedKeys(body), TWO_KEYS);
+    }
+    QCOMPARE(body.value("availability").toString(), setting);
+}
+
 void LocationUpdateTests::testNotDiscoverableHasExactlyTwoKeys_data() {
     QTest::addColumn<bool>("connected");
     QTest::addColumn<QString>("availability");

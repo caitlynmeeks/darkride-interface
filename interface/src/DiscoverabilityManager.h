@@ -12,6 +12,8 @@
 #ifndef hifi_DiscoverabilityManager_h
 #define hifi_DiscoverabilityManager_h
 
+#include <atomic>
+
 #include <QJsonObject>
 
 #include <DependencyManager.h>
@@ -50,6 +52,12 @@ signals:
 public:
     static QString findableByString(Discoverability::Mode discoverabilityMode);
 
+    // Whether the account's own availability has been read from the metaverse since this sign-in (the friends
+    // service's answer; chat/FriendsScriptingInterface keeps this in step, false again at sign-out and at a new
+    // sign-in). Until it has, updateLocation says nothing about where the person is. Not a slot: the app's own code
+    // only, never a script.
+    void setAccountAvailabilityKnown(bool known);
+
 private slots:
     void handleHeartbeatResponse(QNetworkReply* requestReply);
     
@@ -57,6 +65,7 @@ private:
     DiscoverabilityManager();
     
     Setting::Handle<int> _mode;
+    std::atomic<bool> _accountAvailabilityKnown { false };
     QJsonObject _lastLocationObject;
 };
 

@@ -91,6 +91,10 @@ void FriendsScriptingInterface::updateAvailability() {
                                                 : availability == "none"    ? Discoverability::None
                                                                             : Discoverability::Friends);
     }
+    // from here the account's value is known for this sign-in (and not known again once it is cleared, at sign-out
+    // and at a new sign-in): only then may a location update say where you are. After the mode above, so the first
+    // update with a place carries the account's value
+    discoverability->setAccountAvailabilityKnown(!availability.isEmpty());
     // also when the value is the same: a refused change, for whatever showed it to be put back
     emit availabilityChanged();
 }

@@ -29,6 +29,11 @@ namespace LocationUpdate {
         QUuid nodeID;     // the person's session in the world
     };
 
+    // Whether an update may say where the person is. Never before the account's own setting is known in this run
+    // (the app's stored copy may be older than a change made on the website or in chat), never with the setting
+    // "no one", never in a world that is a file on the person's own computer.
+    bool isDiscoverable(bool accountAvailabilityKnown, bool settingIsNoOne, bool fileWorld);
+
     // The update's "location" object. Not discoverable: exactly "connected" (false) and "availability". Discoverable:
     // those two (connected as given) and the place: only what the metaverse reads ("path", "domain_id", "node_id").
     QJsonObject body(bool discoverable, bool connected, const QString& availability, const Place& place);

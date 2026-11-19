@@ -70,6 +70,10 @@ void FriendsService::askRequests() {
     if (DependencyManager::get<AccountManager>()->isLoggedIn()) {
         _requestsAskedAt = QDateTime::currentMSecsSinceEpoch();
         request("requests", "/api/v1/friends/requests", QNetworkAccessManager::GetOperation);
+        // the account's availability too while it isn't known (its first ask didn't get an answer)
+        if (_availability.isEmpty()) {
+            request("availability", "/api/v1/user/availability", QNetworkAccessManager::GetOperation);
+        }
     }
 }
 
@@ -229,6 +233,11 @@ void FriendsService::failed(QNetworkReply* reply, const QJsonObject& request) {
 }
 
 void FriendsService::onLoggedIn() {
+    // a new sign-in (it may be another account): the availability isn't known until this account's is read
+    if (!_availability.isEmpty()) {
+        _availability.clear();
+        emit availabilityChanged();
+    }
     refresh();
     _requestsTimer.start();
 }
