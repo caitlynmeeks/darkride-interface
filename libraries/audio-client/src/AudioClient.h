@@ -514,7 +514,9 @@ private:
 
     std::atomic<bool> _isPlayingBackRecording { false };  // set on the main thread (MyAvatar), read on the audio thread
     std::atomic<bool> _sendingRecordedAudio { false };    // written on the audio thread only; read anywhere
+    std::atomic<uint32_t> _recordingPlayback { 0 };        // a new number at each start, pause or end (main thread)
     void setSendingRecordedAudio(bool sending);
+    void sendRecordedAudio(const QByteArray& audio, uint32_t playback);
     bool _audioPaused { false };
 
     CodecPluginPointer _codec;

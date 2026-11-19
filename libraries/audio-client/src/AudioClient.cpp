@@ -1523,17 +1523,16 @@ void AudioClient::handleDummyAudioInput() {
 
 // MyAvatar calls this on the main thread when a recording starts, pauses or ends on your own avatar. The microphone and
 // the silent dummy frames stand aside at once. The "sending" state (Audio.playingRecording, the mic button's) turns on
-// at the recording's first audio frame (handleRecordedAudioInput) and is cleared here, queued behind the frames already
-// handed to the audio thread, so its last word is always right; a motion-only recording never turns it on.
+// at the first audio frame of the playback now on (sendRecordedAudio); every start, pause or end begins a new playback
+// number and clears the state, queued behind the frames already handed to the audio thread. Frames of an earlier
+// playback (its last few, even when it is stopped and another started in the same pass) still go out but can't turn
+// the state on, so a motion-only recording never shows it.
 void AudioClient::setIsPlayingBackRecording(bool isPlayingBackRecording) {
     if (_isPlayingBackRecording.exchange(isPlayingBackRecording) == isPlayingBackRecording) {
         return;
     }
-    QMetaObject::invokeMethod(this, [this] {
-        if (!_isPlayingBackRecording) {
-            setSendingRecordedAudio(false);
-        }
-    }, Qt::QueuedConnection);
+    _recordingPlayback++;
+    QMetaObject::invokeMethod(this, [this] { setSendingRecordedAudio(false); }, Qt::QueuedConnection);
 }
 
 // on the audio thread only; a signal on a change only, never per frame
@@ -1549,10 +1548,17 @@ void AudioClient::setSendingRecordedAudio(bool sending) {
 // thread: the frames are handed to the audio thread, in order, so they never race the live input's encoder and
 // sequence numbers; meanwhile the microphone and the silent dummy frames stand aside (_isPlayingBackRecording).
 void AudioClient::handleRecordedAudioInput(const QByteArray& audio) {
+    const uint32_t playback = _recordingPlayback.load();  // the playback this frame belongs to, taken at hand-over
     if (QThread::currentThread() != thread()) {
-        QMetaObject::invokeMethod(this, [this, audio] { handleRecordedAudioInput(audio); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, audio, playback] { sendRecordedAudio(audio, playback); },
+                                  Qt::QueuedConnection);
         return;
     }
+    sendRecordedAudio(audio, playback);
+}
+
+// on the audio thread
+void AudioClient::sendRecordedAudio(const QByteArray& audio, uint32_t playback) {
     if (audio.isEmpty()) {
         return;
     }
@@ -1560,9 +1566,7 @@ void AudioClient::handleRecordedAudioInput(const QByteArray& audio) {
         setSendingRecordedAudio(false);  // nothing of it goes out while audio is paused for a world change
         return;
     }
-    // the last frames, handed over just before the playback ended, still go out but don't turn the state on again:
-    // the clear queued behind them (setIsPlayingBackRecording) has the last word
-    if (_isPlayingBackRecording) {
+    if (_isPlayingBackRecording && playback == _recordingPlayback.load()) {
         setSendingRecordedAudio(true);
     }
 
