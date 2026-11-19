@@ -100,10 +100,6 @@ Item {
         // going to/from sign in/up dialog.
         loginErrorMessage.text = linkAccountBody.errorString;
         loginErrorMessage.visible = (linkAccountBody.errorString  !== "");
-        if (loginErrorMessageTextMetrics.width > emailField.width) {
-            loginErrorMessage.wrapMode = Text.WordWrap;
-            errorContainer.height = (loginErrorMessageTextMetrics.width / emailField.width) * loginErrorMessageTextMetrics.height;
-        }
         loginButton.text = "Sign In";
         loginButton.color = hifi.buttons.blue;
         emailField.placeholderText = "Username or Email";
@@ -147,7 +143,8 @@ Item {
             Item {
                 id: errorContainer
                 width: parent.width
-                height: loginErrorMessageTextMetrics.height
+                // as tall as the sentence, which wraps at the fields' width (one line when it fits)
+                height: Math.max(loginErrorMessageTextMetrics.height, loginErrorMessage.visible ? loginErrorMessage.implicitHeight : 0)
                 anchors {
                     bottom: emailField.top;
                     bottomMargin: hifi.dimensions.contentSpacing.y;
@@ -160,12 +157,18 @@ Item {
                 }
                 Text {
                     id: loginErrorMessage;
-                    color: "red";
+                    // the form's own text colour and weight: no red in front of visitors (ERROR-MESSAGES.md); it
+                    // reads as a failure because it is the one sentence here. Plain text only, as wide as the
+                    // fields, so a long sentence wraps under itself and never runs off the window
+                    textFormat: Text.PlainText
+                    color: "#f4f6f8";
+                    width: emailField.width
+                    wrapMode: Text.WordWrap
                     font.family: linkAccountBody.fontFamily
                     font.pixelSize: linkAccountBody.textFieldFontSize
-                    font.bold: linkAccountBody.fontBold
+                    font.bold: false
                     verticalAlignment: Text.AlignVCenter
-                    horizontalAlignment: Text.AlignHCenter
+                    horizontalAlignment: Text.AlignLeft
                     text: ""
                     visible: false
                 }
