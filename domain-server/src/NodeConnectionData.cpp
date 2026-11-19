@@ -11,7 +11,28 @@
 
 #include "NodeConnectionData.h"
 
+#include <mutex>
+
 #include <QtCore/QDataStream>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QLoggingCategory>
+
+Q_LOGGING_CATEGORY(connect_requests, "hifi.domain_server.connect_requests")
+
+void NodeConnectionData::countUnreadable() {
+    static const qint64 MSECS_BETWEEN_LINES = 60 * 1000;
+    static std::mutex mutex;
+    static quint64 dropped = 0;
+    static QElapsedTimer sinceLine;
+    std::lock_guard<std::mutex> lock(mutex);
+    dropped++;
+    if (!sinceLine.isValid() || sinceLine.elapsed() >= MSECS_BETWEEN_LINES) {
+        qCInfo(connect_requests) << "Dropped" << dropped
+                                 << "connect or check-in request(s) that didn't read cleanly, since the last line like this";
+        dropped = 0;
+        sinceLine.start();
+    }
+}
 
 NodeConnectionData NodeConnectionData::fromDataStream(QDataStream& dataStream, const HifiSockAddr& senderSockAddr,
                                                       bool isConnectRequest) {
@@ -51,8 +72,33 @@ NodeConnectionData NodeConnectionData::fromDataStream(QDataStream& dataStream, c
     dataStream >> newHeader.lastPingTimestamp;
     
     dataStream >> newHeader.nodeType
-        >> newHeader.publicSockAddr >> newHeader.localSockAddr
-        >> newHeader.interestList >> newHeader.placeName;
+        >> newHeader.publicSockAddr >> newHeader.localSockAddr;
+
+    // the interest list holds at most one entry for each kind of node; its count is checked against that and against
+    // the bytes there
+    quint32 count = 0;
+    dataStream >> count;
+    const qint64 bytesLeft = dataStream.device() ? dataStream.device()->bytesAvailable() : 0;
+    if (dataStream.status() == QDataStream::Ok && (count > MAX_INTEREST_LIST || (qint64)count > bytesLeft)) {
+        dataStream.setStatus(QDataStream::ReadCorruptData);
+    }
+    for (quint32 i = 0; i < count && dataStream.status() == QDataStream::Ok; i++) {
+        NodeType_t interest;
+        dataStream >> interest;
+        if (dataStream.status() == QDataStream::Ok) {
+            newHeader.interestList.append(interest);
+        }
+    }
+    if (dataStream.status() != QDataStream::Ok) {
+        newHeader.interestList.clear();
+    }
+
+    if (dataStream.status() == QDataStream::Ok) {
+        dataStream >> newHeader.placeName;
+    }
+
+    // a request that didn't read to its end cleanly isn't acted on
+    newHeader.unreadable = dataStream.status() != QDataStream::Ok;
 
     newHeader.senderSockAddr = senderSockAddr;
     
