@@ -169,6 +169,8 @@ Item {
                 }
                 Text {
                     id: loggingInText;
+                    // plain text only: this line can show the account's name, which a server sends
+                    textFormat: Text.PlainText
                     width: loggingInTextMetrics.width
                     anchors.verticalCenter: parent.verticalCenter
                     // the sign-in form's type: Roboto, as the website and chat set it

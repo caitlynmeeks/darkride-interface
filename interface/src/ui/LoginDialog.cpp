@@ -165,7 +165,8 @@ void LoginDialog::noteLoginFailure(int reason) {
 }
 
 void LoginDialog::login(const QString& username, const QString& password) const {
-    qDebug() << "Attempting to login " << username;
+    // the name typed can be an email address, and logs get shared: it stays out of the log
+    qDebug() << "Attempting to login";
     DependencyManager::get<AccountManager>()->requestAccessToken(username, password);
 }
 
