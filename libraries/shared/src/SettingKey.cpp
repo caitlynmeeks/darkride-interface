@@ -22,7 +22,17 @@ const QStringList NEVER_TO_SCRIPTS { "private/domainIdSecret" };
 // how they are set up: the camera for face tracking, game controllers, VR controllers). Everything under "private/"
 // too (what the app keeps for itself, such as which computers of the network the person trusts). A name in the exact
 // list covers the settings kept under it as well ("keepMeLoggedIn/...").
-const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keepMeLoggedIn", "address" };
+const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keepMeLoggedIn", "address",
+                                    // what the app remembers about the person and the computer: the last pictures
+                                    // taken and where, the chosen sound devices' names, the profile last opened,
+                                    // where the cache is, saved attachments, the names given to window layouts,
+                                    // the app a link asked to open
+                                    "previousStillSnapPath", "previousAnimatedSnapPath", "previousStillSnapUrl",
+                                    "previousSnapshotHref", "previousSnapshotDomainID", "previousStillSnapStoryID",
+                                    "previousAnimatedSnapStoryID", "Audio/Desktop/INPUT", "Audio/Desktop/OUTPUT",
+                                    "Audio/VR/INPUT", "Audio/VR/OUTPUT", "io.darkride.peoplePanel.profile",
+                                    "cacheDirectory", "savedAttachmentData", "window/namedLayouts",
+                                    "window/namedBuildLayouts", "startUpApp" };
 const QStringList PROTECTED_PREFIXES { "RunningScripts/", "AddressManager/", "Start-Up Location/", "Avatar/", "Scripting/",
                                        "Settings/", "Developer/", "Darkride Options/", "private/", "Networking/",
                                        "Account/", "AccountManager/", "FaceTracking/", "SDL2/", "OpenVR/" };

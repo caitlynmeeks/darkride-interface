@@ -77,8 +77,20 @@ void SettingKeyTests::protectedKeys() {
                              "/keepMeLoggedIn//x/y/", "address/x", "Start-Up Location/Home", "RunningScripts/2/path" }) {
         QVERIFY2(Setting::isProtected(key), key);
     }
+    // what the app remembers about the person and the computer
+    for (const char* key : { "previousStillSnapPath", "previousAnimatedSnapPath", "previousStillSnapUrl",
+                             "previousSnapshotHref", "previousSnapshotDomainID", "previousStillSnapStoryID",
+                             "previousAnimatedSnapStoryID", "Audio/Desktop/INPUT", "Audio/Desktop/OUTPUT",
+                             "Audio/VR/INPUT", "audio\\vr\\output", "io.darkride.peoplePanel.profile", "cacheDirectory",
+                             "savedAttachmentData", "savedAttachmentData/a/b/jointName", "window/namedLayouts",
+                             "window/namedBuildLayouts", "/window//namedLayouts/", "startUpApp" }) {
+        QVERIFY2(Setting::isProtected(key), key);
+    }
     for (const char* key : { "myWorld/score", "privateX/y", "Avatars", "LocationNote", "game/level", "keepMeLoggedInX",
-                             "keepMeLoggedIn2/x", "addressBook/x", "myWorld/keepMeLoggedIn/x" }) {
+                             "keepMeLoggedIn2/x", "addressBook/x", "myWorld/keepMeLoggedIn/x",
+                             // the settings beside them that stay open: sound levels and mutes, the window's layout switch
+                             "Audio/AvatarGain", "Audio/mutedDesktop", "Audio/pushToTalkDesktop", "Audio/Desktop",
+                             "window/layoutHasModes", "alsoTakeAnimatedSnapshot", "myWorld/cacheDirectory" }) {
         QVERIFY2(!Setting::isProtected(key), key);
     }
 }
