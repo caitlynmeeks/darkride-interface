@@ -759,8 +759,12 @@ HFMModel* FBXSerializer::extractHFMModel(const hifi::VariantMultiHash& mapping, 
                             _textureFilepaths.insert(getID(object.properties), filepath);
                             _textureFilenames.insert(getID(object.properties), filename);
                         } else if (subobject.name == "TextureName" && subobject.properties.length() >= TEXTURE_NAME_MIN_SIZE) {
-                            // trim the name from the timestamp
+                            // the name ends at the file's zero byte ("file9\0\1Texture" in a binary file): Qt 5's
+                            // QString stopped there by itself, Qt 6's keeps the bytes after it, and the textures
+                            // property names a texture by the part before
                             QString name = QString(subobject.properties.value(0).toByteArray());
+                            name = name.left(name.indexOf(QChar('\0')));
+                            // trim the name from the timestamp
                             name = name.left(name.indexOf('['));
                             _textureNames.insert(getID(object.properties), name);
                         } else if (subobject.name == "Texture_Alpha_Source" && subobject.properties.length() >= TEXTURE_ALPHA_SOURCE_MIN_SIZE) {
