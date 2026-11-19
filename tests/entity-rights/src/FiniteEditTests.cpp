@@ -19,6 +19,7 @@
 
 #include "FiniteEditTests.h"
 
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <vector>
@@ -109,7 +110,10 @@ QString shown(const T& value) {
 
 // one kind of float property: the entity type it belongs to, how a value goes in (every float of it the same), what
 // it reads as, and whether it is finite; `nanOnly`: the property's setter keeps an infinity inside the world already
-// (position: EntityItemProperties::setPosition), so only NaN reaches the reader
+// (position: EntityItemProperties::setPosition), so only NaN reaches the reader; `fixedPoint`: a rotation travels as
+// four 16-bit numbers for [-1, 1] (GLMHelpers.cpp packOrientationQuatToBytes / unpackOrientationQuatFromBytes), so it
+// is always finite when read, whatever was sent, and reads back near (not equal to) a unit rotation that was sent;
+// `near` compares two of them
 struct Kind {
     const char* name;
     EntityTypes::EntityType type;
@@ -117,9 +121,33 @@ struct Kind {
     std::function<QString(const EntityItemProperties&)> show;
     std::function<bool(const EntityItemProperties&)> finite;
     bool nanOnly { false };
+    bool fixedPoint { false };
+    std::function<bool(const EntityItemProperties&, const EntityItemProperties&)> near { nullptr };
 };
 
 glm::quat allOf(float v) { return glm::quat(v, v, v, v); }
+
+// a rotation with every part 0.5: unit length, so it travels unchanged but for the 16-bit rounding
+const float UNIT_PART = 0.5f;
+const glm::quat IDENTITY(1.0f, 0.0f, 0.0f, 0.0f);
+
+bool nearQuat(const glm::quat& a, const glm::quat& b) {
+    const float CLOSE = 1.0e-3f;
+    return std::abs(a.x - b.x) < CLOSE && std::abs(a.y - b.y) < CLOSE && std::abs(a.z - b.z) < CLOSE
+           && std::abs(a.w - b.w) < CLOSE;
+}
+
+bool nearQuats(const QVector<glm::quat>& a, const QVector<glm::quat>& b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (int i = 0; i < a.size(); i++) {
+        if (!nearQuat(a[i], b[i])) {
+            return false;
+        }
+    }
+    return true;
+}
 
 std::vector<Kind> kinds() {
     using P = EntityItemProperties;
@@ -155,7 +183,8 @@ std::vector<Kind> kinds() {
         { "quat (rotation)", EntityTypes::Box,
           [](P& p, float v) { p.setRotation(allOf(v)); },
           [](const P& p) { return shown(p.getRotation()); },
-          [](const P& p) { return isFiniteEditValue(p.getRotation()); } },
+          [](const P& p) { return isFiniteEditValue(p.getRotation()); }, false, true,
+          [](const P& a, const P& b) { return nearQuat(a.getRotation(), b.getRotation()); } },
         { "cube (query cube)", EntityTypes::Box,
           [](P& p, float v) { p.setQueryAACube(AACube(glm::vec3(v), v)); },
           [](const P& p) { return shown(p.getQueryAACube()); },
@@ -167,15 +196,19 @@ std::vector<Kind> kinds() {
         { "group quat (grab rotation)", EntityTypes::Box,
           [](P& p, float v) { p.getGrab().setEquippableLeftRotation(allOf(v)); },
           [](const P& p) { return shown(p.getGrab().getEquippableLeftRotation()); },
-          [](const P& p) { return isFiniteEditValue(p.getGrab().getEquippableLeftRotation()); } },
+          [](const P& p) { return isFiniteEditValue(p.getGrab().getEquippableLeftRotation()); }, false, true,
+          [](const P& a, const P& b) {
+              return nearQuat(a.getGrab().getEquippableLeftRotation(), b.getGrab().getEquippableLeftRotation());
+          } },
         { "group float (animation fps)", EntityTypes::Model,
           [](P& p, float v) { p.getAnimation().setFPS(v); },
           [](const P& p) { return shown(p.getAnimation().getFPS()); },
           [](const P& p) { return isFiniteEditValue(p.getAnimation().getFPS()); } },
         { "list of quat (joint rotations)", EntityTypes::Model,
-          [](P& p, float v) { p.setJointRotations({ glm::quat(), allOf(v) }); },
+          [](P& p, float v) { p.setJointRotations({ IDENTITY, allOf(v) }); },
           [](const P& p) { return shown(p.getJointRotations()); },
-          [](const P& p) { return isFiniteEditValue(p.getJointRotations()); } },
+          [](const P& p) { return isFiniteEditValue(p.getJointRotations()); }, false, true,
+          [](const P& a, const P& b) { return nearQuats(a.getJointRotations(), b.getJointRotations()); } },
         { "list of vec3 (joint translations)", EntityTypes::Model,
           [](P& p, float v) { p.setJointTranslations({ glm::vec3(0.0f), glm::vec3(v) }); },
           [](const P& p) { return shown(p.getJointTranslations()); },
@@ -630,11 +663,13 @@ QString boxState(ServerWorld& world) {
                : QString("gone");
 }
 
-// the box kinds of the reader's table, each refused from `sender`: nothing of the box changes, each is counted
+// the box kinds of the reader's table, each refused from `sender`: nothing of the box changes, each is counted; a
+// fixed-point kind (a rotation) can't arrive non-finite, so it is taken as the finite rotation it reads as: the box's
+// rotation stays finite and nothing is counted
 void checkBoxEditsRefused(const SharedNodePointer& sender) {
     ServerWorld world;
     world.addBox(BOX);
-    const QString before = boxState(world);
+    QString before = boxState(world);
     uint64_t counted = world.tree->notFiniteEditsCount();
     QCOMPARE(world.tree->refusedEditsCount(), counted);
     for (const auto& kind : kinds()) {
@@ -648,6 +683,14 @@ void checkBoxEditsRefused(const SharedNodePointer& sender) {
             edit.setLastEdited(usecTimestampNow());
             const QString row = QString("%1 %2").arg(kind.name).arg(NOT_FINITE_NAMES[n]);
             QVERIFY2(world.sendFrom(sender, PacketType::EntityEdit, BOX, edit) > 0, qPrintable(row));
+            if (kind.fixedPoint) {
+                QVERIFY2(isFiniteEditValue(world.find(BOX)->getWorldOrientation()),
+                         qPrintable(row + ": the box's rotation isn't finite: " + boxState(world)));
+                QVERIFY2(world.tree->notFiniteEditsCount() == counted, qPrintable(row + ": counted, though read finite"));
+                QVERIFY2(world.tree->refusedEditsCount() == counted, qPrintable(row + ": refused"));
+                before = boxState(world);   // a sender with rights may turn the box: the rows after compare from here
+                continue;
+            }
             QVERIFY2(boxState(world) == before, qPrintable(row + ": the box changed: " + boxState(world)));
             QVERIFY2(world.tree->notFiniteEditsCount() == ++counted, qPrintable(row + ": not counted"));
             QVERIFY2(world.tree->refusedEditsCount() == counted, qPrintable(row + ": counted as running past its end"));
@@ -667,9 +710,10 @@ void FiniteEditTests::testReaderRefusesEachKind() {
     const EntityItemID id(QUuid::createUuid());
     for (const auto& kind : kinds()) {
         // the control: a finite value of this kind is read back as sent
+        // (a rotation: a unit one, read back near it after the 16-bit rounding)
         EntityItemProperties sent;
         sent.setType(kind.type);
-        kind.set(sent, FINITE);
+        kind.set(sent, kind.fixedPoint ? UNIT_PART : FINITE);
         QByteArray buffer = encoded(PacketType::EntityEdit, id, sent);
         QVERIFY2(!buffer.isEmpty(), kind.name);
         EntityItemProperties read;
@@ -678,8 +722,8 @@ void FiniteEditTests::testReaderRefusesEachKind() {
         QVERIFY2(EntityItemProperties::decodeEntityEditPacket(reinterpret_cast<const unsigned char*>(buffer.constData()),
                                                               buffer.size(), processed, readID, read),
                  kind.name);
-        QVERIFY2(kind.show(read) == kind.show(sent), qPrintable(QString("%1: read %2, sent %3").arg(kind.name)
-                                                                    .arg(kind.show(read)).arg(kind.show(sent))));
+        QVERIFY2(kind.fixedPoint ? kind.near(read, sent) : kind.show(read) == kind.show(sent),
+                 qPrintable(QString("%1: read %2, sent %3").arg(kind.name).arg(kind.show(read)).arg(kind.show(sent))));
 
         for (int n = kind.nanOnly ? 2 : 0; n < 3; n++) {
             const QString row = QString("%1 %2").arg(kind.name).arg(NOT_FINITE_NAMES[n]);
@@ -691,10 +735,15 @@ void FiniteEditTests::testReaderRefusesEachKind() {
             buffer = encoded(PacketType::EntityEdit, id, bad);
             QVERIFY2(!buffer.isEmpty(), qPrintable(row));
             EntityItemProperties readBad;
-            QVERIFY2(!EntityItemProperties::decodeEntityEditPacket(
-                         reinterpret_cast<const unsigned char*>(buffer.constData()), buffer.size(), processed, readID,
-                         readBad),
-                     qPrintable(row + ": read"));
+            const bool taken = EntityItemProperties::decodeEntityEditPacket(
+                reinterpret_cast<const unsigned char*>(buffer.constData()), buffer.size(), processed, readID, readBad);
+            if (kind.fixedPoint) {
+                // the wire can't carry it: read, and read finite
+                QVERIFY2(taken, qPrintable(row + ": refused, though the wire made it finite"));
+                QVERIFY2(kind.finite(readBad), qPrintable(row + ": read as not finite: " + kind.show(readBad)));
+            } else {
+                QVERIFY2(!taken, qPrintable(row + ": read"));
+            }
         }
     }
 }
