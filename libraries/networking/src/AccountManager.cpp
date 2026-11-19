@@ -728,7 +728,9 @@ void AccountManager::setAccessTokens(const QString& response) {
 }
 
 void AccountManager::failSignIn(LoginFailure reason, const QString& detail) {
-    qCDebug(networking) << "Sign-in failed (reason" << (int)reason << "):" << detail;
+    // the detail is text the answering server chose: kept short in the log
+    const int MAX_DETAIL = 200;
+    qCDebug(networking) << "Sign-in failed (reason" << (int)reason << "):" << detail.left(MAX_DETAIL);
     emit loginFailedBecause(reason);
     emit loginFailed();
 }
