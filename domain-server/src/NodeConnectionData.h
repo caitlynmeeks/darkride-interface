@@ -18,9 +18,17 @@
 
 class NodeConnectionData {
 public:
+    // the most entries an interest list can hold: one for each kind of node (NodeType.h), with room to spare
+    static constexpr quint32 MAX_INTEREST_LIST = 16;
+
     static NodeConnectionData fromDataStream(QDataStream& dataStream, const HifiSockAddr& senderSockAddr,
                                              bool isConnectRequest = true);
-    
+
+    // counts a request dropped because it didn't read cleanly; one line about them at most once a minute
+    static void countUnreadable();
+
+    // the request didn't read cleanly (a length in it can't be true, or it ended early): not acted on, the caller drops it
+    bool unreadable { false };
     QUuid connectUUID;
     quint64 lastPingTimestamp{ 0 }; // client-side send time of last connect/domain list request
     NodeType_t nodeType;

@@ -1107,6 +1107,11 @@ void DomainServer::processListRequestPacket(QSharedPointer<ReceivedMessage> mess
     QDataStream packetStream(message->getMessage());
     hifi::stream::pin(packetStream);
     NodeConnectionData nodeRequestData = NodeConnectionData::fromDataStream(packetStream, message->getSenderSockAddr(), false);
+    if (nodeRequestData.unreadable) {
+        // dropped: the node's sockets and interests stay as they were; its next check-in is read again
+        NodeConnectionData::countUnreadable();
+        return;
+    }
 
     // update this node's sockets in case they have changed
     sendingNode->setPublicSocket(nodeRequestData.publicSockAddr);
