@@ -52,6 +52,15 @@ const char* MODULE_TEXT = R"((module
     unreachable)
   (func (export "answer") (param i32 i32) (result i64) i64.const 0)))";
 
+// The same module, but its start never returns.
+const char* START_SPINS_TEXT = R"((module
+  (memory (export "memory") 1)
+  (func (export "alloc") (param i32) (result i32) i32.const 1024)
+  (func (export "free") (param i32 i32))
+  (func (export "script_start") (loop $again (br $again)))
+  (func (export "script_stop"))
+  (func (export "answer") (param i32 i32) (result i64) i64.const 0)))";
+
 // an entities engine in which a test starts entity modules as the engine starts them when their bytes arrive (no
 // world, no guest)
 class ModulesEngine : public WasmScriptEngine {
@@ -65,6 +74,18 @@ public:
         auto module = runtime()->compileText(MODULE_TEXT, lastError);
         return module ? entityModuleInstance(url, module, lastError) : nullptr;
     }
+    // a module whose start never returns: no instance comes back, so the one being started is kept here
+    ModuleInstancePointer startSpinning(const QString& url) {
+        lastError.clear();
+        auto module = runtime()->compileText(START_SPINS_TEXT, lastError);
+        return module ? entityModuleInstance(url, module, lastError) : nullptr;
+    }
+    void beforeScriptStart() override {
+        if (!startingInstances().empty()) {
+            starting = startingInstances().back();
+        }
+    }
+    ModuleInstancePointer starting;
     ModuleInstancePointer startBytes(const QString& url, const QByteArray& bytes) {
         lastError.clear();
         return entityModuleInstance(url, bytes, lastError);
@@ -178,6 +199,52 @@ void EntityModuleCallLimitTests::testAnotherModuleRunsOnAfterwards() {
     QVERIFY(!again.endedByTheTest);
     QVERIFY2(again.elapsedMS < 1000, qPrintable(QString::number(again.elapsedMS)));
     QVERIFY(!again.returned);
+}
+
+// A module whose own start runs past the limit is not yet one of the engine's entity modules when it is ended. It is
+// stopped for good all the same: a callback of its, delivered the way a timer or a signal delivers one, does not
+// enter it, and neither does a call made straight through its host interface (past the engine's own check).
+void EntityModuleCallLimitTests::testAModuleEndedInItsStartIsNeverEnteredAgain() {
+    ModulesEngine engine;
+    QElapsedTimer timer;
+    timer.start();
+    auto started = engine.startSpinning("https://example.invalid/start-spins.wasm");
+    const qint64 elapsedMS = timer.elapsed();
+    auto module = engine.starting;
+    qInfo().noquote() << "CALL-LIMIT start spins | the start gave an instance:" << (started ? "YES" : "no") << "after" << elapsedMS
+                      << "ms | its error:" << engine.lastError << "| the script log's error lines:"
+                      << (engine.errors.isEmpty() ? QString("(none)") : engine.errors.join(" || "));
+    QVERIFY(!started);
+    QVERIFY2(module, "the test did not see the instance being started");
+    QVERIFY2(elapsedMS >= LIMIT_MS - 200 && elapsedMS <= LIMIT_MS + LATE_MS, qPrintable(QString::number(elapsedMS)));
+    QVERIFY2(!engine.errors.isEmpty(), "the script log has no line about the start");
+    qInfo().noquote() << "CALL-LIMIT start spins | the module is running:" << (module->running ? "yes" : "no")
+                      << "| retired:" << (module->retired ? "yes" : "no")
+                      << "| a stop is requested of its instance:" << (module->instance->isStopRequested() ? "yes" : "no")
+                      << "| the engine is stopping:" << (engine.isStopping() ? "YES" : "no");
+    QVERIFY(!module->running);
+    // first half: a callback of its, as the engine delivers one
+    QVariant result;
+    QString callbackError;
+    const bool delivered = engine.invokeCallback(module, 1, QVariantList(), result, callbackError);
+    qInfo().noquote() << "CALL-LIMIT start spins | a callback of its was delivered:" << (delivered ? "YES" : "no")
+                      << "| the reason:" << callbackError;
+    QVERIFY(!delivered);
+    // second half: past the engine's check, straight through its host interface; the runtime itself refuses
+    Outcome again = timedCall(module, "answer", QVariantMap());
+    record("start spins, called afterwards", again, engine, module);
+    QVERIFY(!again.endedByTheTest);
+    QVERIFY2(!again.returned, "the module was entered again after it was ended in its start");
+    QVERIFY2(again.error.contains("the script was stopped"), qPrintable(again.error));
+    QVERIFY2(again.elapsedMS < 1000, qPrintable(QString::number(again.elapsedMS)));
+    QVERIFY(module->retired);
+    // the engine and its other modules run on: the refused call is no news, and no stop of the engine
+    QVERIFY2(!engine.isStopping(), "the engine was stopped by a call into a module ended in its start");
+    auto other = engine.start("https://example.invalid/other.wasm");
+    QVERIFY2(other, qPrintable(engine.lastError));
+    Outcome answer = timedCall(other, "answer", QVariantMap());
+    record("start spins, another module afterwards", answer, engine, other);
+    QVERIFY2(answer.returned, qPrintable(answer.error));
 }
 
 // A module built with the Rust library, its bytes named by DARKRIDE_CALL_LIMIT_MODULE (both rows are skipped without

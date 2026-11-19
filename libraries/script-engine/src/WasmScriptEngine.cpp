@@ -586,7 +586,7 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
         ~StartingFailed() {
             if (!started) {
                 std::lock_guard<std::mutex> lock(engine->_instancesMutex);
-                if (instance->instance && instance->instance->isStopRequested()) {
+                if (!instance->retired && instance->instance && instance->instance->isStopRequested()) {
                     engine->_startEndedByStop = true;  // for stopAll's line: it is on no list by then
                 }
                 engine->handOver(instance);
@@ -950,8 +950,14 @@ void WasmScriptEngine::onModuleFailure(const ModuleInstancePointer& instance, co
             scriptErrorMessage(QString("%1 failed in %2: %3 (its entity scripts are stopped)").arg(name, entry, error));
             return;
         }
+        // not a listed entity module (its failure came inside its own start), or the engine is stopping: it is
+        // stopped for good all the same, and nothing new enters it, whoever still holds a callback of its
         scriptErrorMessage(QString("%1 failed in %2: %3 (its entity scripts are stopped)").arg(name, entry, error));
+        instance->retired = true;
         instance->running = false;
+        if (instance->instance) {
+            instance->instance->requestStop();
+        }
         return;
     }
     scriptErrorMessage(QString("%1 failed in %2: %3 (the script is stopped)").arg(name, entry, error));

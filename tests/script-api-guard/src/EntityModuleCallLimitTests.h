@@ -23,6 +23,7 @@ private slots:
     void testACallPastItsLimitEnds();
     void testACallPastItsLimitEndsAfterAHostCall();
     void testAnotherModuleRunsOnAfterwards();
+    void testAModuleEndedInItsStartIsNeverEnteredAgain();
     void testABuiltModuleCalledAsAnEntityScript();
     void testABuiltModuleOfTwoEntitiesNamingOne();
 };
