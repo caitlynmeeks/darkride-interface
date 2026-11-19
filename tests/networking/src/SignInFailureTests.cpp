@@ -136,6 +136,9 @@ void SignInFailureTests::aRefusedNameOrPasswordSaysSo() {
         StandIn standIn(answer(status, REFUSED_GRANT));
         QCOMPARE(signInAt(standIn.url()), failedBecause(AccountManager::WrongNameOrPassword));
     }
+    // the metaverse's own check of the fields, before any lookup (a password under 6 characters): wrong, not "not ours"
+    StandIn tooShort(answer(400, R"({"statusCode":400,"message":["Password cannot be less than 6 characters"],"error":"Bad Request"})"));
+    QCOMPARE(signInAt(tooShort.url()), failedBecause(AccountManager::WrongNameOrPassword));
     StandIn plain(answer(401, R"({"statusCode":401,"message":"Unauthorized"})"));
     QCOMPARE(signInAt(plain.url()), failedBecause(AccountManager::WrongNameOrPassword));
 }
@@ -182,6 +185,13 @@ void SignInFailureTests::theServersOwnTroubleSaysSo() {
     QCOMPARE(signInAt(grant.url()), failedBecause(AccountManager::ServerTrouble));
     StandIn otherError(answer(200, R"({"error":"unsupported_grant_type"})"));
     QCOMPARE(signInAt(otherError.url()), failedBecause(AccountManager::ServerTrouble));
+}
+
+void SignInFailureTests::tooManyTriesSaysSo() {
+    StandIn json(answer(429, R"({"statusCode":429,"message":"Too Many Requests"})"));
+    QCOMPARE(signInAt(json.url()), failedBecause(AccountManager::TooManyTries));
+    StandIn page(answer(429, WEB_PAGE));
+    QCOMPARE(signInAt(page.url()), failedBecause(AccountManager::TooManyTries));
 }
 
 void SignInFailureTests::aGoodAnswerSignsIn() {

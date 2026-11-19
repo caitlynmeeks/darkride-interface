@@ -748,6 +748,11 @@ void AccountManager::requestAccessTokenFinished() {
         failSignIn(CantReach, requestReply->errorString());
         return;
     }
+    if (status == 429) {
+        // a limiter's answer, whatever its body (one in front of the server may not send JSON)
+        failSignIn(TooManyTries, "HTTP 429");
+        return;
+    }
     if (!jsonResponse.isObject()) {
         // an answer, but not a sign-in server's: a web page (a hotel's sign-in page, a wrong address) or a proxy's
         failSignIn(status >= 500 ? ServerTrouble : NotDarkride, QString("HTTP %1 without a sign-in answer").arg(status));

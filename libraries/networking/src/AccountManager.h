@@ -119,7 +119,8 @@ public:
         WrongNameOrPassword = 1,  // the sign-in server answered that these aren't an account's name and password
         CantReach = 2,            // no answer: no network, nothing answers at the address, or none within SIGN_IN_TIMEOUT_MS
         NotDarkride = 3,          // an answer, but not a sign-in server's (a web page, or a token answer missing its parts)
-        ServerTrouble = 4         // the sign-in server answered with trouble of its own
+        ServerTrouble = 4,        // the sign-in server answered with trouble of its own
+        TooManyTries = 5          // the sign-in server asks the caller to wait (HTTP 429): about the caller, not the account
     };
     // how long a sign-in request may take before it counts as no answer
     static const int SIGN_IN_TIMEOUT_MS = 15000;

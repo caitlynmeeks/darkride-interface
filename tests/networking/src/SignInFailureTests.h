@@ -29,6 +29,7 @@ private slots:
     void aWebPageSaysNotDarkride();
     void aTokenAnswerMissingItsPartsSaysNotDarkride();
     void theServersOwnTroubleSaysSo();
+    void tooManyTriesSaysSo();
     void aGoodAnswerSignsIn();
     void aServerThatNeverAnswersSaysCantReachInTime();
 
