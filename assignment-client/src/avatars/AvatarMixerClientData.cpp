@@ -12,6 +12,7 @@
 #include "AvatarMixerClientData.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <udt/PacketHeaders.h>
 
@@ -71,6 +72,34 @@ CarriedRefusal scriptRefusal(const EntityItem& entity) {
     return {};
 }
 
+// A worn entity with actions or constraints (its action data not empty) isn't passed on: no app's grab or worn item
+// makes them, and their bytes would be read by every app that receives the entity. The next version without them is.
+const char* const ACTIONS_REFUSAL = "actions or constraints";
+
+CarriedRefusal carriedRefusal(const EntityItem& entity) {
+    if (!entity.getDynamicData().isEmpty()) {
+        return { ACTIONS_REFUSAL, QString() };
+    }
+    return scriptRefusal(entity);
+}
+
+// how many worn entities with actions or constraints the mixer didn't pass on: one line a minute while any are
+std::atomic<int> refusedForActionsSinceLine { 0 };
+std::atomic<quint64> lastRefusedForActionsLine { 0 };
+
+void countRefusedForActions(const QUuid& sender) {
+    static const quint64 LINE_INTERVAL_USECS = 60 * USECS_PER_SECOND;
+    const quint64 now = usecTimestampNow();
+    const int refused = ++refusedForActionsSinceLine;
+    quint64 last = lastRefusedForActionsLine.load();
+    if ((last != 0 && now - last < LINE_INTERVAL_USECS) || !lastRefusedForActionsLine.compare_exchange_strong(last, now)) {
+        return;
+    }
+    refusedForActionsSinceLine -= refused;
+    qCInfo(avatars) << "Avatar entities:" << refused << "worn entities with actions or constraints not passed on since the"
+                    << "last line (the last from" << sender << ")";
+}
+
 }
 
 // Why an entity an avatar carries isn't passed on, or an empty reason when it is.
@@ -94,7 +123,7 @@ static CarriedRefusal refusalForCarriedEntity(const QByteArray& data) {
             int bytesRead = entity->readEntityDataFromBuffer(buffer.data(), data.size(), args);
             if (bytesRead > 0 && bytesRead <= data.size()) {
                 refusal = WebEntityItem::isWebPageUrl(entity->getSourceUrl())
-                    ? scriptRefusal(*entity)
+                    ? carriedRefusal(*entity)
                     : CarriedRefusal { "an address that isn't a web page's", entity->getSourceUrl().left(200) };
             }
         } else {
@@ -102,7 +131,7 @@ static CarriedRefusal refusalForCarriedEntity(const QByteArray& data) {
             auto entity = std::make_shared<CommonPropertiesReader>(EntityItemID(id));
             int bytesRead = entity->readEntityDataFromBuffer(buffer.data(), data.size(), args);
             if (bytesRead > 0 && bytesRead <= data.size()) {
-                refusal = scriptRefusal(*entity);
+                refusal = carriedRefusal(*entity);
             }
         }
     } catch (...) {
@@ -363,6 +392,9 @@ void AvatarMixerClientData::processSetTraitsMessage(ReceivedMessage& message,
                             refusal = refusalForCarriedEntity(traitData);
                         }
                         if (!refusal.reason.isEmpty()) {
+                            if (refusal.reason == ACTIONS_REFUSAL) {
+                                countRefusedForActions(sendingNode.getUUID());
+                            }
                             static const size_t MAX_REFUSALS_REMEMBERED = 256;  // many ids only log again
                             if (_refusedCarriedEntities.size() >= MAX_REFUSALS_REMEMBERED) {
                                 _refusedCarriedEntities.clear();
