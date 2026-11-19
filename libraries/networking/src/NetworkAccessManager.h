@@ -36,7 +36,9 @@ protected:
 /// never by a manager. A write in progress (prepare(), then the caller writes, then insert()) is the one thing done
 /// outside the lock, so at most one write per address is in progress at a time, and a remove() never cancels another
 /// LockedNetworkCache's write (QNetworkDiskCache::remove cancels whichever write it finds for the address, freeing the
-/// device another thread is still writing to).
+/// device another thread is still writing to). Nor does it cancel another load's write on the same manager: when
+/// prepare() declines an address because it is being written, Qt's reply sends remove() for it at once, and that one
+/// remove() is passed over.
 class LockedNetworkCache : public QAbstractNetworkCache {
     Q_OBJECT
 public:
@@ -51,6 +53,10 @@ public:
     QIODevice* prepare(const QNetworkCacheMetaData& metaData) override;
     void insert(QIODevice* device) override;
 
+    // removes the stored copy of an address, unless it is being written: that write's insert() replaces the copy, and
+    // a remove() would cancel it. True when a stored copy went.
+    bool removeStoredCopy(const QUrl& url);
+
     // the disk cache's own settings
     QString cacheDirectory() const;
     void setCacheDirectory(const QString& cacheDirectory);
@@ -61,7 +67,15 @@ public slots:
     void clear() override;
 
 private:
+    // every call but remove() ends a decline's wait for its remove()
+    void endDecline() const { _declinedUrl.clear(); }
+
     QNetworkDiskCache* _diskCache;
+    // the address prepare() just declined because it is being written: the very next call, if it is remove() of that
+    // address (Qt's reply sends it, QNetworkReplyHttpImpl), is passed over. The asset cache's writers (AssetUtils,
+    // AssetClient) send no remove() after a decline, so theirs stays until the next call; no reply ever writes an atp:
+    // or cache: address, so no owner's remove() of one can be passed over. Only under diskCacheMutex
+    mutable QUrl _declinedUrl;
 };
 
 #endif // hifi_NetworkAccessManager_h

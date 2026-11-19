@@ -76,14 +76,23 @@ QByteArray loadFromCache(const QUrl& url) {
     return QByteArray();
 }
 
+void setCacheItemHeaders(QNetworkCacheMetaData& metaData) {
+    QNetworkCacheMetaData::RawHeaderList headers;
+    headers.append(QNetworkCacheMetaData::RawHeader(QByteArray("Content-Type"), QByteArray("application/octet-stream")));
+    metaData.setRawHeaders(headers);
+}
+
 bool saveToCache(const QUrl& url, const QByteArray& file) {
     if (auto cache = NetworkAccessManager::getInstance().cache()) {
-        if (!cache->metaData(url).isValid()) {
+        // an item already there without headers (stored by an app before 1.1.5) is replaced by one with them
+        const QNetworkCacheMetaData existing = cache->metaData(url);
+        if (!existing.isValid() || existing.rawHeaders().isEmpty()) {
             QNetworkCacheMetaData metaData;
             metaData.setUrl(url);
             metaData.setSaveToDisk(true);
             metaData.setLastModified(QDateTime::currentDateTime());
             metaData.setExpirationDate(QDateTime()); // Never expires
+            setCacheItemHeaders(metaData);
 
             // ioDevice is managed by the cache and should either be passed back to insert or remove!
             if (auto ioDevice = cache->prepare(metaData)) {
