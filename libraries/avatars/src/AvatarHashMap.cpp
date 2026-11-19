@@ -352,6 +352,17 @@ void AvatarHashMap::processAvatarIdentityPacket(QSharedPointer<ReceivedMessage> 
             // In this case, the "sendingNode" is the Avatar Mixer.
             avatar->processAvatarIdentity(avatarIdentityStream, identityChanged, displayNameChanged, skeletonModelURLChanged);
             _replicas.processAvatarIdentity(identityUUID, message->getMessage(), identityChanged, displayNameChanged, skeletonModelURLChanged);
+        } else {
+            // an ignored avatar's identity is read past, so the next one is found where it starts
+            QUuid sessionID;
+            udt::SequenceNumber::Type sequenceNumber;
+            AvatarData::Identity identity;
+            AvatarData::readIdentity(avatarIdentityStream, sessionID, sequenceNumber, identity);
+        }
+        if (avatarIdentityStream.status() != QDataStream::Ok) {
+            // an identity that doesn't read whole: where the next one starts isn't known, so the rest of the packet
+            // is dropped
+            return;
         }
     }
 }
