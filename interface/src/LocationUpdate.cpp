@@ -37,7 +37,8 @@ QJsonObject LocationUpdate::body(bool discoverable, bool connected, const QStrin
 
 QJsonObject LocationUpdate::update(bool accountAvailabilityKnown, const QString& availability, bool fileWorld,
                                    bool connected, const Place& place) {
-    if (!accountAvailabilityKnown) {
+    // not known yet, or a setting that is none of the known ones (it has no word): nothing but "connected" false
+    if (!accountAvailabilityKnown || availability.isEmpty()) {
         return body(false, false, QString(), Place());
     }
     return body(isDiscoverable(true, availability == "none", fileWorld), connected, availability, place);

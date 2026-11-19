@@ -48,8 +48,10 @@ void DiscoverabilityManager::updateLocation() {
     auto addressManager = DependencyManager::get<AddressManager>();
     auto& domainHandler = DependencyManager::get<NodeList>()->getDomainHandler();
     bool known = _accountAvailabilityKnown;   // read once: the place below and the body agree
-    bool discoverable = LocationUpdate::isDiscoverable(known, _mode.get() == Discoverability::None,
-                                                       domainHandler.isServerless());
+    QString availability = findableByString(static_cast<Discoverability::Mode>(_mode.get()));
+    // a stored setting that is none of the known ones has no word, and is never discoverable
+    bool discoverable = !availability.isEmpty() &&
+        LocationUpdate::isDiscoverable(known, _mode.get() == Discoverability::None, domainHandler.isServerless());
 
 
     if (accountManager->isLoggedIn()) {
@@ -64,8 +66,7 @@ void DiscoverabilityManager::updateLocation() {
             place.nodeID = DependencyManager::get<NodeList>()->getSessionUUID();
         }
         QJsonObject locationObject = LocationUpdate::update(
-            known, findableByString(static_cast<Discoverability::Mode>(_mode.get())),
-            domainHandler.isServerless(), domainHandler.isConnected(), place);
+            known, availability, domainHandler.isServerless(), domainHandler.isConnected(), place);
 
         JSONCallbackParameters callbackParameters;
         callbackParameters.callbackReceiver = this;

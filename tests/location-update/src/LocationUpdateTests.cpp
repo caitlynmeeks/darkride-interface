@@ -53,6 +53,8 @@ void LocationUpdateTests::testDiscoverableOnlyOnceTheAccountsValueIsKnown_data()
     QTest::newRow("known, all") << true << "all" << false << WITH_PLACE;
     QTest::newRow("known, none") << true << "none" << false << TWO_KEYS;
     QTest::newRow("known, friends, a file world") << true << "friends" << true << TWO_KEYS;
+    // a setting that is none of the known ones has no word: never a place
+    QTest::newRow("known, a setting without a word") << true << "" << false << ONE_KEY;
 }
 
 void LocationUpdateTests::testDiscoverableOnlyOnceTheAccountsValueIsKnown() {
@@ -67,7 +69,9 @@ void LocationUpdateTests::testDiscoverableOnlyOnceTheAccountsValueIsKnown() {
     if (known) {
         QCOMPARE(body.value("availability").toString(), setting);
     }
-    QCOMPARE(LocationUpdate::isDiscoverable(known, setting == "none", fileWorld), keys.contains("path"));
+    if (!setting.isEmpty()) {
+        QCOMPARE(LocationUpdate::isDiscoverable(known, setting == "none", fileWorld), keys.contains("path"));
+    }
 }
 
 void LocationUpdateTests::testNotDiscoverableHasExactlyTwoKeys_data() {
