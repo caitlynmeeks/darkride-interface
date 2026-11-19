@@ -12,7 +12,6 @@
 #include "AvatarMixerClientData.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <udt/PacketHeaders.h>
 
@@ -21,19 +20,12 @@
 #include <SharedUtil.h>
 #include <EntityTree.h>
 #include <ZoneEntityItem.h>
-#include <WebEntityItem.h>
-#include <ScriptAddressCheck.h>
 
 #include "AvatarLogging.h"
 #include "AvatarMixerChecks.h"
+#include "CarriedEntityChecks.h"
 
 #include "AvatarMixerWorker.h"
-
-// An entity an avatar carries holds to the same rules as the entity server's, for everyone: a Web entity whose address
-// isn't a web page's, and any entity whose script or server scripts aren't on the same allow-list as the entity
-// server's (ScriptAddressCheck), is never passed on. Its data is read from a zero-padded copy and passed on only when it
-// reads cleanly.
-static const int READ_PADDING = 1 << 20;
 
 // AvatarMixerChecks reads the skeleton by these offsets
 static_assert(sizeof(AvatarSkeletonTrait::Header) == avatar_mixer_checks::SKELETON_HEADER_SIZE, "skeleton header");
@@ -46,99 +38,23 @@ static_assert(offsetof(AvatarSkeletonTrait::JointData, stringStart) == avatar_mi
 static_assert(offsetof(AvatarSkeletonTrait::JointData, stringLength) == avatar_mixer_checks::SKELETON_STRING_LENGTH_AT,
               "stringLength");
 
+using carried_entity_checks::ACTIONS_REFUSAL;
+using carried_entity_checks::CarriedRefusal;
+using carried_entity_checks::refusalForCarriedEntity;
+
 namespace {
 
-// Reads the properties every entity has, its scripts among them. They come before a type's own in the data
-// (EntityItem::readEntityDataFromBuffer), so they read the same as in the app, whatever the type; a type's own are left.
-class CommonPropertiesReader : public EntityItem {
-public:
-    CommonPropertiesReader(const EntityItemID& entityItemID) : EntityItem(entityItemID) {}
-    ALLOW_INSTANTIATION
-};
-
-// Why a worn entity isn't passed on (empty when it is), and the value refused, for the log.
-struct CarriedRefusal {
-    QString reason;
-    QString value;
-};
-
-CarriedRefusal scriptRefusal(const EntityItem& entity) {
-    for (const QString& script : { entity.getScript(), entity.getServerScripts() }) {
-        QString refusal = script_address::refusalReason(script);
-        if (!refusal.isEmpty()) {
-            return { "a script that has " + refusal, script.left(200) };
-        }
-    }
-    return {};
-}
-
-// A worn entity with actions or constraints (its action data not empty) isn't passed on: no app's grab or worn item
-// makes them, and their bytes would be read by every app that receives the entity. The next version without them is.
-const char* const ACTIONS_REFUSAL = "actions or constraints";
-
-CarriedRefusal carriedRefusal(const EntityItem& entity) {
-    if (!entity.getDynamicData().isEmpty()) {
-        return { ACTIONS_REFUSAL, QString() };
-    }
-    return scriptRefusal(entity);
-}
-
 // how many worn entities with actions or constraints the mixer didn't pass on: one line a minute while any are
-std::atomic<int> refusedForActionsSinceLine { 0 };
-std::atomic<quint64> lastRefusedForActionsLine { 0 };
+carried_entity_checks::RefusalCount refusedForActions;
 
 void countRefusedForActions(const QUuid& sender) {
-    static const quint64 LINE_INTERVAL_USECS = 60 * USECS_PER_SECOND;
-    const quint64 now = usecTimestampNow();
-    const int refused = ++refusedForActionsSinceLine;
-    quint64 last = lastRefusedForActionsLine.load();
-    if ((last != 0 && now - last < LINE_INTERVAL_USECS) || !lastRefusedForActionsLine.compare_exchange_strong(last, now)) {
-        return;
+    const int refused = refusedForActions.add(usecTimestampNow());
+    if (refused > 0) {
+        qCInfo(avatars) << "Avatar entities:" << refused << "worn entities with actions or constraints not passed on since"
+                        << "the last line (the last from" << sender << ")";
     }
-    refusedForActionsSinceLine -= refused;
-    qCInfo(avatars) << "Avatar entities:" << refused << "worn entities with actions or constraints not passed on since the"
-                    << "last line (the last from" << sender << ")";
 }
 
-}
-
-// Why an entity an avatar carries isn't passed on, or an empty reason when it is.
-static CarriedRefusal refusalForCarriedEntity(const QByteArray& data) {
-    EntityTypes::EntityType type = EntityTypes::Unknown;
-    QUuid id;
-    EntityTypes::extractEntityTypeAndID(reinterpret_cast<const unsigned char*>(data.constData()), data.size(), type, id);
-    if (data.size() > AvatarTraits::MAXIMUM_TRAIT_SIZE) {
-        return { "more data than an app sends", QString() };
-    }
-    // one zeroed buffer per worker thread: only the data's own bytes are written, and zeroed again after
-    thread_local std::vector<unsigned char> buffer(AvatarTraits::MAXIMUM_TRAIT_SIZE + READ_PADDING, 0);
-    memcpy(buffer.data(), data.constData(), data.size());
-    CarriedRefusal refusal { "data that doesn't read cleanly", QString() };
-    try {
-        // read as the apps read it (OtherAvatar), but freed here at once: EntityTypes' factory frees with deleteLater,
-        // and this worker thread runs no event loop
-        ReadBitstreamToTreeParams args;
-        if (type == EntityTypes::Web) {
-            auto entity = std::make_shared<WebEntityItem>(EntityItemID(id));
-            int bytesRead = entity->readEntityDataFromBuffer(buffer.data(), data.size(), args);
-            if (bytesRead > 0 && bytesRead <= data.size()) {
-                refusal = WebEntityItem::isWebPageUrl(entity->getSourceUrl())
-                    ? carriedRefusal(*entity)
-                    : CarriedRefusal { "an address that isn't a web page's", entity->getSourceUrl().left(200) };
-            }
-        } else {
-            // an entity of any type whose read runs past its data (a string's length running over it) is refused
-            auto entity = std::make_shared<CommonPropertiesReader>(EntityItemID(id));
-            int bytesRead = entity->readEntityDataFromBuffer(buffer.data(), data.size(), args);
-            if (bytesRead > 0 && bytesRead <= data.size()) {
-                refusal = carriedRefusal(*entity);
-            }
-        }
-    } catch (...) {
-        // unreadable: refused
-    }
-    memset(buffer.data(), 0, data.size());
-    return refusal;
 }
 
 AvatarMixerClientData::AvatarMixerClientData(const QUuid& nodeID, Node::LocalID nodeLocalID) : NodeData(nodeID, nodeLocalID) {
