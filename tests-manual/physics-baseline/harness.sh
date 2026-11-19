@@ -118,7 +118,12 @@ MACHINE_LOCK=${MACHINE_LOCK:-$HOME/git/tivolicloud/machine-lock.sh}         # da
 [ -n "${SESSION:-}" ] || echo "harness.sh: SESSION not set, so titles and the machine lock say \"physics\" (set SESSION=<your session>)" >&2
 SESSION=${SESSION:-physics}
 CLIENT_WINDOW=${CLIENT_WINDOW:-@Rect(1110 470 800 600)}
-export HIFI_METAVERSE_URL=${HIFI_METAVERSE_URL:-https://vr.darkride.ai}
+# a walled client names no live host (security, 11-18): signed out, it would send a key to the live metaverse and look
+# names up there. Test worlds are files or local sandboxes; a kit that needs the live metaverse (a place name, a lookup)
+# sets HIFI_METAVERSE_URL=https://vr.darkride.ai itself
+[ -n "${HIFI_METAVERSE_URL:-}" ] ||
+    echo "harness.sh: HIFI_METAVERSE_URL not set, so clients get http://127.0.0.1:9 (no metaverse; set https://vr.darkride.ai for the live one)" >&2
+export HIFI_METAVERSE_URL=${HIFI_METAVERSE_URL:-http://127.0.0.1:9}
 
 wall() {
     mkdir -p "$R/$1-home/data" "$R/$1-home/snaps"
@@ -454,7 +459,7 @@ _client_start_run() {
         fi
         rm -f "${_old%.pid}" "$_old" && echo "client_start: removed ${_old%.pid}, left by an earlier client_start killed before its end step" >&2
     done
-    _streamer=""
+    _streamer=""; _streamwatch=""
     if [ "${CLIENT_END_STREAM:-1}" != 0 ]; then
         (umask 077 && : > "$_log.ends")
         /usr/bin/log stream --style compact --timeout "$(( ${CLIENT_TIMEOUT:-3480} + 120 ))s" --predicate \
@@ -462,6 +467,16 @@ _client_start_run() {
             > "$_log.ends" 2>/dev/null &
         _streamer=$!
         echo "$_streamer" > "$_log.ends.pid"
+        # a runner stopped while its client runs must not leave the stream behind until its timeout (qa, 11-19: a
+        # `client ... &` whose shell went with the runner's TERM): a watcher ends it and removes its files once the
+        # shell running this function has gone (its pid: a child that execs sh has it as its parent; $$ would be the
+        # runner's). It looks every 5 s (performance: few process starts beside a timing ride), stops the pid only while
+        # it is still a `log` (security: never a reused pid), and its sleeps write nowhere (see the client's watcher)
+        _shell=$(exec sh -c 'echo $PPID')
+        ( while kill -0 "$_shell" 2>/dev/null && kill -0 "$_streamer" 2>/dev/null; do sleep 5; done
+          case "$(ps -o comm= -p "$_streamer" 2>/dev/null)" in */log|log) kill "$_streamer" 2>/dev/null ;; *) exit 0 ;; esac
+          rm -f "$_log.ends" "$_log.ends.pid" ) >/dev/null 2>&1 &
+        _streamwatch=$!
         _i=0
         while [ ! -s "$_log.ends" ] && [ "$_i" -lt 30 ] && kill -0 "$_streamer" 2>/dev/null; do _i=$((_i + 1)); sleep 0.1; done
     fi
@@ -511,6 +526,7 @@ _client_start_run() {
     [ -z "$_cpid" ] || client_exit_line "$_cpid" "$_log" "$_since"
     [ -z "$_cpid" ] || stop_client_helpers "$_cpid" "$_since" "$_log.ends"
     if [ -n "$_streamer" ]; then
+        kill "$_streamwatch" 2>/dev/null
         kill "$_streamer" 2>/dev/null; wait "$_streamer" 2>/dev/null
         rm -f "$_log.ends" "$_log.ends.pid"
     fi
