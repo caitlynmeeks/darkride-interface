@@ -246,6 +246,25 @@ void EntityTree::warnRefusedAddresses(const EntityItemID& entityID, const QStrin
     }
 }
 
+void EntityTree::warnNotWorldEntityData(const EntityItemID& entityID) {
+    // one line per id, for the first few hundred ids; then one line saying the rest go unlogged
+    const int MAX_IDS_WARNED = 256;
+    QMutexLocker locker(&_refusedAddressesWarnedLock);
+    if (_notWorldEntityDataWarned.size() > MAX_IDS_WARNED || _notWorldEntityDataWarned.contains(entityID)) {
+        return;
+    }
+    if (_notWorldEntityDataWarned.size() == MAX_IDS_WARNED) {
+        _notWorldEntityDataWarned.insert(EntityItemID());   // the set's one entry past the limit: logged once
+        qCWarning(entities) << "Entity data from the entity server for" << MAX_IDS_WARNED
+                            << "ids held here by entities that aren't world entities was not applied; more such ids"
+                            << "are not applied and not logged";
+        return;
+    }
+    _notWorldEntityDataWarned.insert(entityID);
+    qCWarning(entities) << "Entity data from the entity server for" << entityID
+                        << "is not applied: that id is held here by an entity that isn't a world entity";
+}
+
 int EntityTree::readEntityDataFromBuffer(const unsigned char* data, int bytesLeftToRead, ReadBitstreamToTreeParams& args) {
     const unsigned char* dataAt = data;
     int bytesRead = 0;
@@ -270,7 +289,25 @@ int EntityTree::readEntityDataFromBuffer(const unsigned char* data, int bytesLef
                 EntityItemID entityItemID = EntityItemID::readEntityItemIDFromBuffer(dataAt, bytesLeftToRead);
                 EntityItemPointer entity = findEntityByEntityItemID(entityItemID);
 
-                if (entity) {
+                if (entity && !entity->isDomainEntity()) {
+                    // the entity server sends world entities only: data under the id of an entity worn by an avatar
+                    // or local to this computer is read into a throwaway item of the packet's type, so the next
+                    // entity's data is found where it starts, and the entity here is left as it is. The throwaway
+                    // applies none of it (readPastOnly): it never takes a parent, so nothing outside it knows it.
+                    EntityItemPointer throwaway = EntityTypes::constructEntityItem(dataAt, bytesLeftToRead);
+                    if (throwaway) {
+                        args.readPastOnly = true;
+                        bytesForThisEntity = throwaway->readEntityDataFromBuffer(dataAt, bytesLeftToRead, args);
+                        args.readPastOnly = false;
+                        args.refusedAddresses.clear();
+                    }
+                    warnNotWorldEntityData(entityItemID);
+                    if (bytesForThisEntity <= 0 || args.readFailed) {
+                        // where the next entity's data starts isn't known: the rest of the packet is dropped
+                        bytesRead += bytesLeftToRead;
+                        break;
+                    }
+                } else if (entity) {
                     // the scripts to run, "" while they're off: turning them off or on is a change of script
                     QString entityScriptBefore = entity->getScriptToRun();
                     QUuid parentIDBefore = entity->getParentID();

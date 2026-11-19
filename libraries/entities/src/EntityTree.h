@@ -436,6 +436,10 @@ private:
     std::atomic<int> _refusedAddressesCount { 0 };
     QMutex _refusedAddressesWarnedLock;
     QSet<QString> _refusedAddressesWarned;   // "<entity id>/<property>"
+    // one line per id for entity-server data not applied to a worn or local entity (readEntityDataFromBuffer), for
+    // the first 256 ids, then one line for the rest; under _refusedAddressesWarnedLock
+    void warnNotWorldEntityData(const EntityItemID& entityID);
+    QSet<EntityItemID> _notWorldEntityDataWarned;
 
     std::map<QString, QString> _namedPaths;
 

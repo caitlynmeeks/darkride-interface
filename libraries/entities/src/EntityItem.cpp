@@ -739,6 +739,12 @@ int EntityItem::readEntityDataFromBuffer(const unsigned char* data, int bytesLef
         ignoreServerPacket = true;
     }
 
+    // data read only to find where the next entity's starts (args.readPastOnly): nothing of it is applied, a parent,
+    // its joint, the simulation owner and the scripts included
+    if (args.readPastOnly) {
+        ignoreServerPacket = true;
+    }
+
     if (ignoreServerPacket) {
         overwriteLocalData = false;
 #ifdef WANT_DEBUG
@@ -876,7 +882,9 @@ int EntityItem::readEntityDataFromBuffer(const unsigned char* data, int bytesLef
         // or rejects a set of properties, it clears this. In such cases, we don't want those custom
         // setters to ignore what the server says.
         filterRejection = newSimOwner.getID().isNull();
-        if (weOwnSimulation) {
+        if (args.readPastOnly) {
+            // read past: the owner is not applied
+        } else if (weOwnSimulation) {
             if (newSimOwner.getID().isNull() && !pendingRelease(lastEditedFromBufferAdjusted)) {
                 // entity-server is trying to clear our ownership (probably at our own request)
                 // but we actually want to own it, therefore we ignore this clear event
@@ -1171,7 +1179,8 @@ int EntityItem::readEntityDataFromBuffer(const unsigned char* data, int bytesLef
         // Basically, we'll allow recent changes to the server scripts even if there are local changes to other properties
         // that have been made more recently.
         bool oldOverwrite = overwriteLocalData;
-        overwriteLocalData = !ignoreServerPacket || (lastEditedFromBufferAdjusted > _serverScriptsChangedTimestamp);
+        overwriteLocalData = !args.readPastOnly &&
+                             (!ignoreServerPacket || (lastEditedFromBufferAdjusted > _serverScriptsChangedTimestamp));
         READ_ENTITY_PROPERTY(PROP_SERVER_SCRIPTS, QString, setServerScripts);
         overwriteLocalData = oldOverwrite;
     }
@@ -1179,7 +1188,8 @@ int EntityItem::readEntityDataFromBuffer(const unsigned char* data, int bytesLef
         // The same for turning the scripts off or on: it has to reach the node whose script keeps editing the entity,
         // the one running it.
         bool oldOverwrite = overwriteLocalData;
-        overwriteLocalData = !ignoreServerPacket || (lastEditedFromBufferAdjusted > _scriptsEnabledChangedTimestamp);
+        overwriteLocalData = !args.readPastOnly &&
+                             (!ignoreServerPacket || (lastEditedFromBufferAdjusted > _scriptsEnabledChangedTimestamp));
         READ_ENTITY_PROPERTY(PROP_SCRIPTS_ENABLED, bool, setScriptsEnabled);
         overwriteLocalData = oldOverwrite;
     }
