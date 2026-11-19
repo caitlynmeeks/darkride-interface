@@ -253,8 +253,28 @@ void HTTPResourceRequest::onRequestFinished() {
         followRedirect();
         return;
     }
+    // "not modified" still on a finished reply: Qt had no stored copy to give (when it has one, the copy's own status
+    // replaces the 304), because the copy went, or another load is writing this address right now. Asked once more
+    // without the cache, which sends no "if modified" question; a 304 to that is a failure, never an empty success
+    if (_reply->error() == QNetworkReply::NoError && statusCode == 304 && _cacheEnabled && !_askedWithoutCache) {
+        qCDebug(networking) << "Not modified, but no stored copy to give; asking again without the cache:"
+                            << _url.toString();
+        _reply->disconnect(this);
+        _reply->deleteLater();
+        _reply = nullptr;
+        _askedWithoutCache = true;
+        _cacheEnabled = false;
+        DependencyManager::get<StatTracker>()->incrementStat(STAT_HTTP_REQUEST_FAILED);
+        doSend();
+        return;
+    }
     switch(_reply->error()) {
         case QNetworkReply::NoError:
+            if (statusCode == 304) {
+                // no stored copy behind it, asked without the cache already (above): nothing to give
+                _result = Error;
+                break;
+            }
             if (_withAccessToken && statusCode >= 300 && statusCode < 400) {
                 // redirects aren't followed with the login (doSend): a file that went public meanwhile, asked again
                 // next time without it
@@ -469,13 +489,15 @@ void HTTPResourceRequest::onTimeout() {
     Q_ASSERT(_state == InProgress);
     // A download that stops short of its size and never finishes can be a cut-short copy in the disk cache: with
     // PreferNetwork the server's "not modified" sends Qt back to its own copy, which ends at the same byte on every
-    // retry. That copy goes, under the address asked for and the one a redirect led to, so the retry downloads it whole.
-    if (auto cache = NetworkAccessManager::getInstance().cache()) {
-        cache->remove(_requestUrl);
-        cache->remove(_reply->url());
-    }
+    // retry. That copy goes, under the address asked for and the one a redirect led to, so the retry downloads it whole:
+    // after the abort, which cancels this load's own write where Qt does it then (else when the reply goes), and only
+    // the stored copy, never a write in progress (another load's, on this same thread)
     _reply->disconnect(this);
     _reply->abort();
+    if (auto cache = qobject_cast<LockedNetworkCache*>(NetworkAccessManager::getInstance().cache())) {
+        cache->removeStoredCopy(_requestUrl);
+        cache->removeStoredCopy(_reply->url());
+    }
     _reply->deleteLater();
     _reply = nullptr;
 

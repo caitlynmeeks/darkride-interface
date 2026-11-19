@@ -56,6 +56,7 @@ private:
     int _judging { 0 };                   // moves on when the request ends, so a judgement that comes late is dropped
     bool _viaRedirectCache { false };
     bool _triedOriginal { false };        // the remembered target failed and the original URL was asked
+    bool _askedWithoutCache { false };    // a "not modified" came with no stored copy: asked once more without the cache
     bool _withAccessToken { false };      // our files host refused it without the player's login: asked again with it
     QUrl _accessTokenUrl;                 // the files-host URL that refused it: the only one asked with the login
 };
