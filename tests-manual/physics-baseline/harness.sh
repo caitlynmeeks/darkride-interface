@@ -470,11 +470,12 @@ _client_start_run() {
         # a runner stopped while its client runs must not leave the stream behind until its timeout (qa, 11-19: a
         # `client ... &` whose shell went with the runner's TERM): a watcher ends it and removes its files once the
         # shell running this function has gone (its pid: a child that execs sh has it as its parent; $$ would be the
-        # runner's). Its sleeps write nowhere (see the client's watcher below)
+        # runner's). It looks every 5 s (performance: few process starts beside a timing ride), stops the pid only while
+        # it is still a `log` (security: never a reused pid), and its sleeps write nowhere (see the client's watcher)
         _shell=$(exec sh -c 'echo $PPID')
-        ( while kill -0 "$_shell" 2>/dev/null && kill -0 "$_streamer" 2>/dev/null; do sleep 1; done
-          kill -0 "$_streamer" 2>/dev/null || exit 0
-          kill "$_streamer" 2>/dev/null; rm -f "$_log.ends" "$_log.ends.pid" ) >/dev/null 2>&1 &
+        ( while kill -0 "$_shell" 2>/dev/null && kill -0 "$_streamer" 2>/dev/null; do sleep 5; done
+          case "$(ps -o comm= -p "$_streamer" 2>/dev/null)" in */log|log) kill "$_streamer" 2>/dev/null ;; *) exit 0 ;; esac
+          rm -f "$_log.ends" "$_log.ends.pid" ) >/dev/null 2>&1 &
         _streamwatch=$!
         _i=0
         while [ ! -s "$_log.ends" ] && [ "$_i" -lt 30 ] && kill -0 "$_streamer" 2>/dev/null; do _i=$((_i + 1)); sleep 0.1; done
