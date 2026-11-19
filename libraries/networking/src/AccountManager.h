@@ -120,11 +120,12 @@ public:
         CantReach = 2,            // no answer: no network, nothing answers at the address, or none within SIGN_IN_TIMEOUT_MS
         NotDarkride = 3,          // an answer, but not a sign-in server's (a web page, or a token answer missing its parts)
         ServerTrouble = 4,        // the sign-in server answered with trouble of its own
-        TooManyTries = 5          // the sign-in server asks the caller to wait (HTTP 429): about the caller, not the account
+        TooManyTries = 5,         // the sign-in server asks the caller to wait (HTTP 429): about the caller, not the account
+        Busy = 6                  // the sign-in server is busy for a moment (a 429 or 5xx answer whose "reason" is "busy")
     };
     // how long a sign-in request may take before it counts as no answer
     static const int SIGN_IN_TIMEOUT_MS = 15000;
-    // With TooManyTries: how many seconds the sign-in server asks the caller to wait (its JSON answer's whole number
+    // With TooManyTries or Busy: how many seconds the sign-in server asks the caller to wait (its JSON answer's whole number
     // "retry_after", at most MAX_RETRY_AFTER_SECONDS), or 0 when it said none. Set just before loginFailedBecause; 0
     // after any other failure and from each new try. Only the number is kept, never the server's text.
     int loginRetryAfterSeconds() const { return _loginRetryAfterSeconds; }

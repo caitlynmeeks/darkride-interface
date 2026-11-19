@@ -230,6 +230,28 @@ void SignInFailureTests::tooManyTriesSaysTheWaitAsked() {
     QCOMPARE(waitsSaid({ limit.url(), refused.url() }), QList<int>({ 120, 0 }));
 }
 
+void SignInFailureTests::aBusyServerSaysSoWithItsWait() {
+    // the metaverse's busy answer, as a 503 and as a 429: Busy, with the wait it asks
+    const char* busy = R"({"error":"temporarily_unavailable","reason":"busy","retry_after":5,"error_description":"busy"})";
+    StandIn busy503(answer(503, busy));
+    QCOMPARE(signInAt(busy503.url()), failedBecause(AccountManager::Busy));
+    StandIn busy429(answer(429, busy));
+    QCOMPARE(signInAt(busy429.url()), failedBecause(AccountManager::Busy));
+    QCOMPARE(waitsSaid({ busy503.url(), busy429.url() }), QList<int>({ 5, 5 }));
+}
+
+void SignInFailureTests::onlyABusyReasonOnA429Or5xxSaysBusy() {
+    StandIn trouble(answer(503, R"({"error":"temporarily_unavailable"})"));
+    QCOMPARE(signInAt(trouble.url()), failedBecause(AccountManager::ServerTrouble));
+    StandIn limit(answer(429, R"({"error":"too_many_tries","reason":"sign-in-limit","retry_after":120})"));
+    QCOMPARE(signInAt(limit.url()), failedBecause(AccountManager::TooManyTries));
+    QCOMPARE(waitsSaid({ limit.url() }), QList<int>({ 120 }));
+    // a refusal stays a refusal whatever reason it gives
+    StandIn refused(answer(401, R"({"error":"invalid_grant","reason":"busy","retry_after":5})"));
+    QCOMPARE(signInAt(refused.url()), failedBecause(AccountManager::WrongNameOrPassword));
+    QCOMPARE(waitsSaid({ refused.url() }), QList<int>({ 0 }));
+}
+
 void SignInFailureTests::aGoodAnswerSignsIn() {
     StandIn standIn(answer(200, NEW_TOKEN));
     QCOMPARE(signInAt(standIn.url()), QStringList { "complete" });
