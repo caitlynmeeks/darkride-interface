@@ -24,9 +24,11 @@ class LoginDialog : public OffscreenQmlDialog {
     Q_OBJECT
     HIFI_QML_DECL
     // why the last sign-in failed, for the form's sentence (LoggingInBody.qml failureWords): "refused", "cantReach",
-    // "notDarkride", "serverTrouble" or "tooManyTries"; "" when the account manager gave no reason. Set before handleLoginFailed
+    // "notDarkride", "serverTrouble", "tooManyTries" or "busy"; "" when the account manager gave no reason. Set before
+    // handleLoginFailed
     Q_PROPERTY(QString failureReason READ failureReason NOTIFY failureReasonChanged)
-    // for "tooManyTries": the wait the server asked, in whole minutes (1 to 15), or 0 when it said none. A number of
+    // for "tooManyTries" and "busy": the wait the server asked, in whole minutes (1 to 15), or 0 when it said none
+    // (for "busy" also 0 when the wait is under half a minute: the form says "a few seconds"). A number of
     // ours, worked out from the account manager's seconds; nothing of the server's text
     Q_PROPERTY(int failureWaitMinutes READ failureWaitMinutes NOTIFY failureReasonChanged)
 
@@ -35,7 +37,8 @@ public:
     QString failureReason() const { return _failureReason; }
     int failureWaitMinutes() const { return _failureWaitMinutes; }
     // the account manager's reason (AccountManager::LoginFailure: 1 the name or password refused, 2 the server not
-    // reached, 3 something else answered in its place, 4 the server's own error, 5 too many tries); it comes just before its loginFailed
+    // reached, 3 something else answered in its place, 4 the server's own error, 5 too many tries, 6 busy for a
+    // moment); it comes just before its loginFailed
     void noteLoginFailure(int reason);
 
     LoginDialog(QQuickItem* parent = nullptr);
