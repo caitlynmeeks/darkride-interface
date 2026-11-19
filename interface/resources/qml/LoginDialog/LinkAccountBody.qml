@@ -57,7 +57,7 @@ Item {
             // showed, and nothing could be clicked). The headset's page (OverlayLoginDialog.qml) fills its surface the
             // same way, and fitting it cut it short: the form loads before the page has a size, so the fit made it
             // 480 x 134 and the surface's own size then only stretched it to ~218 tall, the rest of the surface left
-            // white over the password and Log In (Caity's VR sitting, 10-29). Only the tablet's dialog fits its content,
+            // white over the password and Sign In (Caity's VR sitting, 10-29). Only the tablet's dialog fits its content,
             // at once and once: root's change calls back here, and is let go.
             if (!root.isTablet || resizing) {
                 return;
@@ -101,7 +101,7 @@ Item {
             loginErrorMessage.wrapMode = Text.WordWrap;
             errorContainer.height = (loginErrorMessageTextMetrics.width / emailField.width) * loginErrorMessageTextMetrics.height;
         }
-        loginButton.text = "Log In";
+        loginButton.text = "Sign In";
         loginButton.color = hifi.buttons.blue;
         emailField.placeholderText = "Username or Email";
         var savedUsername = Settings.getValue("keepMeLoggedIn/savedUsername", "");
@@ -309,7 +309,7 @@ Item {
                 id: loginButton
                 width: passwordField.width
                 height: d.minHeightButton
-                text: qsTr("Log In")
+                text: qsTr("Sign In")
                 fontFamily: linkAccountBody.fontFamily
                 fontSize: linkAccountBody.fontSize
                 fontBold: linkAccountBody.fontBold
@@ -321,7 +321,7 @@ Item {
                     linkAccountBody.login();
                 }
             }
-            // making an account is on the website, in the browser. Right under Log In, so it shows wherever Log In does:
+            // making an account is on the website, in the browser. Right under Sign In, so it shows wherever Log In does:
             // a row of its own further down fell off the bottom of a short window (on the desktop the tablet's window,
             // where a world's sign-in request opens this, is taller than a 600 px app window; 10-30)
             HifiControlsUit.Button {
@@ -384,6 +384,12 @@ Item {
 
     Connections {
         target: loginDialog
+        // a sign-in this form had given up waiting for (LoggingInBody's limit) came through after all: on to the
+        // result, not left here under a "couldn't reach" line while signed in
+        function onHandleLoginCompleted() {
+            bodyLoader.setSource("LoggingInBody.qml", { "loginDialog": loginDialog, "root": root, "bodyLoader": bodyLoader,
+                "alreadySignedIn": true });
+        }
         function onFocusEnabled() {
             if (!linkAccountBody.lostFocus) {
                 Qt.callLater(function() {
