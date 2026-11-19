@@ -25,15 +25,18 @@ import TabletScriptingInterface 1.0
 Item {
     id: micBar
 
-    property bool muted: AudioScriptingInterface.muted
-    readonly property real level: AudioScriptingInterface.inputLevel
-    readonly property bool clipping: AudioScriptingInterface.clipping
-    property bool pushToTalk: AudioScriptingInterface.pushToTalk
-    property bool pushingToTalk: AudioScriptingInterface.pushingToTalk
+    // "AudioScriptingInterface ? … : …": as the app quits the audio object goes a moment before this bar does, and
+    // each binding below re-ran on nothing (ten "Cannot read property … of null" lines in every log)
+    property bool muted: AudioScriptingInterface ? AudioScriptingInterface.muted : false
+    readonly property real level: AudioScriptingInterface ? AudioScriptingInterface.inputLevel : 0
+    readonly property bool clipping: AudioScriptingInterface ? AudioScriptingInterface.clipping : false
+    property bool pushToTalk: AudioScriptingInterface ? AudioScriptingInterface.pushToTalk : false
+    property bool pushingToTalk: AudioScriptingInterface ? AudioScriptingInterface.pushingToTalk : false
     property bool gated: false
     // a recording is playing on your own avatar and its sound goes out, muted or not (false where the engine has no
     // such property)
-    readonly property bool playingRecording: AudioScriptingInterface.playingRecording === true
+    readonly property bool playingRecording: !!AudioScriptingInterface
+                                             && AudioScriptingInterface.playingRecording === true
 
     // the bar's own properties by its id: unqualified, a write from these handlers (called later, by C++ signals) went
     // to the global object instead ("Invalid write to global property gated", a flood on Windows as the noise gate
