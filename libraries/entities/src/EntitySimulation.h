@@ -16,6 +16,7 @@
 #include <limits>
 #include <unordered_set>
 
+#include <QtCore/QHash>
 #include <QtCore/QObject>
 #include <QtCore/QSet>
 #include <QtCore/QUuid>
@@ -97,6 +98,20 @@ public:
     bool wouldOnlyParkAgain(const EntityItemPointer& entity, const glm::vec3& incoming);
     quint64 getRepeatParksDropped() const { return _repeatParksDropped.load(std::memory_order_relaxed); }
 
+    // True when the entity is parked at the world's bounds, as parkEntityAtBounds leaves one: not dynamic, at rest,
+    // nobody simulating it, no parent, one that stays in the world, standing on its parking limit on an axis. It
+    // only reads the entity: called under the tree's write lock, without this simulation's _mutex.
+    static bool isParkedAtBounds(const EntityItemPointer& entity);
+    // A move of a parked entity to the bounds that was not taken (EntityTree::updateEntity's server branch) is
+    // counted here, and the simulation's tick writes the count with the other (logRepeatParksDropped). True when
+    // the entity is to be sent to the sender as it is: at most once a second an entity, for at most
+    // MAX_PARKED_ANSWER_ENTITIES entities at a time. `now` is the caller's one clock value for the update. Called
+    // under the tree's write lock only, which also guards the table of the answers' times.
+    bool parkedMoveNotTaken(const QUuid& entityID, quint64 now);
+    void parkedMoveAnswered() { _parkedMovesAnswered.fetch_add(1, std::memory_order_relaxed); }
+    quint64 getParkedMovesNotTaken() const { return _parkedMovesNotTaken.load(std::memory_order_relaxed); }
+    quint64 getParkedMovesAnswered() const { return _parkedMovesAnswered.load(std::memory_order_relaxed); }
+
 protected:
     virtual void addEntityToInternalLists(EntityItemPointer entity);
     virtual void removeEntityFromInternalLists(EntityItemPointer entity);
@@ -117,7 +132,9 @@ protected:
     // (parkEntityAtBounds) and returns true; every other simulation leaves it as it is and returns false.
     virtual bool keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) { return false; }
     bool parkEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds);
-    // the place parkEntityAtBounds gives an entity that stands at `from`: inside the bounds by its own size and a metre
+    // how far from the bounds' centre a parked entity stands on an axis: inside the bounds by its own size and a metre
+    static bool parkingLimitFor(const EntityItemPointer& entity, const AACube& domainBounds, float& limit);
+    // the place parkEntityAtBounds gives an entity that stands at `from`: held to its parking limit on every axis
     static bool parkedPositionFor(const EntityItemPointer& entity, const AACube& domainBounds, const glm::vec3& from,
                                   glm::vec3& parked);
     // the parking's log line is limited (parkEntityAtBounds): the entities named in the current period
@@ -132,6 +149,18 @@ protected:
     std::atomic<quint64> _repeatParksDropped { 0 };
     quint64 _repeatParksDroppedLogged { 0 };
     quint64 _repeatParkLogTime { 0 };
+    // Moves of a parked entity to the bounds that were not taken, and how many of them were answered with the
+    // entity as it is (parkedMoveNotTaken): atomic counts as above, written in the same line. The table of when an
+    // entity was last sent in answer is touched under the tree's write lock only, on an update that was not taken;
+    // it never holds more than MAX_PARKED_ANSWER_ENTITIES entries, and those older than the answers' interval are
+    // removed once a minute.
+    static const int MAX_PARKED_ANSWER_ENTITIES = 1000;
+    std::atomic<quint64> _parkedMovesNotTaken { 0 };
+    std::atomic<quint64> _parkedMovesAnswered { 0 };
+    quint64 _parkedMovesNotTakenLogged { 0 };
+    quint64 _parkedMovesAnsweredLogged { 0 };
+    QHash<QUuid, quint64> _parkedAnswerTimes;
+    quint64 _parkedAnswerTableSwept { 0 };
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     QRecursiveMutex _mutex;   // Qt 6 has no QMutex::Recursive; the same lock

@@ -156,8 +156,7 @@ void EntitySimulation::sortEntitiesThatMoved() {
 }
 
 // static
-bool EntitySimulation::parkedPositionFor(const EntityItemPointer& entity, const AACube& domainBounds, const glm::vec3& from,
-                                         glm::vec3& parked) {
+bool EntitySimulation::parkingLimitFor(const EntityItemPointer& entity, const AACube& domainBounds, float& limit) {
     // its own largest cube, not the query cube: that one grows with the entity's speed
     bool success;
     AACube cube = entity->getMaximumAACube(success);
@@ -166,7 +165,17 @@ bool EntitySimulation::parkedPositionFor(const EntityItemPointer& entity, const 
     }
     // far enough inside that its whole cube is inside: the cube's own size and a metre more
     const float PARKING_MARGIN = 1.0f;
-    float limit = glm::max(0.5f * domainBounds.getScale() - cube.getScale() - PARKING_MARGIN, 0.0f);
+    limit = glm::max(0.5f * domainBounds.getScale() - cube.getScale() - PARKING_MARGIN, 0.0f);
+    return true;
+}
+
+// static
+bool EntitySimulation::parkedPositionFor(const EntityItemPointer& entity, const AACube& domainBounds, const glm::vec3& from,
+                                         glm::vec3& parked) {
+    float limit;
+    if (!parkingLimitFor(entity, domainBounds, limit)) {
+        return false;
+    }
     glm::vec3 center = domainBounds.calcCenter();
     parked = center + glm::clamp(from - center, -limit, limit);
     return true;
@@ -198,16 +207,74 @@ bool EntitySimulation::wouldOnlyParkAgain(const EntityItemPointer& entity, const
     return true;
 }
 
+// static
+bool EntitySimulation::isParkedAtBounds(const EntityItemPointer& entity) {
+    if (entity->getDynamic() || !entity->getParentID().isNull() || !entity->getSimulatorID().isNull()
+            || entity->hasLocalVelocity() || entity->hasLocalAngularVelocity() || !staysInWorldAtBounds(entity)) {
+        return false;
+    }
+    const AACube domainBounds(glm::vec3((float)-HALF_TREE_SCALE), (float)TREE_SCALE);
+    float limit;
+    if (!parkingLimitFor(entity, domainBounds, limit)) {
+        return false;
+    }
+    const float SAME_PLACE = 0.001f;   // a millimetre
+    glm::vec3 fromCenter = glm::abs(entity->getWorldPosition() - domainBounds.calcCenter());
+    return glm::any(glm::lessThanEqual(glm::abs(fromCenter - glm::vec3(limit)), glm::vec3(SAME_PLACE)));
+}
+
+bool EntitySimulation::parkedMoveNotTaken(const QUuid& entityID, quint64 now) {
+    _parkedMovesNotTaken.fetch_add(1, std::memory_order_relaxed);
+    const quint64 ANSWER_INTERVAL = USECS_PER_SECOND;
+    const quint64 SWEEP_PERIOD = 60 * USECS_PER_SECOND;
+    if (now - _parkedAnswerTableSwept > SWEEP_PERIOD) {
+        // an answer older than the interval holds nothing back any more
+        for (auto it = _parkedAnswerTimes.begin(); it != _parkedAnswerTimes.end();) {
+            if (now > *it + ANSWER_INTERVAL) {
+                it = _parkedAnswerTimes.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        _parkedAnswerTableSwept = now;
+    }
+    auto answered = _parkedAnswerTimes.find(entityID);
+    if (answered == _parkedAnswerTimes.end()) {
+        if (_parkedAnswerTimes.size() >= MAX_PARKED_ANSWER_ENTITIES) {
+            return false;   // the table is full until its next sweep: not taken all the same, without an answer
+        }
+        _parkedAnswerTimes.insert(entityID, now);
+        return true;
+    }
+    if (now < *answered + ANSWER_INTERVAL) {
+        return false;
+    }
+    *answered = now;
+    return true;
+}
+
 // protected: _mutex lock is guaranteed
 // Every dropped update is in exactly one line: the first line follows the first drop at the next tick, and what a
-// period gathers is written when the period ends, whether or not anything was dropped after it.
+// period gathers is written when the period ends, whether or not anything was dropped after it. The moves of a
+// parked entity to the bounds that were not taken are in the same line, when there were any.
 void EntitySimulation::logRepeatParksDropped(quint64 now, quint64 period) {
     quint64 total = _repeatParksDropped.load(std::memory_order_relaxed);
-    if (total == _repeatParksDroppedLogged || now - _repeatParkLogTime < period) {
+    quint64 notTaken = _parkedMovesNotTaken.load(std::memory_order_relaxed);
+    if ((total == _repeatParksDroppedLogged && notTaken == _parkedMovesNotTakenLogged) || now - _repeatParkLogTime < period) {
         return;
     }
-    qCInfo(entities) << (total - _repeatParksDroppedLogged)
-        << "updates that would only have parked an entity again at the world's bounds were dropped";
+    if (notTaken == _parkedMovesNotTakenLogged) {
+        qCInfo(entities) << (total - _repeatParksDroppedLogged)
+            << "updates that would only have parked an entity again at the world's bounds were dropped";
+    } else {
+        quint64 answered = _parkedMovesAnswered.load(std::memory_order_relaxed);
+        qCInfo(entities) << (total - _repeatParksDroppedLogged)
+            << "updates that would only have parked an entity again at the world's bounds were dropped;"
+            << (notTaken - _parkedMovesNotTakenLogged) << "moves of a parked entity to the bounds were not taken,"
+            << (answered - _parkedMovesAnsweredLogged) << "of them answered with the entity as it is";
+        _parkedMovesNotTakenLogged = notTaken;
+        _parkedMovesAnsweredLogged = answered;
+    }
     _repeatParksDroppedLogged = total;
     _repeatParkLogTime = now;
 }

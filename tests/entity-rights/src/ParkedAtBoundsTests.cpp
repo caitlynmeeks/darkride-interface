@@ -7,8 +7,12 @@
 //  copy beyond the bounds keeps sending that place; the entity server drops such an update where it would only park
 //  the entity again exactly where it stands, and counts it (EntityTree::updateEntity's server branch,
 //  EntitySimulation::wouldOnlyParkAgain). These are the rows of that rule: what is dropped, what passes as ever, the
-//  places that are no numbers, the places exactly at the bound, and the count's line. No network: the tree in server
-//  mode with the entity server's simulation, the senders as Node objects.
+//  places that are no numbers, the places exactly at the bound, and the count's line. That rule is for a sender who
+//  may change the entity. For a sender who may only move it, a parked entity keeps its place whenever the place given
+//  is at or beyond the bounds, whatever the update says of its simulator and whatever else it carries; the entity is
+//  sent to that sender as it is, at most once a second (EntitySimulation::isParkedAtBounds, parkedMoveNotTaken). The
+//  rows of that rule read the entity after the tree's ticks and in the save. No network: the tree in server mode with
+//  the entity server's simulation, the senders as Node objects.
 //
 //  Copyright 2026 Darkride.
 //
@@ -20,6 +24,10 @@
 
 #include <cmath>
 #include <limits>
+
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 
 #include <AddressManager.h>
 #include <EntityItemProperties.h>
@@ -42,6 +50,9 @@ const float FAR_BEYOND = 20000.0f;
 const float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
 const float WITHOUT_END = std::numeric_limits<float>::infinity();
 const QString DROPPED_LINE = "updates that would only have parked an entity again at the world's bounds were dropped";
+const QString NOT_TAKEN_LINE = "moves of a parked entity to the bounds were not taken";
+
+bool finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
 QStringList droppedLines;
 QtMessageHandler handlerBefore = nullptr;
@@ -133,6 +144,38 @@ struct World {
     bool simulate(const glm::vec3& position) { return simulate(position, simulator); }
 
     quint64 dropped() const { return simulation->getRepeatParksDropped(); }
+
+    // any update of the box, as the entity server gets it from `sender`
+    bool send(EntityItemProperties properties, const SharedNodePointer& sender) {
+        properties.setLastEdited(usecTimestampNow() + 1);
+        bool changed = false;
+        tree->withWriteLock([&] { changed = tree->updateEntity(boxID, properties, sender); });
+        return changed;
+    }
+    quint64 notTaken() const { return simulation->getParkedMovesNotTaken(); }
+    quint64 answered() const { return simulation->getParkedMovesAnswered(); }
+
+    // the tree's ticks, as the entity server runs them
+    void ticks(int count, int millisecondsEach = 20) {
+        for (int i = 0; i < count; i++) {
+            tree->preUpdate();
+            tree->update();
+            QTest::qWait(millisecondsEach);
+        }
+    }
+
+    // the box's place in the save, as the entity server writes its file; no number where the save has none
+    glm::vec3 savedPlace() {
+        QJsonDocument document;
+        tree->withReadLock([&] { tree->toJSONDocument(&document); });
+        QJsonObject place = document.object().value("Entities").toArray().at(0).toObject().value("position").toObject();
+        return glm::vec3((float)place.value("x").toDouble(std::nan("")), (float)place.value("y").toDouble(std::nan("")),
+                         (float)place.value("z").toDouble(std::nan("")));
+    }
+    bool savedAt(const glm::vec3& place) {
+        glm::vec3 saved = savedPlace();
+        return finite(saved) && glm::distance(saved, place) < 0.01f;
+    }
 
     // the box is as the parking left it
     bool untouched() {
@@ -263,10 +306,12 @@ void ParkedAtBoundsTests::aSenderWithoutTheRightIsNotCounted() {
     QCOMPARE(world.dropped(), quint64(0));
     QCOMPARE(world.box()->getWorldPosition(), world.parked);
 
-    // the same sender at a box that anyone may grab: counted, as for anyone who may move it
+    // the same sender at a box that anyone may grab: the box keeps its place by the rule for a sender who may only
+    // move it (the rows below), and this rule's count stays as it is
     World grabbable(false, true);
     QVERIFY(!grabbable.simulate(glm::vec3(100.0f, -FAR_BEYOND, 100.0f), grabbable.guest));
-    QCOMPARE(grabbable.dropped(), quint64(1));
+    QCOMPARE(grabbable.dropped(), quint64(0));
+    QCOMPARE(grabbable.notTaken(), quint64(1));
     QVERIFY(grabbable.untouched());
 }
 
@@ -306,4 +351,183 @@ void ParkedAtBoundsTests::everyDroppedUpdateIsInALine() {
     QVERIFY2(secondLine.startsWith("20 "), qPrintable(secondLine));
     QCOMPARE(linesAtTheEnd, 2);
     QCOMPARE(world.dropped(), quint64(21));
+}
+
+// ---- a sender who may only move the box: it may come in and nothing more, and the box is one anyone may grab
+
+void ParkedAtBoundsTests::aMoversPlaceAtTheBoundsIsNotTaken_data() {
+    QTest::addColumn<int>("kind");
+    QTest::newRow("a simulator's update naming the sender") << 0;
+    QTest::newRow("the simulator cleared, at rest") << 1;
+    QTest::newRow("no simulator named, at rest") << 2;
+    QTest::newRow("with other properties and the same parent") << 3;
+    QTest::newRow("a place without end") << 4;
+    QTest::newRow("another bound than the one it is parked at") << 5;
+}
+
+void ParkedAtBoundsTests::aMoversPlaceAtTheBoundsIsNotTaken() {
+    QFETCH(int, kind);
+    World world(false, true);
+    EntityItemProperties update;
+    update.setPosition(glm::vec3(100.0f, -BOUND, 100.0f));
+    switch (kind) {
+        case 0:
+            update.setPosition(glm::vec3(100.0f, -FAR_BEYOND, 100.0f));
+            update.setVelocity(glm::vec3(0.0f, -50.0f, 0.0f));
+            update.setSimulationOwner(world.guest->getUUID(), VOLUNTEER_SIMULATION_PRIORITY);
+            break;
+        case 1:
+            update.setVelocity(glm::vec3(0.0f));
+            update.clearSimulationOwner();
+            break;
+        case 2:
+            update.setVelocity(glm::vec3(0.0f));
+            break;
+        case 3:
+            update.setVelocity(glm::vec3(0.0f));
+            update.setAngularVelocity(glm::vec3(0.0f, 1.0f, 0.0f));
+            update.setRotation(glm::quat(glm::vec3(0.0f, 1.0f, 0.0f)));
+            update.setParentID(QUuid());
+            update.setName("another name");
+            update.setQueryAACube(AACube(glm::vec3(99.0f, -BOUND, 99.0f), 2.0f));
+            break;
+        case 4:
+            update.setPosition(glm::vec3(100.0f, -WITHOUT_END, 100.0f));
+            break;
+        case 5:
+            update.setPosition(glm::vec3(BOUND, -world.limit, 100.0f));
+            break;
+    }
+    glm::quat rotationBefore = world.box()->getWorldOrientation();
+
+    QVERIFY(!world.send(update, world.guest));
+    QCOMPARE(world.notTaken(), quint64(1));
+    QCOMPARE(world.answered(), quint64(1));
+    QCOMPARE(world.dropped(), quint64(0));
+    world.ticks(10);
+
+    glm::vec3 place = world.box()->getWorldPosition();
+    qInfo().noquote() << "MOVER |" << QTest::currentDataTag() << "| at the end:" << place.x << place.y << place.z
+        << "| in the save:" << world.savedPlace().y << "| not taken" << world.notTaken() << "answered" << world.answered();
+    QVERIFY(world.untouched());
+    QVERIFY(!world.box()->hasLocalAngularVelocity());
+    QVERIFY(world.box()->getWorldOrientation() == rotationBefore);
+    QCOMPARE(world.box()->getName(), QString("box"));
+    QVERIFY(world.savedAt(world.parked));
+}
+
+void ParkedAtBoundsTests::aMoverPutsTheParkedEntityBackInside() {
+    World world(false, true);
+    glm::vec3 inside(100.0f, -BOUND + 44.0f, 100.0f);
+    EntityItemProperties update;
+    update.setPosition(inside);
+    update.setVelocity(glm::vec3(0.0f));
+    world.send(update, world.guest);
+    QCOMPARE(world.notTaken(), quint64(0));
+    QCOMPARE(world.box()->getWorldPosition(), inside);
+    world.ticks(10);
+    QCOMPARE(world.box()->getWorldPosition(), inside);
+    QVERIFY(world.savedAt(inside));
+}
+
+void ParkedAtBoundsTests::anEditorsMoveToTheBoundLandsAtTheBound() {
+    // someone who may change the box puts it at the bound, at rest: it is taken, and it is left there
+    World world(false, true);
+    glm::vec3 atTheBound(100.0f, -BOUND, 100.0f);
+    world.edit(atTheBound);
+    QCOMPARE(world.notTaken(), quint64(0));
+    QCOMPARE(world.dropped(), quint64(0));
+    QCOMPARE(world.box()->getWorldPosition(), atTheBound);
+    world.ticks(10);
+    QCOMPARE(world.box()->getWorldPosition(), atTheBound);
+    QVERIFY(world.savedAt(atTheBound));
+}
+
+void ParkedAtBoundsTests::anEditorsEditWithOtherPropertiesPasses() {
+    // the same sender's edit of the place and of something else, naming no simulator: taken whole
+    World world(false, true);
+    glm::vec3 atTheBound(100.0f, -BOUND, 100.0f);
+    EntityItemProperties update;
+    update.setPosition(atTheBound);
+    update.setVelocity(glm::vec3(0.0f));
+    update.setName("another name");
+    QVERIFY(world.send(update, world.simulator));
+    QCOMPARE(world.notTaken(), quint64(0));
+    QCOMPARE(world.dropped(), quint64(0));
+    QCOMPARE(world.box()->getWorldPosition(), atTheBound);
+    QCOMPARE(world.box()->getName(), QString("another name"));
+}
+
+void ParkedAtBoundsTests::aMoversUpdateNamingAParentPassesWhole() {
+    // the parent rules decide an update that names another parent: this rule lets it by, even with a place at the bound
+    World world(false, true);
+    QUuid parent("{d0000000-0000-0000-0000-0000000000aa}");
+    EntityItemProperties update;
+    update.setPosition(glm::vec3(100.0f, -BOUND, 100.0f));
+    update.setVelocity(glm::vec3(0.0f));
+    update.setParentID(parent);
+    world.send(update, world.guest);
+    QCOMPARE(world.notTaken(), quint64(0));
+    QCOMPARE(world.answered(), quint64(0));
+    QCOMPARE(world.box()->getParentID(), parent);
+}
+
+void ParkedAtBoundsTests::aMoversSpeedWithoutAPlaceEndsParked() {
+    // an update with a speed and no place is taken as ever: if the box then leaves the bounds it is parked again
+    World world(false, true);
+    for (int i = 0; i < 3; i++) {
+        EntityItemProperties update;
+        update.setVelocity(glm::vec3(0.0f, -50.0f, 0.0f));
+        bool taken = world.send(update, world.guest);
+        bool moved = false;
+        float lowest = world.box()->getWorldPosition().y;
+        int ticksToRest = 0;
+        for (; ticksToRest < 150; ticksToRest++) {
+            world.ticks(1);
+            auto box = world.box();
+            lowest = glm::min(lowest, box->getWorldPosition().y);
+            moved = moved || box->getWorldPosition() != world.parked;
+            if (ticksToRest >= 5 && !box->hasLocalVelocity() && box->getWorldPosition() == world.parked) {
+                break;
+            }
+        }
+        glm::vec3 place = world.box()->getWorldPosition();
+        qInfo().noquote() << "SPEED ONLY | update" << (i + 1) << "| taken" << taken << "| moved away" << moved
+            << "| lowest y" << lowest << "| at rest after" << ticksToRest << "ticks | at the end:" << place.x << place.y << place.z
+            << "| speed" << glm::length(world.box()->getWorldVelocity()) << "| dynamic" << world.box()->getDynamic()
+            << "| parks for this update:" << (moved ? 1 : 0);
+    }
+    QCOMPARE(world.notTaken(), quint64(0));
+    glm::vec3 place = world.box()->getWorldPosition();
+    QVERIFY2(finite(place), "the place is no number");
+    QVERIFY2(world.untouched(), qPrintable(QString("at the end: %1 %2 %3").arg(place.x).arg(place.y).arg(place.z)));
+    QVERIFY(world.savedAt(world.parked));
+}
+
+void ParkedAtBoundsTests::aMoverIsAnsweredAtMostOnceASecond() {
+    World world(false, true);
+    droppedLines.clear();
+    handlerBefore = qInstallMessageHandler(keepDroppedLines);
+
+    EntityItemProperties update;
+    update.setPosition(glm::vec3(100.0f, -BOUND, 100.0f));
+    update.setVelocity(glm::vec3(0.0f));
+    for (int i = 0; i < 20; i++) {
+        world.send(update, world.guest);
+    }
+    quint64 notTakenAfterTheBurst = world.notTaken(), answeredAfterTheBurst = world.answered();
+    world.tree->update();
+    QString line = droppedLines.value(0);
+    QTest::qWait(1100);
+    world.send(update, world.guest);
+    quint64 answeredASecondLater = world.answered();
+
+    qInstallMessageHandler(handlerBefore);
+    handlerBefore = nullptr;
+
+    QCOMPARE(notTakenAfterTheBurst, quint64(20));
+    QCOMPARE(answeredAfterTheBurst, quint64(1));
+    QCOMPARE(answeredASecondLater, quint64(2));
+    QVERIFY2(line.contains("20 " + NOT_TAKEN_LINE) && line.contains("1 of them answered"), qPrintable(line));
+    QVERIFY(world.untouched());
 }

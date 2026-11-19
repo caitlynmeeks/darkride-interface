@@ -539,7 +539,8 @@ bool takeSendBack(const QUuid& sender, quint64 now) {
 //     the time alone a sender standing still got its copy back only if something else near it was edited later.
 //   - Each visitor has a budget of send-backs (takeSendBack); beyond it the edit is refused without one. The
 //     domain's own script server and physics server have none.
-void EntityTree::sendBackRefusedEdit(const EntityItemPointer& entity, const EntityItemProperties& refused,
+// True when the entity was marked for sending.
+bool EntityTree::sendBackRefusedEdit(const EntityItemPointer& entity, const EntityItemProperties& refused,
                                      const SharedNodePointer& senderNode) {
     if (getIsServer()) {
         const quint64 now = usecTimestampNow();
@@ -548,7 +549,7 @@ void EntityTree::sendBackRefusedEdit(const EntityItemPointer& entity, const Enti
                                                  senderNode->getType() == NodeType::PhysicsServer);
         if (senderNode && !domainServer && !takeSendBack(senderNode->getUUID(), now)) {
             _sendBacksSkipped++;
-            return;
+            return false;
         }
         entity->setLastEdited(std::max(now, std::min(refused.getLastEdited(), now) + 1));
         entity->markAsChangedOnServer();
@@ -556,7 +557,9 @@ void EntityTree::sendBackRefusedEdit(const EntityItemPointer& entity, const Enti
             DirtyOctreeElementOperator op(element);
             recurseTreeWithOperator(&op);
         }
+        return true;
     }
+    return false;
 }
 
 // The same for an edit refused because a value is too big to stream, made to reach a sender who stands still:
@@ -661,17 +664,48 @@ bool EntityTree::updateEntity(EntityItemPointer entity, const EntityItemProperti
         }
     } else {
         if (getIsServer()) {
-            // An entity parked at the world's bounds (EntitySimulation::parkEntityAtBounds) stays as it is when a
-            // simulator's update would only park it again where it stands: the update's simulation part is dropped
-            // here, before anything of it is filed, taken or sent on. Only an update that names its sender as the
-            // simulator, from a sender who may change the entity's simulation properties at all; an ordinary edit,
-            // and any place inside the bounds, pass as ever. The tests that read only the update come first: an
-            // ordinary edit leaves at the first line, a simulator's update inside the bounds at the second.
+            // An entity parked at the world's bounds (EntitySimulation::parkEntityAtBounds) keeps its place when a
+            // sender who may move the world's entities but not change them gives it a place at or beyond the
+            // bounds: the update's simulation part (place, rotation, speeds, acceleration, simulator, query cube)
+            // is not taken, whatever the update says of its simulator and whatever else it carries, and the entity
+            // is sent to the sender as it is, at most once a second (EntitySimulation::parkedMoveNotTaken). A place
+            // inside the bounds is taken as ever. An update that names another parent passes whole: the parent
+            // rules below decide that one. The tests that read only the update come first, the sender's rights
+            // next, the entity last: an update without a place, or with a place inside the bounds, leaves at the
+            // first two lines.
+            if (properties.positionChanged()
+                    && glm::any(glm::greaterThanEqual(glm::abs(properties.getPosition()), glm::vec3((float)HALF_TREE_SCALE)))
+                    && !allowAnyRez && senderNode && _simulation && entity->isDomainEntity()
+                    && !(properties.parentIDChanged() && properties.getParentID() != entity->getParentID())
+                    && EntitySimulation::isParkedAtBounds(entity)
+                    && (entity->getGrabProperties().getGrabbable() || entity->getGrabProperties().getEquippable())) {
+                if (_simulation->parkedMoveNotTaken(entity->getID(), usecTimestampNow())
+                        && sendBackRefusedEdit(entity, properties, senderNode)) {
+                    _simulation->parkedMoveAnswered();
+                }
+                // what such a sender may change besides (below: the simulation properties and the parent's joint)
+                if (!properties.parentJointIndexChanged()
+                        || properties.getParentJointIndex() == entity->getParentJointIndex()) {
+                    return false;
+                }
+                properties.clearSimulationRestrictedProperties();
+                properties.setParentJointIndexChanged(true);
+                properties.setSimulationOwnerChanged(false);
+                properties.setQueryAACubeChanged(false);
+            }
+            // For a sender who may change the entity, it stays as it is when a simulator's update would only park
+            // it again where it stands (a park costs a walk of the tree and a change for every viewer, and a
+            // simulator repeats its update many times a second): the update's simulation part is dropped here,
+            // before anything of it is filed, taken or sent on. Only an update that names its sender as the
+            // simulator; an ordinary edit, and any place inside the bounds, pass as ever. This rule reads what the
+            // update says of itself, which is enough only because it changes no outcome (the entity would be parked
+            // at the very place it stands at) and holds only for a sender who may change the entity anyway: it is
+            // not to be widened to other senders or other outcomes. The tests that read only the update come first:
+            // an ordinary edit leaves at the first line, a simulator's update inside the bounds at the second.
             if (properties.simulationOwnerChanged() && properties.positionChanged()
                     && glm::any(glm::greaterThanEqual(glm::abs(properties.getPosition()), glm::vec3((float)HALF_TREE_SCALE)))
-                    && !entity->getDynamic() && entity->isDomainEntity() && !senderID.isNull()
+                    && allowAnyRez && !entity->getDynamic() && entity->isDomainEntity() && !senderID.isNull()
                     && properties.getSimulationOwner().getID() == senderID
-                    && (allowAnyRez || entity->getGrabProperties().getGrabbable() || entity->getGrabProperties().getEquippable())
                     && _simulation && _simulation->wouldOnlyParkAgain(entity, properties.getPosition())) {
                 bool parentChanged = properties.parentIDChanged();
                 bool parentJointChanged = properties.parentJointIndexChanged();

@@ -14,7 +14,9 @@
 
 // An entity parked at the world's bounds stays as it is when a simulator's update would only park it again where it
 // stands (EntityTree::updateEntity's server branch, EntitySimulation::wouldOnlyParkAgain): which updates are dropped,
-// which pass as ever, and that every dropped one is counted in a line.
+// which pass as ever, and that every dropped one is counted in a line. And the rule for a sender who may only move
+// it: a parked entity keeps its place when the place given is at or beyond the bounds (EntitySimulation::
+// isParkedAtBounds, parkedMoveNotTaken).
 class ParkedAtBoundsTests : public QObject {
     Q_OBJECT
 private slots:
@@ -30,4 +32,12 @@ private slots:
     void anEntityThatIsNotParkedPasses();
     void aSenderWithoutTheRightIsNotCounted();
     void everyDroppedUpdateIsInALine();
+    void aMoversPlaceAtTheBoundsIsNotTaken_data();
+    void aMoversPlaceAtTheBoundsIsNotTaken();
+    void aMoverPutsTheParkedEntityBackInside();
+    void anEditorsMoveToTheBoundLandsAtTheBound();
+    void anEditorsEditWithOtherPropertiesPasses();
+    void aMoversUpdateNamingAParentPassesWhole();
+    void aMoversSpeedWithoutAPlaceEndsParked();
+    void aMoverIsAnsweredAtMostOnceASecond();
 };
