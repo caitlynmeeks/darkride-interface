@@ -9,6 +9,7 @@
 //  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
 //
 
+#include <cmath>
 #include "AccountManager.h"
 
 #include <memory>
@@ -579,6 +580,7 @@ void AccountManager::setTemporaryDomain(const QUuid& domainID, const QString& ke
 }
 
 void AccountManager::requestAccessToken(const QString& login, const QString& password) {
+    _loginRetryAfterSeconds = 0;
 
     QNetworkAccessManager& networkAccessManager = NetworkAccessManager::getInstance();
 
@@ -609,6 +611,7 @@ void AccountManager::requestAccessToken(const QString& login, const QString& pas
 // this login is written to AccountInfo.bin: every resident process in one data directory would
 // overwrite the same file, and a key should leave nothing on disk but the env file it came from.
 void AccountManager::requestAccessTokenWithKey(const QString& username, const QString& key) {
+    _loginRetryAfterSeconds = 0;
     _keyLogin = true;
 
     QNetworkAccessManager& networkAccessManager = NetworkAccessManager::getInstance();
@@ -635,6 +638,7 @@ void AccountManager::requestAccessTokenWithKey(const QString& username, const QS
 }
 
 void AccountManager::requestAccessTokenWithAuthCode(const QString& authCode, const QString& clientId, const QString& clientSecret, const QString& redirectUri) {
+    _loginRetryAfterSeconds = 0;
     QNetworkAccessManager& networkAccessManager = NetworkAccessManager::getInstance();
 
     QNetworkRequest request;
@@ -727,10 +731,11 @@ void AccountManager::setAccessTokens(const QString& response) {
     }
 }
 
-void AccountManager::failSignIn(LoginFailure reason, const QString& detail) {
+void AccountManager::failSignIn(LoginFailure reason, const QString& detail, int retryAfterSeconds) {
     // the detail is text the answering server chose: kept short in the log
     const int MAX_DETAIL = 200;
     qCDebug(networking) << "Sign-in failed (reason" << (int)reason << "):" << detail.left(MAX_DETAIL);
+    _loginRetryAfterSeconds = retryAfterSeconds;
     emit loginFailedBecause(reason);
     emit loginFailed();
 }
@@ -749,8 +754,17 @@ void AccountManager::requestAccessTokenFinished() {
         return;
     }
     if (status == 429) {
-        // a limiter's answer, whatever its body (one in front of the server may not send JSON)
-        failSignIn(TooManyTries, "HTTP 429");
+        // a limiter's answer, whatever its body (one in front of the server may not send JSON); the wait it asks is
+        // taken only from a JSON answer's whole number of seconds
+        int retryAfter = 0;
+        const QJsonValue asked = rootObject["retry_after"];
+        if (jsonResponse.isObject() && asked.isDouble()) {
+            const double seconds = asked.toDouble();
+            if (seconds >= 1.0 && seconds == std::floor(seconds)) {
+                retryAfter = (int)std::min(seconds, (double)MAX_RETRY_AFTER_SECONDS);
+            }
+        }
+        failSignIn(TooManyTries, "HTTP 429", retryAfter);
         return;
     }
     if (!jsonResponse.isObject()) {

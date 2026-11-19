@@ -26,10 +26,14 @@ class LoginDialog : public OffscreenQmlDialog {
     // why the last sign-in failed, for the form's sentence (LoggingInBody.qml failureWords): "refused", "cantReach",
     // "notDarkride", "serverTrouble" or "tooManyTries"; "" when the account manager gave no reason. Set before handleLoginFailed
     Q_PROPERTY(QString failureReason READ failureReason NOTIFY failureReasonChanged)
+    // for "tooManyTries": the wait the server asked, in whole minutes (1 to 15), or 0 when it said none. A number of
+    // ours, worked out from the account manager's seconds; nothing of the server's text
+    Q_PROPERTY(int failureWaitMinutes READ failureWaitMinutes NOTIFY failureReasonChanged)
 
 public:
     static void toggleAction();
     QString failureReason() const { return _failureReason; }
+    int failureWaitMinutes() const { return _failureWaitMinutes; }
     // the account manager's reason (AccountManager::LoginFailure: 1 the name or password refused, 2 the server not
     // reached, 3 something else answered in its place, 4 the server's own error, 5 too many tries); it comes just before its loginFailed
     void noteLoginFailure(int reason);
@@ -67,6 +71,7 @@ protected slots:
 
 private:
     QString _failureReason;
+    int _failureWaitMinutes { 0 };
 
     static QSet<LoginDialog*> _instances;   // the live ones (made and destroyed on the main thread, with their QML)
 };

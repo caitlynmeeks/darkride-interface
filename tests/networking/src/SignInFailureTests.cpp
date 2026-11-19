@@ -119,6 +119,26 @@ QStringList signInAt(const QUrl& url, int waitMs = WAIT_MS) {
     return said;
 }
 
+// password sign-ins against each address in turn, on one account manager: the wait it says at each loginFailedBecause
+QList<int> waitsSaid(const QList<QUrl>& urls) {
+    AccountManager accountManager;
+    QList<int> waits;
+    QObject::connect(&accountManager, &AccountManager::loginFailedBecause,
+                     [&waits, &accountManager](int) { waits << accountManager.loginRetryAfterSeconds(); });
+    for (const auto& url : urls) {
+        const int before = waits.size();
+        accountManager.setAuthURL(url);
+        accountManager.requestAccessToken("someone", "not-their-password");
+        QElapsedTimer timer;
+        timer.start();
+        while (waits.size() == before && timer.elapsed() < WAIT_MS) {
+            QTest::qWait(10);
+        }
+        QTest::qWait(SETTLE_MS);
+    }
+    return waits;
+}
+
 QStringList failedBecause(AccountManager::LoginFailure reason) {
     return { QString("because %1").arg((int)reason), "failed" };
 }
@@ -192,6 +212,22 @@ void SignInFailureTests::tooManyTriesSaysSo() {
     QCOMPARE(signInAt(json.url()), failedBecause(AccountManager::TooManyTries));
     StandIn page(answer(429, WEB_PAGE));
     QCOMPARE(signInAt(page.url()), failedBecause(AccountManager::TooManyTries));
+}
+
+void SignInFailureTests::tooManyTriesSaysTheWaitAsked() {
+    // the sign-in limit's answer: its whole seconds, at most 900; anything else says no wait (0)
+    StandIn limit(answer(429, R"({"error":"too_many_tries","reason":"sign-in-limit","retry_after":120})"));
+    StandIn long_(answer(429, R"({"error":"too_many_tries","retry_after":5000})"));
+    StandIn fraction(answer(429, R"({"error":"too_many_tries","retry_after":12.5})"));
+    StandIn text(answer(429, R"({"error":"too_many_tries","retry_after":"120"})"));
+    StandIn zero(answer(429, R"({"error":"too_many_tries","retry_after":0})"));
+    StandIn none(answer(429, R"({"statusCode":429,"message":"Too Many Requests"})"));
+    StandIn page(answer(429, WEB_PAGE));
+    QCOMPARE(waitsSaid({ limit.url(), long_.url(), fraction.url(), text.url(), zero.url(), none.url(), page.url() }),
+             QList<int>({ 120, 900, 0, 0, 0, 0, 0 }));
+    // read at loginFailedBecause, and back to 0 for the next try's other failure
+    StandIn refused(answer(401, REFUSED_GRANT));
+    QCOMPARE(waitsSaid({ limit.url(), refused.url() }), QList<int>({ 120, 0 }));
 }
 
 void SignInFailureTests::aGoodAnswerSignsIn() {
