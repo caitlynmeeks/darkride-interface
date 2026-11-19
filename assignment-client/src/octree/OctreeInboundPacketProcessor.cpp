@@ -178,6 +178,11 @@ void OctreeInboundPacketProcessor::processPacket(QSharedPointer<ReceivedMessage>
             processTime += thisProcessTime;
             lockWaitTime += thisLockWaitTime;
 
+            // an edit that took nothing ends the packet
+            if (editDataBytesRead <= 0) {
+                break;
+            }
+
             // skip to next edit record in the packet
             message->seek(message->getPosition() + editDataBytesRead);
 

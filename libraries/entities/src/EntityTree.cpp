@@ -1917,6 +1917,9 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
             if (isClone) {
                 QByteArray buffer = QByteArray::fromRawData(reinterpret_cast<const char*>(editData), maxLength);
                 validEditPacket = EntityItemProperties::decodeCloneEntityMessage(buffer, processedBytes, entityIDToClone, entityItemID);
+                if (!validEditPacket) {
+                    processedBytes = maxLength;   // as for an edit below: the rest of the packet isn't read
+                }
                 if (validEditPacket) {
                     entityToClone = findEntityByEntityItemID(entityIDToClone);
                     if (entityToClone) {
@@ -1925,6 +1928,11 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
                 }
             } else {
                 validEditPacket = EntityItemProperties::decodeEntityEditPacket(editData, maxLength, processedBytes, entityItemID, properties);
+                if (!validEditPacket) {
+                    // an edit that can't be read ends its packet: where a next edit would begin isn't known (the
+                    // reader stopped inside this one), so the bytes after it are never read as an edit of their own
+                    processedBytes = maxLength;
+                }
             }
 
             endDecode = usecTimestampNow();
