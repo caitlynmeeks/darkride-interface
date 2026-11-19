@@ -18,6 +18,8 @@
 #include "QVariantGLM.h"
 
 #include "EntityTree.h"
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <shared/WireStream.h>
 #include "PhysicsLogging.h"
 
@@ -355,46 +357,63 @@ QByteArray ObjectConstraintHinge::serialize() const {
     return serializedConstraintArguments;
 }
 
-void ObjectConstraintHinge::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool ObjectConstraintHinge::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType());
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
-    assert(id == getID());
+    reader >> id;
+
+    if (type != getType() || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion > ObjectConstraintHinge::constraintVersion) {
         assert(false);
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    glm::vec3 pivotInA;
+    glm::vec3 axisInA;
+    QUuid otherID;
+    glm::vec3 pivotInB;
+    glm::vec3 axisInB;
+    float low;
+    float high;
+    quint64 serverExpires;
+    QString tag;
+    reader >> pivotInA >> axisInA >> otherID >> pivotInB >> axisInB >> low >> high;
+    if (serializationVersion == HINGE_VERSION_WITH_UNUSED_PAREMETERS) {
+        // read past and never used, but held to the same rule as the rest of the bytes
+        float softness, biasFactor, relaxationFactor;
+        reader >> softness >> biasFactor >> relaxationFactor;
+    }
+    reader >> serverExpires >> tag;
+    if (!reader.allFinite()) {
+        return dataNotTaken();
     }
 
     withWriteLock([&] {
-        dataStream >> _pivotInA;
-        dataStream >> _axisInA;
-        dataStream >> _otherID;
-        dataStream >> _pivotInB;
-        dataStream >> _axisInB;
-        dataStream >> _low;
-        dataStream >> _high;
-        if (serializationVersion == HINGE_VERSION_WITH_UNUSED_PAREMETERS) {
-            float softness, biasFactor, relaxationFactor;
-            dataStream >> softness;
-            dataStream >> biasFactor;
-            dataStream >> relaxationFactor;
-        }
+        _pivotInA = pivotInA;
+        _axisInA = axisInA;
+        _otherID = otherID;
+        _pivotInB = pivotInB;
+        _axisInB = axisInB;
+        _low = low;
+        _high = high;
 
-        quint64 serverExpires;
-        dataStream >> serverExpires;
         _expires = serverTimeToLocalTime(serverExpires);
-
-        dataStream >> _tag;
+        _tag = tag;
 
         _active = true;
     });
+    return true;
 }

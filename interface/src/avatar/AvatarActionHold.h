@@ -34,7 +34,7 @@ public:
     virtual void updateActionWorker(float deltaTimeStep) override;
 
     QByteArray serialize() const override;
-    virtual void deserialize(QByteArray serializedArguments) override;
+    virtual bool deserialize(QByteArray serializedArguments) override;
 
     virtual bool shouldSuppressLocationEdits() override { return _active && !_ownerEntity.expired(); }
 

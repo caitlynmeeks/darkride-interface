@@ -42,7 +42,7 @@ public:
     virtual ~AvatarActionFarGrab();
 
     QByteArray serialize() const override;
-    virtual void deserialize(QByteArray serializedArguments) override;
+    virtual bool deserialize(QByteArray serializedArguments) override;
 };
 
 #endif // hifi_AvatarActionFarGrab_h

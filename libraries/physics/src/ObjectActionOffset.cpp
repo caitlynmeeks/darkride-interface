@@ -13,6 +13,8 @@
 
 #include "QVariantGLM.h"
 
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <shared/WireStream.h>
 #include "PhysicsLogging.h"
 
@@ -188,35 +190,48 @@ QByteArray ObjectActionOffset::serialize() const {
     return ba;
 }
 
-void ObjectActionOffset::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool ObjectActionOffset::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType());
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
-    assert(id == getID());
+    reader >> id;
+
+    if (type != getType() || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion != ObjectActionOffset::offsetVersion) {
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    glm::vec3 pointToOffsetFrom;
+    float linearDistance;
+    float linearTimeScale;
+    bool positionalTargetSet;
+    quint64 serverExpires;
+    QString tag;
+    reader >> pointToOffsetFrom >> linearDistance >> linearTimeScale >> positionalTargetSet >> serverExpires >> tag;
+    if (!reader.allFinite()) {
+        return dataNotTaken();
     }
 
     withWriteLock([&] {
-        dataStream >> _pointToOffsetFrom;
-        dataStream >> _linearDistance;
-        dataStream >> _linearTimeScale;
-        dataStream >> _positionalTargetSet;
-
-        quint64 serverExpires;
-        dataStream >> serverExpires;
+        _pointToOffsetFrom = pointToOffsetFrom;
+        _linearDistance = linearDistance;
+        _linearTimeScale = linearTimeScale;
+        _positionalTargetSet = positionalTargetSet;
         _expires = serverTimeToLocalTime(serverExpires);
-
-        dataStream >> _tag;
+        _tag = tag;
         _active = true;
     });
+    return true;
 }

@@ -18,6 +18,8 @@
 #include "QVariantGLM.h"
 
 #include "EntityTree.h"
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <shared/WireStream.h>
 #include "PhysicsLogging.h"
 
@@ -370,46 +372,65 @@ QByteArray ObjectConstraintConeTwist::serialize() const {
     return serializedConstraintArguments;
 }
 
-void ObjectConstraintConeTwist::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool ObjectConstraintConeTwist::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType());
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
-    assert(id == getID());
+    reader >> id;
+
+    if (type != getType() || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion > ObjectConstraintConeTwist::constraintVersion) {
         assert(false);
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    quint64 serverExpires;
+    QString tag;
+    glm::vec3 pivotInA;
+    glm::vec3 axisInA;
+    QUuid otherID;
+    glm::vec3 pivotInB;
+    glm::vec3 axisInB;
+    float swingSpan1;
+    float swingSpan2;
+    float twistSpan;
+    reader >> serverExpires >> tag >> pivotInA >> axisInA >> otherID >> pivotInB >> axisInB;
+    reader >> swingSpan1 >> swingSpan2 >> twistSpan;
+    if (serializationVersion == CONE_TWIST_VERSION_WITH_UNUSED_PAREMETERS) {
+        // read past and never used, but held to the same rule as the rest of the bytes
+        float softness, biasFactor, relaxationFactor;
+        reader >> softness >> biasFactor >> relaxationFactor;
+    }
+    if (!reader.allFinite()) {
+        return dataNotTaken();
     }
 
     withWriteLock([&] {
-        quint64 serverExpires;
-        dataStream >> serverExpires;
         _expires = serverTimeToLocalTime(serverExpires);
-        dataStream >> _tag;
+        _tag = tag;
 
-        dataStream >> _pivotInA;
-        dataStream >> _axisInA;
-        dataStream >> _otherID;
-        dataStream >> _pivotInB;
-        dataStream >> _axisInB;
-        dataStream >> _swingSpan1;
-        dataStream >> _swingSpan2;
-        dataStream >> _twistSpan;
-        if (serializationVersion == CONE_TWIST_VERSION_WITH_UNUSED_PAREMETERS) {
-            float softness, biasFactor, relaxationFactor;
-            dataStream >> softness;
-            dataStream >> biasFactor;
-            dataStream >> relaxationFactor;
-        }
+        _pivotInA = pivotInA;
+        _axisInA = axisInA;
+        _otherID = otherID;
+        _pivotInB = pivotInB;
+        _axisInB = axisInB;
+        _swingSpan1 = swingSpan1;
+        _swingSpan2 = swingSpan2;
+        _twistSpan = twistSpan;
 
         _active = true;
     });
+    return true;
 }

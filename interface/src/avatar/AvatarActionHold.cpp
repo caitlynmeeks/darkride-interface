@@ -13,6 +13,8 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <QVariantGLM.h>
 #include <shared/WireStream.h>
 
@@ -532,39 +534,57 @@ QByteArray AvatarActionHold::serialize() const {
     return serializedActionArguments;
 }
 
-void AvatarActionHold::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool AvatarActionHold::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType());
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
-    assert(id == getID());
+    reader >> id;
+
+    if (type != getType() || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion != AvatarActionHold::holdVersion) {
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    QUuid holderID;
+    glm::vec3 relativePosition;
+    glm::quat relativeRotation;
+    float linearTimeScale;
+    QString hand;
+    quint64 serverExpires;
+    QString tag;
+    bool kinematic;
+    bool kinematicSetVelocity;
+    reader >> holderID >> relativePosition >> relativeRotation >> linearTimeScale >> hand;
+    reader >> serverExpires >> tag >> kinematic >> kinematicSetVelocity;
+    if (!reader.allFinite()) {
+        return dataNotTaken();
     }
 
     withWriteLock([&]{
-        dataStream >> _holderID;
-        dataStream >> _relativePosition;
-        dataStream >> _relativeRotation;
-        dataStream >> _linearTimeScale;
+        _holderID = holderID;
+        _relativePosition = relativePosition;
+        _relativeRotation = relativeRotation;
+        _linearTimeScale = linearTimeScale;
         _angularTimeScale = _linearTimeScale;
-        dataStream >> _hand;
+        _hand = hand;
 
-        quint64 serverExpires;
-        dataStream >> serverExpires;
         _expires = serverTimeToLocalTime(serverExpires);
 
-        dataStream >> _tag;
-        dataStream >> _kinematic;
-        dataStream >> _kinematicSetVelocity;
+        _tag = tag;
+        _kinematic = kinematic;
+        _kinematicSetVelocity = kinematicSetVelocity;
 
         #if WANT_DEBUG
         qDebug() << "deserialize AvatarActionHold: " << _holderID
@@ -576,6 +596,7 @@ void AvatarActionHold::deserialize(QByteArray serializedArguments) {
     });
 
     forceBodyNonStatic();
+    return true;
 }
 
 void AvatarActionHold::lateAvatarUpdate(const AnimPose& prePhysicsRoomPose, const AnimPose& postAvatarUpdateRoomPose) {

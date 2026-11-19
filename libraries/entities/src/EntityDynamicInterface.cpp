@@ -91,8 +91,11 @@ variables.  These argument variables are used by the code which is run when bull
 
 #include "EntityDynamicInterface.h"
 
+#include <cmath>
+
 #include <shared/WireStream.h>
 
+#include "ActionDataCheck.h"
 #include "EntityItem.h"
 
 /**jsdoc
@@ -248,8 +251,8 @@ glm::vec3 EntityDynamicInterface::extractVec3Argument(QString objectName, QVaria
         return glm::vec3(0.0f);
     }
 
-    if (x != x || y != y || z != z) {
-        // at least one of the values is NaN
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+        // at least one of the values is NaN or infinite
         ok = false;
         return glm::vec3(0.0f);
     }
@@ -301,13 +304,20 @@ glm::quat EntityDynamicInterface::extractQuatArgument(QString objectName, QVaria
         return glm::quat();
     }
 
-    if (x != x || y != y || z != z || w != w) {
-        // at least one of the components is NaN!
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w)) {
+        // at least one of the components is NaN or infinite
         ok = false;
         return glm::quat();
     }
 
-    return glm::normalize(glm::quat(w, x, y, z));
+    // a rotation of unit length, or none: components too large to normalize don't come out as one
+    const glm::quat rotation = glm::normalize(glm::quat(w, x, y, z));
+    const float UNIT_LENGTH_TOLERANCE = 1.0e-3f;
+    if (!(std::abs(glm::dot(rotation, rotation) - 1.0f) <= UNIT_LENGTH_TOLERANCE)) {
+        ok = false;
+        return glm::quat();
+    }
+    return rotation;
 }
 
 float EntityDynamicInterface::extractFloatArgument(QString objectName, QVariantMap arguments,
@@ -324,7 +334,7 @@ float EntityDynamicInterface::extractFloatArgument(QString objectName, QVariantM
     bool variantOk = true;
     float value = variant.toFloat(&variantOk);
 
-    if (!variantOk || std::isnan(value)) {
+    if (!variantOk || !std::isfinite(value)) {
         ok = false;
         return 0.0f;
     }
@@ -393,10 +403,11 @@ QString serializedDynamicsToDebugString(QByteArray data) {
     if (data.size() == 0) {
         return QString();
     }
+    if (!actionDataIsSound(data)) {
+        return QString("(action data that isn't sound) ");
+    }
     QVector<QByteArray> serializedDynamics;
-    QDataStream serializedDynamicsStream(data);
-    hifi::stream::pin(serializedDynamicsStream);
-    serializedDynamicsStream >> serializedDynamics;
+    readActionDataEntries(data, serializedDynamics);
 
     QString result;
     foreach(QByteArray serializedDynamic, serializedDynamics) {

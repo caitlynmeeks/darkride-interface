@@ -11,6 +11,8 @@
 
 #include "AvatarActionFarGrab.h"
 
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <shared/WireStream.h>
 
 AvatarActionFarGrab::AvatarActionFarGrab(const QUuid& id, EntityItemPointer ownerEntity) :
@@ -42,27 +44,30 @@ QByteArray AvatarActionFarGrab::serialize() const {
     return serializedActionArguments;
 }
 
-void AvatarActionFarGrab::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool AvatarActionFarGrab::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
+    reader >> id;
 
     if (type != getType() || id != getID()) {
         qDebug() << "AvatarActionFarGrab::deserialize type or ID don't match." << type << id << getID();
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
     }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion != ObjectActionTractor::tractorVersion) {
         assert(false);
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
     }
 
-    deserializeParameters(serializedArguments, dataStream);
+    return deserializeParameters(reader);
 }

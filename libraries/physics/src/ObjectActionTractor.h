@@ -14,6 +14,8 @@
 
 #include "ObjectAction.h"
 
+class ActionDataReader;
+
 class ObjectActionTractor : public ObjectAction {
 public:
     ObjectActionTractor(const QUuid& id, EntityItemPointer ownerEntity);
@@ -25,7 +27,7 @@ public:
     virtual void updateActionWorker(float deltaTimeStep) override;
 
     virtual QByteArray serialize() const override;
-    virtual void deserialize(QByteArray serializedArguments) override;
+    virtual bool deserialize(QByteArray serializedArguments) override;
 
     virtual bool getTarget(float deltaTimeStep, glm::quat& rotation, glm::vec3& position,
                            glm::vec3& linearVelocity, glm::vec3& angularVelocity,
@@ -52,7 +54,7 @@ protected:
     virtual bool prepareForTractorUpdate(float deltaTimeStep);
 
     void serializeParameters(QDataStream& dataStream) const;
-    void deserializeParameters(QByteArray serializedArguments, QDataStream& dataStream);
+    bool deserializeParameters(ActionDataReader& reader);
 };
 
 #endif // hifi_ObjectActionTractor_h

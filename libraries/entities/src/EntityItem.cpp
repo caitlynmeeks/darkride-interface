@@ -41,6 +41,7 @@
 #include <Grab.h>
 #include <shared/WireStream.h>
 
+#include "ActionDataCheck.h"
 #include "EntityScriptingInterface.h"
 #include "EntitiesLogging.h"
 #include "EntityTree.h"
@@ -2650,12 +2651,14 @@ void EntityItem::deserializeActionsInternal() {
     EntitySimulationPointer simulation = entityTree ? entityTree->getSimulation() : nullptr;
     assert(simulation);
 
-    QVector<QByteArray> serializedActions;
-    if (_allActionsDataCache.size() > 0) {
-        QDataStream serializedActionsStream(_allActionsDataCache);
-        hifi::stream::pin(serializedActionsStream);
-        serializedActionsStream >> serializedActions;
+    if (!actionDataIsSound(_allActionsDataCache)) {
+        // not unpacked at all: the entity's actions stay as they are
+        HIFI_FCDEBUG(entities(), "action data that isn't sound (ActionDataCheck.h) was not unpacked for" << getID());
+        return;
     }
+
+    QVector<QByteArray> serializedActions;
+    readActionDataEntries(_allActionsDataCache, serializedActions);
 
     // Keep track of which actions got added or updated by the new dynamicData
     QSet<QUuid> updated;

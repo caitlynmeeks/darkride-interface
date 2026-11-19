@@ -84,7 +84,10 @@ EntityDynamicPointer InterfaceDynamicFactory::factoryBA(EntityItemPointer ownerE
     EntityDynamicPointer dynamic = interfaceDynamicFactory(type, id, ownerEntity);
 
     if (dynamic) {
-        dynamic->deserialize(data);
+        if (!dynamic->deserialize(data)) {
+            // refused (the bytes aren't sound, ActionDataCheck.h): the action is not made
+            return nullptr;
+        }
         if (dynamic->lifetimeIsOver()) {
             HIFI_FDEBUG("InterfaceDynamicFactory::factoryBA lifetimeIsOver during dynamic creation --"
                      << dynamic->getExpires() << "<" << usecTimestampNow());

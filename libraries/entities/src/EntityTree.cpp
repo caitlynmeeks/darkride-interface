@@ -10,6 +10,7 @@
 //
 
 #include "EntityTree.h"
+#include "ActionDataCheck.h"
 #include "EntityContentAddresses.h"
 #include "EntityReferences.h"
 #include <QtCore/QDateTime>
@@ -3002,11 +3003,13 @@ QByteArray EntityTree::remapActionDataIDs(QByteArray actionData, QHash<EntityIte
     if (actionData.isEmpty()) {
         return actionData;
     }
+    if (!actionDataIsSound(actionData)) {
+        // a paste or an import doesn't carry action data that isn't sound
+        return QByteArray();
+    }
 
-    QDataStream serializedActionsStream(actionData);
-    hifi::stream::pin(serializedActionsStream);
     QVector<QByteArray> serializedActions;
-    serializedActionsStream >> serializedActions;
+    readActionDataEntries(actionData, serializedActions);
 
     auto actionFactory = DependencyManager::get<EntityDynamicFactoryInterface>();
 

@@ -25,7 +25,7 @@ public:
     virtual void updateActionWorker(float deltaTimeStep) override;
 
     virtual QByteArray serialize() const override;
-    virtual void deserialize(QByteArray serializedArguments) override;
+    virtual bool deserialize(QByteArray serializedArguments) override;
 
 protected:
     static const uint16_t actionVersion;

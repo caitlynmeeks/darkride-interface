@@ -33,7 +33,7 @@ public:
     virtual QVariantMap getArguments() override;
 
     virtual QByteArray serialize() const override;
-    virtual void deserialize(QByteArray serializedArguments) override;
+    virtual bool deserialize(QByteArray serializedArguments) override;
 
 private:
     QByteArray _data;
