@@ -69,7 +69,8 @@ OriginalDesktop.Desktop {
     Toolbar {
         id: sysToolbar;
         objectName: "com.highfidelity.interface.toolbar.system";
-        property var tablet: Tablet.getTablet("com.highfidelity.interface.tablet.system");
+        // Tablet is gone in the app's last second, while this still reads it: no warning in the log then
+        property var tablet: Tablet ? Tablet.getTablet("com.highfidelity.interface.tablet.system") : null;
         anchors.horizontalCenter: settings.constrainToolbarToCenterX ? desktop.horizontalCenter : undefined;
         // Literal 50 is overwritten by settings from previous session, and sysToolbar.x comes from settings when not constrained.
         x: sysToolbar.x
