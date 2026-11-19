@@ -119,8 +119,10 @@ MACHINE_LOCK=${MACHINE_LOCK:-$HOME/git/tivolicloud/machine-lock.sh}         # da
 SESSION=${SESSION:-physics}
 CLIENT_WINDOW=${CLIENT_WINDOW:-@Rect(1110 470 800 600)}
 # a walled client names no live host (security, 11-18): signed out, it would send a key to the live metaverse and look
-# names up there. Test worlds are files or local sandboxes; a kit that needs the live metaverse (a place name, a lookup)
-# sets HIFI_METAVERSE_URL=https://vr.darkride.ai itself
+# names up there. Test worlds are files or local sandboxes. A kit that needs the live metaverse (signed in, a place name,
+# a lookup) sets HIFI_METAVERSE_URL=https://vr.darkride.ai itself, also for an app it opens on its own (this export
+# reaches that app through `open`), AND checks the app's 'AccountManager URL ...' log line before anyone types
+# (security 11-19; qa-darkside156's run.sh is the pattern)
 [ -n "${HIFI_METAVERSE_URL:-}" ] ||
     echo "harness.sh: HIFI_METAVERSE_URL not set, so clients get http://127.0.0.1:9 (no metaverse; set https://vr.darkride.ai for the live one)" >&2
 export HIFI_METAVERSE_URL=${HIFI_METAVERSE_URL:-http://127.0.0.1:9}
