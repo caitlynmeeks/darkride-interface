@@ -96,8 +96,9 @@ Item {
     //   "cantReach": no connection, the server not found, or no answer in time
     //   "notDarkride": something in between answered in the server's place (a network's own sign-in page, a proxy)
     //   "serverTrouble": the server answered with an error of its own
-    //   "tooManyTries": the server is refusing sign-ins for a while after too many in a row
-    function failureWords(reason) {
+    //   "tooManyTries": the server is refusing sign-ins for a while after too many in a short time; waitMinutes is
+    //       the wait it asked (LoginDialog.failureWaitMinutes: 1 to 15), 0 or left out when it said none
+    function failureWords(reason, waitMinutes) {
         switch (reason) {
             case "cantReach":
                 return "Couldn't reach Darkride to sign in. Check your internet connection, then try again.";
@@ -108,8 +109,13 @@ Item {
                 return "Couldn't sign in: Darkride's server had a problem on its side. Try again in a minute. If it "
                     + "happens again, ask for help on the Darkride Discord.";
             case "tooManyTries":
-                // says nothing of whether the password was right. (If the server ever says how long: whole minutes.)
-                return "Couldn't sign in: too many tries in a row. Wait a few minutes, then try again.";
+                // the website's own sentence, so a person reads one message wherever they sign in; it says nothing
+                // of whether the password was right. The number is the dialog's own whole number, never text
+                var minutes = Math.floor(Number(waitMinutes));
+                var wait = !(minutes >= 1) ? "Wait a few minutes"
+                    : minutes === 1 ? "Wait a minute" : "Wait " + Math.min(minutes, 15) + " minutes";
+                return "Couldn't sign in: too many tries in a short time. " + wait
+                    + ", then try again, or reset your password from darkride.ai.";
             default:
                 return "Username or password is incorrect.";
         }
@@ -228,7 +234,8 @@ Item {
             var reason = typeof loginDialog.failureReason === "string" && loginDialog.failureReason !== ""
                 ? loginDialog.failureReason : "refused";
             console.log("Login Failed:", reason)
-            loggingInBody.backToTheForm(loggingInBody.failureWords(reason));
+            var waitMinutes = typeof loginDialog.failureWaitMinutes === "number" ? loginDialog.failureWaitMinutes : 0;
+            loggingInBody.backToTheForm(loggingInBody.failureWords(reason, waitMinutes));
         }
     }
 }
