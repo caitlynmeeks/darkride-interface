@@ -508,7 +508,7 @@ private:
 
     QVector<AudioInjectorPointer> _activeLocalAudioInjectors;
 
-    bool _isPlayingBackRecording { false };
+    std::atomic<bool> _isPlayingBackRecording { false };  // set on the main thread (MyAvatar), read on the audio thread
     bool _audioPaused { false };
 
     CodecPluginPointer _codec;

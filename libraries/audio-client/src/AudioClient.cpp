@@ -1505,6 +1505,10 @@ void AudioClient::handleMicAudioInput() {
 }
 
 void AudioClient::handleDummyAudioInput() {
+    if (_isPlayingBackRecording) {
+        return;  // a recording on your own avatar is sending (handleRecordedAudioInput); no silent frames between its own
+    }
+
     const int numNetworkBytes = _isStereoInput
         ? AudioConstants::NETWORK_FRAME_BYTES_STEREO
         : AudioConstants::NETWORK_FRAME_BYTES_PER_CHANNEL;
@@ -1513,9 +1517,49 @@ void AudioClient::handleDummyAudioInput() {
     handleAudioInput(audioBuffer);
 }
 
+// A recording playing on your own avatar (the Recording API's player takes your avatar over). Its audio was recorded
+// after the noise gate, and playing it is your choice, not your live microphone, so mute and the gate don't apply to
+// it; it's sent with echo, so you hear your recording as others do (GitHub #3). The player calls this on the main
+// thread: the frames are handed to the audio thread, in order, so they never race the live input's encoder and
+// sequence numbers; meanwhile the microphone and the silent dummy frames stand aside (_isPlayingBackRecording).
 void AudioClient::handleRecordedAudioInput(const QByteArray& audio) {
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, [this, audio] { handleRecordedAudioInput(audio); }, Qt::QueuedConnection);
+        return;
+    }
+    if (_audioPaused || audio.isEmpty()) {
+        return;
+    }
+
     QByteArray audioBuffer(audio);
-    handleAudioInput(audioBuffer);
+    emit inputReceived(audioBuffer);
+
+    // the avatar's mouth follows the recording's voice (MyAvatar reads this every frame); the live path sets it again
+    // once the playback ends
+    const int16_t* samples = reinterpret_cast<const int16_t*>(audioBuffer.constData());
+    const int numSamples = audioBuffer.size() / AudioConstants::SAMPLE_SIZE;
+    int64_t sum = 0;
+    for (int i = 0; i < numSamples; i++) {
+        sum += std::abs((int32_t)samples[i]);
+    }
+    _lastInputLoudness = numSamples ? (float)sum / numSamples : 0.0f;
+
+    Transform audioTransform;
+    audioTransform.setTranslation(_positionGetter());
+    audioTransform.setRotation(_orientationGetter());
+
+    QByteArray encodedBuffer;
+    if (_encoder) {
+        _encoder->encode(audioBuffer, encodedBuffer);
+    } else {
+        encodedBuffer = audioBuffer;
+    }
+
+    _audioOutbound.increment();
+    emitAudioPacket(encodedBuffer.data(), encodedBuffer.size(), _outgoingAvatarAudioSequenceNumber, _isStereoInput,
+                    audioTransform, avatarBoundingBoxCorner, avatarBoundingBoxScale,
+                    PacketType::MicrophoneAudioWithEcho, _selectedCodecName);
+    _stats.sentPacket();
 }
 
 void AudioClient::prepareLocalAudioInjectors(std::unique_ptr<Lock> localAudioLock) {
