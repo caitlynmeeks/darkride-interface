@@ -3769,9 +3769,26 @@ QByteArray EntityItemProperties::packStrokeColors(const QVector<vec3>& strokeCol
 //
 // TODO: Implement support for script and visible properties.
 //
+namespace {
+// the edit being read on this thread (decodeEntityEditPacket and the property groups' decoders it calls): a field held a
+// number that isn't finite; the reader reached the edit's end
+thread_local bool editNotFinite = false;
+thread_local bool editReadWhole = false;
+}
+
+void EntityItemProperties::noteNotFiniteInEdit() {
+    editNotFinite = true;
+}
+
+bool EntityItemProperties::lastEditReadWholeButNotFinite() {
+    return editNotFinite && editReadWhole;
+}
+
 bool EntityItemProperties::decodeEntityEditPacket(const unsigned char* data, int bytesToRead, int& processedBytes,
                                                   EntityItemID& entityID, EntityItemProperties& properties) {
     bool valid = false;
+    editNotFinite = false;
+    editReadWhole = false;
 
     const unsigned char* dataAt = data;
     processedBytes = 0;
@@ -3958,23 +3975,23 @@ bool EntityItemProperties::decodeEntityEditPacket(const unsigned char* data, int
 
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_PARTICLE_RADIUS, float, setParticleRadius);
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_RADIUS_SPREAD, float, setRadiusSpread);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_RADIUS_START, float, setRadiusStart);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_RADIUS_FINISH, float, setRadiusFinish);
+        READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET(PROP_RADIUS_START, float, setRadiusStart);
+        READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET(PROP_RADIUS_FINISH, float, setRadiusFinish);
 
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_COLOR_SPREAD, u8vec3Color, setColorSpread);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_COLOR_START, vec3Color, setColorStart);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_COLOR_FINISH, vec3Color, setColorFinish);
+        READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET(PROP_COLOR_START, vec3Color, setColorStart);
+        READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET(PROP_COLOR_FINISH, vec3Color, setColorFinish);
 
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_ALPHA_SPREAD, float, setAlphaSpread);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_ALPHA_START, float, setAlphaStart);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_ALPHA_FINISH, float, setAlphaFinish);
+        READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET(PROP_ALPHA_START, float, setAlphaStart);
+        READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET(PROP_ALPHA_FINISH, float, setAlphaFinish);
 
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_EMITTER_SHOULD_TRAIL, bool, setEmitterShouldTrail);
 
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_PARTICLE_SPIN, float, setParticleSpin);
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_SPIN_SPREAD, float, setSpinSpread);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_SPIN_START, float, setSpinStart);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_SPIN_FINISH, float, setSpinFinish);
+        READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET(PROP_SPIN_START, float, setSpinStart);
+        READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET(PROP_SPIN_FINISH, float, setSpinFinish);
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_PARTICLE_ROTATE_WITH_ENTITY, bool, setRotateWithEntity);
     }
 
@@ -4201,7 +4218,10 @@ bool EntityItemProperties::decodeEntityEditPacket(const unsigned char* data, int
         }
     }
 
-    return valid;
+    // read to its end: processedBytes is the edit's own length; one holding a number that isn't finite is refused
+    // alone (lastEditReadWholeButNotFinite), nothing of it applied
+    editReadWhole = true;
+    return valid && !editNotFinite;
 }
 
 void EntityItemProperties::setPackedNormals(const QByteArray& value) {

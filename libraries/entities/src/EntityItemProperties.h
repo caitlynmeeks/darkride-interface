@@ -468,6 +468,11 @@ public:
     static bool encodeCloneEntityMessage(const EntityItemID& entityIDToClone, const EntityItemID& newEntityID, QByteArray& buffer);
     static bool decodeCloneEntityMessage(const QByteArray& buffer, int& processedBytes, EntityItemID& entityIDToClone, EntityItemID& newEntityID);
 
+    // the edit decoders' note of a field holding a number that isn't finite (EntityItemPropertiesMacros.h), and, after
+    // decodeEntityEditPacket refused an edit on this thread, whether that was the reason with the edit read to its end
+    // (its length known, so the next edit in the packet can be read)
+    static void noteNotFiniteInEdit();
+    static bool lastEditReadWholeButNotFinite();
     static bool decodeEntityEditPacket(const unsigned char* data, int bytesToRead, int& processedBytes,
                                        EntityItemID& entityID, EntityItemProperties& properties);
 
