@@ -33,6 +33,7 @@ private slots:
     void testCallWarningGoesOn();
     void testTimeLimitCountsModuleTimeOnly();
     void testMemoryLimit();
+    void testCheckpointHandler();
     void testOneLinearMemory();
     void testTableLimit();
     void testMemoryReadWrite();

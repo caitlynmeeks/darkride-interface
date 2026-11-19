@@ -78,6 +78,7 @@
 #include <QtCore/QCborValue>
 #include <QtCore/QHash>
 #include <QtCore/QMetaMethod>
+#include <QtCore/QSet>
 #include <QtCore/QString>
 #include <QtCore/QVariant>
 #include <QtCore/QVariantList>
@@ -97,6 +98,12 @@ public:
     static const QString ERROR_KEY;    // "@error"
 
     enum LogLevel { Print = 0, Info = 1, Warning = 2, Error = 3, Debug = 4 };
+
+    /// The host whose script is reaching into the app's objects on this thread now (a method call, a property read or
+    /// write, a signal connection), for that step's own length (an inner one's host while it runs, then the outer
+    /// one's again); none outside such a step. What the step runs can ask its engine which instance that is, where
+    /// it would otherwise take the script's word for it.
+    static HostInterface* calling();
 
     using Logger = std::function<void(int level, const QString& text)>;
     /// Told when a call into the module fails (a trap, a time limit, a missing export): the entry that failed
@@ -247,6 +254,7 @@ private:
     ObjectTable& _objects;
     ValueCodec& _codec;
     SignalRelay& _relay;
+    QSet<int> _connections;  // the relay connections this instance made
     /// After a call ended at the module's time limit: the entity script the module names as the one that was
     /// running (its interrupted_entity export, when it has one), cleared in the module.
     QString takeInterruptedEntity();

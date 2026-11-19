@@ -593,6 +593,79 @@ void WasmRuntimeTests::testMemoryLimit() {
     QCOMPARE(instance->memorySize(), size_t(16 * 1024 * 1024));
 }
 
+void WasmRuntimeTests::testCheckpointHandler() {
+    // told wherever the module hands control to the host: as it calls a host function, before the function runs, and
+    // each time a call into it returns, at every depth and when the call failed; not for a call that never entered it
+    auto runtime = makeRuntime();
+    QString error;
+    auto module = runtime->compileText(R"((module
+      (import "test" "back" (func $back))
+      (import "test" "note" (func $note))
+      (memory (export "memory") 1)
+      (func (export "outer") (drop (memory.grow (i32.const 1))) call $back)
+      (func (export "inner") (drop (memory.grow (i32.const 1))))
+      (func (export "plain"))
+      (func (export "growThenNote") (drop (memory.grow (i32.const 1))) call $note)
+      (func (export "trap") unreachable)))", error);
+    QVERIFY2(module, qPrintable(error));
+    WasmInstance instance(module);
+    QVector<size_t> pages;   // the module's memory at each telling
+    int noted = 0;
+    instance.defineHostFunction("test", "back", {},
+        [](WasmInstance& inside, const std::vector<WasmValue>&, std::vector<WasmValue>&) {
+            std::vector<WasmValue> results;
+            QString innerError;
+            inside.call("inner", {}, results, innerError);
+            return innerError;
+        });
+    instance.defineHostFunction("test", "note", {},
+        [&noted](WasmInstance&, const std::vector<WasmValue>&, std::vector<WasmValue>&) {
+            ++noted;
+            return QString();
+        });
+    QVERIFY2(instance.instantiate(error), qPrintable(error));
+    instance.setCheckpointHandler([&] { pages.append(instance.memorySize() / (64 * 1024)); });
+    std::vector<WasmValue> results;
+    QVERIFY2(instance.call("plain", {}, results, error), qPrintable(error));
+    QCOMPARE(pages, QVector<size_t>({ 1 }));
+    // what the module grew before it called the host is seen at the host function's door; a call made into the
+    // module while another runs is told when it returns, with what it grew; then the outer one
+    pages.clear();
+    QVERIFY2(instance.call("outer", {}, results, error), qPrintable(error));
+    QCOMPARE(pages, QVector<size_t>({ 2, 3, 3 }));
+    pages.clear();
+    QVERIFY(!instance.call("trap", {}, results, error));
+    QCOMPARE(pages.size(), 1);
+    QVERIFY(!instance.call("noSuchExport", {}, results, error));
+    QCOMPARE(pages.size(), 1);
+    // a module the handler stops at a host function's door does not get the function run
+    pages.clear();
+    instance.setCheckpointHandler([&] {
+        pages.append(instance.memorySize() / (64 * 1024));
+        if (pages.size() == 1) {
+            instance.requestStop();
+        }
+    });
+    QVERIFY(!instance.call("growThenNote", {}, results, error));
+    QVERIFY2(error.contains("the script was stopped"), qPrintable(error));
+    QCOMPARE(noted, 0);
+    QCOMPARE(pages.value(0), size_t(4));
+    // control: with no handler the function runs, and nothing is told
+    WasmInstance plain(module);
+    plain.defineHostFunction("test", "back", {},
+        [](WasmInstance&, const std::vector<WasmValue>&, std::vector<WasmValue>&) { return QString(); });
+    plain.defineHostFunction("test", "note", {},
+        [&noted](WasmInstance&, const std::vector<WasmValue>&, std::vector<WasmValue>&) {
+            ++noted;
+            return QString();
+        });
+    QVERIFY2(plain.instantiate(error), qPrintable(error));
+    const int told = pages.size();
+    QVERIFY2(plain.call("growThenNote", {}, results, error), qPrintable(error));
+    QCOMPARE(noted, 1);
+    QCOMPARE(pages.size(), told);
+}
+
 void WasmRuntimeTests::testOneLinearMemory() {
     // the memory limit is the module's whole linear memory: a module has one, and one that declares more is not made
     auto runtime = makeRuntime();

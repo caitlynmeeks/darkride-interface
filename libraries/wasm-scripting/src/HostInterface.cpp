@@ -33,6 +33,19 @@ const QString CALL_CALLBACK_EXPORT = QStringLiteral("call_callback");
 const QString INTERRUPTED_ENTITY_EXPORT = QStringLiteral("interrupted_entity");
 const int MAX_INVOKE_ARGUMENTS = 10;  // QMetaMethod::invoke's limit
 
+// HostInterface::calling: the host of the method call running on this thread
+thread_local HostInterface* callingHost = nullptr;
+
+class CallingScope {
+public:
+    explicit CallingScope(HostInterface* host) : _outer(callingHost) { callingHost = host; }
+    ~CallingScope() { callingHost = _outer; }
+    CallingScope(const CallingScope&) = delete;
+    CallingScope& operator=(const CallingScope&) = delete;
+private:
+    HostInterface* _outer;
+};
+
 int64_t pack(int32_t pointer, int32_t length) {
     return (int64_t(uint32_t(pointer)) << 32) | int64_t(uint32_t(length));
 }
@@ -114,7 +127,15 @@ HostInterface::HostInterface(WasmInstance& instance, ObjectTable& objects, Value
 }
 
 HostInterface::~HostInterface() {
-    _relay.disconnectAll();
+    // its own connections: the relay is shared by every script instance of the engine, which keep theirs
+    const QSet<int> own = _connections;
+    for (int connection : own) {
+        _relay.disconnect(connection);
+    }
+}
+
+HostInterface* HostInterface::calling() {
+    return callingHost;
 }
 
 QVariantMap HostInterface::errorRecord(const QString& type, const QString& message) {
@@ -206,7 +227,7 @@ int64_t HostInterface::writeResult(const QVariant& value) {
     int64_t packed = writeToGuest(value, error);
     if (packed == 0 && !error.isEmpty()) {
         // a stop requested while the module was inside a call makes its alloc trap: expected, not an error
-        log(error.contains("was stopped") ? Debug : Error, "cannot return a value to the module: " + error);
+        log(_instance.isStopAsked() ? Debug : Error, "cannot return a value to the module: " + error);
     }
     return packed;
 }
@@ -894,6 +915,7 @@ QVariant HostInterface::callWithCbor(ObjectTable::Handle handle, const QByteArra
     ++_statistics.calls;
     // a gated host is a world's script's: what the call runs knows it (ScriptCaller)
     ScriptCaller::WorldScope caller(hasMemberGate());
+    CallingScope calling(this);
     // a failure is a TypeError unless every candidate wanted more arguments than were given: QtScript's
     // "too few arguments in call to ..." is a SyntaxError
     _callErrorType = QStringLiteral("TypeError");
@@ -1003,6 +1025,7 @@ QVariant HostInterface::get(ObjectTable::Handle handle, const QString& propertyN
 }
 
 QVariant HostInterface::getByName(ObjectTable::Handle handle, const QByteArray& propertyName, QString& error) const {
+    CallingScope calling(const_cast<HostInterface*>(this));
     ++const_cast<HostInterface*>(this)->_statistics.gets;
     QObject* object = _objects.object(handle);
     if (!object) {
@@ -1035,6 +1058,7 @@ bool HostInterface::set(ObjectTable::Handle handle, const QString& propertyName,
 }
 
 bool HostInterface::setWithCbor(ObjectTable::Handle handle, const QByteArray& name, const QCborValue& value, QString& error) {
+    CallingScope calling(this);
     ++_statistics.sets;
     QObject* object = _objects.object(handle);
     if (!object) {
@@ -1107,6 +1131,7 @@ bool HostInterface::setWithCbor(ObjectTable::Handle handle, const QByteArray& na
 }
 
 int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QString& error) {
+    CallingScope calling(this);
     QObject* object = _objects.object(handle);
     if (!object) {
         error = QString("unknown or dead object handle %1").arg(handle);
@@ -1143,7 +1168,7 @@ int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QS
     // the world's mark (ScriptCaller::markThreadAsWorld), so the read is this script's world's
     const bool endsWithWorld = gated(meta) &&
         !(_gate.keepsDeliveryAfterWorldLeft && _gate.keepsDeliveryAfterWorldLeft(meta, name));
-    return _relay.connect(object, signal, [this, checkEach, endsWithWorld, meta, name](int connection, const QVariantList& arguments) {
+    const int connection = _relay.connect(object, signal, [this, checkEach, endsWithWorld, meta, name](int connection, const QVariantList& arguments) {
         if (endsWithWorld && ScriptCaller::isRetired()) {
             return;
         }
@@ -1153,9 +1178,17 @@ int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QS
         QString deliveryError;
         deliverSignal(connection, arguments, deliveryError);
     }, error);
+    if (connection > 0) {
+        _connections.insert(connection);
+    }
+    return connection;
 }
 
 bool HostInterface::disconnect(int connection) {
+    // only a connection this instance made: the relay's ids run through every instance of the engine
+    if (!_connections.remove(connection)) {
+        return false;
+    }
     return _relay.disconnect(connection);
 }
 

@@ -45,6 +45,7 @@ private slots:
     void initTestCase();
     void testClaims();
     void testClientEngineIgnoresClaims();
+    void testAModuleNamesNoOrigin();
     void testInclude();
     void testRequire();
     void testFetch();

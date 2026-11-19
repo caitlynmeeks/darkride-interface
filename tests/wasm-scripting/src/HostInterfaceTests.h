@@ -24,12 +24,14 @@ private slots:
     void testEnumResults();
     void testProperties();
     void testSignals();
+    void testConnectionsAreAnInstancesOwn();
     void testCallbacksAndFailures();
     void testHandlesAndRelease();
     void testLog();
     void testCheckedDeliveries();
     void testMemberGate();
     void testCallNote();
+    void testCallingHost();
     void testWorldLeft();
     void testDeliveriesAfterWorldLeft();
     void testDeliveryCost();

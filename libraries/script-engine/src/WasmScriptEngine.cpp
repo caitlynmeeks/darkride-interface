@@ -65,6 +65,22 @@ const int MAX_SCRIPT_QUITTING_TIME_MS = 500;
 const int MAX_SCRIPT_ENDING_TIME_MS = 3000;  // for the scriptEnding handlers, before the modules are interrupted
 const int MAX_STOPPED_CALL_TIME_MS = 2000;   // of that, for a call a stop found running to finish; the handlers have the rest
 const int DEFAULT_SCRIPT_CALL_LIMIT_MS = 5000;  // a call into a JavaScript script, of the script's own time
+const int RETIRED_MODULE_RETRY_MS = 250;  // a stopped module with a call still on the stack: looked at again then
+
+// what the script log says when the entity modules' memory total or number is in the way: what happened, why, what
+// to do (the address comes before it, from the caller)
+const QString MEMORY_TOTAL_STOPPED = QStringLiteral(
+    "stopped: this world's WebAssembly scripts together reached the memory a world's scripts may use, and this one "
+    "holds the most. The other scripts run on. Make the script use less memory, then enter the world again");
+const QString MEMORY_TOTAL_NOT_STARTED = QStringLiteral(
+    "not started: this world's WebAssembly scripts together already use the memory a world's scripts may use. "
+    "Make the scripts use less memory or remove one, then enter the world again");
+const QString MEMORY_TOTAL_NOT_STARTED_AGAIN = QStringLiteral(
+    "not started again: it was stopped earlier in this visit because this world's WebAssembly scripts reached the "
+    "memory a world's scripts may use. Make the script use less memory, then enter the world again");
+const QString MODULE_COUNT_NOT_STARTED = QStringLiteral(
+    "not started: this world already runs as many different WebAssembly scripts as one world may. Put scripts "
+    "together in one module or remove some, then enter the world again");
 
 // A call into a JavaScript script may run this long of the script's own time (what it spends in host functions,
 // a download among them, does not count): DARKRIDE_SCRIPT_CALL_LIMIT_MS, 0 for no limit; 5 s otherwise. An entity
@@ -150,6 +166,12 @@ QString errorRecordMessage(const QVariant& value) {
 
 } // namespace
 
+// A typical module holds 1-2 MB; the figures are performance's (11-18): what a visitor's 8 GB laptop can give beside
+// the app and the JavaScript guest.
+const qint64 WasmScriptEngine::ENTITY_MODULE_MEMORY_LIMIT = qint64(64) * 1024 * 1024;
+const qint64 WasmScriptEngine::ENTITY_MODULES_MEMORY_TOTAL = qint64(256) * 1024 * 1024;
+const int WasmScriptEngine::MAX_ENTITY_MODULES = 128;
+
 WasmScriptEngine::ModuleInstance::~ModuleInstance() {
     host.reset();
     instance.reset();
@@ -191,6 +213,7 @@ WasmScriptEngine::~WasmScriptEngine() {
     std::lock_guard<std::mutex> lock(_instancesMutex);
     _starting.clear();
     _entityModules.clear();
+    _retiredModules.clear();
     _main.reset();
 }
 
@@ -523,20 +546,29 @@ QString WasmScriptEngine::registeredGlobalClass(const QString& name) const {
 // instance as the callback target), its host interface (logging into this script's log, failures stopping
 // what they must), instantiated with WASI, its C runtime initialised, its script_start called.
 WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QString& name, const std::shared_ptr<WasmModule>& module,
-                                                                       const WasmInstance::Limits& limits, QString& error) {
+                                                                       const WasmInstance::Limits& limits, QString& error,
+                                                                       bool entityModule) {
     auto instance = std::make_shared<ModuleInstance>();
     instance->name = name;
+    instance->entityModule = entityModule;
     instance->module = module;
     instance->codec = std::make_unique<ValueCodec>(_objects.get());
     instance->target = std::make_shared<InstanceCallbackTarget>(this, instance);
     instance->codec->setCallbackTarget(instance->target);
     WasmInstance::Limits instanceLimits = limits;
-    if (_runsJavaScript && module->interruption() == WasmRuntime::Interruption::Epoch) {
+    if (_runsJavaScript && !entityModule && module->interruption() == WasmRuntime::Interruption::Epoch) {
         // an older guest, which does not ask whether to stop: its only interruption would be a trap, which breaks
-        // the guest and every script in it, so it keeps no time limit, as before (stop() still interrupts it)
+        // the guest and every script in it, so it keeps no time limit, as before (stop() still interrupts it).
+        // An entity script's own module is not the guest: it keeps the limit it was given, and a call past it is
+        // ended by a trap that stops that module alone
         instanceLimits.callTimeout = std::chrono::milliseconds(0);
     }
     instance->instance = std::make_unique<WasmInstance>(module, instanceLimits);
+    if (entityModule) {
+        // the handler lives in the instance, which lives in *instance: the plain pointer is good for its length
+        ModuleInstance* self = instance.get();
+        instance->instance->setCheckpointHandler([this, self] { noteModuleMemory(self); });
+    }
     // a stop reaches the instance while it starts too (its initializer, the script's top level), not only once it is
     // the main or an entity module: it is listed as starting, and a stop that came before is applied to it, in one
     // locked step. Started, the caller hands it over (handOver); failed, it goes from the list here
@@ -554,8 +586,11 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
         ~StartingFailed() {
             if (!started) {
                 std::lock_guard<std::mutex> lock(engine->_instancesMutex);
-                if (instance->instance && instance->instance->isStopRequested()) {
+                if (!instance->retired && instance->instance && instance->instance->isStopRequested()) {
                     engine->_startEndedByStop = true;  // for stopAll's line: it is on no list by then
+                }
+                if (!instance->retired && instance->instance && instance->instance->isStopAsked()) {
+                    engine->_startStopAsked = true;
                 }
                 engine->handOver(instance);
             }
@@ -655,6 +690,22 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
         error = "cannot instantiate " + name + ": " + error;
         return nullptr;
     }
+    // an entity module that takes the engine's modules past their memory total does not start: with what it holds
+    // as it is made, after its initializer, or after its start
+    auto overMemoryTotal = [&] {
+        if (entityModule) {
+            noteModuleMemory(instance.get());
+        }
+        if (!instance->overMemoryTotal) {
+            return false;
+        }
+        error = name + " is " + MEMORY_TOTAL_NOT_STARTED;
+        _stoppedForMemory.insert(name);     // not compiled and started again each time its entity changes
+        return true;
+    };
+    if (overMemoryTotal()) {
+        return nullptr;
+    }
     for (const char* required : { "alloc", "script_start" }) {
         if (!instance->instance->hasExport(required)) {
             error = QString("%1 does not export %2, which a script module must").arg(name, required);
@@ -671,6 +722,9 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
             error = name + " failed to initialize: " + error;
             return nullptr;
         }
+        if (overMemoryTotal()) {
+            return nullptr;
+        }
     }
     // the world may have been left while the module was compiled and made (qa 11-15: 8 of 10 starts at a world change,
     // after run()'s own check): its start would meet only refusals (the guest's start asks for its source first), so
@@ -684,7 +738,7 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
     ++_callDepth;
     bool started = instance->host->callScriptStart(error);
     --_callDepth;
-    if (!started) {
+    if (overMemoryTotal() || !started) {
         instance->running = false;
         return nullptr;
     }
@@ -735,7 +789,7 @@ bool WasmScriptEngine::startMain() {
     if (!main) {
         if (worldWasLeft()) {
             qCDebug(scriptengine) << "not started, its world was left:" << getFilename();
-        } else if (!error.contains("the script was stopped")) {
+        } else if (!_startStopAsked) {
             scriptErrorMessage(error);  // a stop while it started is what was asked for, not a failure
         }
         return false;
@@ -852,7 +906,9 @@ void WasmScriptEngine::stopAll() {
     ++_callDepth;
     emit scriptEnding();
     --_callDepth;
-    for (const ModuleInstancePointer& instance : _entityModules) {
+    // a copy: a module's stop is its code, and the list is not walked while it may change
+    const QList<ModuleInstancePointer> entityModules = _entityModules.values();
+    for (const ModuleInstancePointer& instance : entityModules) {
         stopInstance(instance);
     }
     stopInstance(_main);
@@ -862,6 +918,7 @@ void WasmScriptEngine::stopAll() {
     {
         std::lock_guard<std::mutex> lock(_instancesMutex);
         _entityModules.clear();
+        _retiredModules.clear();
         _main.reset();
     }
 }
@@ -883,9 +940,16 @@ void WasmScriptEngine::forEachInstance(const std::function<void(WasmInstance&)>&
 }
 
 void WasmScriptEngine::onModuleFailure(const ModuleInstancePointer& instance, const QString& entry, const QString& error) {
+    if (instance && instance->retired) {
+        return;     // stopped for good already, with its reason said: what its last calls end with is no news
+    }
     const QString name = instance ? instance->name : getFilename();
-    if (error.contains("the script was stopped")) {
-        // a stop requested from another thread interrupted a call: what was asked for, not a failure
+    if (instance && instance->instance && instance->instance->isStopAsked()) {
+        // a stop requested from another thread interrupted a call: what was asked for, not a failure. Known by the
+        // instance's own record of the stop, never by what the failure says. An instance that is not retired and has
+        // a stop asked of it means the engine itself is stopping: the engine's own stop asks every instance
+        // (stopInstances), and the two stops of one instance alone (retireEntityModule, and the start-failure path
+        // below) mark it retired first, which returns above. A new stop of one instance must mark it retired first too
         qCDebug(scriptengine) << name << "interrupted in" << entry << "by a stop";
         _isStopping = true;
         if (!_isFinished) {
@@ -896,8 +960,19 @@ void WasmScriptEngine::onModuleFailure(const ModuleInstancePointer& instance, co
     }
     if (instance && instance != _main) {
         // an entity script's module failed: that module stops, the engine and the other scripts run on
+        // a started entity module is released too (its memory counts until then); one still starting ends in makeInstance
+        if (retireEntityModule(instance, QString("its module failed in %1: %2").arg(entry, error))) {
+            scriptErrorMessage(QString("%1 failed in %2: %3 (its entity scripts are stopped)").arg(name, entry, error));
+            return;
+        }
+        // not a listed entity module (its failure came inside its own start), or the engine is stopping: it is
+        // stopped for good all the same, and nothing new enters it, whoever still holds a callback of its
         scriptErrorMessage(QString("%1 failed in %2: %3 (its entity scripts are stopped)").arg(name, entry, error));
+        instance->retired = true;
         instance->running = false;
+        if (instance->instance) {
+            instance->instance->requestStop();
+        }
         return;
     }
     scriptErrorMessage(QString("%1 failed in %2: %3 (the script is stopped)").arg(name, entry, error));
@@ -910,6 +985,9 @@ void WasmScriptEngine::onModuleFailure(const ModuleInstancePointer& instance, co
 
 void WasmScriptEngine::onCallTimeLimit(const ModuleInstancePointer& instance, const QString& entry, const QString& entity,
                                        const QString& reason) {
+    if (instance && instance->retired) {
+        return;
+    }
     if (!entity.isEmpty()) {
         const EntityItemID entityID { QUuid(entity) };
         // the entity script stopped is one the interrupted module runs
@@ -1317,13 +1395,46 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::entityModuleInstance(c
     if (found != _entityModules.end() && found.value()->running) {
         return found.value();
     }
+    // refused before the module is compiled: an entity whose script did not start asks again whenever it changes
+    error = entityModuleRefusal(url);
+    if (!error.isEmpty()) {
+        return nullptr;
+    }
     std::shared_ptr<WasmModule> module = runtime()->compile(bytes, error);
     if (!module) {
         error = "cannot compile " + url + ": " + error;
         return nullptr;
     }
+    return entityModuleInstance(url, module, error);
+}
+
+QString WasmScriptEngine::entityModuleRefusal(const QString& url) const {
+    if (_stoppedForMemory.contains(url)) {
+        return url + " is " + MEMORY_TOTAL_NOT_STARTED_AGAIN;
+    }
+    if (entityModulesMemory() >= ENTITY_MODULES_MEMORY_TOTAL) {
+        return url + " is " + MEMORY_TOTAL_NOT_STARTED;
+    }
+    // one it replaces (stopped, same address) is still held until the new one is in its place: it counts
+    if (entityModulesHeld() >= MAX_ENTITY_MODULES) {
+        return url + " is " + MODULE_COUNT_NOT_STARTED;
+    }
+    return QString();
+}
+
+WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::entityModuleInstance(const QString& url, const std::shared_ptr<WasmModule>& module,
+                                                                              QString& error) {
+    auto found = _entityModules.find(url);
+    if (found != _entityModules.end() && found.value()->running) {
+        return found.value();
+    }
+    error = entityModuleRefusal(url);
+    if (!error.isEmpty()) {
+        return nullptr;
+    }
     WasmInstance::Limits limits;  // a module's own limits, not the engine's (the guest hosts many scripts; a module hosts its own)
-    ModuleInstancePointer instance = makeInstance(url, module, limits, error);
+    limits.memoryBytes = ENTITY_MODULE_MEMORY_LIMIT;
+    ModuleInstancePointer instance = makeInstance(url, module, limits, error, true);
     if (!instance) {
         return nullptr;
     }
@@ -1333,6 +1444,151 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::entityModuleInstance(c
         handOver(instance);
     }
     return instance;
+}
+
+qint64 WasmScriptEngine::entityModulesMemory() const {
+    qint64 held = 0;
+    for (const ModuleInstancePointer& instance : _entityModules) {
+        held += qint64(instance->heldMemory);
+    }
+    for (const ModuleInstancePointer& instance : _starting) {
+        if (instance->entityModule) {
+            held += qint64(instance->heldMemory);
+        }
+    }
+    for (const ModuleInstancePointer& instance : _retiredModules) {
+        if (instance->instance && instance->instance->isInCall()) {
+            held += qint64(instance->heldMemory);
+        }
+    }
+    return held;
+}
+
+int WasmScriptEngine::entityModulesHeld() const {
+    int held = int(_entityModules.size()) + int(_retiredModules.size());
+    for (const ModuleInstancePointer& instance : _starting) {
+        if (instance->entityModule) {
+            ++held;
+        }
+    }
+    return held;
+}
+
+// On the engine's thread, as every call into a module is (the lists change on this thread only). Most calls change
+// nothing: one read of the module's memory size and a compare.
+void WasmScriptEngine::noteModuleMemory(ModuleInstance* module) {
+    const size_t held = module->instance ? module->instance->memorySize() : 0;
+    if (held == module->heldMemory) {
+        return;
+    }
+    module->heldMemory = held;
+    // nothing is decided by what a stopped module still does on its way out, nor once the engine is stopping
+    if (module->retired || module->overMemoryTotal || isStopping()) {
+        return;
+    }
+    // one sum, and each module stopped below is taken off it at once: what it held is on its way out, also while a
+    // call of its is still on the stack (it called the host, and the host ran the script that grew)
+    qint64 total = entityModulesMemory();
+    while (total > ENTITY_MODULES_MEMORY_TOTAL) {
+        // the started module holding the most; the one that just grew when it holds as much
+        ModuleInstancePointer largest;
+        bool growerStarted = false;
+        for (const ModuleInstancePointer& candidate : _entityModules) {
+            if (!candidate->running) {
+                continue;
+            }
+            const bool isGrower = candidate.get() == module;
+            growerStarted = growerStarted || isGrower;
+            if (!largest || candidate->heldMemory > largest->heldMemory ||
+                (isGrower && candidate->heldMemory == largest->heldMemory)) {
+                largest = candidate;
+            }
+        }
+        if (!growerStarted && (!largest || module->heldMemory >= largest->heldMemory)) {
+            module->overMemoryTotal = true;     // still in its start, and the largest: makeInstance ends its start
+            return;
+        }
+        if (!largest || !retireEntityModule(largest, MEMORY_TOTAL_STOPPED)) {
+            return;
+        }
+        total -= qint64(largest->heldMemory);
+        largest->overMemoryTotal = true;
+        _stoppedForMemory.insert(largest->name);
+        scriptErrorMessage(largest->name + " is " + MEMORY_TOTAL_STOPPED);
+    }
+}
+
+// May run inside a call of the module itself (after one of its calls returned, or from its failure's report): it
+// only marks and unlists here; the instance is deleted from the event loop, once none of its calls is on the stack.
+bool WasmScriptEngine::retireEntityModule(const ModuleInstancePointer& instance, const QString& errorInfo) {
+    if (!instance || !instance->entityModule || instance->retired || isStopping()) {
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(_instancesMutex);
+        auto listed = _entityModules.end();
+        for (auto it = _entityModules.begin(); it != _entityModules.end(); ++it) {
+            if (it.value() == instance) {
+                listed = it;
+                break;
+            }
+        }
+        if (listed == _entityModules.end()) {
+            return false;
+        }
+        _entityModules.erase(listed);
+        _retiredModules.push_back(instance);
+    }
+    instance->retired = true;
+    instance->running = false;
+    // whatever of its is still on the stack ends at its next check, and nothing new enters it
+    if (instance->instance) {
+        instance->instance->requestStop();
+    }
+    // its entity scripts: an error with the reason; their handlers go (their callbacks would find no module)
+    QList<EntityItemID> entities;
+    for (auto it = _entityHosts.constBegin(); it != _entityHosts.constEnd(); ++it) {
+        if (it.value().lock() == instance) {
+            entities.append(it.key());
+        }
+    }
+    for (const EntityItemID& entityID : entities) {
+        _entityHosts.remove(entityID);
+        _callbackHandlers.remove(entityID);
+        EntityScriptDetails details;
+        if (getEntityScriptDetails(entityID, details)) {
+            EntityScriptDetails stopped;
+            stopped.scriptText = details.scriptText;
+            stopped.definingSandboxURL = details.definingSandboxURL;
+            stopped.status = EntityScriptStatus::ERROR_RUNNING_SCRIPT;
+            stopped.errorInfo = errorInfo;
+            stopped.lastModified = QDateTime::currentMSecsSinceEpoch();
+            setEntityScriptDetails(entityID, stopped);
+        }
+    }
+    QTimer::singleShot(0, this, [this] { releaseRetiredModules(); });
+    return true;
+}
+
+void WasmScriptEngine::releaseRetiredModules() {
+    std::vector<ModuleInstancePointer> released;
+    bool waiting = false;
+    {
+        std::lock_guard<std::mutex> lock(_instancesMutex);
+        for (auto it = _retiredModules.begin(); it != _retiredModules.end();) {
+            if ((*it)->instance && (*it)->instance->isInCall()) {
+                waiting = true;     // under a wait inside one of its own calls (a blocking request): later
+                ++it;
+            } else {
+                released.push_back(*it);
+                it = _retiredModules.erase(it);
+            }
+        }
+    }
+    released.clear();   // the instances and their memory go here, outside the lock
+    if (waiting) {
+        QTimer::singleShot(RETIRED_MODULE_RETRY_MS, this, [this] { releaseRetiredModules(); });
+    }
 }
 
 WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::instanceForEntity(const EntityItemID& entityID) const {
@@ -1645,9 +1901,49 @@ QString WasmScriptEngine::resolvePathFrom(const QString& path, const QString& pa
     return expandScriptUrl(parentURL.resolved(url)).toString();
 }
 
+// Asked on the engine's own thread, inside the call (the main and the two lists change on this thread only).
+WasmScriptEngine::Caller WasmScriptEngine::callingInstance(QUrl& moduleUrl) const {
+    const HostInterface* caller = HostInterface::calling();
+    if (!caller) {
+        return Caller::None;
+    }
+    if (_main && _main->host.get() == caller) {
+        return Caller::Main;
+    }
+    for (const ModuleInstancePointer& instance : _entityModules) {
+        if (instance && instance->entityModule && instance->host.get() == caller) {
+            moduleUrl = QUrl(instance->name);
+            return Caller::EntityModule;
+        }
+    }
+    for (const ModuleInstancePointer& instance : _starting) {   // its start is its code too
+        if (instance && instance->host.get() == caller) {
+            if (instance->entityModule) {
+                moduleUrl = QUrl(instance->name);
+                return Caller::EntityModule;
+            }
+            return Caller::Main;    // the main while it starts
+        }
+    }
+    return Caller::Unknown;
+}
+
 QUrl WasmScriptEngine::verifiedSandbox(const QString& claimed) const {
     if (!_isEntitiesEngine) {
         return QUrl();      // a client script or an agent: the code is the engine's own, there is nothing to claim
+    }
+    // a .wasm entity script is one script in its own instance: its address is its origin, and it names no other.
+    // Only the main (the JavaScript guest, which hosts many entity scripts) names the one running; a caller the
+    // engine does not know names nothing
+    QUrl module;
+    switch (callingInstance(module)) {
+        case Caller::EntityModule:
+            return module.isEmpty() ? QUrl("about:Entities") : effectiveSandbox(module);
+        case Caller::Unknown:
+            return QUrl("about:Entities");
+        case Caller::None:
+        case Caller::Main:
+            break;
     }
     if (claimed.isEmpty()) {
         return QUrl("about:Entities");

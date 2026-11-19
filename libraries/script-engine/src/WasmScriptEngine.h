@@ -69,6 +69,10 @@ public:
         std::shared_ptr<CallbackTarget> target;
         std::unique_ptr<HostInterface> host;
         bool running { false };
+        bool entityModule { false };  // a .wasm entity script's own instance (its name is the script's address)
+        size_t heldMemory { 0 };         // its linear memory when last looked at (after each call into it)
+        bool overMemoryTotal { false };  // it grew the engine's entity modules past their memory total
+        bool retired { false };          // stopped for good and off the engine's lists; released once no call of its runs
         ~ModuleInstance();
     };
     using ModuleInstancePointer = std::shared_ptr<ModuleInstance>;
@@ -160,6 +164,9 @@ public:
     /// The guest's claim of the entity script running, checked against the entity scripts this engine loaded: a
     /// claim it did not load counts as the entities engine itself (about:Entities, never local). Empty for a client
     /// script or an agent, which have no entity scripts and whose code is the engine's own.
+    /// Only the JavaScript guest, which hosts many entity scripts, names one: a .wasm entity script is one script in
+    /// an instance of its own, so a call it makes counts as its own address's, whatever it names (callingInstance).
+    /// A caller the engine does not know counts as the entities engine itself.
     QUrl verifiedSandbox(const QString& claimed) const;
     /// Script.dumpApi for this engine: the globals record the guest composed, written under the usual root.
     Q_INVOKABLE bool dumpApi(const QString& path, const QVariantMap& globals);
@@ -187,23 +194,68 @@ protected:
     /// Called on the engine's thread just before a module's script start, after it was compiled and instantiated:
     /// nothing here. A test overrides it to leave the world at that moment.
     virtual void beforeScriptStart() {}
+    /// The instances being started now, the newest last. (Protected for tests.)
+    const std::vector<ModuleInstancePointer>& startingInstances() const { return _starting; }
+    /// The instance of a .wasm entity script's module: one per address, shared by the entities that run it. None,
+    /// with the reason, when the engine's entity modules have reached their memory total or their number, or when
+    /// this one was stopped for memory earlier in the visit. (Protected for tests.)
+    ModuleInstancePointer entityModuleInstance(const QString& url, const QByteArray& bytes, QString& error);
+    /// The same for a module compiled already (a test's, from text).
+    ModuleInstancePointer entityModuleInstance(const QString& url, const std::shared_ptr<WasmModule>& module, QString& error);
+    /// Why no new entity module may start now (the memory total, the number, stopped for memory before); empty
+    /// when one may.
+    QString entityModuleRefusal(const QString& url) const;
+    /// The linear memory the engine's entity module instances hold: running, starting, and stopped with a call of
+    /// theirs still running. A stopped one with no call running is left out: it is deleted at the event loop's next
+    /// turn, it can grow no more, and what it holds was counted before it was stopped, so what is really held stays
+    /// within the total and one module's own limit.
+    /// Each has its own fixed limit, ENTITY_MODULE_MEMORY_LIMIT; together they may hold
+    /// ENTITY_MODULES_MEMORY_TOTAL, looked at wherever one of them hands control to the host (as it calls a host
+    /// function, and after every call into it, at every depth: WasmInstance::setCheckpointHandler). Past the total,
+    /// the module holding the most is stopped and released (the one that just grew when several hold as much), and
+    /// the others run on: a script that takes most of the room is the one that goes, not the next one to need a
+    /// page. Between two such looks only one module runs, so the total can be passed by at most one module's own
+    /// limit, until its next look. Once the engine is stopping nothing more is stopped for memory.
+    qint64 entityModulesMemory() const;
+    /// How many entity module instances the engine holds: running, starting, and stopped but not yet deleted.
+    int entityModulesHeld() const;
+    static const qint64 ENTITY_MODULE_MEMORY_LIMIT;
+    static const qint64 ENTITY_MODULES_MEMORY_TOTAL;
+    static const int MAX_ENTITY_MODULES;
+    /// The scripts' end: the scriptEnding signal, each module's stop, everything let go. (Protected for tests.)
+    void stopAll();
+
+    /// Which of the engine's instances is reaching into the app's objects on this thread now (HostInterface::calling):
+    /// none (the app itself), the engine's main (the JavaScript guest of an entities engine), a .wasm entity script's
+    /// own instance, running or starting (moduleUrl is its address then), or a host the engine does not know. A test
+    /// names one.
+    enum class Caller { None, Main, EntityModule, Unknown };
+    virtual Caller callingInstance(QUrl& moduleUrl) const;
 
 private:
     /// Whether this is a world's script whose world was left (a world change): it does nothing more.
     bool worldWasLeft() const;
     bool fetchModuleBytes();
     ModuleInstancePointer makeInstance(const QString& name, const std::shared_ptr<WasmModule>& module,
-                                       const WasmInstance::Limits& limits, QString& error);
+                                       const WasmInstance::Limits& limits, QString& error, bool entityModule = false);
     bool startMain();
     void stopInstance(const ModuleInstancePointer& instance);
     int endingTimeLeftMs() const;  // of the scripts' ending deadline, counted from the first stop
     void stopInstances();          // stop()'s part for the modules; the caller holds _instancesMutex
     void handOver(const ModuleInstancePointer& instance);  // off the starting list; the caller holds _instancesMutex
-    void stopAll();
     /// For every module's instance; the caller holds _instancesMutex.
     void forEachInstance(const std::function<void(WasmInstance&)>& action);
     void loop();
     void onModuleFailure(const ModuleInstancePointer& instance, const QString& entry, const QString& error);
+    /// An entity module handed control to the host (WasmInstance::setCheckpointHandler): what it holds now, and the
+    /// total's rule (entityModulesMemory).
+    void noteModuleMemory(ModuleInstance* module);
+    /// An entity module stops for good: its entity scripts' status an error with the reason, it takes no more calls,
+    /// and it is released (the instance and its memory) as soon as no call of its is running.
+    /// False, with nothing done, for an instance that is not one of the engine's started entity modules, and once
+    /// the engine is stopping (its lists are being walked to their end).
+    bool retireEntityModule(const ModuleInstancePointer& instance, const QString& errorInfo);
+    void releaseRetiredModules();
     /// A call into the JavaScript guest ended at the time limit (HostInterface::TimeLimitHandler): the entity script
     /// that was running is stopped and the others run on; when the script itself was running, it is stopped as a
     /// failure stops it.
@@ -218,7 +270,6 @@ private:
     // entity scripts
     void entityScriptReady(const EntityItemID& entityID, const QString& url, const QVariant& sourceOrBytes, bool success,
                            const QString& status);
-    ModuleInstancePointer entityModuleInstance(const QString& url, const QByteArray& bytes, QString& error);
     ModuleInstancePointer instanceForEntity(const EntityItemID& entityID) const;
     void callEntityMethod(const EntityItemID& entityID, const QString& methodName, const QVariantList& arguments,
                           const QUuid& remoteCallerID = QUuid());
@@ -243,10 +294,13 @@ private:
     bool _scriptEndingBegun { false };     // stopAll has begun: a stop leaves the handlers to the deadline
     bool _endingDeadlinePassed { false };  // interruptRunningCall: nothing more of the script runs, its handlers included
     bool _stopLetCallFinish { false };     // stop() found a call running and let it finish, to its deadline
+    bool _startStopAsked { false };        // a stop was asked of a module while it started: its start's end is no failure
     bool _startEndedByStop { false };      // a stop ended a module while it started (makeInstance)
     std::vector<ModuleInstancePointer> _starting;  // the instances makeInstance is starting, until handed over
     ModuleInstancePointer _main;
     QHash<QString, ModuleInstancePointer> _entityModules;              // .wasm entity scripts by URL
+    std::vector<ModuleInstancePointer> _retiredModules;  // stopped for good, until released (guarded by _instancesMutex)
+    QSet<QString> _stoppedForMemory;  // the entity modules the memory total stopped, by URL: not started again by this engine
     QHash<EntityItemID, std::weak_ptr<ModuleInstance>> _entityHosts;  // which instance runs each entity's script
     // the entity scripts the time limit stopped, with the script each ran: not started again for the same script
     // unless a reload is forced (the entities engines load a script again whenever its entity changes and the script
