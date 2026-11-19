@@ -27,6 +27,7 @@
 static const int REQUESTS_REFRESH_MS = 10 * 1000;
 static const int REQUESTS_REFRESH_BEHIND_MS = 60 * 1000;
 static const int REQUESTS_FRESH_MS = 3 * 1000;
+static const int AVAILABILITY_WAIT_MAX_TURNS = 32;
 
 static QString named(const QString& username) {
     return QString::fromUtf8(QUrl::toPercentEncoding(username));
@@ -70,9 +71,14 @@ void FriendsService::askRequests() {
     if (DependencyManager::get<AccountManager>()->isLoggedIn()) {
         _requestsAskedAt = QDateTime::currentMSecsSinceEpoch();
         request("requests", "/api/v1/friends/requests", QNetworkAccessManager::GetOperation);
-        // the account's availability too while it isn't known (its first ask didn't get an answer)
+        // the account's availability too while it isn't known (its first ask didn't get an answer), backing off:
+        // on this timer's 1st, 2nd, 4th, 8th... turn, then every 32nd for as long as it stays unknown
         if (_availability.isEmpty()) {
-            request("availability", "/api/v1/user/availability", QNetworkAccessManager::GetOperation);
+            if (++_availabilityTurns >= _availabilityWait) {
+                _availabilityTurns = 0;
+                _availabilityWait = std::min(_availabilityWait * 2, AVAILABILITY_WAIT_MAX_TURNS);
+                request("availability", "/api/v1/user/availability", QNetworkAccessManager::GetOperation);
+            }
         }
     }
 }
@@ -238,6 +244,8 @@ void FriendsService::onLoggedIn() {
         _availability.clear();
         emit availabilityChanged();
     }
+    _availabilityTurns = 0;
+    _availabilityWait = 1;
     refresh();
     _requestsTimer.start();
 }
