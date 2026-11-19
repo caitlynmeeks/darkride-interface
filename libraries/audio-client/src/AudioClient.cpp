@@ -1505,8 +1505,12 @@ void AudioClient::handleMicAudioInput() {
 }
 
 void AudioClient::handleDummyAudioInput() {
+    // A recording on your own avatar is sending (handleRecordedAudioInput): no silent frames between its own. A
+    // recording with no audio frames (avatar motion only) therefore sends nothing for its whole length, as a client
+    // with a microphone already does during playback (handleMicAudioInput); the mixer treats the gap like any pause in
+    // a voice (the last frame fades out, the stream goes inactive until frames come again).
     if (_isPlayingBackRecording) {
-        return;  // a recording on your own avatar is sending (handleRecordedAudioInput); no silent frames between its own
+        return;
     }
 
     const int numNetworkBytes = _isStereoInput
