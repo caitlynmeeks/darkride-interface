@@ -3,7 +3,8 @@
 //  tests/location-update/src
 //
 //  The body of the app's location update to the metaverse (interface/src/LocationUpdate.h). When the person is not
-//  discoverable it has exactly two keys, "connected" and "availability"; when they are, those and the place.
+//  discoverable it has exactly two keys, "connected" and "availability"; when they are, those and "path",
+//  "domain_id" and "node_id".
 //
 //  Copyright 2026 Darkride.
 //
@@ -22,7 +23,7 @@ private slots:
     void testNotDiscoverableHasExactlyTwoKeys();
     void testNotDiscoverableIsNeverConnected();
     void testDiscoverableHasThePlace();
-    void testDiscoverableWithoutPlaceOrDomainID();
+    void testDiscoverableWithoutDomainID();
     void testDiscoverableThenNotChangesTheBody();
 };
 

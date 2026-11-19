@@ -57,11 +57,7 @@ void DiscoverabilityManager::updateLocation() {
         LocationUpdate::Place place;
         if (discoverable) {
             place.path = addressManager->currentPath();
-            place.placeID = addressManager->getRootPlaceID();
             place.domainID = domainHandler.getUUID();
-            auto& domainSockAddr = domainHandler.getSockAddr();
-            place.networkAddress = domainSockAddr.getAddress().toString();
-            place.networkPort = domainSockAddr.getPort();
             place.nodeID = DependencyManager::get<NodeList>()->getSessionUUID();
         }
         QJsonObject locationObject = LocationUpdate::body(

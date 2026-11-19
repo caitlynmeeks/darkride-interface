@@ -17,7 +17,6 @@
 QTEST_GUILESS_MAIN(LocationUpdateTests)
 
 namespace {
-    const QUuid PLACE_ID("{11111111-2222-3333-4444-555555555555}");
     const QUuid DOMAIN_ID("{66666666-7777-8888-9999-aaaaaaaaaaaa}");
     const QUuid NODE_ID("{bbbbbbbb-cccc-dddd-eeee-ffffffffffff}");
 
@@ -25,10 +24,7 @@ namespace {
     LocationUpdate::Place fullPlace() {
         LocationUpdate::Place place;
         place.path = "/1,2,3/0,0,0,1";
-        place.placeID = PLACE_ID;
         place.domainID = DOMAIN_ID;
-        place.networkAddress = "192.0.2.7";
-        place.networkPort = 40102;
         place.nodeID = NODE_ID;
         return place;
     }
@@ -74,15 +70,12 @@ void LocationUpdateTests::testNotDiscoverableIsNeverConnected() {
 
 void LocationUpdateTests::testDiscoverableHasThePlace() {
     QJsonObject body = LocationUpdate::body(true, true, "all", fullPlace());
-    QCOMPARE(sortedKeys(body), QStringList({ "availability", "connected", "domain_id", "network_address",
-                                             "network_port", "node_id", "path", "place_id" }));
+    // the whole key set: nothing of the world server's network address, and no place id
+    QCOMPARE(sortedKeys(body), QStringList({ "availability", "connected", "domain_id", "node_id", "path" }));
     QCOMPARE(body.value("connected").toBool(), true);
     QCOMPARE(body.value("availability").toString(), QString("all"));
     QCOMPARE(body.value("path").toString(), QString("/1,2,3/0,0,0,1"));
-    QCOMPARE(body.value("place_id").toString(), QString("11111111-2222-3333-4444-555555555555"));
     QCOMPARE(body.value("domain_id").toString(), QString("66666666-7777-8888-9999-aaaaaaaaaaaa"));
-    QCOMPARE(body.value("network_address").toString(), QString("192.0.2.7"));
-    QCOMPARE(body.value("network_port").toInt(), 40102);
     QCOMPARE(body.value("node_id").toString(), QString("bbbbbbbb-cccc-dddd-eeee-ffffffffffff"));
 
     // between worlds: the same keys, not connected
@@ -91,14 +84,12 @@ void LocationUpdateTests::testDiscoverableHasThePlace() {
     QCOMPARE(between.value("connected").toBool(true), false);
 }
 
-void LocationUpdateTests::testDiscoverableWithoutPlaceOrDomainID() {
-    // a world the metaverse doesn't list: no place id and no domain id, so neither key
+void LocationUpdateTests::testDiscoverableWithoutDomainID() {
+    // a world without an id (one the metaverse doesn't list): no "domain_id" key
     LocationUpdate::Place place = fullPlace();
-    place.placeID = QUuid();
     place.domainID = QUuid();
     QJsonObject body = LocationUpdate::body(true, true, "all", place);
-    QCOMPARE(sortedKeys(body), QStringList({ "availability", "connected", "network_address", "network_port",
-                                             "node_id", "path" }));
+    QCOMPARE(sortedKeys(body), QStringList({ "availability", "connected", "node_id", "path" }));
 }
 
 void LocationUpdateTests::testDiscoverableThenNotChangesTheBody() {

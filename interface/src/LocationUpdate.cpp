@@ -20,16 +20,11 @@ QJsonObject LocationUpdate::body(bool discoverable, bool connected, const QStrin
         // nothing about where the person is, on the first update as on every other
         return location;
     }
+    // the place, as much of it as the metaverse reads: where in the world, which world, and the person's session
     location.insert("path", place.path);
-    if (!place.placeID.isNull()) {
-        location.insert("place_id", uuidStringWithoutCurlyBraces(place.placeID));
-    }
     if (!place.domainID.isNull()) {
         location.insert("domain_id", uuidStringWithoutCurlyBraces(place.domainID));
     }
-    // in case the place or the world isn't in the metaverse's database: the network address and port
-    location.insert("network_address", place.networkAddress);
-    location.insert("network_port", place.networkPort);
     location.insert("node_id", uuidStringWithoutCurlyBraces(place.nodeID));
     return location;
 }

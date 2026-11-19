@@ -25,15 +25,12 @@ namespace LocationUpdate {
     // where the person is: used only when they are discoverable
     struct Place {
         QString path;
-        QUuid placeID;            // left out of the body when null
-        QUuid domainID;           // left out of the body when null
-        QString networkAddress;
-        int networkPort { 0 };
-        QUuid nodeID;             // the person's session in the world
+        QUuid domainID;   // the world; left out of the body when null
+        QUuid nodeID;     // the person's session in the world
     };
 
     // The update's "location" object. Not discoverable: exactly "connected" (false) and "availability". Discoverable:
-    // those two (connected as given) and the place.
+    // those two (connected as given) and the place: only what the metaverse reads ("path", "domain_id", "node_id").
     QJsonObject body(bool discoverable, bool connected, const QString& availability, const Place& place);
 
 }
