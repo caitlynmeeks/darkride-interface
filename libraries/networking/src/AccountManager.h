@@ -111,6 +111,8 @@ public:
 
     void removeAccountFromFile();
 
+    // tokens given at launch (--tokens): signs in with a whole token answer; anything short of one (e.g. the test
+    // harnesses' "{}") leaves the app signed out and says no failure. An answer with an "error" still fails.
     void setAccessTokens(const QString& response);
 
     // Why a sign-in failed, as loginFailedBecause says it just before loginFailed: the sign-in form has words for each
