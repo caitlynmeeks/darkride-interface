@@ -285,6 +285,115 @@ void ScriptStopTests::testAScriptOfAWorldLeftWhileItWasMadeDoesntStart() {
     QVERIFY2(script.errors().isEmpty(), qPrintable(script.report()));
 }
 
+namespace {
+
+// leaves its world after the engine's last look, as the guest's own start begins (qa 11-20: the guest sets itself up
+// before it asks for its program, and a world change in that time met the same refusal)
+class LeavesWorldAsGuestStarts : public WasmScriptEngine {
+public:
+    LeavesWorldAsGuestStarts(Context context, const QString& source, int world, bool leaves) :
+        WasmScriptEngine(context, source, "about:stop-test"), _world(world), _leaves(leaves) {}
+    std::atomic<bool> guestStarting { false };
+protected:
+    void beforeGuestStart() override {
+        if (_leaves) {
+            ScriptCaller::retireWorld(_world);
+        }
+        guestStarting = true;
+    }
+private:
+    const int _world;
+    const bool _leaves;
+};
+
+} // namespace
+
+// A world left as its script's guest starts: the guest gets its file name and no source, so no line of the program
+// runs and nothing is reported; for an avatar's scripts under a world's rules and for a world's entities engine. The
+// same script in a world that stays prints its line.
+void ScriptStopTests::testAScriptOfAWorldLeftAsItsGuestStartsRunsNothing() {
+    for (ScriptEngine::Context context : { ScriptEngine::CLIENT_SCRIPT, ScriptEngine::ENTITY_CLIENT_SCRIPT }) {
+        for (bool leaves : { false, true }) {
+            const int world = ScriptCaller::newWorld();
+            auto engine = new LeavesWorldAsGuestStarts(context, R"(
+                print("started");
+            )", world, leaves);
+            RunningScript script(engine);
+            script.engine->setWorldId(world);
+            script.engine->runInThread();
+            QTRY_VERIFY2_WITH_TIMEOUT(engine->guestStarting.load(), qPrintable(script.report()), SCRIPT_WAIT_MS);
+            if (leaves) {
+                // time for a start that would run the program to have run it
+                QTest::qWait(1000);
+                QVERIFY(ScriptCaller::isRetired(world));
+                QVERIFY2(!script.hasLine("started"), qPrintable(script.report()));
+            } else {
+                QTRY_VERIFY2_WITH_TIMEOUT(script.hasLine("started"), qPrintable(script.report()), SCRIPT_WAIT_MS);
+            }
+            stopFromAnotherThread(script.engine.data());
+            QTRY_VERIFY2_WITH_TIMEOUT(script.isDone(), qPrintable(script.report()), SCRIPT_WAIT_MS);
+            script.engine->waitTillDoneRunning();
+            QVERIFY2(script.errors().isEmpty(), qPrintable(script.report()));
+            if (leaves) {
+                QVERIFY2(!script.hasLine("started"), qPrintable(script.report()));
+            }
+        }
+    }
+}
+
+// What the engine answers when a guest asks for its program: the file name always; the source only while its world
+// is there, whether the world is known by the engine's own id or by the calling thread's mark. The visitor's own
+// script (no world) keeps its source whatever world was left.
+void ScriptStopTests::testALeftWorldGetsItsFileNameAndNoSource() {
+    const QString source = "print(1);";
+    const int world = ScriptCaller::newWorld();
+    WasmScriptEngine ofAWorld(ScriptEngine::CLIENT_SCRIPT, source, "about:stop-test");
+    ofAWorld.setWorldId(world);
+    WasmScriptEngine entities(ScriptEngine::ENTITY_CLIENT_SCRIPT, source, "about:stop-test");
+    entities.setWorldId(world);
+    WasmScriptEngine visitorsOwn(ScriptEngine::CLIENT_SCRIPT, source, "about:stop-test");
+    for (WasmScriptEngine* engine : { &ofAWorld, &entities, &visitorsOwn }) {
+        QCOMPARE(engine->scriptSource().value("fileName").toString(), QString("about:stop-test"));
+        QCOMPARE(engine->scriptSource().value("source").toString(), source);
+    }
+    ScriptCaller::retireWorld(world);
+    for (WasmScriptEngine* engine : { &ofAWorld, &entities }) {
+        QCOMPARE(engine->scriptSource().value("fileName").toString(), QString("about:stop-test"));
+        QVERIFY(engine->scriptSource().contains("source"));
+        QVERIFY(engine->scriptSource().value("source").toString().isEmpty());
+    }
+    QCOMPARE(visitorsOwn.scriptSource().value("source").toString(), source);
+    {
+        // asked from a thread that carries the left world's mark
+        ScriptCaller::WorldScope scope(world);
+        QVERIFY(visitorsOwn.scriptSource().value("source").toString().isEmpty());
+    }
+    QCOMPARE(visitorsOwn.scriptSource().value("source").toString(), source);
+}
+
+// After its world was left, a script may ask the engine for its program and for nothing else the engine has: every
+// method, property and signal the engine's class and its base classes declare, one by one
+void ScriptStopTests::testALeftWorldMayAskForItsProgramAndNothingElseOfScript() {
+    const QMetaObject* script = &WasmScriptEngine::staticMetaObject;
+    int members = 0;
+    bool sawScriptSource = false;
+    for (int i = 0; i < script->methodCount(); ++i) {
+        const QByteArray name = script->method(i).name();
+        QCOMPARE(ScriptApiPolicy::allowsAfterWorldLeft(script, name), name == "scriptSource");
+        sawScriptSource = sawScriptSource || name == "scriptSource";
+        ++members;
+    }
+    for (int i = 0; i < script->propertyCount(); ++i) {
+        QVERIFY2(!ScriptApiPolicy::allowsAfterWorldLeft(script, script->property(i).name()), script->property(i).name());
+        ++members;
+    }
+    QVERIFY(sawScriptSource);
+    QVERIFY(members > 50);   // the base classes' members were walked too
+    // the entry is the WebAssembly engine's alone: nothing by that name on its base class or on another object
+    QVERIFY(!ScriptApiPolicy::allowsAfterWorldLeft(&ScriptEngine::staticMetaObject, "scriptSource"));
+    QVERIFY(!ScriptApiPolicy::allowsAfterWorldLeft(&QObject::staticMetaObject, "scriptSource"));
+}
+
 // A world that was left hears no more signals: the check runs on the engine's own thread, which carries its world's
 // mark, so it reads this script's world. The handler prints, and a left world's print lines still arrive, so a
 // delivery after the leave would be seen.

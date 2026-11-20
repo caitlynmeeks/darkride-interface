@@ -182,7 +182,10 @@ const QHash<QByteArray, QSet<QByteArray>> ALLOWED_AFTER_WORLD_LEFT {
     // sums on the values given, reaching nothing: a world's ending code often works out what it takes down with them
     { "Vec3", {} }, { "Quat", {} }, { "Mat4", {} }, { "ScriptUUID", {} },
     // writes to the visitor's own log only, where a creator sees that the ending code ran
-    { "ConsoleScriptingInterface", {} }
+    { "ConsoleScriptingInterface", {} },
+    // the guest's start asks for the program once; a world that was left gets its file name and no source
+    // (WasmScriptEngine::scriptSource), so the start ends there
+    { "WasmScriptEngine", { "scriptSource" } }
 };
 
 // Calls the app records with their caller's world, the visitor's own scripts included (setCallNoter), so that it undoes
