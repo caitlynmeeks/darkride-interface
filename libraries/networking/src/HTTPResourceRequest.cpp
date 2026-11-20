@@ -190,6 +190,7 @@ void HTTPResourceRequest::sendNow() {
     // a private file: the player's login, to our own files host only, only after it refused the file without it
     if (_withAccessToken && isMetaverseFilesHost(_requestUrl)) {
         networkRequest.setRawHeader(ACCESS_TOKEN_AUTHORIZATION_HEADER, accessTokenHeaderValue());
+        _usedLogin = true;
     }
 
     _reply = NetworkAccessManager::getInstance().get(networkRequest);
