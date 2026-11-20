@@ -616,6 +616,13 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
         gate.deniesSignal = &ScriptApiPolicy::deniesSignal;
         gate.checksDelivery = &ScriptApiPolicy::checksDelivery;
         gate.holdsBackDelivery = &ScriptApiPolicy::holdsBackDelivery;
+        gate.deliversBare = &ScriptApiPolicy::deliversBare;
+        if (_context == Context::ENTITY_CLIENT_SCRIPT) {
+            // a world's entity scripts read their own world's address (an avatar's scripts and Make's, worlds of
+            // their own that travel with the visitor, read the live one)
+            ScriptApiPolicy::noteEntitiesWorld(_worldId);
+            gate.readsInstead = &ScriptApiPolicy::readsWorldAddress;
+        }
         gate.refusalLine = &ScriptApiPolicy::refusalLine;
         gate.allowsAfterWorldLeft = &ScriptApiPolicy::allowsAfterWorldLeft;
         gate.keepsDeliveryAfterWorldLeft = &ScriptApiPolicy::keepsDeliveryAfterWorldLeft;

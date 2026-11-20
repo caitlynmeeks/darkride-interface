@@ -30,14 +30,22 @@
 #include <QtCore/QMetaMethod>
 #include <QtCore/QProcess>
 
+#include <atomic>
+#include <thread>
+
 #include <AccountManager.h>
 #include <AddressManager.h>
+#include <AssetScriptingInterface.h>
 #include <AudioScriptingInterface.h>
 #include <DependencyManager.h>
 #include <NodeList.h>
 #include <PathUtils.h>
+#include <ResourceCache.h>
 #include <ResourceManager.h>
 #include <RecordingScriptingInterface.h>
+#include <AnimationCacheScriptingInterface.h>
+#include <SoundCacheScriptingInterface.h>
+#include <model-networking/ModelCacheScriptingInterface.h>
 #include <ResourceScriptingInterface.h>
 #include <platform/Platform.h>
 
@@ -952,6 +960,61 @@ void VerifiedSandboxTests::testSignalsNotForWorlds() {
     for (const char* member : { "lookupResultsFinished", "hostChanged", "pathChangeRequired", "goBackPossible" }) {
         QVERIFY2(!ScriptApiPolicy::deniesSignal(location, member), member);
     }
+    // where the visitor goes next: a world's script may connect to these three (real signals of the class). The
+    // two that only carry the address never arrive; hostChanged arrives without it. A path or a position inside
+    // the world, that a lookup finished, and the history's two arrive as they are
+    const QVariantList carried { QVariant("elsewhere.example"), QVariant(QUuid::createUuid()) };
+    for (const char* member : { "hostChanged", "possibleDomainChangeRequired", "possibleDomainChangeRequiredViaICEForID" }) {
+        bool found = false;
+        for (int i = 0; i < location->methodCount() && !found; i++) {
+            found = location->method(i).methodType() == QMetaMethod::Signal && location->method(i).name() == member;
+        }
+        QVERIFY2(found, member);
+        QVERIFY2(!ScriptApiPolicy::deniesSignal(location, member), member);
+        QVERIFY2(ScriptApiPolicy::checksDelivery(location, member), member);
+        const bool leaving = QByteArray(member) == "hostChanged";
+        QCOMPARE(ScriptApiPolicy::deliversBare(location, member), leaving);
+        QCOMPARE(ScriptApiPolicy::holdsBackDelivery(location, member, {}), !leaving);
+        QCOMPARE(ScriptApiPolicy::holdsBackDelivery(location, member, carried), !leaving);
+    }
+    for (const char* member : { "lookupResultsFinished", "goBackPossible", "goForwardPossible" }) {
+        QVERIFY2(!ScriptApiPolicy::checksDelivery(location, member), member);
+        QVERIFY2(!ScriptApiPolicy::deliversBare(location, member), member);
+        QVERIFY2(!ScriptApiPolicy::holdsBackDelivery(location, member, carried), member);
+    }
+    // the app connected to a world: a world's script hears that it did, without the address
+    QVERIFY(!ScriptApiPolicy::deniesSignal(&WindowScriptingInterface::staticMetaObject, "domainChanged"));
+    QVERIFY(ScriptApiPolicy::checksDelivery(&WindowScriptingInterface::staticMetaObject, "domainChanged"));
+    QVERIFY(ScriptApiPolicy::deliversBare(&WindowScriptingInterface::staticMetaObject, "domainChanged"));
+    QVERIFY(!ScriptApiPolicy::holdsBackDelivery(&WindowScriptingInterface::staticMetaObject, "domainChanged", carried));
+    // the world's chat: a line everyone in the world sees arrives, with what it says; a line shown to the visitor
+    // alone never does
+    const QMetaObject* chat = &ChatScriptingInterface::staticMetaObject;
+    QVERIFY(ScriptApiPolicy::allowsClass(chat));
+    QVERIFY(!ScriptApiPolicy::deniesSignal(chat, "messageReceived"));
+    QVERIFY(ScriptApiPolicy::checksDelivery(chat, "messageReceived"));
+    QVERIFY(!ScriptApiPolicy::deliversBare(chat, "messageReceived"));
+    const QVariant sender = QUuid::createUuid();
+    QVERIFY(!ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived", { QVariantMap { { "message", "hello" } }, sender }));
+    QVERIFY(!ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived",
+                                                { QVariantMap { { "message", "is thinking" }, { "me", true } }, sender }));
+    QVERIFY(ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived",
+                                               { QVariantMap { { "message", "for the visitor" }, { "local", true } }, sender }));
+    QVERIFY(ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived", { QVariant(), sender }));
+    QVERIFY(ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived", {}));
+    // what the visitor sent to the world's chat: as before
+    QVERIFY(!ScriptApiPolicy::deniesSignal(chat, "messageSent"));
+    QVERIFY(!ScriptApiPolicy::checksDelivery(chat, "messageSent"));
+    // a path or a position: checked, never bare, and here (no world whose address is fixed) it arrives
+    for (const char* member : { "pathChangeRequired", "locationChangeRequired" }) {
+        QVERIFY2(!ScriptApiPolicy::deniesSignal(location, member), member);
+        QVERIFY2(ScriptApiPolicy::checksDelivery(location, member), member);
+        QVERIFY2(!ScriptApiPolicy::deliversBare(location, member), member);
+        QVERIFY2(!ScriptApiPolicy::holdsBackDelivery(location, member, carried), member);
+    }
+    // a signal that carries an entity's id is never bare
+    QVERIFY(ScriptApiPolicy::checksDelivery(&ScriptEngine::staticMetaObject, "entityScriptPreloadFinished"));
+    QVERIFY(!ScriptApiPolicy::deliversBare(&ScriptEngine::staticMetaObject, "entityScriptPreloadFinished"));
     // a class a world doesn't get: none of its signals
     QVERIFY(ScriptApiPolicy::deniesSignal(&QObject::staticMetaObject, "destroyed"));
 }
@@ -1038,6 +1101,152 @@ void VerifiedSandboxTests::testAvatarMenuParametersAreNotAWorlds() {
         QVERIFY2(!ScriptApiPolicy::allowsForWornAvatarScripts(avatar, member), member);
     }
     QVERIFY(!ScriptApiPolicy::allowsForWornAvatarScripts(&ConsoleScriptingInterface::staticMetaObject, "clear"));
+}
+
+void VerifiedSandboxTests::testReadsNotForWorlds() {
+    // the app's statistics: a world's script reads the numbers, not the list of what the app is downloading
+    QVERIFY(ScriptApiPolicy::allowsClass(&Stats::staticMetaObject));
+    QVERIFY(Stats::staticMetaObject.indexOfProperty("downloadUrls") >= 0);
+    QVERIFY(ScriptApiPolicy::deniesPropertyRead(&Stats::staticMetaObject, "downloadUrls"));
+    QVERIFY(!ScriptApiPolicy::deniesPropertyRead(&Stats::staticMetaObject, "downloads"));
+    // the visitor's buttons on the tablet
+    QVERIFY(ScriptApiPolicy::deniesPropertyRead(&TabletProxy::staticMetaObject, "buttons"));
+    // the caches: a world's script prefetches and reads the counts and sizes, not the list of what a cache holds
+    for (const QMetaObject* cache : { &ScriptableResourceCache::staticMetaObject, &ModelCacheScriptingInterface::staticMetaObject,
+                                      &AnimationCacheScriptingInterface::staticMetaObject,
+                                      &SoundCacheScriptingInterface::staticMetaObject }) {
+        QVERIFY2(ScriptApiPolicy::allowsClass(cache), cache->className());
+        QVERIFY2(cache->indexOfMethod("getResourceList()") >= 0, cache->className());
+        QVERIFY2(ScriptApiPolicy::deniesMethod(cache, "getResourceList"), cache->className());
+        QVERIFY2(ScriptApiPolicy::deniesMethod(cache, "updateTotalSize"), cache->className());
+        QVERIFY2(!ScriptApiPolicy::deniesMethod(cache, "prefetch"), cache->className());
+        for (const char* number : { "numTotal", "numCached", "sizeTotal", "sizeCached" }) {
+            QVERIFY2(!ScriptApiPolicy::deniesPropertyRead(cache, number), number);
+        }
+    }
+    // Assets: the world's asset server, not the app's own cache on the visitor's disk
+    const QMetaObject* assets = &AssetScriptingInterface::staticMetaObject;
+    QVERIFY(ScriptApiPolicy::allowsClass(assets));
+    for (const char* member : { "getCacheStatus", "queryCacheMeta", "loadFromCache", "saveToCache", "initializeCache",
+                                "canWriteCacheValue", "sendFakedHandshake" }) {
+        bool declared = false;
+        for (int i = assets->methodOffset(); i < assets->methodCount(); i++) {
+            declared = declared || assets->method(i).name() == member;
+        }
+        // sendFakedHandshake is declared only in development builds (AssetScriptingInterface.h); wherever it is
+        // declared, it is not for worlds
+        QVERIFY2(declared || qstrcmp(member, "sendFakedHandshake") == 0, member);
+        QVERIFY2(ScriptApiPolicy::deniesMethod(assets, member), member);
+    }
+    for (const char* member : { "getAsset", "putAsset", "getMapping", "setMapping", "downloadData", "uploadData",
+                                "resolveAsset", "compressData", "decompressData" }) {
+        QVERIFY2(!ScriptApiPolicy::deniesMethod(assets, member), member);
+    }
+    // a class a world doesn't get: none of its properties
+    QVERIFY(ScriptApiPolicy::deniesPropertyRead(&QObject::staticMetaObject, "objectName"));
+}
+
+void VerifiedSandboxTests::testWorldReadsItsOwnAddress() {
+    auto addressManager = DependencyManager::get<AddressManager>();
+    const QMetaObject* location = &AddressManager::staticMetaObject;
+    // every property of the location object is read from the world's copy, or is named here as read live: one
+    // added later fails here until it is judged
+    for (int i = location->propertyOffset(); i < location->propertyCount(); i++) {
+        const QByteArray name = location->property(i).name();
+        QVERIFY2(ScriptApiPolicy::fixesAddressRead(name) || name == "isConnected" || name == "pathname", name.constData());
+    }
+    // a world's script may not call for the host either (were getHost made callable, it would read the live one)
+    QVERIFY(ScriptApiPolicy::deniesMethod(location, "getHost"));
+
+    auto read = [&](int world, const char* name) {
+        ScriptCaller::WorldScope scope(world);
+        QVariant value;
+        return ScriptApiPolicy::readsWorldAddress(addressManager.data(), location, name, value) ? value : QVariant("not answered");
+    };
+    auto pathHeld = [&](int world) {
+        ScriptCaller::WorldScope scope(world);
+        return ScriptApiPolicy::holdsBackDelivery(location, "pathChangeRequired", { QVariant("/somewhere") })
+            && ScriptApiPolicy::holdsBackDelivery(location, "locationChangeRequired", {});
+    };
+    // the visitor is in a world; its entities engine starts; a script of another kind (an avatar's) runs beside it
+    QVERIFY(addressManager->handleLookupString("hifi://127.0.0.1:40111"));
+    const int world = ScriptCaller::newWorld();
+    const int traveller = ScriptCaller::newWorld();
+    ScriptApiPolicy::noteEntitiesWorld(world);
+    QVERIFY(!ScriptApiPolicy::worldAddressIsFixed(world));
+    QCOMPARE(read(world, "hostname").toString(), QString("127.0.0.1"));
+    QCOMPARE(read(world, "href").toUrl().port(), 40111);
+    QVERIFY(!pathHeld(world));
+    // the visitor moves on: the world's script reads its own world's address, the same as before
+    const QVariant protocolBefore = read(world, "protocol");
+    const QVariant placeBefore = read(world, "placename");
+    const QVariant idBefore = read(world, "domainID");
+    QVERIFY(addressManager->handleLookupString("hifi://127.0.0.2:40222"));
+    QCOMPARE(addressManager->getHost(), QString("127.0.0.2"));
+    QVERIFY(ScriptApiPolicy::worldAddressIsFixed(world));
+    QCOMPARE(read(world, "hostname").toString(), QString("127.0.0.1"));
+    QCOMPARE(read(world, "href").toUrl().host(), QString("127.0.0.1"));
+    QCOMPARE(read(world, "href").toUrl().port(), 40111);
+    QCOMPARE(read(world, "protocol"), protocolBefore);
+    QCOMPARE(read(world, "placename"), placeBefore);
+    QCOMPARE(read(world, "domainID"), idBefore);
+    QVERIFY(pathHeld(world));
+    // the next world's entities engine, and a script that travels with the visitor, read the live address
+    const int next = ScriptCaller::newWorld();
+    ScriptApiPolicy::noteEntitiesWorld(next);
+    QCOMPARE(read(next, "hostname").toString(), QString("127.0.0.2"));
+    QCOMPARE(read(traveller, "hostname").toString(), QString("127.0.0.2"));
+    QVERIFY(!pathHeld(next));
+    QVERIFY(!pathHeld(traveller));
+    // a world's first copy stays, whatever follows: another move, and the same address looked up again
+    QVERIFY(addressManager->handleLookupString("hifi://127.0.0.3:40333"));
+    addressManager->handleLookupString("hifi://127.0.0.3:40333");
+    QCOMPARE(read(world, "hostname").toString(), QString("127.0.0.1"));
+    QCOMPARE(read(next, "hostname").toString(), QString("127.0.0.2"));
+    QCOMPARE(read(next, "href").toUrl().port(), 40222);
+    QCOMPARE(read(traveller, "hostname").toString(), QString("127.0.0.3"));
+    // the address may change on another thread (a script's own go-to call runs on the script's thread): fixing on
+    // one thread while another reads
+    const int busy = ScriptCaller::newWorld();
+    ScriptApiPolicy::noteEntitiesWorld(busy);
+    std::atomic<bool> stop { false };
+    std::thread fixer([&stop] {
+        while (!stop.load()) {
+            ScriptApiPolicy::fixWorldAddresses();
+        }
+    });
+    bool same = true;
+    for (int i = 0; i < 2000; i++) {
+        same = same && read(busy, "hostname").toString() == "127.0.0.3" && read(busy, "href").toUrl().port() == 40333;
+    }
+    stop.store(true);
+    fixer.join();
+    QVERIFY(same);
+    ScriptApiPolicy::fixWorldAddresses();
+    QVERIFY(ScriptApiPolicy::worldAddressIsFixed(busy));
+    // not an address read, or not the location object: read as usual
+    QVariant value;
+    QVERIFY(!ScriptApiPolicy::readsWorldAddress(addressManager.data(), location, "pathname", value));
+    QVERIFY(!ScriptApiPolicy::readsWorldAddress(addressManager.data(), location, "isConnected", value));
+    QVERIFY(!ScriptApiPolicy::readsWorldAddress(this, metaObject(), "hostname", value));
+    // a world that was left is dropped from the list at the next change; its script, while it still runs, hears
+    // nothing of the chat of the world the visitor is in now, and the world the visitor is in hears its own
+    const QMetaObject* chat = &ChatScriptingInterface::staticMetaObject;
+    const QVariantList publicLine { QVariantMap { { "message", "hello" } }, QVariant(QUuid::createUuid()) };
+    auto chatHeld = [&](int asWorld) {
+        ScriptCaller::WorldScope scope(asWorld);
+        return ScriptApiPolicy::holdsBackDelivery(chat, "messageReceived", publicLine);
+    };
+    QVERIFY(!chatHeld(world));
+    ScriptCaller::retireWorld(world);
+    QVERIFY(chatHeld(world));
+    QVERIFY(!chatHeld(busy));
+    QVERIFY(addressManager->handleLookupString("hifi://127.0.0.4:40444"));
+    QVERIFY(!ScriptApiPolicy::worldAddressIsFixed(world));
+    // the test ends once the last address answer has arrived
+    QTRY_COMPARE(DependencyManager::get<NodeList>()->getDomainHandler().getIP(), QHostAddress("127.0.0.4"));
+    QCoreApplication::processEvents();
+    setWorld(PUBLIC_WORLD);
 }
 
 void VerifiedSandboxTests::testWorldScriptStartsNoScript() {

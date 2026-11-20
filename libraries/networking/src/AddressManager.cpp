@@ -15,6 +15,7 @@
 #include <QClipboard>
 #include <QDebug>
 #include <QJsonDocument>
+#include <QMutex>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QThread>
@@ -39,6 +40,27 @@ const QString ADDRESS_MANAGER_SETTINGS_GROUP = "AddressManager";
 const QString SETTINGS_CURRENT_ADDRESS_KEY = "address";
 
 Setting::Handle<QUrl> currentAddressHandle(QStringList() << ADDRESS_MANAGER_SETTINGS_GROUP << "address", DEFAULT_HIFI_ADDRESS);
+
+namespace {
+QMutex beforeAddressChangeLock;     // the callback is set from one thread and run from another
+std::function<void()> beforeAddressChangeCallback;
+}
+
+void AddressManager::setBeforeAddressChange(std::function<void()> callback) {
+    QMutexLocker locker(&beforeAddressChangeLock);
+    beforeAddressChangeCallback = std::move(callback);
+}
+
+void AddressManager::beforeAddressChange() {
+    std::function<void()> callback;
+    {
+        QMutexLocker locker(&beforeAddressChangeLock);
+        callback = beforeAddressChangeCallback;
+    }
+    if (callback) {
+        callback();
+    }
+}
 
 bool AddressManager::isConnected() {
     return DependencyManager::get<NodeList>()->getDomainHandler().isConnected();
@@ -320,6 +342,7 @@ bool AddressManager::handleUrl(const QUrl& lookupUrlIn, LookupTrigger trigger) {
                 }
 
                 // clear all domain info
+                beforeAddressChange();
                 _domainLabel = QString();
                 _domainAuthor = QString();
                 _domainDescription = QString();
@@ -372,6 +395,7 @@ bool AddressManager::handleUrl(const QUrl& lookupUrlIn, LookupTrigger trigger) {
         _lastVisitedURL = lookupUrl;
 
         _previousAPILookup.clear();
+        beforeAddressChange();
         _shareablePlaceName.clear();
         setDomainInfo(lookupUrl, trigger);
         emit lookupResultsFinished();
@@ -519,6 +543,7 @@ void AddressManager::goToAddressFromObject(const QVariantMap& dataObject, const 
                 QString domainIDString = domainObject[DOMAIN_ID_KEY].toString();
                 QUuid domainID(domainIDString);
 
+                beforeAddressChange();
                 _domainLabel = domainObject["label"].toString();
                 _domainAuthor = domainObject["author"].toString();
                 _domainDescription = domainObject["description"].toString();
@@ -917,6 +942,7 @@ bool AddressManager::setHost(const QString& host, LookupTrigger trigger, quint16
     if (hostHasChanged || port != _domainURL.port()) {
         addCurrentAddressToHistory(trigger);
 
+        beforeAddressChange();
         _domainURL = QUrl();
         _domainURL.setScheme(URL_SCHEME_HIFI);
         _domainURL.setHost(host);
@@ -949,6 +975,7 @@ bool AddressManager::setDomainInfo(const QUrl& domainURL, LookupTrigger trigger)
         emitHostChanged = true;
     }
 
+    beforeAddressChange();
     _domainURL = domainURL;
     _shareablePlaceName.clear();
 

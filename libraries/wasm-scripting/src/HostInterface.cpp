@@ -1050,6 +1050,12 @@ QVariant HostInterface::getByName(ObjectTable::Handle handle, const QByteArray& 
     if (refusedAfterWorldLeft(meta, propertyName)) {
         return QVariant();
     }
+    if (gated(meta) && _gate.readsInstead) {
+        QVariant value;
+        if (_gate.readsInstead(object, meta, propertyName, value)) {
+            return value;
+        }
+    }
     return property.read(object);
 }
 
@@ -1163,12 +1169,13 @@ int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QS
     }
     // a signal the gate checks at each delivery (one about an entity the world may not see doesn't arrive)
     const bool checkEach = gated(meta) && _gate.checksDelivery && _gate.holdsBackDelivery && _gate.checksDelivery(meta, name);
+    const bool bare = checkEach && _gate.deliversBare && _gate.deliversBare(meta, name);
     // a world that was left hears only the few signals its ending code needs (its timers are callbacks, not signals). Both answers are fixed here, at the
     // connection; a delivery reads only whether its world was left. It runs on the script's own thread, which carries
     // the world's mark (ScriptCaller::markThreadAsWorld), so the read is this script's world's
     const bool endsWithWorld = gated(meta) &&
         !(_gate.keepsDeliveryAfterWorldLeft && _gate.keepsDeliveryAfterWorldLeft(meta, name));
-    const int connection = _relay.connect(object, signal, [this, checkEach, endsWithWorld, meta, name](int connection, const QVariantList& arguments) {
+    const int connection = _relay.connect(object, signal, [this, checkEach, bare, endsWithWorld, meta, name](int connection, const QVariantList& arguments) {
         if (endsWithWorld && ScriptCaller::isRetired()) {
             return;
         }
@@ -1176,7 +1183,7 @@ int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QS
             return;
         }
         QString deliveryError;
-        deliverSignal(connection, arguments, deliveryError);
+        deliverSignal(connection, bare ? QVariantList() : arguments, deliveryError);
     }, error);
     if (connection > 0) {
         _connections.insert(connection);

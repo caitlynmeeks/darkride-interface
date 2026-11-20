@@ -592,6 +592,25 @@ void HostInterfaceTests::testCheckedDeliveries() {
     QVERIFY(f.connect(probe, "positionChanged(glm::vec3)") > 0);
     f.probe.setPosition(glm::vec3(13.0f));
     QCOMPARE(f.i32("events"), 3);
+    // a checked signal the gate delivers bare: it arrives, without its arguments; one it holds back still doesn't
+    gate.deliversBare = [](const QMetaObject*, const QByteArray& name) { return name == "countChanged"; };
+    f.host->setMemberGate(gate);
+    QVERIFY(f.instance->call("disconnect", { bySignature }, results, error));
+    QVERIFY(f.connect(probe, "countChanged") > 0);
+    f.probe.setCount(6);
+    QCOMPARE(f.i32("events"), 4);
+    QCOMPARE(f.lastArguments().toList(), QVariantList {});
+    f.probe.setCount(13);
+    QCOMPARE(f.i32("events"), 4);
+    // a read the gate answers itself, and one it leaves to the object
+    gate.deniesPropertyRead = [](const QMetaObject*, const QByteArray&) { return false; };
+    gate.readsInstead = [](QObject*, const QMetaObject*, const QByteArray& name, QVariant& value) {
+        value = 99;
+        return name == "count";
+    };
+    f.host->setMemberGate(gate);
+    QCOMPARE(f.get(probe, "count"), QVariant(99));
+    QCOMPARE(f.get(probe, "label"), QVariant(f.probe.label()));
 }
 
 void HostInterfaceTests::testCallNote() {
