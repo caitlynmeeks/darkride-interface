@@ -515,7 +515,13 @@
             }
         } else if (data.type === "cancel" && way && way.kind === "hop" && !way.left &&
                    (!data.id || data.id === way.startId)) {
-            if (way.starting && data.reason) {
+            // a hop is called off by who started it: the app's own scripts any hop, a world's scripts one a world's
+            // script started; and why a new instance couldn't start is the app's to say
+            var ownScripts = fromOwnScripts !== false;
+            if (!ownScripts && !way.namedByWorld) {
+                return;
+            }
+            if (ownScripts && way.starting && data.reason) {
                 print("World loading: the new instance couldn't start: " + data.reason);
                 way.starting = false;
                 way.failed = { text: String(data.reason), at: Date.now() };
