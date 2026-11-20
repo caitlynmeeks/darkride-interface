@@ -27,6 +27,7 @@ namespace {
 
 const int KEYS = 16;
 const int THREADS = 6;
+const int LARGEST_PAYLOAD = 2000 + 37999;   // payloadFor's largest length below
 const int RUN_MSECS = 1500;
 
 QUrl urlFor(int key) {
@@ -61,6 +62,7 @@ bool isWholePayload(const QByteArray& bytes, int key) {
 
 struct Counts {
     std::atomic<int> writes { 0 };
+    std::atomic<qint64> bytesWritten { 0 };
     std::atomic<int> reads { 0 };
     std::atomic<int> brokenReads { 0 };
     std::atomic<int> wrongMetaData { 0 };
@@ -82,9 +84,11 @@ void useCache(QAbstractNetworkCache& cache, int seed, Counts& counts) {
                 metaData.setSaveToDisk(true);
                 metaData.setLastModified(QDateTime::currentDateTimeUtc());
                 if (QIODevice* device = cache.prepare(metaData)) {
-                    device->write(payloadFor(key, 2000 + (int)(random() % 38000)));
+                    const QByteArray payload = payloadFor(key, 2000 + (int)(random() % 38000));
+                    device->write(payload);
                     cache.insert(device);
                     counts.writes++;
+                    counts.bytesWritten += payload.size();
                 }
                 break;
             }
@@ -203,7 +207,13 @@ void LockedNetworkCacheTests::manyThreadsShareOneDiskCache() {
     QVERIFY2(counts.writes > 100 && counts.reads > 100, "the threads did too little to show anything");
     QCOMPARE(counts.brokenReads.load(), 0);
     QCOMPARE(counts.wrongMetaData.load(), 0);
-    QVERIFY(caches[0]->cacheSize() <= 256 * 1024);
+    // the cache trims itself to below its limit when an insert takes it over, but the item being inserted, and each
+    // other thread's write in progress, can land just after a trim: so at the end it may be over by up to one item per
+    // thread (1 in 10 runs went a few KB over a bare 256 KB check). Many times that was written, so the bound still shows
+    // the oldest items going
+    const qint64 bound = 256 * 1024 + THREADS * (LARGEST_PAYLOAD + 1024);
+    QVERIFY2(counts.bytesWritten.load() > 4 * bound, "too little was written to show the cache trimming itself");
+    QVERIFY(caches[0]->cacheSize() <= bound);
 }
 
 // The old way, for a look by hand: the same six threads straight into the one QNetworkDiskCache, with no lock. It
