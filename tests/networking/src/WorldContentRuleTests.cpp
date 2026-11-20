@@ -41,6 +41,20 @@ void WorldContentRuleTests::ourContentHosts_data() {
     QTest::newRow("the metaverse itself") << "https://vr.darkride.ai/api/v1/places" << false;
     QTest::newRow("anyone's") << "https://raw.githubusercontent.com/a/b/c.png" << false;
     QTest::newRow("a file") << "file:///etc/hosts" << false;
+    // builders' public files: one host, https on its default port, the exact name
+    QTest::newRow("builders' host") << "https://files.darkrideusercontent.com/6ac7d393f04d7e7bd3da8994/model.fbx" << true;
+    QTest::newRow("builders' host, any case") << "https://Files.DarkrideUserContent.COM/a.png" << true;
+    QTest::newRow("builders' host, its port") << "https://files.darkrideusercontent.com:443/a.png" << true;
+    QTest::newRow("builders' host over plain http") << "http://files.darkrideusercontent.com/a.png" << false;
+    QTest::newRow("builders' host, another port") << "https://files.darkrideusercontent.com:8443/a.png" << false;
+    QTest::newRow("user info on the builders' host") << "https://x@files.darkrideusercontent.com/a.png" << false;
+    QTest::newRow("the builders' host as a user name") << "https://files.darkrideusercontent.com@evil.example/a.png"
+                                                       << false;
+    QTest::newRow("a longer builders' name") << "https://files.darkrideusercontent.com.evil.example/a.png" << false;
+    QTest::newRow("a name ending in the builders' host") << "https://evilfiles.darkrideusercontent.com/a.png" << false;
+    QTest::newRow("the builders' domain itself") << "https://darkrideusercontent.com/a.png" << false;
+    QTest::newRow("another name in the builders' domain") << "https://www.darkrideusercontent.com/a.png" << false;
+    QTest::newRow("the builders' name, another ending") << "https://files.darkrideusercontent.net/a.png" << false;
 }
 
 void WorldContentRuleTests::ourContentHosts() {
@@ -54,6 +68,8 @@ void WorldContentRuleTests::loginGoesOnlyToTheFilesHost() {
     QVERIFY(NetworkingConstants::isMetaverseFilesHost(QUrl("https://files.vr.darkride.ai/f/abc/secret.js")));
     QVERIFY(!NetworkingConstants::isMetaverseFilesHost(QUrl("https://cdn.darkride.ai/f/abc/secret.js")));
     QVERIFY(!NetworkingConstants::isMetaverseFilesHost(QUrl("https://u@files.vr.darkride.ai/f/abc/secret.js")));
+    // nor to the builders' host, which serves public files only
+    QVERIFY(!NetworkingConstants::isMetaverseFilesHost(QUrl("https://files.darkrideusercontent.com/f/abc/secret.js")));
     QCOMPARE(NetworkingConstants::METAVERSE_FILES_HOST(), QString("files.vr.darkride.ai"));
 }
 
