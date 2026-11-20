@@ -819,7 +819,9 @@ void ScriptEngines::onScriptEngineError(const QString& scriptFilename) {
 
 bool ScriptEngines::keepsWhenItFails(const QUrl& script) {
     const QString scheme = script.scheme().toLower();
-    return scheme == "file" || scheme == "qrc" || NetworkingConstants::isMetaverseFilesHost(script);
+    // a file address that names a host is a file of another computer
+    return (scheme == "file" && script.host().isEmpty()) || scheme == "qrc" ||
+           NetworkingConstants::isMetaverseFilesHost(script);
 }
 
 bool ScriptEngines::noteLoadFailure(const QUrl& script, const QString& reason) {

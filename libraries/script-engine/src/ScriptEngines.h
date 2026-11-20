@@ -420,7 +420,7 @@ protected:
     // reload); _notRunning: those whose load failed and are kept, with the reason word. Both by normalized URL.
     void expectBack(const QUrl& scriptFilename);
     /// Whether a saved script at this address stays saved, and is listed as not running, when its load fails: a file
-    /// of this computer, one of the app's own scripts, or one of Darkride's files. A script anywhere else drops off the
+    /// of this computer (not one on another computer's share), one of the app's own scripts, or one of Darkride's files. A script anywhere else drops off the
     /// saved list when it fails, as it always did.
     static bool keepsWhenItFails(const QUrl& script);
     /// A script's load failed for this reason: a saved one is kept and listed, or dropped (keepsWhenItFails), and the
