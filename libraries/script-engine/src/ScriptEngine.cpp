@@ -75,6 +75,12 @@ ScriptEngine::ScriptEngine(Context context, const QString& scriptContents, const
     _consoleScriptingInterface(new ConsoleScriptingInterface(this)),
     _assetScriptingInterface(new AssetScriptingInterface(this))
 {
+    if (_context == ENTITY_CLIENT_SCRIPT) {
+        // the engine belongs to the world that comes next in this epoch of the client's connections
+        const ScriptNetworkPolicy::World world = ScriptNetworkPolicy::world();
+        _worldEpochRead = world.readable;
+        _worldEpoch = world.epoch;
+    }
     // held for the engine's life: what the agent's scripts include later never changes it
     _agentScriptIsLocal = _context == AGENT_SCRIPT &&
                           (fileNameString.isEmpty() || ScriptNetworkPolicy::isLocalOrigin(QUrl(fileNameString)));
@@ -234,15 +240,29 @@ QUrl ScriptEngine::currentScriptOrigin() const {
 }
 
 bool ScriptEngine::entityScriptsMayBeLocal() const {
-    if (_context != ENTITY_CLIENT_SCRIPT || _servedNonLocalWorld) {
+    if (_context != ENTITY_CLIENT_SCRIPT) {
         return false;
     }
     // decided by the world the engine serves, never by anything a script passes
-    if (ScriptNetworkPolicy::isStrict() || !ScriptNetworkPolicy::isWorldLocal()) {
-        _servedNonLocalWorld = true;
+    QMutexLocker locker(&_worldPlaceLock);
+    if (_worldPlace == WorldPlace::NotLocal) {
         return false;
     }
-    return true;
+    const ScriptNetworkPolicy::World world = ScriptNetworkPolicy::world();
+    if (worldWasLeft() || !_worldEpochRead || !world.readable || world.epoch != _worldEpoch) {
+        _worldPlace = WorldPlace::NotLocal;   // its world is over: for good
+        return false;
+    }
+    if (world.connection == 0) {
+        return false;   // no world known yet: nothing is kept
+    }
+    if (_worldPlace == WorldPlace::NotJudged) {
+        _worldConnection = world.connection;
+        _worldPlace = world.local ? WorldPlace::Local : WorldPlace::NotLocal;
+    } else if (world.connection != _worldConnection) {
+        _worldPlace = WorldPlace::NotLocal;   // another connection than the one it was judged under
+    }
+    return _worldPlace == WorldPlace::Local;
 }
 
 bool ScriptEngine::worldIsLocal() const {

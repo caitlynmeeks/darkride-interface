@@ -1261,6 +1261,9 @@ void WasmScriptEngine::loadEntityScript(const EntityItemID& entityID, const QStr
     if (isStopping() || !scriptEngines || scriptEngines->isStopped()) {
         return;
     }
+    if (ScriptEngine::worldWasLeft()) {
+        return;   // the world is over: nothing of it starts in this engine any more
+    }
     // a script the time limit stopped stays stopped, with its error showing, until its entity names another script
     // or a reload is forced
     auto stopped = _stoppedByTimeLimit.find(entityID);
