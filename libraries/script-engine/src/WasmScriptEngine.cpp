@@ -1984,6 +1984,13 @@ QVariantMap WasmScriptEngine::resolveInclude(const QString& file, const QString&
         isStandardLibrary = true;
     } else {
         thisURL = QUrl(resolvePathFrom(normalized, parentUrl));
+        // judged by the address the download ends at: the mapped prefixes applied until it settles (the script cache
+        // and the request apply them again)
+        thisURL = DependencyManager::get<ResourceManager>()->settledURL(thisURL);
+        if (thisURL.isEmpty()) {
+            result["reason"] = "an address whose mapped prefixes never settle";
+            return result;
+        }
     }
     bool disallowOutsideFiles = thisURL.isLocalFile() && !isStandardLibrary && !sandbox.isLocalFile();
     if (disallowOutsideFiles && !PathUtils::isDescendantOf(thisURL, sandbox)) {
@@ -2045,6 +2052,11 @@ QVariantMap WasmScriptEngine::resolveModule(const QString& moduleId, const QStri
     if (url.isRelative()) {
         return fail("could not resolve module id");
     }
+    // judged by the address the download ends at: the mapped prefixes applied until it settles
+    url = DependencyManager::get<ResourceManager>()->settledURL(url);
+    if (url.isEmpty()) {
+        return fail("an address whose mapped prefixes never settle");
+    }
     if (url.isLocalFile()) {
         QFileInfo file(url.toLocalFile());
         QUrl canonical = url;
@@ -2092,10 +2104,14 @@ QVariantMap WasmScriptEngine::fetchScript(const QString& url, bool forceDownload
     }
     // what include and require may read is decided here as well as where their URLs are resolved: this method is
     // reachable by name too
-    const QUrl target(url);
+    // judged by the address the download ends at: the mapped prefixes applied until it settles
+    const QUrl target = DependencyManager::get<ResourceManager>()->settledURL(QUrl(url));
     const QUrl sandbox = verifiedSandbox(sandboxUrl);
     const QUrl origin = sandbox.isEmpty() ? currentScriptOrigin() : sandbox;
     QString reason;
+    if (target.isEmpty()) {
+        reason = "an address whose mapped prefixes never settle";
+    }
     if (target.isLocalFile() || target.scheme().toLower() == "qrc") {
         // Script.include's rule for a file of this machine: the app's own scripts, any file for a script that is
         // itself a local file (or the engine's own code), a file under the entity script's own folder

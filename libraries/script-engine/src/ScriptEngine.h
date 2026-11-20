@@ -189,6 +189,11 @@ public:
     bool networkRuled() const {
         return isClientSide() || _context == ENTITY_SERVER_SCRIPT || (_context == AGENT_SCRIPT && !_agentScriptIsLocal);
     }
+    /// Whether this engine's scripts get the objects that act on the machine the engine runs on (File: unzipping into
+    /// its temporary folders; Resources: mapping addresses): a person's client, and an agent running its operator's
+    /// own script. A script that came from the network to run on a server (the entity script server's, an agent's
+    /// assigned from elsewhere) gets neither.
+    bool getsMachineObjects() const { return isClientSide() || (_context == AGENT_SCRIPT && _agentScriptIsLocal); }
     /// The origin the rule judges by. A server's engine's scripts count as from the network, whatever their own
     /// address: a local one is no origin there. An avatar's scripts likewise (about:avatar), wherever the avatar's
     /// files are: on the web, on this machine or on its network. Elsewhere the origin itself.

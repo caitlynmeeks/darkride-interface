@@ -278,7 +278,11 @@ QString ScriptEngine::entityScriptRefusal(const QString& entityScript) const {
     if (ScriptCache::isInlineScript(entityScript) || QUrl(entityScript).scheme().toLower() == "javascript") {
         return QString();
     }
-    const QUrl url = DependencyManager::get<ResourceManager>()->normalizeURL(QUrl(entityScript));
+    // the address its download ends at, the mapped prefixes applied until it settles
+    const QUrl url = DependencyManager::get<ResourceManager>()->settledURL(QUrl(entityScript));
+    if (url.isEmpty()) {
+        return "an address whose mapped prefixes never settle";
+    }
     if (!url.isLocalFile() || ScriptNetworkPolicy::isAppScript(url)) {
         return QString();
     }
@@ -291,7 +295,11 @@ QString ScriptEngine::ruleEntityScriptFetch(const QString& entityScript) {
     if (!networkRuled() || ScriptCache::isInlineScript(entityScript) || QUrl(entityScript).scheme().toLower() == "javascript") {
         return QString();
     }
-    const QUrl url = DependencyManager::get<ResourceManager>()->normalizeURL(QUrl(entityScript));
+    // judged by the address its download ends at, the mapped prefixes applied until it settles
+    const QUrl url = DependencyManager::get<ResourceManager>()->settledURL(QUrl(entityScript));
+    if (url.isEmpty()) {
+        return "an address whose mapped prefixes never settle";
+    }
     if (ScriptNetworkPolicy::isAppScript(url)) {
         return QString();   // one of the app's own scripts (qrc, or a file in its scripts folder) is no request
     }
@@ -346,11 +354,14 @@ void ScriptEngine::registerStandardGlobals() {
     // a world's scripts get their own Messages: the world's send path, the app's channels refused (WorldMessages)
     registerGlobalObject("Messages", holdsWorldRules() ? static_cast<QObject*>(new WorldMessages(this))
                                                        : DependencyManager::get<MessagesClient>().data());
-    registerGlobalObject("File", new FileScriptingInterface(this));
     registerGlobalObject("console", _consoleScriptingInterface);
 
     registerGlobalObject("Assets", _assetScriptingInterface);
-    registerGlobalObject("Resources", DependencyManager::get<ResourceScriptingInterface>().data());
+    // File and Resources act on the machine the engine runs on (getsMachineObjects)
+    if (getsMachineObjects()) {
+        registerGlobalObject("File", new FileScriptingInterface(this));
+        registerGlobalObject("Resources", DependencyManager::get<ResourceScriptingInterface>().data());
+    }
 
     registerGlobalObject("DebugDraw", &DebugDraw::getInstance());
 

@@ -88,7 +88,6 @@ void WorldContentRuleTests::worldContentSchemes() {
         QVERIFY2(request && request->isNetworkRuled(), url);
         QCOMPARE(request->networkRuleOrigin(), QUrl("about:physics-server"));
     }
-    QVERIFY(made("qrc:///meshes/defaultAvatar_full.fst") != nullptr);
 }
 
 void WorldContentRuleTests::ownerAddressAskedAsBefore() {

@@ -21,10 +21,12 @@
  *
  * @namespace File
  *
+ * <p>Not available to server entity scripts, nor to an assignment client script that was loaded from the network:
+ * it acts on the computer the script runs on.</p>
+ *
  * @hifi-interface
  * @hifi-client-entity
  * @hifi-avatar
- * @hifi-server-entity
  * @hifi-assignment-client
  */
 

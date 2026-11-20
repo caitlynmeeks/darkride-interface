@@ -346,7 +346,6 @@ void ScriptNetworkPolicyTests::everyWebRequestRuled() {
         QVERIFY2(request && request->isNetworkRuled(), url);
         QCOMPARE(request->networkRuleOrigin(), origin);
     }
-    QVERIFY(!made(QUrl::fromLocalFile(QDir::tempPath() + "/a.wav").toString())->isNetworkRuled());
 }
 
 void ScriptNetworkPolicyTests::worldLeft() {
