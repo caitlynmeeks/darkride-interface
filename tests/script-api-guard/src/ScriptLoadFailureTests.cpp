@@ -19,7 +19,11 @@
 #include <EntityScriptingInterface.h>
 #include <NetworkingConstants.h>
 #include <NodeList.h>
+#include <ResourceManager.h>
+#include <ResourceRequestObserver.h>
+#include <ScriptCache.h>
 #include <ScriptEngines.h>
+#include <StatTracker.h>
 #include <WasmScriptEngine.h>
 
 QTEST_GUILESS_MAIN(ScriptLoadFailureTests)
@@ -41,6 +45,11 @@ void ScriptLoadFailureTests::initTestCase() {
         QSKIP("darkride-js.wasm is not built (tools/wasm-js/build.sh)");
     }
     qputenv("DARKRIDE_JS_WASM", guestModulePath().toUtf8());
+    // a real load (testAKeptScriptStartsOnceItsFileIsBack fetches a file of this computer) goes through these
+    DependencyManager::set<ResourceManager>(false);
+    DependencyManager::set<ResourceRequestObserver>();
+    DependencyManager::set<StatTracker>();
+    DependencyManager::set<ScriptCache>();
     DependencyManager::set<AccountManager>();
     DependencyManager::set<AddressManager>();
     DependencyManager::set<NodeList>(NodeType::Agent, INVALID_PORT);
