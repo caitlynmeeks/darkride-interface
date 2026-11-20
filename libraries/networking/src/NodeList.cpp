@@ -273,6 +273,9 @@ void NodeList::reset(QString reason, bool skipDomainHandlerReset) {
                                   Q_ARG(bool, skipDomainHandlerReset));
         return;
     }
+    // the connection has ended before its nodes are removed (what removing them starts belongs to no connection),
+    // also when the domain handler itself isn't reset here
+    _domainHandler.endConnection();
     LimitedNodeList::reset(reason);
 
     // lock and clear our set of ignored IDs

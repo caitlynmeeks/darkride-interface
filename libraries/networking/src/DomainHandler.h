@@ -13,14 +13,17 @@
 #define hifi_DomainHandler_h
 
 #include <atomic>
+#include <memory>
 
 #include <QProcessEnvironment>
 
 #include <QtCore/QJsonObject>
+#include <QtCore/QMutex>
 #include <QtCore/QObject>
 #include <QtCore/QTimer>
 #include <QtCore/QUuid>
 #include <QtCore/QUrl>
+#include <QtNetwork/QHostAddress>
 #include <QtNetwork/QHostInfo>
 
 #include <shared/ReadWriteLockable.h>
@@ -127,10 +130,36 @@ public:
     bool isConnected() const { return _isConnected; }
     void setIsConnected(bool isConnected);
     bool isServerless() const { return _domainURL.scheme() != URL_SCHEME_HIFI; }
+
+    // The current connection to a world, as it was made: its id (0 while there is none; a fresh one, never reused in
+    // this process, for each connection), the count of connections ended so far (the epoch, never lowered), where it
+    // was made to (the domain's URL and the address and port then; a world file has its URL only) and whether it is a
+    // world file. It is replaced whole when a connection begins or ends and never changed while it lasts (a later
+    // address or port leaves it), so a copy read on any thread is one consistent state.
+    struct Connection {
+        quint64 epoch { 0 };
+        quint64 id { 0 };
+        QUrl url;
+        QHostAddress address;
+        quint16 port { 0 };
+        bool serverless { false };
+    };
+    std::shared_ptr<const Connection> currentConnection() const;
+    // the connection ends: id 0 and the epoch one higher, once per connection (nothing when there is none); called
+    // before anyone hears of the ending, and by NodeList::reset before its nodes are removed
+    void endConnection();
+
+    // A world file (a serverless domain, or the error world) is loaded in three steps, each refused once the handler
+    // has moved on: startWorldFileLoad when its download starts gives the load's number (0: the handler is no longer on
+    // that file); beginServerless when it has arrived, before its content is handed to the entity tree, gives the new
+    // connection's id (0: the handler moved elsewhere, or a newer load of the file was started, so the content is not
+    // used); connectedToServerless after the hand-over marks that connection connected (false if it already ended).
+    // A move elsewhere (hardReset) makes every load under way stale.
+    quint64 startWorldFileLoad(const QUrl& url);
+    quint64 beginServerless(const QUrl& url, quint64 load);
+    bool connectedToServerless(quint64 connectionID, std::map<QString, QString> namedPaths);
     bool getInterstitialModeEnabled() const;
     void setInterstitialModeEnabled(bool enableInterstitialMode);
-
-    void connectedToServerless(std::map<QString, QString> namedPaths);
 
     void loadedErrorDomain(std::map<QString, QString> namedPaths);
 
@@ -265,6 +294,9 @@ private:
     void sendDisconnectPacket();
     void hardReset(QString reason);
     void endHostLookup();
+    void beginDomainConnection();
+    void markConnected(bool isConnected);
+    void setWorldFileURL(const QUrl& url);
 
     bool isHardRefusal(int reasonCode);
 
@@ -275,6 +307,12 @@ private:
     HifiSockAddr _sockAddr;
     int _hostLookupID { -1 };     // the hostname lookup under way for _domainURL, -1 when none
     QString _hostLookupHost;      // the host that lookup was asked for
+    // written on NodeList's thread, the main thread (a world file's connection, the app quitting) or an assignment's
+    // thread, read on any: replaced whole under the lock, never changed in place
+    mutable QMutex _connectionLock;
+    std::shared_ptr<const Connection> _connection { std::make_shared<const Connection>() };
+    QUrl _worldFileURL;          // under the lock: the world file the handler is on, empty when none
+    quint64 _worldFileLoad { 0 };  // under the lock: the number of that file's load under way, 0 when none
     bool _explicitPort { false };
     QUuid _assignmentUUID;
     QUuid _connectionToken;
