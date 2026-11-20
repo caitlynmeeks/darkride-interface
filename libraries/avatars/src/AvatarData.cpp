@@ -2076,6 +2076,15 @@ void AvatarData::processAvatarIdentity(
     udt::SequenceNumber::Type incomingSequenceNumberType;
     Identity identity;
     readIdentity(packetStream, avatarSessionID, incomingSequenceNumberType, identity);
+    if (packetStream.status() != QDataStream::Ok) {
+        // an identity that doesn't read whole (cut short, or a list longer than its limit) is not taken, its number
+        // included; a few lines, not one for each
+        static std::atomic<int> notTaken { 0 };
+        if (notTaken++ < 10) {
+            qCWarning(avatars) << "An identity for" << avatarSessionID << "doesn't read whole; not taken";
+        }
+        return;
+    }
     udt::SequenceNumber incomingSequenceNumber(incomingSequenceNumberType);
 
     if (!_hasProcessedFirstIdentity) {
@@ -2160,14 +2169,41 @@ void AvatarData::processAvatarIdentity(
     }
 }
 
-// one identity as identityByteArray writes it; the only place its fields are read
+// the most attachments an identity may list, the avatar mixer's own limit (AvatarMixerChecks.h's
+// MAX_IDENTITY_ATTACHMENTS): the list's count comes before it, so it is checked before any room is made for the list
+static const quint32 MAX_IDENTITY_ATTACHMENTS_READ = 128;
+
+// one identity as identityByteArray writes it; the only place its fields are read. The status after it says whether a
+// whole identity was there: it starts clean (a peek at the avatar's id with rollbackTransaction, as AvatarHashMap does,
+// leaves it at ReadPastEnd), and a list longer than the limit stops the read as corrupt.
 void AvatarData::readIdentity(QDataStream& packetStream, QUuid& sessionID, udt::SequenceNumber::Type& sequenceNumber,
                               Identity& identity) {
+    packetStream.resetStatus();
     packetStream
         >> sessionID
         >> sequenceNumber
-        >> identity.skeletonModelURL
-        >> identity.attachmentData
+        >> identity.skeletonModelURL;
+    // the attachment list as QDataStream writes a QVector (its count, then each one), read here one by one
+    quint32 attachmentCount = 0;
+    packetStream >> attachmentCount;
+    if (packetStream.status() != QDataStream::Ok) {
+        return;
+    }
+    if (attachmentCount > MAX_IDENTITY_ATTACHMENTS_READ) {
+        packetStream.setStatus(QDataStream::ReadCorruptData);
+        return;
+    }
+    identity.attachmentData.clear();
+    identity.attachmentData.reserve((int)attachmentCount);
+    for (quint32 i = 0; i < attachmentCount; i++) {
+        AttachmentData attachment;
+        packetStream >> attachment;
+        if (packetStream.status() != QDataStream::Ok) {
+            return;
+        }
+        identity.attachmentData.append(attachment);
+    }
+    packetStream
         >> identity.displayName
         >> identity.sessionDisplayName
         >> identity.identityFlags;
