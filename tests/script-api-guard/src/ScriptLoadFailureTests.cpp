@@ -1,0 +1,87 @@
+//
+//  ScriptLoadFailureTests.cpp
+//  tests/script-api-guard/src
+//
+//  Created by scripting on 2026-11-20.
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#include "ScriptLoadFailureTests.h"
+
+#include <QtTest/QSignalSpy>
+
+#include <AccountManager.h>
+#include <AddressManager.h>
+#include <EntityScriptingInterface.h>
+#include <NetworkingConstants.h>
+#include <NodeList.h>
+#include <ScriptEngines.h>
+#include <WasmScriptEngine.h>
+
+QTEST_GUILESS_MAIN(ScriptLoadFailureTests)
+
+namespace {
+
+QString guestModulePath() {
+    QString fromEnvironment = qEnvironmentVariable("DARKRIDE_JS_WASM");
+    if (!fromEnvironment.isEmpty()) {
+        return fromEnvironment;
+    }
+    return QDir(QCoreApplication::applicationDirPath()).absoluteFilePath("../../assignment-client/resources/wasm/darkride-js.wasm");
+}
+
+} // namespace
+
+void ScriptLoadFailureTests::initTestCase() {
+    if (!QFileInfo::exists(guestModulePath())) {
+        QSKIP("darkride-js.wasm is not built (tools/wasm-js/build.sh)");
+    }
+    qputenv("DARKRIDE_JS_WASM", guestModulePath().toUtf8());
+    DependencyManager::set<AccountManager>();
+    DependencyManager::set<AddressManager>();
+    DependencyManager::set<NodeList>(NodeType::Agent, INVALID_PORT);
+    DependencyManager::set<EntityScriptingInterface>(false);
+    DependencyManager::set<ScriptEngines>(ScriptEngine::CLIENT_SCRIPT);
+    DependencyManager::set<ScriptInitializers>();
+}
+
+// The fetch's status becomes one of six words. Nobody is signed in here: a refusal by Darkride's files host reads
+// "signed-out", the same refusal by any other host "refused".
+void ScriptLoadFailureTests::testReasonWords() {
+    const QUrl elsewhere("https://example.org/scripts/hello.js");
+    QUrl ourFiles = NetworkingConstants::METAVERSE_SERVER_URL();
+    ourFiles.setHost(NetworkingConstants::METAVERSE_FILES_HOST());
+    ourFiles.setPath("/someone/scripts/hello.js");
+    QVERIFY(NetworkingConstants::isMetaverseFilesHost(ourFiles));
+    QVERIFY(!DependencyManager::get<AccountManager>()->isLoggedIn());
+
+    QCOMPARE(ScriptEngine::loadFailureReason(elsewhere, "NotFound"), QString("not-found"));
+    QCOMPARE(ScriptEngine::loadFailureReason(ourFiles, "NotFound"), QString("not-found"));
+    QCOMPARE(ScriptEngine::loadFailureReason(ourFiles, "AccessDenied"), QString("signed-out"));
+    QCOMPARE(ScriptEngine::loadFailureReason(elsewhere, "AccessDenied"), QString("refused"));
+    QCOMPARE(ScriptEngine::loadFailureReason(elsewhere, "Timeout"), QString("no-answer"));
+    QCOMPARE(ScriptEngine::loadFailureReason(elsewhere, "ServerUnavailable"), QString("no-answer"));
+    QCOMPARE(ScriptEngine::loadFailureReason(elsewhere, "HostNotFound"), QString("no-answer"));
+    QCOMPARE(ScriptEngine::loadFailureReason(elsewhere, "Error"), QString("other"));
+    QCOMPARE(ScriptEngine::loadFailureReason(elsewhere, "RedirectFail"), QString("other"));
+    QCOMPARE(ScriptEngine::loadFailureReason(elsewhere, QString()), QString("other"));
+}
+
+// A file whose name doesn't end as a script's does is turned down before anything is fetched: the signal says so, and
+// a script the person just asked to run (not a saved one) isn't listed as not running.
+void ScriptLoadFailureTests::testAFileThatIsNoScript() {
+    auto scriptEngines = DependencyManager::get<ScriptEngines>();
+    QSignalSpy errors(scriptEngines.data(), &ScriptEngines::scriptLoadError);
+    QSignalSpy listChanges(scriptEngines.data(), &ScriptEngines::notRunningChanged);
+
+    scriptEngines->loadScript(QUrl("https://example.org/notes/readme.txt"));
+
+    QTRY_COMPARE(errors.count(), 1);
+    QCOMPARE(errors.first().at(1).toString(), QString("not-a-script"));
+    QVERIFY(errors.first().at(0).toString().endsWith("readme.txt"));
+    QVERIFY(scriptEngines->getNotRunning().isEmpty());
+    QCOMPARE(listChanges.count(), 0);
+}
