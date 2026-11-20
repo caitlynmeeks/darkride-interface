@@ -25,9 +25,11 @@
 
 #include "WasmScriptEngine.h"
 
+#include <AccountManager.h>
 #include <DebugDraw.h>
 #include <EntityScriptingInterface.h>
 #include <MessagesClient.h>
+#include <NetworkingConstants.h>
 #include <PathUtils.h>
 #include <ResourceManager.h>
 #include <ResourceScriptingInterface.h>
@@ -206,6 +208,7 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
     // Check that script has a supported file extension
     if (!hasValidScriptSuffix(_fileNameString)) {
         scriptErrorMessage("File extension of file: " + _fileNameString + " is not a currently supported script type");
+        _loadFailureReason = "not-a-script";
         emit errorLoadingScript(_fileNameString);
         return;
     }
@@ -216,6 +219,7 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
         qCDebug(scriptengine) << "loadURL" << url << status << QThread::currentThread();
         if (!success) {
             scriptErrorMessage("ERROR Loading file (" + status + "):" + url);
+            _loadFailureReason = loadFailureReason(QUrl(url), status);
             emit errorLoadingScript(_fileNameString);
             return;
         }
@@ -223,6 +227,21 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
         _scriptContents = scriptContents;
         emit scriptLoaded(url);
     }, reload, maxRetries);
+}
+
+QString ScriptEngine::loadFailureReason(const QUrl& url, const QString& status) {
+    if (status == "NotFound") {
+        return "not-found";
+    }
+    if (status == "AccessDenied") {
+        // our files host refuses a private file to a client that isn't signed in; signed in, the file is someone else's
+        const bool signedIn = DependencyManager::isSet<AccountManager>() && DependencyManager::get<AccountManager>()->isLoggedIn();
+        return NetworkingConstants::isMetaverseFilesHost(url) && !signedIn ? "signed-out" : "refused";
+    }
+    if (status == "Timeout" || status == "ServerUnavailable" || status == "HostNotFound") {
+        return "no-answer";
+    }
+    return "other";
 }
 
 QUrl ScriptEngine::currentScriptOrigin() const {

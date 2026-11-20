@@ -409,6 +409,7 @@ void WasmScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
     _isReloading = reload;
     if (!hasValidScriptSuffix(_fileNameString)) {
         scriptErrorMessage("File extension of file: " + _fileNameString + " is not a currently supported script type");
+        _loadFailureReason = "not-a-script";
         emit errorLoadingScript(_fileNameString);
         return;
     }
@@ -418,6 +419,7 @@ void WasmScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
         qCDebug(scriptengine) << "loadURL (module)" << url << status << QThread::currentThread();
         if (!success || bytes.isEmpty()) {
             scriptErrorMessage("ERROR Loading module (" + status + "):" + url);
+            _loadFailureReason = loadFailureReason(QUrl(url), success ? QString() : status);
             emit errorLoadingScript(_fileNameString);
             return;
         }

@@ -24,6 +24,7 @@
 #include <ScriptCaller.h>
 #include <shared/FileUtils.h>
 #include <NetworkingConstants.h>
+#include <AccountManager.h>
 
 #include "ScriptEngine.h"
 #include "ScriptEngineLogging.h"
@@ -383,6 +384,12 @@ void ScriptEngines::loadScripts() {
     }
     // END BACKWARD COMPATIBILITY CODE
 
+    // a saved script that couldn't load because nobody was signed in is tried once more when someone signs in
+    if (DependencyManager::isSet<AccountManager>()) {
+        connect(DependencyManager::get<AccountManager>().data(), &AccountManager::loginComplete, this,
+                &ScriptEngines::retrySignedOut, Qt::UniqueConnection);
+    }
+
     // loads all saved scripts
     auto runningScripts = runningScriptsHandle.get();
     bool defaultScriptsOverrideSet = !_defaultScriptsOverride.isEmpty();
@@ -424,6 +431,7 @@ void ScriptEngines::loadScripts() {
             if (defaultScriptsOverrideSet && url == DEFAULT_SCRIPTS_LOCATION) {
                 _defaultScriptsWasRunning = true;
             } else {
+                expectBack(url);
                 loadScript(url);
             }
         }
@@ -448,6 +456,7 @@ void ScriptEngines::finishSavedScriptsReview(const QStringList& kept) {
     markSavedScriptsReviewed();   // only an answer marks it: a dialog closed unanswered asks again next start
     for (const QString& script : held) {
         if (kept.contains(script)) {
+            expectBack(QUrl(script));
             loadScript(QUrl(script));
         }
     }
@@ -492,6 +501,18 @@ void ScriptEngines::saveScripts() {
             list.append(script);
         }
     }
+    // so does a saved script whose load is under way, or failed (getNotRunning): it leaves the list when it is
+    // forgotten (forgetScript), not because a file was away or nobody was signed in at one start
+    {
+        QMutexLocker locker(&_notRunningMutex);
+        QList<QUrl> kept = _expectedBack.values();
+        kept.append(_notRunning.keys());
+        for (const QUrl& script : kept) {
+            if (!list.contains(script.toString())) {
+                list.append(script.toString());
+            }
+        }
+    }
 
     runningScriptsHandle.set(list);
 }
@@ -528,6 +549,9 @@ void ScriptEngines::stopAllScripts(bool restart) {
             ScriptEngine::Type type = scriptEngine->getType();
 
             connect(scriptEngine.data(), &ScriptEngine::finished, this, [this, type, isOverrideScript] (QString scriptName) {
+                if (!isOverrideScript) {
+                    expectBack(QUrl(scriptName));
+                }
                 reloadScript(scriptName, !isOverrideScript)->setType(type);
             });
         }
@@ -573,6 +597,9 @@ bool ScriptEngines::stopScript(const QString& rawScriptURL, bool restart) {
                                     loadAvatarScript(scriptName, world);
                                 }
                                 return;
+                            }
+                            if (isUserLoaded) {
+                                expectBack(QUrl(scriptName));
                             }
                             reloadScript(scriptName, isUserLoaded)->setType(type);
                     });
@@ -704,10 +731,20 @@ void ScriptEngines::onScriptEngineLoaded(const QString& rawScriptURL) {
         QUrl normalized = normalizeScriptURL(url);
         _scriptEnginesHash.insert(normalized, scriptEngine);
     }
+    bool wasNotRunning = false;
+    {
+        QMutexLocker locker(&_notRunningMutex);
+        const QUrl key = normalizeScriptURL(QUrl(rawScriptURL));
+        _expectedBack.remove(key);
+        wasNotRunning = _notRunning.remove(key) > 0;
+    }
 
     // Update settings with new script
     saveScripts();
     emit scriptCountChanged();
+    if (wasNotRunning) {
+        emit notRunningChanged();
+    }
 }
 
 void ScriptEngines::quitWhenFinished() {
@@ -749,6 +786,11 @@ void ScriptEngines::onScriptFinished(const QString& rawScriptURL, ScriptEnginePo
     }
 
     removeScriptEngine(engine);
+    if (removed) {
+        // it ran and has stopped: no load of it is awaited (a reload asks again, after this)
+        QMutexLocker locker(&_notRunningMutex);
+        _expectedBack.remove(normalizeScriptURL(QUrl(rawScriptURL)));
+    }
 
     if (removed && !_isReloading) {
         // Update settings with removed script
@@ -759,8 +801,82 @@ void ScriptEngines::onScriptFinished(const QString& rawScriptURL, ScriptEnginePo
 
 // FIXME - change to new version of ScriptCache loading notification
 void ScriptEngines::onScriptEngineError(const QString& scriptFilename) {
-    qCDebug(scriptengine) << "Application::loadScript(), script failed to load...";
-    emit scriptLoadError(scriptFilename, "");
+    const ScriptEngine* engine = qobject_cast<ScriptEngine*>(sender());
+    QString reason = engine ? engine->loadFailureReason() : QString();
+    if (reason.isEmpty()) {
+        reason = "other";
+    }
+    qCDebug(scriptengine) << "A script failed to load:" << reason;
+    // a saved script (one of the start-up list, or one being reloaded) stays saved, listed as not running
+    bool listed = false;
+    {
+        QMutexLocker locker(&_notRunningMutex);
+        const QUrl key = normalizeScriptURL(QUrl(scriptFilename));
+        if (_expectedBack.remove(key) || _notRunning.contains(key)) {
+            _notRunning.insert(key, reason);
+            listed = true;
+        }
+    }
+    if (listed) {
+        saveScripts();
+        emit notRunningChanged();
+    }
+    emit scriptLoadError(scriptFilename, reason);
+}
+
+// The key a script's engine is listed under once it runs (loadScriptEngine, onScriptEngineLoaded).
+void ScriptEngines::expectBack(const QUrl& scriptFilename) {
+    QUrl scriptUrl;
+    if (!KNOWN_SCHEMES.contains(scriptFilename.scheme(), Qt::CaseInsensitive)) {
+        scriptUrl = normalizeScriptURL(QUrl::fromLocalFile(scriptFilename.toString()));
+    } else {
+        scriptUrl = normalizeScriptURL(scriptFilename);
+    }
+    scriptUrl = normalizeScriptURL(QUrl(FileUtils::selectFile(scriptUrl.toString())));
+    QMutexLocker locker(&_notRunningMutex);
+    _expectedBack.insert(scriptUrl);
+}
+
+QVariantList ScriptEngines::getNotRunning() {
+    QVariantList result;
+    QMutexLocker locker(&_notRunningMutex);
+    for (auto it = _notRunning.constBegin(); it != _notRunning.constEnd(); ++it) {
+        QVariantMap script;
+        script.insert("name", it.key().fileName());
+        script.insert("url", it.key().toString());
+        script.insert("reason", it.value());
+        result.append(script);
+    }
+    return result;
+}
+
+void ScriptEngines::forgetScript(const QString& url) {
+    bool forgotten = false;
+    {
+        QMutexLocker locker(&_notRunningMutex);
+        const QUrl key = normalizeScriptURL(QUrl(url));
+        forgotten = _notRunning.remove(key) > 0;
+    }
+    if (forgotten) {
+        saveScripts();
+        emit notRunningChanged();
+    }
+}
+
+// Once per sign-in, one load each: a script the files host refuses again is listed again with its new reason.
+void ScriptEngines::retrySignedOut() {
+    QList<QUrl> scripts;
+    {
+        QMutexLocker locker(&_notRunningMutex);
+        for (auto it = _notRunning.constBegin(); it != _notRunning.constEnd(); ++it) {
+            if (it.value() == "signed-out") {
+                scripts.append(it.key());
+            }
+        }
+    }
+    for (const QUrl& script : scripts) {
+        loadScript(script);
+    }
 }
 
 QString ScriptEngines::getDefaultScriptsLocation() const {

@@ -160,6 +160,12 @@ public:
     /// local world, whatever world the wearer is in (runsWornScripts); any other engine goes by the world the client
     /// is in now.
     bool worldIsLocal() const;
+    /// Why this engine's own script didn't load, as one fixed word (the reason ScriptEngines::scriptLoadError gives):
+    /// "signed-out", "not-found", "refused", "no-answer", "not-a-script" or "other". Set just before
+    /// errorLoadingScript is emitted; empty until then.
+    QString loadFailureReason() const { return _loadFailureReason; }
+    /// The word for a fetch of `url` that failed with `status` (the script cache's status text).
+    static QString loadFailureReason(const QUrl& url, const QString& status);
     /// The app's say, before the engine runs: its scripts are judged as in a world served from elsewhere, whatever world
     /// the client is in (no file:, no address of this machine or its network). For an engine of the app's own that does
     /// what a request steers (Make's building tools; security). Never a script's to call.
@@ -748,6 +754,7 @@ protected:
     QHash<EntityItemID, EntityScriptDetails> _entityScripts;
     mutable std::atomic<bool> _servedNonLocalWorld { false };   // entityScriptsMayBeLocal's one-way answer
     std::atomic<bool> _heldToNetworkWorld { false };   // holdToNetworkWorldRules
+    QString _loadFailureReason;   // loadFailureReason
 
     bool _isThreaded { false };
     qint64 _lastUpdate;
