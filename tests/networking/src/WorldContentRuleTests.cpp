@@ -55,6 +55,11 @@ void WorldContentRuleTests::ourContentHosts_data() {
     QTest::newRow("the builders' domain itself") << "https://darkrideusercontent.com/a.png" << false;
     QTest::newRow("another name in the builders' domain") << "https://www.darkrideusercontent.com/a.png" << false;
     QTest::newRow("the builders' name, another ending") << "https://files.darkrideusercontent.net/a.png" << false;
+    QTest::newRow("the builders' name with a trailing dot") << "https://files.darkrideusercontent.com./a.png" << false;
+    // Qt reads a percent-encoded dot in a host name as the dot: the address names the builders' host itself, and a
+    // request for it goes there
+    QTest::newRow("the builders' name, a dot percent-encoded") << "https://files%2Edarkrideusercontent.com/a.png"
+                                                               << true;
 }
 
 void WorldContentRuleTests::ourContentHosts() {
