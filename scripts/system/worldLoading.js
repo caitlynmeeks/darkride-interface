@@ -508,14 +508,21 @@
                 moveWithinWorld("its viewpoint came " + (Date.now() - lastViewpointAt) + " ms before the start");
             }
         } else if (data.type === "started") {
-            if (way && way.starting && way.startId === String(data.id || "")) {
+            // said by who started the instance: the app's own scripts
+            if (way && way.starting && way.startId === String(data.id || "") && fromOwnScripts !== false) {
                 print("World loading: the new instance's server is up after " + (Date.now() - way.started) + " ms");
                 way.starting = false;
                 way.waitFrom = Date.now();
             }
         } else if (data.type === "cancel" && way && way.kind === "hop" && !way.left &&
                    (!data.id || data.id === way.startId)) {
-            if (way.starting && data.reason) {
+            // a hop is called off by who started it: the app's own scripts any hop, a world's scripts one a world's
+            // script started; and why a new instance couldn't start is the app's to say
+            var ownScripts = fromOwnScripts !== false;
+            if (!ownScripts && !way.namedByWorld) {
+                return;
+            }
+            if (ownScripts && way.starting && data.reason) {
                 print("World loading: the new instance couldn't start: " + data.reason);
                 way.starting = false;
                 way.failed = { text: String(data.reason), at: Date.now() };
