@@ -487,6 +487,10 @@ public:
     // read"); empty unless it has failed. Build mode shows it on the entities whose model, image or texture this is
     QString getFailureReason() const { return _failureReason; }
 
+    /// True when the last download of this resource was made with the player's login (ResourceRequest::usedLogin):
+    /// a copy of what it loaded is not kept on disk (the texture cache's KTX files, for one).
+    bool downloadUsedLogin() const { return _downloadUsedLogin; }
+
     /// For loading resources, returns the number of bytes received.
     qint64 getBytesReceived() const { return _bytesReceived; }
     
@@ -591,6 +595,7 @@ protected:
     qint64 _bytesReceived { 0 };
     qint64 _bytesTotal { 0 };
     qint64 _bytes { 0 };
+    bool _downloadUsedLogin { false };
 
     int _requestID;
     ResourceRequest* _request { nullptr };

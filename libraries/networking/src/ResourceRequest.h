@@ -95,6 +95,9 @@ public:
     QUrl getUrl() const { return _url; }
     QUrl getRelativePathUrl() const { return _relativePathURL; }
     bool loadedFromCache() const { return _loadedFromCache; }
+    // true when the download was made with the player's login (a private file of our files host): its answer is the
+    // player's alone, so whoever keeps a copy of it (a cache on disk) keeps none
+    bool usedLogin() const { return _usedLogin; }
     // true when the request failed because the file is larger than its kind may be (ResourceSizeLimit): the answer
     // would be the same next time, so the asker need not ask that address again
     bool stoppedForSize() const { return _stoppedForSize; }
@@ -139,6 +142,7 @@ protected:
     bool _ruleWorldIsLocal { false };
     bool _ourHostsOnly { false };
     bool _loadedFromCache { false };
+    bool _usedLogin { false };
     bool _stoppedForSize { false };
     ByteRange _byteRange;
     bool _rangeRequestSuccessful { false };

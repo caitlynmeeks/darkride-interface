@@ -187,9 +187,13 @@ void HTTPResourceRequest::sendNow() {
     // when overriding Accept-Encoding, qt disables auto decompress
     networkRequest.setRawHeader("Accept-Encoding", "gzip, br");
 
-    // a private file: the player's login, to our own files host only, only after it refused the file without it
+    // a private file: the player's login, to our own files host only, only after it refused the file without it. Its
+    // answer is for this player alone, so the disk cache neither answers it nor keeps it
     if (_withAccessToken && isMetaverseFilesHost(_requestUrl)) {
         networkRequest.setRawHeader(ACCESS_TOKEN_AUTHORIZATION_HEADER, accessTokenHeaderValue());
+        networkRequest.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+        networkRequest.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+        _usedLogin = true;
     }
 
     _reply = NetworkAccessManager::getInstance().get(networkRequest);
@@ -400,15 +404,21 @@ void HTTPResourceRequest::onRequestFinished() {
     // (security finding #82, with scripting). Only the client's own downloads carry the login, as protected settings
     // are the client's own.
     const QUrl refusedUrl = _reply->url();
-    if (statusCode == 403 && !_withAccessToken && !_ruled && isMetaverseFilesHost(refusedUrl) &&
-        !accessTokenHeaderValue().isEmpty()) {
-        _reply->disconnect(this);
-        _reply->deleteLater();
-        _reply = nullptr;
-        _withAccessToken = true;
-        _accessTokenUrl = refusedUrl;
-        doSend();
-        return;
+    if (statusCode == 403 && !_withAccessToken && !_ruled && isMetaverseFilesHost(refusedUrl)) {
+        // a stored copy of this address goes: the file is private. Only the stored copy, never a write in progress (as
+        // onTimeout); signed in or not
+        if (auto cache = qobject_cast<LockedNetworkCache*>(NetworkAccessManager::getInstance().cache())) {
+            cache->removeStoredCopy(refusedUrl);
+        }
+        if (!accessTokenHeaderValue().isEmpty()) {
+            _reply->disconnect(this);
+            _reply->deleteLater();
+            _reply = nullptr;
+            _withAccessToken = true;
+            _accessTokenUrl = refusedUrl;
+            doSend();
+            return;
+        }
     }
 
     // where the request ended, after the redirects Qt followed, is remembered for the next request of this URL; a

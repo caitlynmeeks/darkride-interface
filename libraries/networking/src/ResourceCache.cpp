@@ -945,6 +945,7 @@ void Resource::handleReplyFinished() {
     ResourceCache::requestCompleted(_self);
 
     auto result = _request->getResult();
+    _downloadUsedLogin = _request->usedLogin();
     if (result == ResourceRequest::Success) {
 
         auto relativePathURL = _request->getRelativePathUrl();
