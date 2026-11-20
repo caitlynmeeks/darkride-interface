@@ -95,6 +95,9 @@ public:
     const HifiSockAddr& getSockAddr() const { return _sockAddr; }
     void setSockAddr(const HifiSockAddr& sockAddr, const QString& hostname);
 
+    // the id of the domain server's hostname lookup that is under way (QHostInfo::lookupHost), -1 when none
+    int getHostLookupID() const { return _hostLookupID; }
+
     // whether a packet came from the domain server this client is talking to (its address and port)
     bool isFromDomainServer(ReceivedMessage& message) const;
 
@@ -261,6 +264,7 @@ private:
     bool reasonSuggestsLogin(ConnectionRefusedReason reasonCode);
     void sendDisconnectPacket();
     void hardReset(QString reason);
+    void endHostLookup();
 
     bool isHardRefusal(int reasonCode);
 
@@ -269,6 +273,8 @@ private:
     QUrl _domainURL;
     QUrl _errorDomainURL;
     HifiSockAddr _sockAddr;
+    int _hostLookupID { -1 };     // the hostname lookup under way for _domainURL, -1 when none
+    QString _hostLookupHost;      // the host that lookup was asked for
     bool _explicitPort { false };
     QUuid _assignmentUUID;
     QUuid _connectionToken;
