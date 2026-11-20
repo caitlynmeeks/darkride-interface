@@ -129,6 +129,15 @@ void WorldPointerTests::initTestCase() {
     DependencyManager::set<PointerManager>();
 }
 
+void WorldPointerTests::cleanupTestCase() {
+    // The pointers a test left in the manager go here, while the pick manager their destructors call still exists,
+    // and in that order. Left to the end of the process, the two managers went in whatever order the dependency
+    // list held them, and a pointer outliving the pick manager crashed the run after its last test.
+    Pointer::setWorldTargetCheck(nullptr);
+    DependencyManager::destroy<PointerManager>();
+    DependencyManager::destroy<PickManager>();
+}
+
 void WorldPointerTests::init() {
     Pointer::setWorldTargetCheck([](const QUuid& entityID) { return entityID == WORLDS_ENTITY; });
 }
