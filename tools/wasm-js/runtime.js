@@ -75,6 +75,41 @@
         host.log(LOG_ERROR, what + ": " + describeError(e));
     }
 
+    // --- text another computer gives, for one printed line ---------------------------------------------------
+    // the engine's own rule (libraries/shared SanitizeText.cpp, sanitizeTextOneLine), by code point: a line break or a
+    // tab becomes a space; control, bidi, separator, zero-width, tag and extra variation-selector characters and lone
+    // halves of a pair are dropped; at most `max` code points kept when max > 0
+    function sanitizeTextOneLine(text, max) {
+        text = String(text);
+        var out = "", kept = 0, lastWasSelector = false;
+        for (var i = 0; i < text.length; ) {
+            var u = text.codePointAt(i);
+            i += u > 0xffff ? 2 : 1;
+            var selector = u >= 0xfe00 && u <= 0xfe0f;
+            var add = null;
+            if (u === 0x0a || u === 0x09) {
+                add = " ";
+            } else if (u < 0x20 || (u >= 0x7f && u < 0xa0) ||
+                       (u >= 0x202a && u <= 0x202e) || (u >= 0x2066 && u <= 0x2069) || u === 0x200e || u === 0x200f ||
+                       u === 0x061c || u === 0x2028 || u === 0x2029 ||
+                       (u >= 0x200b && u <= 0x200d) || u === 0x2060 || u === 0xfeff || (u >= 0x2061 && u <= 0x2064) ||
+                       (u >= 0x206a && u <= 0x206f) || (u >= 0xfff9 && u <= 0xfffb) || u === 0x180e ||
+                       u === 0x00ad || u === 0x115f || u === 0x1160 || u === 0x3164 || u === 0xffa0 ||
+                       (u >= 0xd800 && u <= 0xdfff) || (u >= 0xe0000 && u <= 0xe007f) || (u >= 0xe0100 && u <= 0xe01ef) ||
+                       (selector && lastWasSelector)) {
+                continue;
+            } else {
+                add = String.fromCodePoint(u);
+            }
+            out += add;
+            lastWasSelector = selector;
+            if (max > 0 && ++kept >= max) {
+                break;
+            }
+        }
+        return out;
+    }
+
     // --- signals -----------------------------------------------------------------------------------------------
     var connections = new Map(); // connection id -> signal record
 
@@ -307,6 +342,14 @@
         Object.defineProperty(object, name, { value: fn, writable: true, enumerable: true, configurable: true });
     }
 
+    // A method added here by hand around a host method: defined only when the host's description lists that host
+    // method (`listed`, the set of its method names), so one the description leaves out is as absent as the rest
+    function defineWrapper(object, listed, name, hostName, fn) {
+        if (listed.has(hostName)) {
+            defineMethod(object, name, fn);
+        }
+    }
+
     // A list of IDs as QtScript reads one (qVectorQUuidFromScriptValue, qVectorEntityItemIDFromScriptValue): each
     // element's text; no list at all for a value that is not an array
     function idList(items) {
@@ -314,9 +357,9 @@
     }
 
     // setIgnoreItems and setIncludeItems take the lists as QScriptValues; the host's ...Vector forms take lists
-    function itemListForms(object) {
+    function itemListForms(object, listed) {
         ["setIgnoreItems", "setIncludeItems"].forEach(function (name) {
-            defineMethod(object, name, function (uid, items) {
+            defineWrapper(object, listed, name, name + "Vector", function (uid, items) {
                 return host.call(object, name + "Vector", [uid, idList(items)]);
             });
         });
@@ -324,18 +367,18 @@
 
     // What the QtScript engine added to an object as native functions, which the description cannot list
     var extraMembers = {
-        "AssetScriptingInterface": function (assets) {
+        "AssetScriptingInterface": function (assets, listed) {
             // the host's forms take (values..., callback); a script may give a scope with the callback, as on QtScript
             ["getAsset", "putAsset", "deleteAsset", "resolveAsset", "decompressData", "compressData", "queryCacheMeta",
              "loadFromCache"].forEach(function (name) {
-                defineMethod(assets, name, function (options, scopeOrCallback, methodOrName) {
+                defineWrapper(assets, listed, name, name, function (options, scopeOrCallback, methodOrName) {
                     return host.call(assets, name, [options, oneShot(scopedCallback(scopeOrCallback, methodOrName, arguments.length > 2))]);
                 });
             });
-            defineMethod(assets, "getCacheStatus", function (scopeOrCallback, methodOrName) {
+            defineWrapper(assets, listed, "getCacheStatus", "getCacheStatus", function (scopeOrCallback, methodOrName) {
                 return host.call(assets, "getCacheStatus", [oneShot(scopedCallback(scopeOrCallback, methodOrName, arguments.length > 1))]);
             });
-            defineMethod(assets, "saveToCache", function (first, second, third, fourth, fifth) {
+            defineWrapper(assets, listed, "saveToCache", "saveToCache", function (first, second, third, fourth, fifth) {
                 if (arguments.length >= 4) { // (url, data, metadata, scope[, callback])
                     return host.call(assets, "saveToCache", [first, second, third, oneShot(scopedCallback(fourth, fifth, arguments.length > 4))]);
                 }
@@ -344,7 +387,7 @@
             // the forms with a callback alone call it with Assets as this (jsBindCallback(thisObject(), callback))
             [["uploadData", 1], ["downloadData", 1], ["setMapping", 2], ["getMapping", 1], ["setBakingEnabled", 2]].forEach(function (entry) {
                 var name = entry[0], callbackIndex = entry[1];
-                defineMethod(assets, name, function () {
+                defineWrapper(assets, listed, name, name, function () {
                     var args = Array.prototype.slice.call(arguments);
                     if (typeof args[callbackIndex] === "function") {
                         args[callbackIndex] = oneShot(scopedCallback(assets, args[callbackIndex], true));
@@ -353,22 +396,22 @@
                 });
             });
         },
-        "AvatarManager": function (avatars) {
+        "AvatarManager": function (avatars, listed) {
             // findRayIntersection(ray, include, discard, pickAgainstMesh) takes the lists as QScriptValues; the host's
             // findRayIntersectionVector takes them as lists
-            defineMethod(avatars, "findRayIntersection", function (ray, include, discard, pickAgainstMesh) {
+            defineWrapper(avatars, listed, "findRayIntersection", "findRayIntersectionVector", function (ray, include, discard, pickAgainstMesh) {
                 return host.call(avatars, "findRayIntersectionVector", [ray, idList(include), idList(discard),
                     pickAgainstMesh === undefined ? true : !!pickAgainstMesh]);
             });
             // setAvatarSortCoefficient(name, value) takes a number as a QScriptValue, and ignores anything else
-            defineMethod(avatars, "setAvatarSortCoefficient", function (name, value) {
+            defineWrapper(avatars, listed, "setAvatarSortCoefficient", "setAvatarSortCoefficientValue", function (name, value) {
                 if (typeof value === "number") {
                     return host.call(avatars, "setAvatarSortCoefficientValue", [name, value]);
                 }
             });
         },
-        "Overlays": function (overlays) {
-            defineMethod(overlays, "findRayIntersection", function (ray, precisionPicking, include, discard, visibleOnly, collidableOnly) {
+        "Overlays": function (overlays, listed) {
+            defineWrapper(overlays, listed, "findRayIntersection", "findRayIntersectionVector", function (ray, precisionPicking, include, discard, visibleOnly, collidableOnly) {
                 return host.call(overlays, "findRayIntersectionVector", [ray, !!precisionPicking, idList(include), idList(discard),
                     !!visibleOnly, !!collidableOnly]);
             });
@@ -377,19 +420,18 @@
         "RayPickScriptingInterface": itemListForms,
         "LaserPointerScriptingInterface": itemListForms,
         "PointerScriptingInterface": itemListForms,
-        "EntityScriptingInterface": function (entities) {
+        "EntityScriptingInterface": function (entities, listed) {
             // findRayIntersection with lists: the QtScript form takes them as QScriptValues, so a module's call would
             // reach the shorter form and drop them; the host's findRayIntersectionVector takes them as lists
-            if (typeof entities.findRayIntersectionVector === "function") {
-                defineMethod(entities, "findRayIntersection", function (ray, precisionPicking, include, discard, visibleOnly, collidableOnly) {
-                    return host.call(entities, "findRayIntersectionVector",
-                        [ray, !!precisionPicking, idList(include), idList(discard), !!visibleOnly, !!collidableOnly]);
-                });
-            }
+            defineWrapper(entities, listed, "findRayIntersection", "findRayIntersectionVector",
+                          function (ray, precisionPicking, include, discard, visibleOnly, collidableOnly) {
+                return host.call(entities, "findRayIntersectionVector",
+                    [ray, !!precisionPicking, idList(include), idList(discard), !!visibleOnly, !!collidableOnly]);
+            });
             // queryPropertyMetadata(id, property, callback) or (id, property, scope, method): the host's form takes a
             // callback called with (error, result); the error becomes an Error carrying its fields, as QtScript's
             // makeError made it, and the checks QtScript made before asking are made here
-            defineMethod(entities, "queryPropertyMetadata", function (entityID, property, scopeOrCallback, methodOrName) {
+            defineWrapper(entities, listed, "queryPropertyMetadata", "queryPropertyMetadata", function (entityID, property, scopeOrCallback, methodOrName) {
                 var name = String(property);
                 var callback = scopedCallback(scopeOrCallback, methodOrName, arguments.length > 3);
                 if (typeof callback !== "function") {
@@ -410,16 +452,13 @@
                 }]);
             });
             // getMultipleEntityProperties(ids, properties): one getEntityProperties per id
-            Object.defineProperty(entities, "getMultipleEntityProperties", {
-                value: function (ids, properties) {
-                    var list = Array.isArray(ids) ? ids : [ids];
-                    var out = [];
-                    for (var i = 0; i < list.length; i++) {
-                        out.push(properties === undefined ? entities.getEntityProperties(list[i]) : entities.getEntityProperties(list[i], properties));
-                    }
-                    return out;
-                },
-                writable: true, enumerable: true, configurable: true
+            defineWrapper(entities, listed, "getMultipleEntityProperties", "getEntityProperties", function (ids, properties) {
+                var list = Array.isArray(ids) ? ids : [ids];
+                var out = [];
+                for (var i = 0; i < list.length; i++) {
+                    out.push(properties === undefined ? entities.getEntityProperties(list[i]) : entities.getEntityProperties(list[i], properties));
+                }
+                return out;
             });
         }
     };
@@ -446,14 +485,19 @@
             // nothing but its name, so there is nothing to call either way; this only names the refusal
             object = refusedStandIn(object.refusedName, object);
         }
+        // the twins and the members added by hand follow the description: one whose host method it leaves out is
+        // not defined, so it reads as undefined like any other member the description doesn't list
+        var listed = new Set((description.methods || []).map(function (member) { return member.name; }));
         var twins = methodTwins[className];
         if (twins) {
             Object.keys(twins).forEach(function (name) {
-                Object.defineProperty(object, name, { value: makeMethod(twins[name]), writable: true, enumerable: true, configurable: true });
+                if (listed.has(twins[name])) {
+                    defineMethod(object, name, makeMethod(twins[name]));
+                }
             });
         }
         if (extraMembers[className]) {
-            extraMembers[className](object);
+            extraMembers[className](object, listed);
         }
         if (isGlobal) {
             globalObjects.set(handle, object);
@@ -1396,7 +1440,8 @@
             // a call from another client or the server: only what the script lists as remotelyCallable
             var callable = Array.isArray(object.remotelyCallable) && object.remotelyCallable.indexOf(method) >= 0;
             if (!callable) {
-                host.log(LOG_PRINT, "Method [ " + method + " ] not remotely callable.");
+                // the name is the other computer's own text: one line, nothing invisible, at most 80 code points
+                host.log(LOG_PRINT, "Method [ " + sanitizeTextOneLine(method, 80) + " ] not remotely callable.");
                 return undefined;
             }
         }
@@ -1421,6 +1466,10 @@
     // --- start and stop -------------------------------------------------------------------------------------------------
     function start() {
         var program = host.call(Script, "scriptSource", []);
+        if (!program) {
+            // the host refused (the script's world was left as it began): nothing to run, and the host has said why
+            return;
+        }
         fileName = program.fileName;
         if (!program.source) {
             return; // an entities engine: the scripts arrive through entityLoad
