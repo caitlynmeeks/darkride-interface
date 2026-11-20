@@ -128,6 +128,8 @@ void setWorldAddress(const char* address) {
 // a world counts as local only once its server answered: connected, as the client is once it is in
 void setWorld(const char* address) {
     setWorldAddress(address);
+    // as NodeList does when the server's list arrives: the connection's copy begins, then the handler is connected
+    DependencyManager::get<NodeList>()->getDomainHandler().takeDomainList();
     DependencyManager::get<NodeList>()->getDomainHandler().setIsConnected(true);
 }
 
