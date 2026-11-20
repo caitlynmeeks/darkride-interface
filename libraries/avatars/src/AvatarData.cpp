@@ -15,6 +15,7 @@
 #include <ContentAddresses.h>
 
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <cstring>
 #include <stdint.h>
@@ -2255,33 +2256,54 @@ const QUrl& AvatarData::getSkeletonModelURL() const {
 
 QByteArray AvatarData::packSkeletonData() const {
     // Send an avatar trait packet with the skeleton data before the mesh is loaded
-    int avatarDataSize = 0;
     QByteArray avatarDataByteArray;
     _avatarSkeletonDataLock.withReadLock([&] {
+        // The name table is the joints' names as UTF-8, its length the bytes sent; each joint's start and length count
+        // characters in it, as the receiving side reads it (QString::fromUtf8 over the table, then mid).
+        QString stringTable;
+        for (const auto& joint : _avatarSkeletonData) {
+            stringTable += joint.jointName;
+        }
+        QByteArray names = stringTable.toUtf8();
+
+        // The header holds the joint count and the table's length in fields of fixed width, and a trait has a size
+        // limit. A skeleton that doesn't fit them goes as an empty one (no joints), as before the model loads. The
+        // header, the buffer and the loops below all take their counts from numJoints and names.
+        const size_t fullSize = sizeof(AvatarSkeletonTrait::Header) +
+                                _avatarSkeletonData.size() * sizeof(AvatarSkeletonTrait::JointData) + (size_t)names.size();
+        const bool fits =
+            _avatarSkeletonData.size() <= std::numeric_limits<decltype(AvatarSkeletonTrait::Header::numJoints)>::max() &&
+            (size_t)names.size() <= std::numeric_limits<decltype(AvatarSkeletonTrait::Header::stringTableLength)>::max() &&
+            fullSize <= (size_t)AvatarTraits::MAXIMUM_TRAIT_SIZE;
+        if (!fits) {
+            qCWarning(avatars) << "The avatar's skeleton (" << _avatarSkeletonData.size() << "joints," << names.size()
+                               << "bytes of joint names) is larger than the skeleton trait holds; it is sent without joints";
+            names.clear();
+        }
+        const size_t numJoints = fits ? _avatarSkeletonData.size() : 0;
+        const size_t tableLength = (size_t)names.size();
+
         // Add header
         AvatarSkeletonTrait::Header header;
         header.maxScaleDimension = 0.0f;
         header.maxTranslationDimension = 0.0f;
-        header.numJoints = (uint8_t)_avatarSkeletonData.size();
-        header.stringTableLength = 0;
+        header.numJoints = (uint8_t)numJoints;
+        header.stringTableLength = (uint16_t)tableLength;
 
-        for (size_t i = 0; i < _avatarSkeletonData.size(); i++) {
-            header.stringTableLength += (uint16_t)_avatarSkeletonData[i].jointName.size();
+        for (size_t i = 0; i < numJoints; i++) {
             auto& translation = _avatarSkeletonData[i].defaultTranslation;
             header.maxTranslationDimension = std::max(header.maxTranslationDimension, std::max(std::max(translation.x, translation.y), translation.z));
             header.maxScaleDimension = std::max(header.maxScaleDimension, _avatarSkeletonData[i].defaultScale);
         }
 
-        const int byteArraySize = (int)sizeof(AvatarSkeletonTrait::Header) + (int)(header.numJoints * sizeof(AvatarSkeletonTrait::JointData)) + header.stringTableLength;
-        avatarDataByteArray = QByteArray(byteArraySize, 0);
+        const size_t byteArraySize = sizeof(AvatarSkeletonTrait::Header) + numJoints * sizeof(AvatarSkeletonTrait::JointData) + tableLength;
+        avatarDataByteArray = QByteArray((int)byteArraySize, 0);
         unsigned char* destinationBuffer = reinterpret_cast<unsigned char*>(avatarDataByteArray.data());
-        const unsigned char* const startPosition = destinationBuffer;
 
         memcpy(destinationBuffer, &header, sizeof(header));
         destinationBuffer += sizeof(AvatarSkeletonTrait::Header);
 
-        QString stringTable = "";
-        for (size_t i = 0; i < _avatarSkeletonData.size(); i++) {
+        for (size_t i = 0; i < numJoints; i++) {
             AvatarSkeletonTrait::JointData jdata;
             jdata.boneType = _avatarSkeletonData[i].boneType;
             jdata.parentIndex = _avatarSkeletonData[i].parentIndex;
@@ -2291,17 +2313,13 @@ QByteArray AvatarData::packSkeletonData() const {
             jdata.jointIndex = (uint16_t)i;
             jdata.stringStart = (uint16_t)_avatarSkeletonData[i].stringStart;
             jdata.stringLength = (uint8_t)_avatarSkeletonData[i].stringLength;
-            stringTable += _avatarSkeletonData[i].jointName;
             memcpy(destinationBuffer, &jdata, sizeof(AvatarSkeletonTrait::JointData));
             destinationBuffer += sizeof(AvatarSkeletonTrait::JointData);
         }
 
-        memcpy(destinationBuffer, stringTable.toUtf8(), header.stringTableLength);
-        destinationBuffer += header.stringTableLength;
-
-        avatarDataSize = destinationBuffer - startPosition;
+        memcpy(destinationBuffer, names.constData(), tableLength);
     });
-    return avatarDataByteArray.left(avatarDataSize);
+    return avatarDataByteArray;
 }
 
 void AvatarData::unpackSkeletonData(const QByteArray& data) {
