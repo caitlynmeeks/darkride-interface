@@ -2396,19 +2396,9 @@ QString AvatarSkeletonTrait::refusal(const QByteArray& data) {
     if (tableAt + tableLength > size) {
         return QStringLiteral("a skeleton whose joints or names run past its end");
     }
-    // the table is read with QString::fromUtf8, then each name as a piece of it counted in characters: every byte that
-    // doesn't continue a UTF-8 sequence gives at least one character (a bad one gives U+FFFD), so a piece inside that
-    // count is inside the string the app reads; a leading byte-order mark gives none
-    const unsigned char* table = bytes + tableAt;
-    int tableChars = 0;
-    for (int i = 0; i < tableLength; i++) {
-        if ((table[i] & 0xC0) != 0x80) {
-            tableChars++;
-        }
-    }
-    if (tableLength >= 3 && table[0] == 0xEF && table[1] == 0xBB && table[2] == 0xBF) {
-        tableChars--;
-    }
+    // the table is read with QString::fromUtf8, then each name as a piece of it counted in the string's own units:
+    // counted here with the same decoder, so a name the reader takes whole is never refused
+    const int tableChars = (int)QString::fromUtf8(reinterpret_cast<const char*>(bytes + tableAt), tableLength).size();
     for (int joint = 0; joint < numJoints; joint++) {
         JointData record;
         memcpy(&record, bytes + sizeof(Header) + joint * sizeof(JointData), sizeof(JointData));
