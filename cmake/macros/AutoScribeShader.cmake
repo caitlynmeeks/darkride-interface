@@ -124,7 +124,17 @@ macro(AUTOSCRIBE_SHADER)
     # determining the type of shader from the filename)
     set(SHADER_NAME_FILE "${SHADER_SCRIBED}.name")
     file(TO_CMAKE_PATH "${SHADER_SCRIBED}" SHADER_SCRIBED)
-    file(WRITE "${SHADER_SCRIBED}.name" "${SHADER_NAME}.${SHADER_TYPE}")
+    # Written only when its text changes: the name files are listed in shaders.qrc, so a new file time on every
+    # configure made the whole shader resource (qrc_shaders.cpp, about 60 MB) generate and compile again after every
+    # cmake run, and everything linking the shaders library relink.
+    set(SHADER_NAME_TEXT "${SHADER_NAME}.${SHADER_TYPE}")
+    set(SHADER_NAME_ON_DISK "")
+    if (EXISTS "${SHADER_SCRIBED}.name")
+        file(READ "${SHADER_SCRIBED}.name" SHADER_NAME_ON_DISK)
+    endif()
+    if (NOT "${SHADER_NAME_ON_DISK}" STREQUAL "${SHADER_NAME_TEXT}")
+        file(WRITE "${SHADER_SCRIBED}.name" "${SHADER_NAME_TEXT}")
+    endif()
     AUTOSCRIBE_APPEND_QRC("${SHADER_COUNT}/name" "${SHADER_NAME_FILE}")
 
     if (USE_GLES)
