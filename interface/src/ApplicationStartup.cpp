@@ -25,6 +25,7 @@
 #include "ApplicationConstants.h"
 #include "ClientOptions.h"
 #include "graphics/GraphicsBackendChoice.h"
+#include <gpu/BackendChoice.h>
 #include "DeadlockWatchdog.h"
 #include <thread>
 #include <glm/glm.hpp>
@@ -1834,63 +1835,31 @@ OffscreenGLCanvas* _chromiumShareContext { nullptr };
 Q_GUI_EXPORT void qt_gl_set_global_share_context(QOpenGLContext *context);
 Q_GUI_EXPORT QOpenGLContext *qt_gl_global_share_context();
 
-void Application::initializeGL() {
-    qCDebug(interfaceapp) << "Created Display Window.";
-
-
-    // initialize glut for shape drawing; Qt apparently initializes it on OS X
-    if (_isGLInitialized) {
-        return;
-    } else {
-        _isGLInitialized = true;
-    }
-
-    _glWidget->windowHandle()->setFormat(getDefaultOpenGLSurfaceFormat());
-
-    // When loading QtWebEngineWidgets, it creates a global share context on startup.
-    // We have to account for this possibility by checking here for an existing
-    // global share context
-    auto globalShareContext = qt_gl_global_share_context();
-
-    // Build a shared canvas / context for the Chromium processes
-    if (!globalShareContext) {
-        StartupProfiler::Scope step("initializeGL: Chromium share context");
-        // Chromium rendering uses some GL functions that prevent nSight from capturing
-        // frames, so we only create the shared context if nsight is NOT active.
-        if (!nsightActive()) {
-            _chromiumShareContext = new OffscreenGLCanvas();
-            _chromiumShareContext->setObjectName("ChromiumShareContext");
-            auto format =QSurfaceFormat::defaultFormat();
+// Chromium's share context, the process's global share context (initializeGL, initializeViewWithoutOpenGL)
+static QOpenGLContext* makeChromiumShareContext() {
+    _chromiumShareContext = new OffscreenGLCanvas();
+    _chromiumShareContext->setObjectName("ChromiumShareContext");
+    auto format =QSurfaceFormat::defaultFormat();
 #ifdef Q_OS_MACOS
-            // On mac, the primary shared OpenGL context must be a 3.2 core context,
-            // or chromium flips out and spews error spam (but renders fine)
-            format.setMajorVersion(3);
-            format.setMinorVersion(2);
+    // On mac, the primary shared OpenGL context must be a 3.2 core context,
+    // or chromium flips out and spews error spam (but renders fine)
+    format.setMajorVersion(3);
+    format.setMinorVersion(2);
 #endif
-            _chromiumShareContext->setFormat(format);
-            _chromiumShareContext->create();
-            if (!_chromiumShareContext->makeCurrent()) {
-                qCWarning(interfaceapp, "Unable to make chromium shared context current");
-            }
-            globalShareContext = _chromiumShareContext->getContext();
-            qt_gl_set_global_share_context(globalShareContext);
-            _chromiumShareContext->doneCurrent();
-        }
+    _chromiumShareContext->setFormat(format);
+    _chromiumShareContext->create();
+    if (!_chromiumShareContext->makeCurrent()) {
+        qCWarning(interfaceapp, "Unable to make chromium shared context current");
     }
+    QOpenGLContext* globalShareContext = _chromiumShareContext->getContext();
+    qt_gl_set_global_share_context(globalShareContext);
+    _chromiumShareContext->doneCurrent();
+    return globalShareContext;
+}
 
-
-    {
-        StartupProfiler::Scope step("initializeGL: window context");
-        _glWidget->createContext(globalShareContext);
-
-        if (!_glWidget->makeCurrent()) {
-            qCWarning(interfaceapp, "Unable to make window context current");
-        }
-
-        // Populate the global OpenGL context based on the information for the primary window GL context
-        gl::ContextInfo::get(true);
-    }
-
+// The web views' switches, read with an OpenGL context current (initializeGL: the view's; initializeViewWithoutOpenGL:
+// the QML share context)
+static void setWebViewSwitches() {
     QStringList chromiumFlags;
     // HACK: re-expose mic and camera to prevent crash on domain-change in chromium's media::FakeAudioInputStream::ReadAudioFromSource()
     // This isn't necessary because there's a permission popup when the webcam is requested 
@@ -1928,6 +1897,57 @@ void Application::initializeGL() {
     if (!chromiumFlags.empty()) {
         qputenv("QTWEBENGINE_CHROMIUM_FLAGS", chromiumFlags.join(' ').toLocal8Bit());
     }
+}
+
+void Application::initializeGL() {
+    qCDebug(interfaceapp) << "Created Display Window.";
+
+
+    // initialize glut for shape drawing; Qt apparently initializes it on OS X
+    if (_isGLInitialized) {
+        return;
+    } else {
+        _isGLInitialized = true;
+    }
+
+    // Another graphics backend than OpenGL chosen for the 3D view at start-up (gpu/BackendChoice.h): the view's start
+    // is initializeViewWithoutOpenGL's. false = that backend could not start and has left nothing behind: the lines
+    // below run as on every other launch. With OpenGL the record is empty and this is one test.
+    if (gpu::backendChoice().startBackend && initializeViewWithoutOpenGL()) {
+        return;
+    }
+
+    _glWidget->windowHandle()->setFormat(getDefaultOpenGLSurfaceFormat());
+
+    // When loading QtWebEngineWidgets, it creates a global share context on startup.
+    // We have to account for this possibility by checking here for an existing
+    // global share context
+    auto globalShareContext = qt_gl_global_share_context();
+
+    // Build a shared canvas / context for the Chromium processes
+    if (!globalShareContext) {
+        StartupProfiler::Scope step("initializeGL: Chromium share context");
+        // Chromium rendering uses some GL functions that prevent nSight from capturing
+        // frames, so we only create the shared context if nsight is NOT active.
+        if (!nsightActive()) {
+            globalShareContext = makeChromiumShareContext();
+        }
+    }
+
+
+    {
+        StartupProfiler::Scope step("initializeGL: window context");
+        _glWidget->createContext(globalShareContext);
+
+        if (!_glWidget->makeCurrent()) {
+            qCWarning(interfaceapp, "Unable to make window context current");
+        }
+
+        // Populate the global OpenGL context based on the information for the primary window GL context
+        gl::ContextInfo::get(true);
+    }
+
+    setWebViewSwitches();
 
     if (!globalShareContext) {
         globalShareContext = _glWidget->qglContext();
@@ -1961,6 +1981,53 @@ void Application::initializeGL() {
         StartupProfiler::Scope step("initializeGL: GPU context and render thread (GraphicsEngine::initializeGPU)");
         _graphicsEngine.initializeGPU(_glWidget);
     }
+}
+
+// The view's start when another graphics backend than OpenGL was chosen for it (gpu/BackendChoice.h). The UI keeps
+// OpenGL exactly as initializeGL makes it (Chromium's share context, the QML share context); only the 3D view
+// differs: no OpenGL context, the chosen backend's surface on its window. The backend is tried FIRST, before any
+// context is made, so a start that fails leaves the launch as it was: the record is emptied, the view is as before,
+// and initializeGL carries on with OpenGL.
+bool Application::initializeViewWithoutOpenGL() {
+    gpu::BackendChoice& choice = gpu::backendChoice();
+    {
+        StartupProfiler::Scope step("initializeGL: the view's graphics backend in place of OpenGL");
+        _glWidget->makeViewWithoutOpenGL();
+        gpu::ViewWindowHooks hooks;
+        if (!choice.startBackend(_glWidget->windowHandle(), hooks)) {
+            _glWidget->endViewWithoutOpenGL();
+            choice = gpu::BackendChoice();
+            graphics::backendCouldNotStart();
+            return false;
+        }
+        _glWidget->setViewWindowHooks(std::move(hooks.windowGoing), std::move(hooks.windowCame));
+    }
+
+    auto globalShareContext = qt_gl_global_share_context();
+    if (!globalShareContext) {
+        // (made under nsight too: here no view context can stand in as the global share context)
+        StartupProfiler::Scope step("initializeGL: Chromium share context");
+        globalShareContext = makeChromiumShareContext();
+    }
+    {
+        StartupProfiler::Scope step("initializeGL: QML share context");
+        _qmlShareContext = new OffscreenGLCanvas();
+        _qmlShareContext->setObjectName("QmlShareContext");
+        _qmlShareContext->create(globalShareContext);
+        if (!_qmlShareContext->makeCurrent()) {
+            qCWarning(interfaceapp, "Unable to make QML shared context current");
+        }
+        // what initializeGL reads with the view's context current, read with this one
+        gl::ContextInfo::get(true);
+        setWebViewSwitches();
+        OffscreenQmlSurface::setSharedContext(_qmlShareContext->getContext());
+        _qmlShareContext->doneCurrent();
+    }
+    {
+        StartupProfiler::Scope step("initializeGL: GPU context and render thread (GraphicsEngine::initializeGPU)");
+        _graphicsEngine.initializeGPU(_glWidget);
+    }
+    return true;
 }
 
 // The display plug-ins' start, with the first frame: the plug-ins themselves are the Display's (Display.cpp).

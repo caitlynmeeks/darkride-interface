@@ -1,0 +1,64 @@
+//
+//  BackendChoice.h
+//  libraries/gpu/src/gpu
+//
+//  Created by rendering (Darkride) on 2026-11-20.
+//  Copyright 2026 Darkride contributors.
+//
+//  Distributed under the MIT License.
+//
+//  Which graphics backend draws the 3D view in this run, as start-up decided it. One record, made empty. With
+//  OpenGL (every run unless another backend was asked for and found, interface/src/graphics/GraphicsBackendChoice)
+//  it stays empty, and the start-up code that tests it runs the lines it always ran. Another backend fills it once,
+//  in main(), before the Application exists and before any thread that reads it; nothing writes it afterwards except
+//  the start-up fallback, on the main thread, before the graphics engine starts. There is no test of it per frame or
+//  per draw anywhere: the choice is which backend object and which display plugins start-up made.
+//
+//  The record names no backend's types, so the files that test it include no backend's headers.
+//
+#ifndef hifi_gpu_BackendChoice_h
+#define hifi_gpu_BackendChoice_h
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
+
+class DisplayPlugin;
+class QWindow;
+
+namespace gpu {
+
+// What a view without an OpenGL context needs to hear from its widget (gl/GLWidget.h): Qt takes the view's native
+// window away (a dock joining the main window makes Qt replace it), and the view has its next one. Main thread.
+struct ViewWindowHooks {
+    std::function<void()> windowGoing;
+    std::function<void(QWindow*)> windowCame;
+};
+
+// For the once-a-second stall report (interface/src/DeadlockWatchdog.cpp): how far the view's presents have got.
+struct PresentProgress {
+    uint64_t presentsDone { 0 };
+    bool loopIdle { false };
+};
+
+struct BackendChoice {
+    // Start the backend for this view: its device, its surface on the view's window, and the gpu::Context's backend
+    // type. Called once from Application::initializeGL, before the view would get its OpenGL context. false = it
+    // could not start, and has left nothing behind: the caller empties the record and the view starts on OpenGL.
+    // Fills the hooks the view's widget calls from then on.
+    std::function<bool(QWindow* viewWindow, ViewWindowHooks& hooks)> startBackend;
+
+    // The display plugins for that backend, initialized, in place of the OpenGL ones (getDisplayPlugins).
+    std::function<std::vector<std::shared_ptr<DisplayPlugin>>()> makeDisplayPlugins;
+
+    // The presents' progress on that backend's display path. Reads atomics only; any thread.
+    std::function<PresentProgress()> presentProgress;
+};
+
+// The process's one record. Empty unless another backend than OpenGL was chosen at start-up.
+BackendChoice& backendChoice();
+
+}   // namespace gpu
+
+#endif // hifi_gpu_BackendChoice_h

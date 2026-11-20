@@ -144,6 +144,7 @@ public:
     Q_INVOKABLE QString getUserAgent();
 
     void initializeGL();
+    bool initializeViewWithoutOpenGL();   // the view on another graphics backend (gpu/BackendChoice.h); ApplicationStartup.cpp
     void initializeDisplayPlugins();
     void initializeRenderEngine();
     void initializeUi();

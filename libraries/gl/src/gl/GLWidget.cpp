@@ -28,6 +28,9 @@
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include "GLLogging.h"
 #endif
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_WIN)
+#include <QtGui/QPlatformSurfaceEvent>   // the view without OpenGL: its window's two moments (event())
+#endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_MACOS)
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
@@ -85,20 +88,65 @@ void GLWidget::createContext(QOpenGLContext* shareContext) {
 }
 
 void GLWidget::swapBuffers() {
+    if (!_context) {
+        return;   // the view without OpenGL (makeViewWithoutOpenGL)
+    }
     _context->swapBuffers();
 }
 
 bool GLWidget::makeCurrent() {
+    if (!_context) {
+        return false;   // the view without OpenGL
+    }
     gl::Context::makeCurrent(_context->qglContext(), windowHandle());
     return _context->makeCurrent();
 }
 
 QOpenGLContext* GLWidget::qglContext() {
-    return _context->qglContext();
+    return _context ? _context->qglContext() : nullptr;
 }
 
 void GLWidget::doneCurrent() {
+    if (!_context) {
+        return;   // the view without OpenGL
+    }
     _context->doneCurrent();
+}
+
+void GLWidget::makeViewWithoutOpenGL() {
+    _viewWithoutOpenGL = true;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_MACOS)
+    // makeWindowAnOpenGLSurface's sequence, for a Metal surface: the QWindow object stays, and with it every
+    // windowHandle() the callers hold; its native side is made again. Main thread, with no present under way
+    // (before the present thread exists, or under the view-change guard).
+    QWindow* window = windowHandle();
+    if (!window) {
+        winId();
+        window = windowHandle();
+    }
+    _remakingWindow = true;
+    window->destroy();
+    window->setSurfaceType(QSurface::MetalSurface);
+    window->create();
+    window->setVisible(true);   // destroy() hid it and create() does not show it again
+    winId();                    // the widget dropped its window id when the surface went: taken again
+    _remakingWindow = false;
+    qCDebug(glLogging) << "view window made again as a Metal surface, no OpenGL context:" << window->surfaceType();
+#else
+    // the window stays as Qt made it: its native handle exists before a surface is asked for on it
+    winId();
+#endif
+}
+
+void GLWidget::setViewWindowHooks(std::function<void()> windowGoing, std::function<void(QWindow*)> windowCame) {
+    _viewWindowGoing = std::move(windowGoing);
+    _viewWindowCame = std::move(windowCame);
+}
+
+void GLWidget::endViewWithoutOpenGL() {
+    _viewWithoutOpenGL = false;
+    _viewWindowGoing = nullptr;
+    _viewWindowCame = nullptr;
 }
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -137,6 +185,26 @@ void GLWidget::makeWindowAnOpenGLSurface() {
 
 #endif
 bool GLWidget::event(QEvent* event) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_WIN)
+    // The view without OpenGL (makeViewWithoutOpenGL): the two moments of the macOS branch below. The window stays
+    // as Qt made it here, so nothing is made again: the old surface is let go, the new handle's surface is taken.
+    // With OpenGL (every launch unless another backend was chosen at start-up) this is one test of a bool.
+    if (_viewWithoutOpenGL && !_remakingWindow) {
+        if (event->type() == QEvent::PlatformSurface) {
+            if (static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+                qCDebug(glLogging) << "view window about to be destroyed: its surface is let go";
+                if (_viewWindowGoing) {
+                    _viewWindowGoing();
+                }
+            }
+        } else if (event->type() == QEvent::WinIdChange && windowHandle()) {
+            qCDebug(glLogging) << "view window replaced: its surface is taken";
+            if (_viewWindowCame) {
+                _viewWindowCame(windowHandle());
+            }
+        }
+    }
+#endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_MACOS)
     if (_context && !_remakingWindow) {
         if (event->type() == QEvent::PlatformSurface) {
@@ -155,6 +223,25 @@ bool GLWidget::event(QEvent* event) {
                 makeWindowAnOpenGLSurface();
                 _context->replaceWindow(window);
                 qCDebug(glLogging) << "view window replaced under the context: taken";
+            }
+        }
+    } else if (_viewWithoutOpenGL && !_remakingWindow) {
+        // The view without OpenGL (makeViewWithoutOpenGL): the same two moments. With an OpenGL context this
+        // branch is never reached: the test above is the one that ran before it existed.
+        if (event->type() == QEvent::PlatformSurface) {
+            if (static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+                qCDebug(glLogging) << "view window about to be destroyed: its surface is let go";
+                if (_viewWindowGoing) {
+                    _viewWindowGoing();
+                }
+            }
+        } else if (event->type() == QEvent::WinIdChange && windowHandle()) {
+            // the new window: a Metal surface again, under the guard, then the surface on it is taken
+            gl::ViewChangeGuard guard(event->type());
+            makeViewWithoutOpenGL();
+            qCDebug(glLogging) << "view window replaced: its surface is taken";
+            if (_viewWindowCame) {
+                _viewWindowCame(windowHandle());
             }
         }
     }

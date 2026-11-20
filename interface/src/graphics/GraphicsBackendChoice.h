@@ -27,6 +27,11 @@ void chooseBackend(const QString& asked);
 // The one line every start-up log carries: "Graphics backend: OpenGL", or what a Vulkan probe found.
 QString backendChoiceLine();
 
+// A backend chosen in place of OpenGL could not start for the view (Application::initializeViewWithoutOpenGL): the
+// launch carries on with OpenGL, and the line says so. Main thread, start-up. (No backend is chosen in this step:
+// nothing calls it yet.)
+void backendCouldNotStart();
+
 }
 
 #endif // hifi_GraphicsBackendChoice_h

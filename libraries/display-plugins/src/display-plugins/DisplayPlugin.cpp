@@ -7,6 +7,7 @@
 //
 #include "DisplayPlugin.h"
 
+#include <gpu/BackendChoice.h>
 #include <plugins/PluginManager.h>
 
 #include "NullDisplayPlugin.h"
@@ -23,6 +24,11 @@ const QString& DisplayPlugin::MENU_PATH() {
 #if !defined(CUSTOM_DISPLAY_PLUGINS)
 // TODO migrate to a DLL model where plugins are discovered and loaded at runtime by the PluginManager class
 DisplayPluginList getDisplayPlugins() {
+    // (Start-up, once. A backend chosen in place of OpenGL brings its own display plugins, initialized; the OpenGL
+    // ones are then not made at all: gpu/BackendChoice.h)
+    if (const auto& makeDisplayPlugins = gpu::backendChoice().makeDisplayPlugins) {
+        return makeDisplayPlugins();
+    }
     DisplayPlugin* PLUGIN_POOL[] = {
         new Basic2DWindowOpenGLDisplayPlugin(),
         new DebugHmdDisplayPlugin(),

@@ -31,6 +31,11 @@ QString graphics::backendChoiceLine() {
     return choiceLine();
 }
 
+void graphics::backendCouldNotStart() {
+    choiceLine() = choiceLine() + QStringLiteral("; it could not start for the view: OpenGL");
+    qWarning().noquote() << choiceLine();
+}
+
 void graphics::chooseBackend(const QString& asked) {
     if (asked.isEmpty()) {
         return;   // nothing asked: OpenGL, and nothing of Vulkan is touched
