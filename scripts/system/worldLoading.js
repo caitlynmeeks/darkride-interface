@@ -508,7 +508,8 @@
                 moveWithinWorld("its viewpoint came " + (Date.now() - lastViewpointAt) + " ms before the start");
             }
         } else if (data.type === "started") {
-            if (way && way.starting && way.startId === String(data.id || "")) {
+            // said by who started the instance: the app's own scripts
+            if (way && way.starting && way.startId === String(data.id || "") && fromOwnScripts !== false) {
                 print("World loading: the new instance's server is up after " + (Date.now() - way.started) + " ms");
                 way.starting = false;
                 way.waitFrom = Date.now();
