@@ -444,7 +444,12 @@ void ScriptEngines::loadScripts() {
         if (_heldForReview.isEmpty()) {
             markSavedScriptsReviewed();   // nothing to ask: silent, and not asked again
         } else {
-            qCWarning(scriptengine) << _heldForReview.size() << "saved scripts wait for the visitor's review before they start:" << _heldForReview;
+            // a private file's address is cut for the log, as in the other script lines (ScriptEngine::addressForLog)
+            QStringList heldForLog;
+            for (const auto& held : _heldForReview) {
+                heldForLog << ScriptEngine::addressForLog(held);
+            }
+            qCWarning(scriptengine) << _heldForReview.size() << "saved scripts wait for the visitor's review before they start:" << heldForLog;
             emit savedScriptsNeedReview(_heldForReview);
         }
     }
