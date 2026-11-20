@@ -96,6 +96,7 @@ private slots:
     void testLanWorlds();
     void testWorldScriptReadsNoFiles();
     void testStrictWinsOverTheAllowList();
+    void testAnEntityScriptsErrorTextIsKeptShort();
 
 private:
     QTemporaryDir _dir;

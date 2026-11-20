@@ -532,6 +532,11 @@ public:
     void clearDebugLogWindow();
     int getNumRunningEntityScripts() const;
     bool getEntityScriptDetails(const EntityItemID& entityID, EntityScriptDetails &details) const;
+
+    /// The longest error text an entity script's details keep, in characters; a longer one is cut and ends in "…"
+    static const int MAX_ENTITY_SCRIPT_ERROR_INFO;
+    /// An error text as the details keep it: whole when it fits, else its beginning (never half a character) and "…"
+    static QString entityScriptErrorInfo(const QString& errorInfo);
     bool hasEntityScriptDetails(const EntityItemID& entityID) const;
 
     void setScriptEngines(QSharedPointer<ScriptEngines>& scriptEngines) { _scriptEngines = scriptEngines; }

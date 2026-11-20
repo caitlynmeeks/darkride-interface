@@ -1600,3 +1600,52 @@ void VerifiedSandboxTests::testStrictWinsOverTheAllowList() {
         QVERIFY2(!engine.worldIsLocal(), world);
     }
 }
+
+// An entity script's error text is kept whole when it fits in MAX_ENTITY_SCRIPT_ERROR_INFO characters; a longer one
+// is kept by its beginning and ends in "…", and no character is cut in half.
+void VerifiedSandboxTests::testAnEntityScriptsErrorTextIsKeptShort() {
+    const int max = ScriptEngine::MAX_ENTITY_SCRIPT_ERROR_INFO;
+    QCOMPARE(max, 4096);
+    const QString fits(max, 'a');
+    QCOMPARE(ScriptEngine::entityScriptErrorInfo(QString()), QString());
+    QCOMPARE(ScriptEngine::entityScriptErrorInfo("Error: no such thing"), QString("Error: no such thing"));
+    QCOMPARE(ScriptEngine::entityScriptErrorInfo(fits), fits);
+    const QString cut = ScriptEngine::entityScriptErrorInfo(fits + "b");
+    QCOMPARE(cut.size(), max);
+    QCOMPARE(cut, QString(max - 1, 'a') + QChar(0x2026));
+    // a pair (one character in two halves) that straddles the cut is left out whole
+    const QString pair = QString::fromUcs4(U"\U0001F600");
+    QCOMPARE(pair.size(), 2);
+    const QString straddles = QString(max - 2, 'a') + pair + "tail";
+    const QString cutBeforePair = ScriptEngine::entityScriptErrorInfo(straddles);
+    QCOMPARE(cutBeforePair, QString(max - 2, 'a') + QChar(0x2026));
+
+    // the details an engine keeps, set whole or by status
+    class Engine : public EntitiesEngine {
+    public:
+        QString kept(const EntityItemID& id) const {
+            EntityScriptDetails details;
+            return getEntityScriptDetails(id, details) ? details.errorInfo : QString("none");
+        }
+        void setWhole(const EntityItemID& id, const QString& errorInfo) {
+            EntityScriptDetails details;
+            details.status = EntityScriptStatus::ERROR_RUNNING_SCRIPT;
+            details.errorInfo = errorInfo;
+            setEntityScriptDetails(id, details);
+        }
+        void setByStatus(const EntityItemID& id, const QString& errorInfo) {
+            updateEntityScriptStatus(id, EntityScriptStatus::ERROR_RUNNING_SCRIPT, errorInfo);
+        }
+    } engine;
+    const QString huge(1024 * 1024, 'x');
+    const EntityItemID first(QUuid::createUuid());
+    const EntityItemID second(QUuid::createUuid());
+    engine.setWhole(first, huge);
+    QCOMPARE(engine.kept(first), QString(max - 1, 'x') + QChar(0x2026));
+    engine.setByStatus(second, huge);
+    QCOMPARE(engine.kept(second), QString(max - 1, 'x') + QChar(0x2026));
+    engine.setWhole(first, "short");
+    QCOMPARE(engine.kept(first), QString("short"));
+    engine.setByStatus(second, "short");
+    QCOMPARE(engine.kept(second), QString("short"));
+}
