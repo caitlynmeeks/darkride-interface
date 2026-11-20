@@ -37,7 +37,12 @@ class QNetworkAccessManager;
 ///
 /// The copies' suffix is not the shared disk cache's (.d), which counts and removes every .d file under its folder.
 /// Each account's folder has a size limit (oldest use first out), and only the most recently used accounts' folders are
-/// kept. Every function is safe from any thread (one lock).
+/// kept. The folders are the owner's only (or nothing is kept) and left out of the Mac's backups.
+///
+/// Every function is safe from any thread. The disk work is done on the cache's own thread, in the order asked
+/// (writing and removing copies, a folder's first count, making room, removing folders), or outside the lock (reading
+/// a copy); the lock guards a few fields only. On the caller's thread at a sign-out or a clearing: renaming folders
+/// away, nothing more.
 class PrivateFileCache {
 public:
     struct Copy {
@@ -59,8 +64,9 @@ public:
     /// value) with this account id. Downloads that carry this same login use that account's folder; any other login
     /// (another sign-in, a refreshed token until the profile is asked again) uses none.
     static void accountAnswered(const QString& accountID, const QByteArray& authorization);
-    /// AccountManager's sign-out, the person's own or the metaverse ending the sign-in: that account's folder goes, and
-    /// no download uses a folder until the next profile answer.
+    /// AccountManager's sign-out, the person's own or the metaverse ending the sign-in: that account's folder goes
+    /// (every account's when none was named this session), and no download uses a folder until the next profile
+    /// answer.
     static void signedOut();
 
     /// The account key for a download that carries this login, or empty: off, signed out, or the account not known for
@@ -72,8 +78,8 @@ public:
     static bool validators(const QString& key, const QUrl& url, QByteArray& etag, QByteArray& lastModified);
     /// the kept copy, marked as just used (it goes last when the folder is past its size)
     static bool read(const QString& key, const QUrl& url, Copy& copy);
-    /// Kept only while `key` is still the account of the login in use: a download that ends after a sign-out or another
-    /// sign-in is not kept. False when not kept.
+    /// Asked to be kept, on the cache's thread: only while `key` is the bound account's when asked, and dropped
+    /// there if a sign-out, another account or a clearing comes first. False when it won't be kept.
     static bool write(const QString& key, const QUrl& url, const Copy& copy);
     static void remove(const QString& key, const QUrl& url);
     /// "Clear Disk Caches": every account's copies
@@ -91,6 +97,8 @@ public:
 
     /// the folder for one account's copies, for the tests
     static QString accountFolderForTests(const QString& key);
+    /// the cache's own thread done with all the work asked so far, for the tests
+    static void waitForWorkForTests();
 };
 
 #endif // hifi_PrivateFileCache_h
