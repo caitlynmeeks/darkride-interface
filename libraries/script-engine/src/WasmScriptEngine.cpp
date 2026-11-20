@@ -741,6 +741,7 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
         error = "its world was left before it started";
         return nullptr;
     }
+    beforeGuestStart();
     instance->running = true;
     ++_callDepth;
     bool started = instance->host->callScriptStart(error);

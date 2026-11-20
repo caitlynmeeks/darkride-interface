@@ -194,6 +194,9 @@ protected:
     /// Called on the engine's thread just before a module's script start, after it was compiled and instantiated:
     /// nothing here. A test overrides it to leave the world at that moment.
     virtual void beforeScriptStart() {}
+    /// Called on the engine's thread after the check that follows beforeScriptStart, just before the guest's start
+    /// runs: nothing here. A test overrides it to leave the world at that moment.
+    virtual void beforeGuestStart() {}
     /// The instances being started now, the newest last. (Protected for tests.)
     const std::vector<ModuleInstancePointer>& startingInstances() const { return _starting; }
     /// The instance of a .wasm entity script's module: one per address, shared by the entities that run it. None,
