@@ -1937,6 +1937,7 @@ protected:
 
     mutable ReadWriteLockable _avatarSkeletonDataLock;
     std::vector<AvatarSkeletonTrait::UnpackedJointData> _avatarSkeletonData;
+    mutable std::atomic<quint64> _skeletonTooLargeWarnedAt { 0 };  // packSkeletonData's warning, at most once a minute
 
     // used to transform any sensor into world space, including the _hmdSensorMat, or hand controllers.
     ThreadSafeValueCache<glm::mat4> _sensorToLocalMatrixCache { glm::mat4() };
