@@ -23,7 +23,7 @@ QString tickedLine() {
 }
 
 QString untickedLine() {
-    return QStringLiteral("Darkride goes back to its usual graphics (OpenGL) the next time it starts.");
+    return QStringLiteral("The usual graphics (OpenGL) return the next time you start Darkride.");
 }
 
 QString withoutPanelsLine() {

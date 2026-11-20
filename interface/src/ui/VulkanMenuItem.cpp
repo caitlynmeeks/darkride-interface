@@ -61,6 +61,9 @@ void addItem(QAction* action) {
         showLine(checked ? vulkannotice::tickedLine() : vulkannotice::untickedLine());
     });
     menu->addAction(action);
+    // one line under it, apart from the options below. QMenu's own separator on the real menu: it has no name, so
+    // it adds nothing a script can find (the menu's named separators go through Menu::addSeparator)
+    menu->addSeparator();
 }
 
 void install() {
