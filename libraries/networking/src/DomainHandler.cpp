@@ -41,6 +41,8 @@ std::atomic<quint64> nextConnectionID { 1 };
 std::atomic<quint64> nextWorldFileLoad { 1 };
 }
 
+std::atomic<quint64> DomainHandler::_connectionChanges { 0 };
+
 DomainHandler::DomainHandler(QObject* parent) :
     QObject(parent),
     _sockAddr(HifiSockAddr(QHostAddress::Null, DEFAULT_DOMAIN_SERVER_PORT)),
@@ -407,6 +409,7 @@ void DomainHandler::endConnection() {
     auto ended = std::make_shared<Connection>();
     ended->epoch = _connection->epoch + 1;
     _connection = ended;
+    _connectionChanges.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void DomainHandler::takeDomainList() {
@@ -427,6 +430,7 @@ void DomainHandler::takeDomainList() {
     connection->address = _sockAddr.getAddress();
     connection->port = _sockAddr.getPort();
     _connection = connection;
+    _connectionChanges.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void DomainHandler::setWorldFileURL(const QUrl& url) {
@@ -457,6 +461,7 @@ quint64 DomainHandler::beginServerless(const QUrl& url, quint64 load) {
     connection->url = url;
     connection->serverless = true;
     _connection = connection;
+    _connectionChanges.fetch_add(1, std::memory_order_acq_rel);
     return connection->id;
 }
 
