@@ -415,9 +415,20 @@ protected:
     bool _defaultScriptsWasRunning { false };
     QStringList _heldForReview;   // saved scripts from the network, not started until the visitor's review
 
-    // A saved script that fails to load stays saved. _expectedBack: saved scripts whose load is under way (the start-up
-    // list, a reload); _notRunning: those whose load failed, with the reason word. Both by normalized URL.
+    // A saved script that fails to load stays saved when its address stays the person's own (keepsWhenItFails); any
+    // other drops off the saved list. _expectedBack: saved scripts whose load is under way (the start-up list, a
+    // reload); _notRunning: those whose load failed and are kept, with the reason word. Both by normalized URL.
     void expectBack(const QUrl& scriptFilename);
+    /// Whether a saved script at this address stays saved, and is listed as not running, when its load fails: a file
+    /// of this computer, one of the app's own scripts, or one of Darkride's files. A script anywhere else drops off the
+    /// saved list when it fails, as it always did.
+    static bool keepsWhenItFails(const QUrl& script);
+    /// A script's load failed for this reason: a saved one is kept and listed, or dropped (keepsWhenItFails), and the
+    /// saved list is written again. Whether it is listed now. onScriptEngineError's work.
+    bool noteLoadFailure(const QUrl& script, const QString& reason);
+    /// The saved list as saveScripts writes it.
+    QVariantList scriptsToSave();
+    friend class ScriptLoadFailureTests;
     void retrySignedOut();
     mutable QMutex _notRunningMutex;
     QSet<QUrl> _expectedBack;

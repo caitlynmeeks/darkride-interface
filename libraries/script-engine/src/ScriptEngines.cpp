@@ -478,6 +478,10 @@ void ScriptEngines::saveScripts() {
         return;
     }
 
+    runningScriptsHandle.set(scriptsToSave());
+}
+
+QVariantList ScriptEngines::scriptsToSave() {
     // Saves all currently running user-loaded scripts
     QVariantList list;
 
@@ -514,7 +518,7 @@ void ScriptEngines::saveScripts() {
         }
     }
 
-    runningScriptsHandle.set(list);
+    return list;
 }
 
 QStringList ScriptEngines::getRunningScripts() {
@@ -807,21 +811,38 @@ void ScriptEngines::onScriptEngineError(const QString& scriptFilename) {
         reason = "other";
     }
     qCDebug(scriptengine) << "A script failed to load:" << reason;
-    // a saved script (one of the start-up list, or one being reloaded) stays saved, listed as not running
-    bool listed = false;
-    {
-        QMutexLocker locker(&_notRunningMutex);
-        const QUrl key = normalizeScriptURL(QUrl(scriptFilename));
-        if (_expectedBack.remove(key) || _notRunning.contains(key)) {
-            _notRunning.insert(key, reason);
-            listed = true;
-        }
-    }
-    if (listed) {
-        saveScripts();
+    if (noteLoadFailure(QUrl(scriptFilename), reason)) {
         emit notRunningChanged();
     }
     emit scriptLoadError(scriptFilename, reason);
+}
+
+bool ScriptEngines::keepsWhenItFails(const QUrl& script) {
+    const QString scheme = script.scheme().toLower();
+    return scheme == "file" || scheme == "qrc" || NetworkingConstants::isMetaverseFilesHost(script);
+}
+
+bool ScriptEngines::noteLoadFailure(const QUrl& script, const QString& reason) {
+    // a saved script (one of the start-up list, or one being reloaded) whose address stays the person's own stays
+    // saved, listed as not running; one at any other address drops off the saved list
+    bool listed = false;
+    bool dropped = false;
+    {
+        QMutexLocker locker(&_notRunningMutex);
+        const QUrl key = normalizeScriptURL(script);
+        const bool saved = _expectedBack.remove(key) || _notRunning.contains(key);
+        if (saved && keepsWhenItFails(key)) {
+            _notRunning.insert(key, reason);
+            listed = true;
+        } else if (saved) {
+            _notRunning.remove(key);
+            dropped = true;
+        }
+    }
+    if (listed || dropped) {
+        saveScripts();
+    }
+    return listed;
 }
 
 // The key a script's engine is listed under once it runs (loadScriptEngine, onScriptEngineLoaded).
