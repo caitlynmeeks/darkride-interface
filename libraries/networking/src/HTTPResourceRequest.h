@@ -46,6 +46,18 @@ private:
     void sendNow();
     bool followRedirect();
     void finishRefused(const QString& reason);
+    // the player's private copies (PrivateFileCache) may serve this request: the app turned them on, the request may
+    // use a cache, it asks for the whole file, and it isn't a script's own download
+    bool mayUsePrivateCopies() const;
+    // the sign-in a login download was sent with is still the one in use (the same account's folder, or else the same
+    // login): a download that ends after a sign-out or another sign-in is neither kept nor handed out
+    bool sameSignIn() const;
+    // everything a login ask set, so the request can start over without it
+    void forgetLogin();
+    // the request's end: its reply let go, finished, counted
+    void finishReply();
+    // a login download's address in a log line: without its query
+    QString loggedUrl(const QUrl& url) const;
 
     QTimer* _sendTimer { nullptr };
     QNetworkReply* _reply { nullptr };
@@ -59,6 +71,15 @@ private:
     bool _askedWithoutCache { false };    // a "not modified" came with no stored copy: asked once more without the cache
     bool _withAccessToken { false };      // our files host refused it without the player's login: asked again with it
     QUrl _accessTokenUrl;                 // the files-host URL that refused it: the only one asked with the login
+    // the player's private copies (PrivateFileCache)
+    bool _loginFirst { false };           // asked with the login at once: this account keeps a copy of the address
+    bool _loginFirstTried { false };      // not again in this request
+    bool _restartedForSignIn { false };   // the sign-in changed during a login download: started over once
+    QString _privateKey;                  // the account whose copies this login download uses, or empty: none
+    QByteArray _sentAuthorization;        // the login this request sent
+    bool _sentConditional { false };      // asked "if modified" with a kept copy's validators
+    QByteArray _sentEtag;
+    QByteArray _sentLastModified;
 };
 
 #endif

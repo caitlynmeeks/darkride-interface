@@ -36,6 +36,7 @@
 
 #include "NetworkLogging.h"
 #include "NodeList.h"
+#include "PrivateFileCache.h"
 #include "udt/PacketHeaders.h"
 #include "RSAKeypairGenerator.h"
 #include "SharedUtil.h"
@@ -129,6 +130,10 @@ void AccountManager::logout() {
     _numPullRetries = 0;
     _refreshAfterRefusal = false;
     _tokenFromRefusalRefresh.clear();
+
+    // the account's private files kept on this computer go with the sign-in (its own sign-out, or the metaverse ending
+    // it: endSignIn), and no download uses them until the next profile answer
+    PrivateFileCache::signedOut();
 
     // a logout means we want to delete the DataServerAccountInfo we currently have for this URL, in-memory and in file
     _accountInfo = DataServerAccountInfo();
@@ -860,6 +865,11 @@ void AccountManager::refreshAccessTokenFinished() {
                 requestProfile();
                 return;
             }
+            if (_isAgent) {
+                // the app: the account is named again for the new token (PrivateFileCache keys its folder by the
+                // metaverse's answer for the token in use)
+                requestProfile();
+            }
         }
     } else {
         qCWarning(networking) << "Error in response for refresh grant - " << rootObject["error_description"].toString();
@@ -988,6 +998,13 @@ void AccountManager::requestProfileFinished() {
         _accountInfo.setProfileInfoFromJSON(rootObject);
         // the token stands: a later 401 for it gets its own refresh again (not the end at once)
         _tokenFromRefusalRefresh.clear();
+
+        // the account this login is (the metaverse's answer for the token in use, never a typed name): its private
+        // files are kept in its own folder (PrivateFileCache). Only for the login this request carried, if still in use
+        if (carriesCurrentToken(profileReply)) {
+            PrivateFileCache::accountAnswered(rootObject["data"].toObject()["user"].toObject()["id"].toString(),
+                                              profileReply->request().rawHeader(ACCESS_TOKEN_AUTHORIZATION_HEADER));
+        }
 
         emit profileChanged();
 
