@@ -203,6 +203,14 @@ void DomainSession::loadServerlessDomain(QUrl domainURL) {
         return;
     }
 
+    // this load's own number: a move elsewhere, or a newer load of the file, makes it stale, and then the file's
+    // content is not used when it arrives
+    const quint64 load = DependencyManager::get<NodeList>()->getDomainHandler().startWorldFileLoad(domainURL);
+    if (load == 0) {
+        qCDebug(interfaceapp) << "Not loading the world file: already somewhere else";
+        return;
+    }
+
     QString trimmedUrl = domainURL.toString().trimmed();
     bool DEFAULT_IS_OBSERVABLE = true;
     const qint64 DEFAULT_CALLER_ID = -1;
@@ -215,10 +223,18 @@ void DomainSession::loadServerlessDomain(QUrl domainURL) {
 
     connect(request, &ResourceRequest::finished, this, [=]() {
         if (request->getResult() == ResourceRequest::Success) {
-            auto namedPaths = prepareServerlessDomainContents(domainURL, request->getData());
-            auto nodeList = DependencyManager::get<NodeList>();
-            nodeList->getDomainHandler().connectedToServerless(namedPaths);
-            _fullSceneReceivedCounter++;
+            auto& domainHandler = DependencyManager::get<NodeList>()->getDomainHandler();
+            // the connection begins before the content is handed to the entity tree, so what the content starts
+            // belongs to it; a file that arrives after a move elsewhere, or after a newer load of it began, is not used
+            const quint64 connectionID = domainHandler.beginServerless(domainURL, load);
+            if (connectionID == 0) {
+                qCDebug(interfaceapp) << "A world file arrived after a move elsewhere or a newer load; not used";
+            } else {
+                auto namedPaths = prepareServerlessDomainContents(domainURL, request->getData());
+                if (domainHandler.connectedToServerless(connectionID, namedPaths)) {
+                    _fullSceneReceivedCounter++;
+                }
+            }
         }
         request->deleteLater();
     });
