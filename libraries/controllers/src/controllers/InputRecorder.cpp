@@ -16,7 +16,6 @@
 #include <QStandardPaths>
 #include <QDateTime>
 #include <QByteArray>
-#include <QStandardPaths>
 #include <PathUtils.h>
 #include <QUrl>
 #include <Gzip.h>
@@ -26,7 +25,13 @@
 #include <DependencyManager.h>
 #include "UserInputMapper.h"
 
-QString SAVE_DIRECTORY = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/" + BuildInfo::MODIFIED_ORGANIZATION + "/" + BuildInfo::INTERFACE_NAME + "/hifi-input-recordings/";
+// Looked up at first use, not when the library loads: the run's own data folder (--cache, TIVOLI_APP_DATA_DIR) is
+// known only once main() has started. The sub-folders are the old ones, so an ordinary run's recordings stay put.
+static const QString& saveDirectory() {
+    static const QString directory = PathUtils::getAppLocalDataPath() + BuildInfo::MODIFIED_ORGANIZATION + "/" +
+        BuildInfo::INTERFACE_NAME + "/hifi-input-recordings/";
+    return directory;
+}
 QString FILE_PREFIX_NAME = "input-recording-";
 QString COMPRESS_EXTENSION = ".json.gz";
 namespace controller {
@@ -95,8 +100,8 @@ namespace controller {
 
 
     void exportToFile(const QJsonObject& object, const QString& fileName) {
-        if (!QDir(SAVE_DIRECTORY).exists()) {
-            QDir().mkdir(SAVE_DIRECTORY);
+        if (!QDir(saveDirectory()).exists()) {
+            QDir().mkdir(saveDirectory());
         }
        
         QFile saveFile (fileName);
@@ -151,7 +156,7 @@ namespace controller {
     }
 
     QString InputRecorder::getSaveDirectory() {
-        return SAVE_DIRECTORY;
+        return saveDirectory();
     }
 
     void InputRecorder::startRecording() {
@@ -201,7 +206,7 @@ namespace controller {
         QJsonObject jsonData = recordDataToJson();
         QString timeStamp = QDateTime::currentDateTime().toString(Qt::ISODate);
         timeStamp.replace(":", "-");
-        QString fileName = SAVE_DIRECTORY + FILE_PREFIX_NAME + timeStamp + COMPRESS_EXTENSION;
+        QString fileName = saveDirectory() + FILE_PREFIX_NAME + timeStamp + COMPRESS_EXTENSION;
         exportToFile(jsonData, fileName);
     }
 
