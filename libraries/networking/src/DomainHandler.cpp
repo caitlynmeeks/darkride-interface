@@ -409,18 +409,23 @@ void DomainHandler::endConnection() {
     _connection = ended;
 }
 
-void DomainHandler::beginDomainConnection() {
+void DomainHandler::takeDomainList() {
+    // A domain server's list is a domain connection, whatever was marked before: when the standing copy is none (id 0)
+    // or a world file's (the error world, or a world file whose hand-over a move overtook), that one ends and the
+    // domain's copy begins here, before NodeList marks the handler connected; a domain copy already standing is kept.
     // NodeList reads a domain list only from the handler's own socket address (NodeList::processDomainServerList,
     // isFromDomainServer), so _sockAddr is where this connection was made to; the copy keeps it, whatever is written
     // to _sockAddr or _domainURL later (a lookup answer, an ICE socket, a port)
+    QMutexLocker lock(&_connectionLock);
+    if (_connection->id != 0 && !_connection->serverless) {
+        return;
+    }
     auto connection = std::make_shared<Connection>();
+    connection->epoch = _connection->id != 0 ? _connection->epoch + 1 : _connection->epoch;
     connection->id = nextConnectionID++;
     connection->url = _domainURL;
     connection->address = _sockAddr.getAddress();
     connection->port = _sockAddr.getPort();
-    QMutexLocker lock(&_connectionLock);
-    // a copy still standing (it can't be, as every move ends it) is never kept for a new connection
-    connection->epoch = _connection->id != 0 ? _connection->epoch + 1 : _connection->epoch;
     _connection = connection;
 }
 
@@ -464,20 +469,16 @@ bool DomainHandler::connectedToServerless(quint64 connectionID, std::map<QString
         }
     }
     // (a move between this check and the next line leaves _isConnected set with no connection copy: everything reads
-    // that as no connection until the next one, as _isConnected was already written from two threads before)
+    // that as no connection, and the next world's first list begins its copy in takeDomainList)
     _namedPaths = namedPaths;
     markConnected(true);
     return true;
 }
 
 void DomainHandler::setIsConnected(bool isConnected) {
-    if (isConnected) {
-        // a domain server's first list (NodeList, on its thread): the connection's copy before anyone hears of it
-        if (!_isConnected && !isServerless()) {
-            beginDomainConnection();
-        }
-    } else {
-        // before anything hears of the ending
+    if (!isConnected) {
+        // before anything hears of the ending (a domain connection's copy begins in takeDomainList, before NodeList
+        // calls this with true)
         endConnection();
     }
     markConnected(isConnected);
@@ -518,7 +519,9 @@ void DomainHandler::setRedirectErrorState(QUrl errorUrl, QString reasonMessage, 
     if (getInterstitialModeEnabled() && isHardRefusal(reasonCode)) {
         _errorDomainURL = errorUrl;
         _isInErrorState = true;
-        // the error world is the world file DomainSession loads next (redirectToErrorDomainURL, below)
+        // the error world takes the place of any connection still standing, and is the world file DomainSession loads
+        // next (redirectToErrorDomainURL, below)
+        endConnection();
         setWorldFileURL(_errorDomainURL);
         qCDebug(networking) << "Error connecting to domain: " << reasonMessage;
         emit redirectErrorStateChanged(_isInErrorState);

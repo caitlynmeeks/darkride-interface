@@ -148,6 +148,9 @@ public:
     // the connection ends: id 0 and the epoch one higher, once per connection (nothing when there is none); called
     // before anyone hears of the ending, and by NodeList::reset before its nodes are removed
     void endConnection();
+    // NodeList takes a domain server's list: a domain connection's copy begins here when none stands (id 0) or a world
+    // file's does, before the handler is marked connected; a domain copy already standing is kept
+    void takeDomainList();
 
     // A world file (a serverless domain, or the error world) is loaded in three steps, each refused once the handler
     // has moved on: startWorldFileLoad when its download starts gives the load's number (0: the handler is no longer on
@@ -294,7 +297,6 @@ private:
     void sendDisconnectPacket();
     void hardReset(QString reason);
     void endHostLookup();
-    void beginDomainConnection();
     void markConnected(bool isConnected);
     void setWorldFileURL(const QUrl& url);
 

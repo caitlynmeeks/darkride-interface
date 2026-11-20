@@ -797,6 +797,10 @@ void NodeList::processDomainServerList(QSharedPointer<ReceivedMessage> message) 
     setSessionLocalID(newLocalID);
     setSessionUUID(newUUID);
 
+    // the domain connection's copy, before anything hears of a connection (also when the handler was already marked
+    // connected for a world file, such as the error world)
+    _domainHandler.takeDomainList();
+
     // if this was the first domain-server list from this domain, we've now connected
     if (!_domainHandler.isConnected()) {
         _domainHandler.setLocalID(domainLocalID);
