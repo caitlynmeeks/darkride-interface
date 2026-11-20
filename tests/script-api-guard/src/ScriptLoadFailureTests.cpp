@@ -125,6 +125,7 @@ void ScriptLoadFailureTests::testWhichFailedSavedScriptsStaySaved() {
     QVERIFY(!ScriptEngines::keepsWhenItFails(elsewhereHttp));
     QVERIFY(!ScriptEngines::keepsWhenItFails(ourFilesOtherPort));
     QVERIFY(!ScriptEngines::keepsWhenItFails(QUrl("atp:/scripts/hello.js")));
+    QVERIFY(!ScriptEngines::keepsWhenItFails(QUrl("file://server/share/hello.js")));
     QVERIFY(!ScriptEngines::keepsWhenItFails(QUrl()));
 
     auto scriptEngines = DependencyManager::get<ScriptEngines>();
