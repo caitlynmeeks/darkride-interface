@@ -14,6 +14,7 @@
 
 #include <ContentAddresses.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <limits>
 #include <map>
@@ -2330,6 +2331,18 @@ QByteArray AvatarData::packSkeletonData() const {
 }
 
 void AvatarData::unpackSkeletonData(const QByteArray& data) {
+    const QString refusal = AvatarSkeletonTrait::refusal(data);
+    if (!refusal.isEmpty()) {
+        // not read: the avatar keeps the skeleton it had. At most one warning a minute for an avatar.
+        const quint64 WARNING_INTERVAL = 60 * USECS_PER_SECOND;
+        const quint64 now = usecTimestampNow();
+        quint64 warnedAt = _skeletonRefusedWarnedAt.load();
+        if ((warnedAt == 0 || now - warnedAt >= WARNING_INTERVAL) &&
+            _skeletonRefusedWarnedAt.compare_exchange_strong(warnedAt, now)) {
+            qCWarning(avatars) << "An avatar's skeleton was not read:" << refusal << "; it keeps the skeleton it had";
+        }
+        return;
+    }
 
     const unsigned char* startPosition = reinterpret_cast<const unsigned char*>(data.data());
     const unsigned char* sourceBuffer = startPosition;
@@ -2363,6 +2376,37 @@ void AvatarData::unpackSkeletonData(const QByteArray& data) {
         _clientTraitsHandler->markTraitUpdated(AvatarTraits::SkeletonData);
     }
     setSkeletonData(joints);
+}
+
+QString AvatarSkeletonTrait::refusal(const QByteArray& data) {
+    static_assert(sizeof(Header) == 11 && offsetof(Header, numJoints) == 8 && offsetof(Header, stringTableLength) == 9,
+                  "the skeleton trait's header on the wire");
+    static_assert(sizeof(JointData) == 22 && offsetof(JointData, stringStart) == 0 && offsetof(JointData, stringLength) == 2,
+                  "a skeleton joint on the wire");
+    const qint64 size = data.size();
+    if (size < (qint64)sizeof(Header)) {
+        return QStringLiteral("a skeleton shorter than its header");
+    }
+    const auto* bytes = reinterpret_cast<const unsigned char*>(data.constData());
+    Header header;
+    memcpy(&header, bytes, sizeof(Header));
+    const int numJoints = header.numJoints;
+    const int tableLength = header.stringTableLength;
+    const qint64 tableAt = (qint64)sizeof(Header) + (qint64)numJoints * (qint64)sizeof(JointData);
+    if (tableAt + tableLength > size) {
+        return QStringLiteral("a skeleton whose joints or names run past its end");
+    }
+    // the table is read with QString::fromUtf8, then each name as a piece of it counted in the string's own units:
+    // counted here with the same decoder, so a name the reader takes whole is never refused
+    const int tableChars = (int)QString::fromUtf8(reinterpret_cast<const char*>(bytes + tableAt), tableLength).size();
+    for (int joint = 0; joint < numJoints; joint++) {
+        JointData record;
+        memcpy(&record, bytes + sizeof(Header) + joint * sizeof(JointData), sizeof(JointData));
+        if ((int)record.stringStart + (int)record.stringLength > tableChars) {
+            return QStringLiteral("a skeleton joint whose name is outside the name table");
+        }
+    }
+    return QString();
 }
 
 QByteArray AvatarData::packAvatarEntityTraitInstance(AvatarTraits::TraitInstanceID traitInstanceID) {
