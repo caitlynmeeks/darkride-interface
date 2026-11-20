@@ -13,7 +13,6 @@
 #include <QFile>
 #include <QDir>
 #include <QDirIterator>
-#include <QStandardPaths>
 #include <QDateTime>
 #include <QByteArray>
 #include <PathUtils.h>
@@ -101,7 +100,8 @@ namespace controller {
 
     void exportToFile(const QJsonObject& object, const QString& fileName) {
         if (!QDir(saveDirectory()).exists()) {
-            QDir().mkdir(saveDirectory());
+            // the whole path: a new profile or a run with its own data folder has none of the parent folders yet
+            QDir().mkpath(saveDirectory());
         }
        
         QFile saveFile (fileName);
