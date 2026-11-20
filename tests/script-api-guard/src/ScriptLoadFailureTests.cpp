@@ -70,6 +70,25 @@ void ScriptLoadFailureTests::testReasonWords() {
     QCOMPARE(ScriptEngine::loadFailureReason(elsewhere, QString()), QString("other"));
 }
 
+// The log names a My Files script by its name; every other address is shown whole.
+void ScriptLoadFailureTests::testAddressForLog() {
+    QUrl byId = NetworkingConstants::METAVERSE_SERVER_URL();
+    byId.setHost(NetworkingConstants::METAVERSE_FILES_HOST());
+    byId.setPath("/f/0123456789abcdef/hello.js");
+    const QString shown = ScriptEngine::addressForLog(byId.toString());
+    QVERIFY(!shown.contains("0123456789abcdef"));
+    QVERIFY(shown.endsWith("/hello.js"));
+    QVERIFY(shown.contains(NetworkingConstants::METAVERSE_FILES_HOST()));
+
+    QUrl byPath = byId;
+    byPath.setPath("/someone/scripts/hello.js");
+    QCOMPARE(ScriptEngine::addressForLog(byPath.toString()), byPath.toString());
+    const QString elsewhere("https://example.org/f/0123456789abcdef/hello.js");
+    QCOMPARE(ScriptEngine::addressForLog(elsewhere), elsewhere);
+    const QString file("file:///home/someone/scripts/hello.js");
+    QCOMPARE(ScriptEngine::addressForLog(file), file);
+}
+
 // A file whose name doesn't end as a script's does is turned down before anything is fetched: the signal says so, and
 // a script the person just asked to run (not a saved one) isn't listed as not running.
 void ScriptLoadFailureTests::testAFileThatIsNoScript() {

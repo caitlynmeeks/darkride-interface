@@ -207,7 +207,8 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
 
     // Check that script has a supported file extension
     if (!hasValidScriptSuffix(_fileNameString)) {
-        scriptErrorMessage("File extension of file: " + _fileNameString + " is not a currently supported script type");
+        scriptErrorMessage("File extension of file: " + addressForLog(_fileNameString) +
+                           " is not a currently supported script type");
         _loadFailureReason = "not-a-script";
         emit errorLoadingScript(_fileNameString);
         return;
@@ -216,9 +217,9 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
     const auto maxRetries = 0; // for consistency with previous scriptCache->getScript() behavior
     auto scriptCache = DependencyManager::get<ScriptCache>();
     scriptCache->getScriptContents(url.toString(), [this](const QString& url, const QString& scriptContents, bool isURL, bool success, const QString&status) {
-        qCDebug(scriptengine) << "loadURL" << url << status << QThread::currentThread();
+        qCDebug(scriptengine) << "loadURL" << addressForLog(url) << status << QThread::currentThread();
         if (!success) {
-            scriptErrorMessage("ERROR Loading file (" + status + "):" + url);
+            scriptErrorMessage("ERROR Loading file (" + status + "):" + addressForLog(url));
             _loadFailureReason = loadFailureReason(QUrl(url), status);
             emit errorLoadingScript(_fileNameString);
             return;
@@ -227,6 +228,14 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
         _scriptContents = scriptContents;
         emit scriptLoaded(url);
     }, reload, maxRetries);
+}
+
+QString ScriptEngine::addressForLog(const QString& address) {
+    const QUrl url(address);
+    if (!NetworkingConstants::isMetaverseFilesHost(url) || !url.path().startsWith("/f/")) {
+        return address;
+    }
+    return url.scheme() + "://" + url.host() + "/f/" + QString(QChar(0x2026)) + "/" + url.fileName();
 }
 
 QString ScriptEngine::loadFailureReason(const QUrl& url, const QString& status) {

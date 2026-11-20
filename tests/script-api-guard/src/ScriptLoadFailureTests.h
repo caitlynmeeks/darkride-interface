@@ -23,6 +23,7 @@ class ScriptLoadFailureTests : public QObject {
 private slots:
     void initTestCase();
     void testReasonWords();
+    void testAddressForLog();
     void testAFileThatIsNoScript();
 };
 

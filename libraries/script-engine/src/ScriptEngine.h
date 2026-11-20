@@ -166,6 +166,9 @@ public:
     QString loadFailureReason() const { return _loadFailureReason; }
     /// The word for a fetch of `url` that failed with `status` (the script cache's status text).
     static QString loadFailureReason(const QUrl& url, const QString& status);
+    /// A script's address as the log shows it: a My Files script by its name ("https://<files host>/f/…/name.js"),
+    /// any other address whole.
+    static QString addressForLog(const QString& address);
     /// The app's say, before the engine runs: its scripts are judged as in a world served from elsewhere, whatever world
     /// the client is in (no file:, no address of this machine or its network). For an engine of the app's own that does
     /// what a request steers (Make's building tools; security). Never a script's to call.
