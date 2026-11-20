@@ -51,6 +51,16 @@ public:
     /// from an address on the LAN world allow list; or loaded from a file here, or from a web address on this computer
     /// (localhost, a loopback address) or on the allow list. Before the connection is made, nothing is local.
     static bool isWorldLocal();
+    /// The world the client is in, from one read of the copy the domain handler keeps of its connection: `epoch` is
+    /// the count of connections ended so far, `connection` the connection's id (0 while no world is known), `local`
+    /// as isWorldLocal. `readable` is false when there is no node list to ask.
+    struct World {
+        bool readable { false };
+        quint64 epoch { 0 };
+        quint64 connection { 0 };
+        bool local { false };
+    };
+    static World world();
     /// Whether a world server at this address (the connected socket's) counts as local: a loopback address always, an
     /// address of the person's network only when it is on the allow list. An IPv4 address carried in IPv6 counts as
     /// the IPv4 address.

@@ -152,8 +152,9 @@ public:
     virtual QUrl verifiedScriptOrigin(const QString& claimed) const { Q_UNUSED(claimed); return currentScriptOrigin(); }
     /// Whether this engine's entity scripts may count as local: an entities engine on a client whose world is local
     /// (ScriptNetworkPolicy::isWorldLocal: this computer, a file here, or a computer of the network the person
-    /// trusts), with the strict switch off. Held one way: once the engine has served a world
-    /// that isn't local, it never counts local again (an engine serves one world; the next world gets a new engine).
+    /// trusts), with the strict switch off. Answered once for the engine's life (an engine serves one world; the next
+    /// world gets a new engine): at its first ask while its world is known, and "no" from then on once its world was
+    /// left or its connection ended. Before its world is known the answer is "no", and nothing is kept.
     bool entityScriptsMayBeLocal() const;
     /// Whether the world this engine's scripts are judged in is local, for the network rule: a client's entities engine
     /// goes by its own world, held one way (entityScriptsMayBeLocal); an engine that runs an avatar's scripts is in no
@@ -746,7 +747,14 @@ protected:
     bool _isInitialized { false };
     mutable QReadWriteLock _entityScriptsLock { QReadWriteLock::Recursive };
     QHash<EntityItemID, EntityScriptDetails> _entityScripts;
-    mutable std::atomic<bool> _servedNonLocalWorld { false };   // entityScriptsMayBeLocal's one-way answer
+    // entityScriptsMayBeLocal's answer, given once: the engine belongs to the connections' epoch it was made in, and to
+    // the first connection it asks under
+    enum class WorldPlace { NotJudged, Local, NotLocal };
+    mutable QMutex _worldPlaceLock;
+    mutable WorldPlace _worldPlace { WorldPlace::NotJudged };
+    mutable quint64 _worldConnection { 0 };
+    bool _worldEpochRead { false };
+    quint64 _worldEpoch { 0 };
     std::atomic<bool> _heldToNetworkWorld { false };   // holdToNetworkWorldRules
 
     bool _isThreaded { false };
