@@ -96,7 +96,9 @@ static Binary loadSpirvResource(const std::string& path) {
         if (file.open(QFile::ReadOnly)) {
             QByteArray bytes = file.readAll();
             result.resize(bytes.size());
-            memcpy(bytes.data(), result.data(), bytes.size());
+            // (was copied the wrong way round, from the empty result into the bytes just read, so every
+            // source's SPIR-V was zeros; OpenGL never reads it, a Vulkan backend makes its shaders from it)
+            memcpy(result.data(), bytes.data(), bytes.size());
         }
     }
     return result;
