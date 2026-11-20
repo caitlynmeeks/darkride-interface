@@ -306,6 +306,12 @@ QString ScriptEngine::entityScriptRefusal(const QString& entityScript) const {
     if (!url.isLocalFile() || ScriptNetworkPolicy::isAppScript(url)) {
         return QString();
     }
+    if (ScriptNetworkPolicy::isWorldLocal()) {
+        // only the words are chosen here (the script is refused either way): the client is in a local world now, so
+        // the sentence below would be wrong, and reloading is what helps
+        return "this world reconnected after its scripts started, so its files on this machine weren't loaded. Reload "
+               "the world's content (or visit it again) to run them.";
+    }
     const QString hint = ScriptNetworkPolicy::untrustedLanWorldHint();
     return QString("a file of this machine, in a world that isn't served from it or from a computer of your network you "
                    "trust") + (hint.isEmpty() ? QString() : ". " + hint);
