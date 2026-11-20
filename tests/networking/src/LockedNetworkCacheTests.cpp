@@ -60,6 +60,18 @@ bool isWholePayload(const QByteArray& bytes, int key) {
     return true;
 }
 
+// an item's metadata as a real answer's: with a header (Qt 6's disk cache reads back only items that have one)
+QNetworkCacheMetaData itemMetaData(const QUrl& url) {
+    QNetworkCacheMetaData metaData;
+    metaData.setUrl(url);
+    metaData.setSaveToDisk(true);
+    metaData.setLastModified(QDateTime::currentDateTimeUtc());
+    QNetworkCacheMetaData::RawHeaderList headers;
+    headers.append(QNetworkCacheMetaData::RawHeader(QByteArray("Content-Type"), QByteArray("application/octet-stream")));
+    metaData.setRawHeaders(headers);
+    return metaData;
+}
+
 struct Counts {
     std::atomic<int> writes { 0 };
     std::atomic<qint64> bytesWritten { 0 };
@@ -79,10 +91,7 @@ void useCache(QAbstractNetworkCache& cache, int seed, Counts& counts) {
         const QUrl url = urlFor(key);
         switch (random() % 4) {
             case 0: {
-                QNetworkCacheMetaData metaData;
-                metaData.setUrl(url);
-                metaData.setSaveToDisk(true);
-                metaData.setLastModified(QDateTime::currentDateTimeUtc());
+                QNetworkCacheMetaData metaData = itemMetaData(url);
                 if (QIODevice* device = cache.prepare(metaData)) {
                     const QByteArray payload = payloadFor(key, 2000 + (int)(random() % 38000));
                     device->write(payload);
@@ -131,9 +140,7 @@ void LockedNetworkCacheTests::oneWriteInProgressPerAddress() {
     diskCache.setCacheDirectory(directory.path());
     LockedNetworkCache first(&diskCache);
     LockedNetworkCache second(&diskCache);
-    QNetworkCacheMetaData metaData;
-    metaData.setUrl(urlFor(1));
-    metaData.setSaveToDisk(true);
+    QNetworkCacheMetaData metaData = itemMetaData(urlFor(1));
 
     QIODevice* device = first.prepare(metaData);
     QVERIFY(device);
@@ -158,9 +165,7 @@ void LockedNetworkCacheTests::aRemoveNeverCancelsAnotherCachesWrite() {
     diskCache.setCacheDirectory(directory.path());
     LockedNetworkCache writer(&diskCache);
     LockedNetworkCache other(&diskCache);
-    QNetworkCacheMetaData metaData;
-    metaData.setUrl(urlFor(2));
-    metaData.setSaveToDisk(true);
+    QNetworkCacheMetaData metaData = itemMetaData(urlFor(2));
 
     QIODevice* device = writer.prepare(metaData);
     QVERIFY(device);
