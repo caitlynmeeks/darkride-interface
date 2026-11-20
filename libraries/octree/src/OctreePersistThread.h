@@ -16,6 +16,7 @@
 
 #include <QString>
 #include <GenericThread.h>
+#include <HifiSockAddr.h>
 #include "Octree.h"
 
 class OctreePersistThread : public QObject {
@@ -64,6 +65,9 @@ protected:
 
     void replaceData(QByteArray data);
     void sendLatestEntityDataToDS();
+
+    // where start() sent its world file request: the reply is taken only from there (the domain server)
+    HifiSockAddr _dataFileRequestedFrom;
 
 private:
     OctreePointer _tree;

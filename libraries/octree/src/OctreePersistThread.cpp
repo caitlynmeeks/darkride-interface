@@ -100,10 +100,28 @@ void OctreePersistThread::start() {
     }
 
     qCDebug(octree) << "Sending OctreeDataFileRequest to DS";
-    nodeList->sendPacket(std::move(packet), domainHandler.getSockAddr());
+    _dataFileRequestedFrom = domainHandler.getSockAddr();
+    nodeList->sendPacket(std::move(packet), _dataFileRequestedFrom);
+}
+
+static void logDataFileReplyRefused() {
+    static int refused = 0;
+    ++refused;
+    if (refused <= 10 || refused % 1000 == 0) {
+        qCWarning(octree) << "Ignored an OctreeDataFileReply that didn't come from the domain server this entity server"
+                          << "asked (" << refused << "so far)";
+    }
 }
 
 void OctreePersistThread::handleOctreeDataFileReply(QSharedPointer<ReceivedMessage> message) {
+    // the world comes only from the address start() sent its request to (the domain server's, IP and port, as it was
+    // then). A message's parts are put together per sender address, so that address is every part's. Any other reply
+    // is ignored before it touches the file or the tree; the domain server's own reply is still taken when it comes
+    if (_dataFileRequestedFrom.isNull() || message->getSenderSockAddr() != _dataFileRequestedFrom) {
+        logDataFileReplyRefused();
+        return;
+    }
+
     if (_initialLoadComplete) {
         qCWarning(octree) << "Received OctreeDataFileReply after initial load had completed";
         return;
