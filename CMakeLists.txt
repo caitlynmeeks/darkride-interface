@@ -77,6 +77,10 @@ if (DARKRIDE_DEVELOPER_MAKE AND "${RELEASE_TYPE}" STREQUAL "PRODUCTION")
         "Configure this build with -DDARKRIDE_DEVELOPER_MAKE=OFF, or build the developer app as RELEASE_TYPE=PR.")
 endif()
 
+# The Developer > Render "Use Vulkan (experimental)" setting (interface/src/graphics/VulkanSetting): compiled in only
+# when this is on. Off by default. The program file carries the option's state either way; the package step reads it.
+option(DARKRIDE_VULKAN_SETTING "Compile in the Use Vulkan (experimental) setting" OFF)
+
 # ensure prebuild.py doesnt download qt if it's unneccesary
 if (DEFINED QT_CMAKE_PREFIX_PATH)
     set(ENV{QT_CMAKE_PREFIX_PATH} ${QT_CMAKE_PREFIX_PATH})

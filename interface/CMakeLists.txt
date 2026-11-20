@@ -272,6 +272,10 @@ link_hifi_libraries(
 # as well so the app's marker (src/DeveloperBuildMarker.cpp) follows the option itself, whatever the app links
 target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_DEVELOPER_MAKE=$<BOOL:${DARKRIDE_DEVELOPER_MAKE}>)
 
+# The Use Vulkan (experimental) setting (the top CMakeLists' DARKRIDE_VULKAN_SETTING option), always 0 or 1, for the
+# app's own code only (src/graphics/VulkanSetting)
+target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_SETTING=$<BOOL:${DARKRIDE_VULKAN_SETTING}>)
+
 # include the binary directory of render-utils for shader includes
 target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_BINARY_DIR}/libraries/render-utils")
 
