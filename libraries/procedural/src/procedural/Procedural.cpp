@@ -174,6 +174,9 @@ void Procedural::setProceduralData(const ProceduralData& proceduralData) {
         _networkFragmentShader.reset();
         _fragmentShaderPath.clear();
         _fragmentShaderSource.clear();
+        // the time of the last read was the old file's: another file is read whatever its own time is (it need not
+        // be newer than the one before it)
+        _fragmentShaderModified = 0;
 
         if (!_data.fragmentShaderUrl.isValid()) {
             qCWarning(proceduralLog) << "Invalid fragment shader URL: " << _data.fragmentShaderUrl;
@@ -200,6 +203,7 @@ void Procedural::setProceduralData(const ProceduralData& proceduralData) {
         _networkVertexShader.reset();
         _vertexShaderPath.clear();
         _vertexShaderSource.clear();
+        _vertexShaderModified = 0;  // as the fragment shader's above
 
         if (!_data.vertexShaderUrl.isValid()) {
             qCWarning(proceduralLog) << "Invalid vertex shader URL: " << _data.vertexShaderUrl;
