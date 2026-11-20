@@ -1883,7 +1883,9 @@ void WasmScriptEngine::removeEventHandler(const EntityItemID& entityID, const QS
 QVariantMap WasmScriptEngine::scriptSource() const {
     QVariantMap program;
     program["fileName"] = _fileNameString;
-    program["source"] = _scriptContents;
+    // a world that was left gets no source, whichever of the two ways it is known by (the engine's own world, the
+    // calling thread's): nothing of it is evaluated any more
+    program["source"] = (worldWasLeft() || ScriptCaller::isRetired()) ? QString() : _scriptContents;
     return program;
 }
 
