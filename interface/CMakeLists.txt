@@ -236,8 +236,8 @@ endif ()
 # when the bundle changes, so a QML-only change reaches the app in an incremental build too (editor-ui, 11-04)
 set_property(TARGET ${TARGET_NAME} APPEND PROPERTY LINK_DEPENDS ${RESOURCES_RCC})
 
-if (WIN32)
-  # These are external plugins, but we need to do the 'add dependency' here so that their
+if (WIN32 AND QT_VERSION_MAJOR EQUAL 5)
+  # These are external plugins (Qt 5's audio plug-in only), but we need to do the 'add dependency' here so that their
   # binary directories get added to the fixup path
   add_dependency_external_projects(wasapi)
 endif()
