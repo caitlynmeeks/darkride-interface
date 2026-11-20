@@ -52,6 +52,8 @@ inline QString skeletonRefusal(const QByteArray& data) {
     return AvatarSkeletonTrait::refusal(data);  // the rule an app also reads a world's skeletons with
 }
 
+/// Skips one length-prefixed QByteArray or QString of at most maxBytes (0xFFFFFFFF = a null one); false when it is
+/// longer or runs past the end.
 inline bool skipCounted(QDataStream& in, quint32 maxBytes) {
     quint32 length = 0;
     in >> length;
