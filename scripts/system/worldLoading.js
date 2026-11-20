@@ -49,6 +49,11 @@
     // s: a new instance's server that never comes. The metaverse answers within ~8 min (its front keeps the request
     // open 10 min), so this is only a backstop
     var STARTING_LIMIT = 660;
+    // a place's lookup was refused: because the sign-in ended on the way, or (lookupRefusedText) for a reason not
+    // known here, which may last (mary, 11-19: so it doesn't say "try again"; Explore opens again by itself)
+    var LOOKUP_REFUSED_NAME_LIMIT = 60;
+    var LOOKUP_REFUSED_WORD_REACH = 10;   // a cut name ends at a space this near the limit, so no word is sliced
+    var LOOKUP_REFUSED_SIGNED_OUT = "Couldn't open that world: you've been signed out.";
     var FAILED_SHOWN = 3000;      // ms: why a new instance couldn't start, on the screen before it lifts
     // the world a start-up went to (Settings > General > Start in) didn't answer, and the viewer goes to the entry world
     // instead: said until the arrival there, and at least NOTICE_SHOWN (Caity's 1.1.1, 10-30: her last world was an
@@ -143,6 +148,7 @@
             starting: !!startId,            // a new instance's server is starting; the hop waits for its address
             startId: startId || "",
             failed: null,                   // why a new instance couldn't start: { text, at }
+            signedInAtStart: Account.isLoggedIn(),   // to tell a sign-in that ended on the way from a refusal alone
             notice: null,                   // why this way goes to the entry world instead: { text, at }
             left: kind !== "hop",           // a hop has gone for the old world once the domain changes
             lostOld: kind !== "hop",        // and has seen the old world's physics or connection drop (physics is
@@ -224,9 +230,16 @@
         }
         var now = Date.now();
         if (way.failed) {
+            // a refused lookup whose sign-in ends while its sentence shows (the account manager ends it after trying
+            // to renew the token, so later than the refusal): the sentence says so from then on
+            if (way.failed.refused && !way.failed.signedOut && way.signedInAtStart && !Account.isLoggedIn()) {
+                print("World loading: the sign-in ended after the refusal");
+                way.failed.text = LOOKUP_REFUSED_SIGNED_OUT;
+                way.failed.signedOut = true;
+            }
             if (now - way.failed.at >= FAILED_SHOWN) {
                 var reopenExplore = !way.failed.signedOut;
-                end(way.failed.signedOut ? "the place's lookup was refused" : "the new instance couldn't start");
+                end(way.failed.refused ? "the place's lookup was refused" : "the new instance couldn't start");
                 if (reopenExplore) {
                     Messages.sendLocalMessage(EXPLORE_CHANNEL, "open");
                 }
@@ -489,6 +502,7 @@
             var keepLaunch = way && way.launchReleased;
             begin("hop", String(data.world || ""), String(data.author || ""), String(data.picture || ""),
                   data.starting === true && fromOwnScripts !== false ? String(data.id || "") : "");
+            way.namedByWorld = fromOwnScripts === false;
             way.launchReleased = keepLaunch || way.launchReleased;
             if (!way.starting && Date.now() - lastViewpointAt < VIEWPOINT_BEFORE_START) {
                 moveWithinWorld("its viewpoint came " + (Date.now() - lastViewpointAt) + " ms before the start");
@@ -634,13 +648,37 @@
         }
     }
 
-    // a lookup the metaverse refused (the saved sign-in has ended: AddressManager.lookupResultIsRefused): the screen says
-    // so for a moment instead of waiting out its time limit. No Explore after it: the sign-in screen comes back
+    // a lookup the metaverse refused (AddressManager.lookupResultIsRefused): the screen says so for a moment instead
+    // of waiting out its time limit. A refusal alone doesn't mean the sign-in ended (the account manager ends one only
+    // when its own current token is refused): "signed out" is said only when someone was signed in as this way began
+    // and no one is now; then no Explore after it, as the sign-in screen comes back. Otherwise a sentence that blames
+    // no one, and Explore opens again as after any way that failed
+    // with the world's name when the person's own app named it (Explore, an address, a bookmark). A hop a world's
+    // script started is named by that world: its words never go inside a sentence the app says (security, 11-19).
+    // The name goes on one line, without control, zero-width or direction-changing characters, and a long one is cut
+    // at a space near the limit and ends in "…" (mary)
+    function lookupRefusedText() {
+        var name = way && way.world && !way.namedByWorld ? String(way.world) : "";
+        name = name.replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g, " ")
+            .replace(/\s+/g, " ").trim();
+        if (name.length > LOOKUP_REFUSED_NAME_LIMIT) {
+            name = name.slice(0, LOOKUP_REFUSED_NAME_LIMIT);
+            var space = name.lastIndexOf(" ");
+            if (space >= LOOKUP_REFUSED_NAME_LIMIT - LOOKUP_REFUSED_WORD_REACH) {
+                name = name.slice(0, space);
+            }
+            name = name.trim() + "\u2026";
+        }
+        return "Couldn't open " + (name || "that world") + " right now.";
+    }
+
     function onLookupRefused() {
         if (way && !way.left && !way.failed) {
-            print("World loading: the place's lookup was refused (signed out)");
+            var signedOut = way.signedInAtStart && !Account.isLoggedIn();
+            print("World loading: the place's lookup was refused (" + (signedOut ? "signed out" : "still signed in, or never was") + ")");
             way.starting = false;
-            way.failed = { text: "Couldn't open that world: you've been signed out.", at: Date.now(), signedOut: true };
+            way.failed = { text: signedOut ? LOOKUP_REFUSED_SIGNED_OUT : lookupRefusedText(), at: Date.now(),
+                           refused: true, signedOut: signedOut };
             tick();
         }
     }
