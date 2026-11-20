@@ -12,7 +12,8 @@ import "../toolbars" as HifiToolbars
 Item {
     id: tablet
     objectName: "tablet"
-    property var tabletProxy: Tablet.getTablet("com.highfidelity.interface.tablet.system");
+    // Tablet is gone in the app's last second, while this still reads it: no warning in the log then
+    property var tabletProxy: Tablet ? Tablet.getTablet("com.highfidelity.interface.tablet.system") : null;
 
     property var currentGridItems: null
 
