@@ -13,7 +13,7 @@
 #if DARKRIDE_VULKAN_SETTING
 
 #include <QtCore/QTimer>
-#include <QtWidgets/QAction>
+#include <QAction>   // Qt 6 keeps it in QtGui, Qt 5 in QtWidgets
 #include <QtWidgets/QMenu>
 
 #include "Application.h"
