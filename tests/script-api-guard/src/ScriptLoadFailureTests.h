@@ -25,6 +25,7 @@ private slots:
     void testReasonWords();
     void testAddressForLog();
     void testAFileThatIsNoScript();
+    void testWhichFailedSavedScriptsStaySaved();
 };
 
 #endif // hifi_ScriptLoadFailureTests_h

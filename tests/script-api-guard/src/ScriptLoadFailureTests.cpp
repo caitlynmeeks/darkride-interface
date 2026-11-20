@@ -104,3 +104,68 @@ void ScriptLoadFailureTests::testAFileThatIsNoScript() {
     QVERIFY(scriptEngines->getNotRunning().isEmpty());
     QCOMPARE(listChanges.count(), 0);
 }
+
+// A saved script that fails to load stays saved, and is listed as not running, only when its address stays the
+// person's own: a file of this computer, an app script, one of Darkride's files. A saved script anywhere else drops
+// off the saved list when it fails, as it always did; its signal still says why.
+void ScriptLoadFailureTests::testWhichFailedSavedScriptsStaySaved() {
+    QUrl ourFiles = NetworkingConstants::METAVERSE_SERVER_URL();
+    ourFiles.setHost(NetworkingConstants::METAVERSE_FILES_HOST());
+    ourFiles.setPath("/someone/scripts/hello.js");
+    QUrl ourFilesOtherPort = ourFiles;
+    ourFilesOtherPort.setPort(8444);
+    const QUrl elsewhere("https://example.org/scripts/hello.js");
+    const QUrl elsewhereHttp("http://example.org/scripts/hello.js");
+    const QUrl file("file:///home/someone/scripts/hello.js");
+    QVERIFY(ScriptEngines::keepsWhenItFails(ourFiles));
+    QVERIFY(ScriptEngines::keepsWhenItFails(file));
+    QVERIFY(ScriptEngines::keepsWhenItFails(QUrl("file:///~/system/example.js")));
+    QVERIFY(ScriptEngines::keepsWhenItFails(QUrl("qrc:///scripts/example.js")));
+    QVERIFY(!ScriptEngines::keepsWhenItFails(elsewhere));
+    QVERIFY(!ScriptEngines::keepsWhenItFails(elsewhereHttp));
+    QVERIFY(!ScriptEngines::keepsWhenItFails(ourFilesOtherPort));
+    QVERIFY(!ScriptEngines::keepsWhenItFails(QUrl("atp:/scripts/hello.js")));
+    QVERIFY(!ScriptEngines::keepsWhenItFails(QUrl()));
+
+    auto scriptEngines = DependencyManager::get<ScriptEngines>();
+    QSignalSpy listChanges(scriptEngines.data(), &ScriptEngines::notRunningChanged);
+    auto saved = [&scriptEngines](const QUrl& script) {
+        return scriptEngines->scriptsToSave().contains(QVariant(script.toString()));
+    };
+    auto listed = [&scriptEngines](const QUrl& script) {
+        for (const QVariant& entry : scriptEngines->getNotRunning()) {
+            if (entry.toMap().value("url").toString() == script.toString()) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // while their loads are under way, all three are on the saved list
+    for (const QUrl& script : { ourFiles, elsewhere, file }) {
+        scriptEngines->expectBack(script);
+        QVERIFY2(saved(script), qPrintable(script.toString()));
+    }
+    // the one on another host fails: off the saved list, not listed
+    QVERIFY(!scriptEngines->noteLoadFailure(elsewhere, "no-answer"));
+    QVERIFY(!saved(elsewhere));
+    QVERIFY(!listed(elsewhere));
+    // Darkride's files and a file of this computer: saved still, and listed
+    QVERIFY(scriptEngines->noteLoadFailure(ourFiles, "signed-out"));
+    QVERIFY(scriptEngines->noteLoadFailure(file, "not-found"));
+    for (const QUrl& script : { ourFiles, file }) {
+        QVERIFY2(saved(script), qPrintable(script.toString()));
+        QVERIFY2(listed(script), qPrintable(script.toString()));
+    }
+    // a script that was only run by hand (never expected back) changes nothing when it fails, wherever it is
+    QVERIFY(!scriptEngines->noteLoadFailure(QUrl("file:///home/someone/scripts/other.js"), "not-found"));
+    QVERIFY(!saved(QUrl("file:///home/someone/scripts/other.js")));
+    QCOMPARE(scriptEngines->getNotRunning().size(), 2);
+    // forgotten: off both
+    scriptEngines->forgetScript(ourFiles.toString());
+    scriptEngines->forgetScript(file.toString());
+    QVERIFY(scriptEngines->getNotRunning().isEmpty());
+    QVERIFY(!saved(ourFiles));
+    QVERIFY(!saved(file));
+    QCOMPARE(listChanges.count(), 2);   // the two forgets (noteLoadFailure leaves the signal to its caller)
+}
