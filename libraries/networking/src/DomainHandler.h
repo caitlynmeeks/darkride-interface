@@ -145,6 +145,10 @@ public:
         bool serverless { false };
     };
     std::shared_ptr<const Connection> currentConnection() const;
+    // How many times in this process the connection's copy has been replaced (a connection began or ended), never
+    // lowered: one atomic read, for a test that must not take a lock (one made under the entity tree's lock) and only
+    // asks whether the connection changed since an earlier read. There is one DomainHandler per process (NodeList's).
+    static quint64 connectionChanges() { return _connectionChanges.load(std::memory_order_acquire); }
     // the connection ends: id 0 and the epoch one higher, once per connection (nothing when there is none); called
     // before anyone hears of the ending, and by NodeList::reset before its nodes are removed
     void endConnection();
@@ -313,6 +317,7 @@ private:
     // thread, read on any: replaced whole under the lock, never changed in place
     mutable QMutex _connectionLock;
     std::shared_ptr<const Connection> _connection { std::make_shared<const Connection>() };
+    static std::atomic<quint64> _connectionChanges;  // one higher each time _connection is replaced, under the lock
     QUrl _worldFileURL;          // under the lock: the world file the handler is on, empty when none
     quint64 _worldFileLoad { 0 };  // under the lock: the number of that file's load under way, 0 when none
     bool _explicitPort { false };
