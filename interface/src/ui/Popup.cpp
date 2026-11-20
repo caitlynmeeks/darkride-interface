@@ -404,6 +404,7 @@ Banner::Banner(const QPixmap& picture, const QString& title, const QString& text
     textLabel->setWordWrap(true);
     words->addWidget(titleLabel);
     words->addWidget(textLabel);
+    titleLabel->setVisible(!title.isEmpty());   // a sentence alone: no empty line above it
     layout->addLayout(words, 1);
     fitHeight(this);
     if (anchor) {
