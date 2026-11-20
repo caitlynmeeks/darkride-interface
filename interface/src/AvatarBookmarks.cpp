@@ -36,6 +36,7 @@
 #include <SettingHandle.h>
 #include <Application.h>
 #include <OffscreenUi.h>
+#include <PathUtils.h>
 #include <avatar/AvatarManager.h>
 #include <EntityItemID.h>
 #include <EntityTree.h>
@@ -439,7 +440,7 @@ void AvatarBookmarks::useStableLinks() {
 
 void AvatarBookmarks::readFromFile() {
     // migrate old avatarbookmarks.json, used to be in 'local' folder on windows
-    QString oldConfigPath = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/" + AVATARBOOKMARKS_FILENAME;
+    QString oldConfigPath = PathUtils::getAppLocalDataPath() + AVATARBOOKMARKS_FILENAME;
     QFile oldConfig(oldConfigPath);
 
     // I imagine that in a year from now, this code for migrating (as well as the two lines above)

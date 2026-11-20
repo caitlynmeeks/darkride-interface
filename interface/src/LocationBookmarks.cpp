@@ -17,13 +17,14 @@
 
 #include <AddressManager.h>
 #include <OffscreenUi.h>
+#include <PathUtils.h>
 
 #include "Menu.h"
 
 const QString LocationBookmarks::HOME_BOOKMARK = "Home";
 
 LocationBookmarks::LocationBookmarks() {
-    _bookmarksFilename = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/" + LOCATIONBOOKMARKS_FILENAME;
+    _bookmarksFilename = PathUtils::getAppLocalDataPath() + LOCATIONBOOKMARKS_FILENAME;
     readFromFile();
 }
 

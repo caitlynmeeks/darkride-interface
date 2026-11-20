@@ -53,6 +53,10 @@ public:
 
     static QString getAppDataPath();
     static QString getAppLocalDataPath();
+    // The local data path for this run (--cache <dir>), named before the application object exists: main() calls
+    // this once, ahead of its first local data file (the running marker), so every file of the run lands in one
+    // folder. Empty = no override. Call it before other threads start.
+    static void setAppLocalDataPathOverride(const QString& path);
 
     static QString getAppDataFilePath(const QString& filename);
     static QString getAppLocalDataFilePath(const QString& filename);
