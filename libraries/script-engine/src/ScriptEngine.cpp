@@ -513,10 +513,27 @@ int ScriptEngine::getNumRunningEntityScripts() const {
     return sum;
 }
 
+// An error text is a sentence or two; the details are read by the app, sent on request and kept for as long as the
+// entity is known, so a longer one is kept by its beginning.
+const int ScriptEngine::MAX_ENTITY_SCRIPT_ERROR_INFO = 4096;
+
+QString ScriptEngine::entityScriptErrorInfo(const QString& errorInfo) {
+    if (errorInfo.size() <= MAX_ENTITY_SCRIPT_ERROR_INFO) {
+        return errorInfo;
+    }
+    int keep = MAX_ENTITY_SCRIPT_ERROR_INFO - 1;
+    if (errorInfo.at(keep - 1).isHighSurrogate()) {
+        --keep;   // the first half of a pair is not kept alone
+    }
+    return errorInfo.left(keep) + QChar(0x2026);
+}
+
 void ScriptEngine::setEntityScriptDetails(const EntityItemID& entityID, const EntityScriptDetails& details) {
     {
         QWriteLocker locker { &_entityScriptsLock };
-        _entityScripts[entityID] = details;
+        EntityScriptDetails& kept = _entityScripts[entityID];
+        kept = details;
+        kept.errorInfo = entityScriptErrorInfo(details.errorInfo);
     }
     emit entityScriptDetailsUpdated();
 }
@@ -526,7 +543,7 @@ void ScriptEngine::updateEntityScriptStatus(const EntityItemID& entityID, const 
         QWriteLocker locker { &_entityScriptsLock };
         EntityScriptDetails& details = _entityScripts[entityID];
         details.status = status;
-        details.errorInfo = errorInfo;
+        details.errorInfo = entityScriptErrorInfo(errorInfo);
     }
     emit entityScriptDetailsUpdated();
 }
