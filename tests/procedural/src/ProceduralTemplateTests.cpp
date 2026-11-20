@@ -37,8 +37,9 @@ const std::string MARK_BETA = "builder-text-beta-9d27";
 
 void addString(QCryptographicHash& hash, const std::string& text) {
     const quint64 size = text.size();
-    hash.addData(QByteArrayView((const char*)&size, sizeof(size)));
-    hash.addData(QByteArrayView(text.data(), (qsizetype)text.size()));
+    // (QByteArray::fromRawData, not QByteArrayView: the same bytes with no copy, and it also builds on Qt 5)
+    hash.addData(QByteArray::fromRawData((const char*)&size, (int)sizeof(size)));
+    hash.addData(QByteArray::fromRawData(text.data(), (int)text.size()));
 }
 
 void addLocations(QCryptographicHash& hash, const shader::Reflection::LocationMap& locations) {
