@@ -85,6 +85,7 @@ protected: // only called by EntitySimulation
     void removeEntityFromInternalLists(EntityItemPointer entity) override;
     void processChangedEntity(const EntityItemPointer& entity) override;
     void processDeadEntities() override;
+    bool keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) override;
 
     void removeOwnershipData(EntityMotionState* motionState);
     void clearOwnershipData();
