@@ -61,11 +61,12 @@ static bool isLocalAddress(const QString& address) {
 }
 
 void ResourceManager::setUrlPrefixOverride(const QString& prefix, const QString& replacement) {
-    // a process whose requests are all its scripts' (ruleEveryWebRequest) maps no address: each is fetched as written
+    // a process held to the script network rule (ruleEveryWebRequest or ruleWorldContent) maps no address: each is
+    // fetched as written
     {
         QMutexLocker locker(&_ruleLock);
         if (!_everyWebRequestRuleOrigin.isEmpty() && !replacement.isEmpty()) {
-            qCWarning(networking) << "Not mapping addresses in a process that runs a world's scripts:" << prefix.left(200);
+            qCWarning(networking) << "Not mapping addresses in a process held to the script network rule:" << prefix.left(200);
             return;
         }
     }
