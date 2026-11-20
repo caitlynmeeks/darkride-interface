@@ -11,6 +11,7 @@
 
 #include "ScriptLoadFailureTests.h"
 
+#include <QtCore/QTemporaryDir>
 #include <QtTest/QSignalSpy>
 
 #include <AccountManager.h>
@@ -169,4 +170,57 @@ void ScriptLoadFailureTests::testWhichFailedSavedScriptsStaySaved() {
     QVERIFY(!saved(ourFiles));
     QVERIFY(!saved(file));
     QCOMPARE(listChanges.count(), 2);   // the two forgets (noteLoadFailure leaves the signal to its caller)
+}
+
+// A saved script of this computer whose file is away at one start stays saved and is listed as not running; at a
+// later start, with the file back, it runs, and is listed as not running no more.
+void ScriptLoadFailureTests::testAKeptScriptStartsOnceItsFileIsBack() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString path = folder.filePath("later.js");
+    const QUrl script = QUrl::fromLocalFile(path);
+    auto scriptEngines = DependencyManager::get<ScriptEngines>();
+    QSignalSpy errors(scriptEngines.data(), &ScriptEngines::scriptLoadError);
+    QSignalSpy listChanges(scriptEngines.data(), &ScriptEngines::notRunningChanged);
+    auto saved = [&] { return scriptEngines->scriptsToSave().contains(QVariant(script.toString())); };
+    auto listedReason = [&] {
+        for (const QVariant& entry : scriptEngines->getNotRunning()) {
+            if (entry.toMap().value("url").toString() == script.toString()) {
+                return entry.toMap().value("reason").toString();
+            }
+        }
+        return QString();
+    };
+    auto running = [&] { return scriptEngines->getRunningScripts().contains(script.toString()); };
+
+    // one start, the file away: what loadScripts does for each saved script
+    scriptEngines->expectBack(script);
+    scriptEngines->loadScript(script);
+    QTRY_COMPARE_WITH_TIMEOUT(errors.count(), 1, 30000);
+    QCOMPARE(errors.first().at(1).toString(), QString("not-found"));
+    QCOMPARE(listedReason(), QString("not-found"));
+    QVERIFY(saved());
+    QVERIFY(!running());
+    QCOMPARE(listChanges.count(), 1);
+
+    // the file is back
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("var startedLater = true;\n");
+    }
+
+    // a later start: the script is on the saved list still, and is loaded as before
+    QVERIFY(saved());
+    scriptEngines->expectBack(script);
+    scriptEngines->loadScript(script);
+    QTRY_VERIFY_WITH_TIMEOUT(running(), 30000);
+    QCOMPARE(errors.count(), 1);              // no new failure
+    QCOMPARE(listedReason(), QString());      // listed as not running no more
+    QVERIFY(scriptEngines->getNotRunning().isEmpty());
+    QVERIFY(saved());                         // saved as a running script now
+    QCOMPARE(listChanges.count(), 2);
+
+    scriptEngines->stopScript(script.toString());
+    QTRY_VERIFY_WITH_TIMEOUT(!running(), 30000);
 }
