@@ -2276,8 +2276,15 @@ QByteArray AvatarData::packSkeletonData() const {
             (size_t)names.size() <= std::numeric_limits<decltype(AvatarSkeletonTrait::Header::stringTableLength)>::max() &&
             fullSize <= (size_t)AvatarTraits::MAXIMUM_TRAIT_SIZE;
         if (!fits) {
-            qCWarning(avatars) << "The avatar's skeleton (" << _avatarSkeletonData.size() << "joints," << names.size()
-                               << "bytes of joint names) is larger than the skeleton trait holds; it is sent without joints";
+            // at most once a minute for an avatar: an avatar mixer packs another avatar's skeleton for each viewer
+            const quint64 WARNING_INTERVAL = 60 * USECS_PER_SECOND;
+            const quint64 now = usecTimestampNow();
+            quint64 warnedAt = _skeletonTooLargeWarnedAt.load();
+            if ((warnedAt == 0 || now - warnedAt >= WARNING_INTERVAL) &&
+                _skeletonTooLargeWarnedAt.compare_exchange_strong(warnedAt, now)) {
+                qCWarning(avatars) << "The avatar's skeleton (" << _avatarSkeletonData.size() << "joints," << names.size()
+                                   << "bytes of joint names) is larger than the skeleton trait holds; it is sent without joints";
+            }
             names.clear();
         }
         const size_t numJoints = fits ? _avatarSkeletonData.size() : 0;
