@@ -749,6 +749,8 @@ protected:
     QHash<EntityItemID, EntityScriptDetails> _entityScripts;
     // entityScriptsMayBeLocal's answer, given once: the engine belongs to the connections' epoch it was made in, and to
     // the first connection it asks under
+    // Lock order: _worldPlaceLock first, then (inside ScriptNetworkPolicy::world) the domain handler's connection lock;
+    // never take _worldPlaceLock while holding the handler's.
     enum class WorldPlace { NotJudged, Local, NotLocal };
     mutable QMutex _worldPlaceLock;
     mutable WorldPlace _worldPlace { WorldPlace::NotJudged };
