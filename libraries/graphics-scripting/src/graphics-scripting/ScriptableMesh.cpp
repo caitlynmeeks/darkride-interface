@@ -109,6 +109,46 @@ QVariantMap scriptable::ScriptableMesh::getVertexAttributes(glm::uint32 vertexIn
     return buffer_helpers::mesh::getVertexAttributes(getMeshPointer(), vertexIndex).toMap();
 }
 
+bool scriptable::ScriptableMesh::partInRange(glm::uint32 firstIndex, glm::uint32 numIndices, glm::uint32 baseVertex) const {
+    auto mesh = getMeshPointer();
+    if (!mesh) {
+        return false;
+    }
+    const auto& indexBuffer = mesh->getIndexBuffer();
+    const quint64 indexCount = indexBuffer.getNumElements();
+    const quint64 vertexCount = mesh->getNumVertices();
+    if ((quint64)firstIndex + numIndices > indexCount) {
+        return false;
+    }
+    for (glm::uint32 i = 0; i < numIndices; i++) {
+        const glm::uint32 index = buffer_helpers::getValue<glm::uint32>(indexBuffer, firstIndex + i);
+        if (index == (glm::uint32)graphics::Mesh::PRIMITIVE_RESTART_INDEX) {
+            continue;   // names no vertex; the bounds skip it too
+        }
+        const quint64 vertex = (quint64)baseVertex + index;
+        if (vertex >= vertexCount) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool scriptable::ScriptableMesh::partsInRange() const {
+    auto mesh = getMeshPointer();
+    if (!mesh) {
+        return false;
+    }
+    const auto& partBuffer = mesh->getPartBuffer();
+    const glm::uint32 numParts = (glm::uint32)mesh->getNumParts();
+    for (glm::uint32 i = 0; i < numParts; i++) {
+        const auto& part = partBuffer.get<graphics::Mesh::Part>(i);
+        if (!partInRange(part._startIndex, part._numIndices, part._baseVertex)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool scriptable::ScriptableMesh::setVertexAttributes(glm::uint32 vertexIndex, const QVariantMap& attributes) {
     for (const auto& name : attributes.keys()) {
         if (!isValidIndex(vertexIndex, name)) {
@@ -211,7 +251,8 @@ glm::uint32 scriptable::ScriptableMesh::fillAttribute(const QString& attributeNa
 
 QVariantMap scriptable::ScriptableMesh::getMeshExtents() const {
     auto mesh = getMeshPointer();
-    auto box = mesh ? mesh->evalPartsBound(0, (int)mesh->getNumParts()) : AABox();
+    // the bounds are read through the parts' indices: only for parts that stay inside the mesh's buffers
+    auto box = (mesh && partsInRange()) ? mesh->evalPartsBound(0, (int)mesh->getNumParts()) : AABox();
     return scriptable::toVariant(box).toMap();
 }
 
@@ -260,8 +301,9 @@ bool scriptable::ScriptableMesh::isValidIndex(glm::uint32 vertexIndex, const QSt
     if (!isValid()) {
         return false;
     }
-    const auto last = getNumVertices() - 1;
-    if (vertexIndex > last) {
+    const auto numVertices = getNumVertices();
+    const auto last = numVertices - 1;
+    if (numVertices == 0 || vertexIndex > last) {
                     scriptable::reportError(QString("vertexIndex=%1 out of range (firstVertexIndex=%2, lastVertexIndex=%3)").arg(vertexIndex).arg(0).arg(last));
         return false;
     }

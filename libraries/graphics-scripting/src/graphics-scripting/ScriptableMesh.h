@@ -102,6 +102,11 @@ namespace scriptable {
 
         operator bool() const { return !weakMesh.expired(); }
         int getSlotNumber(const QString& attributeName) const;
+        // Whether a part with these values stays inside the mesh's buffers: its indices inside the index buffer, and
+        // every vertex they name (with the base added) inside the vertex buffer. For the app's own code, not scripts.
+        bool partInRange(glm::uint32 firstIndex, glm::uint32 numIndices, glm::uint32 baseVertex) const;
+        // Whether every part of the mesh, as it is now, stays inside the mesh's buffers.
+        bool partsInRange() const;
 
     public slots:
         

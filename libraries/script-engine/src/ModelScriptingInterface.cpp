@@ -191,6 +191,19 @@ QVariant ModelScriptingInterface::getVertex(MeshProxy* meshProxy, int vertexInde
 QVariant ModelScriptingInterface::newMesh(const QVector<glm::vec3>& vertices,
                                           const QVector<glm::vec3>& normals,
                                           const QVector<MeshFace>& faces) {
+    // a face is three indices, each of a vertex given here
+    for (const MeshFace& meshFace : faces) {
+        if (meshFace.vertexIndices.size() != 3) {
+            qCDebug(scriptengine) << "ModelScriptingInterface::newMesh each face must have three vertex indices";
+            return QVariant(false);
+        }
+        for (uint32_t index : meshFace.vertexIndices) {
+            if (index >= (uint32_t)vertices.size()) {
+                qCDebug(scriptengine) << "ModelScriptingInterface::newMesh a face names a vertex that is not in the list";
+                return QVariant(false);
+            }
+        }
+    }
     graphics::MeshPointer mesh(new graphics::Mesh());
 
     // vertices
