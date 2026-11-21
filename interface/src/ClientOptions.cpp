@@ -163,8 +163,7 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     options.disabledInputs = commaSeparated(parser.value(disableInputsOption));
     options.graphicsBackend = parser.isSet(graphicsBackendOption) ? parser.value(graphicsBackendOption)
                                                                   : qEnvironmentVariable("DARKRIDE_GRAPHICS_BACKEND");
-    options.graphicsCard = parser.isSet(graphicsCardOption) ? parser.value(graphicsCardOption)
-                                                            : qEnvironmentVariable("DARKRIDE_GRAPHICS_CARD");
+    options.graphicsCard = parser.value(graphicsCardOption);   // the command line only: no environment name (security, 11-21)
     options.noAudioInput = parser.isSet(noAudioInputOption);
 
     // the two-word forms: the word after the option's value, where it has always stood

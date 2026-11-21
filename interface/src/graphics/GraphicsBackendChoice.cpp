@@ -503,7 +503,7 @@ void graphics::chooseBackend(const QString& asked) {
     // touched here; the instance is destroyed again inside the probe. Found, the record is filled (the one place),
     // and the view's start (Application::initializeGL) tries Vulkan first; that start failing, or the backstop
     // above, puts the launch back on OpenGL.
-    // A card asked for by name (--graphics-card or DARKRIDE_GRAPHICS_CARD): handed to the Vulkan library before the
+    // A card asked for by name (--graphics-card, the command line only): handed to the Vulkan library before the
     // probe, so the probe and the view's device read the same text. A text that is not 1 to 64 plain characters is
     // not guessed at: no Vulkan in this run.
     const QString cardAsked = ClientOptions::get().graphicsCard;
