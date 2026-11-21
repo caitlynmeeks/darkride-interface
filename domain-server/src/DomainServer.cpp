@@ -18,6 +18,7 @@
 #include <chrono>
 
 #include <QDir>
+#include <QFileInfo>
 #include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1983,6 +1984,7 @@ bool DomainServer::handleHTTPRequest(HTTPConnection* connection, const QUrl& url
     const QString URI_API_BACKUPS_ID = "/api/backups/";
     const QString URI_API_BACKUPS_DOWNLOAD_ID = "/api/backups/download/";
     const QString URI_API_BACKUPS_RECOVER = "/api/backups/recover/";
+    const QString URI_API_WORLD_SAVE = "/api/world-save";
 
     const QString UUID_REGEX_STRING = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -2180,6 +2182,31 @@ bool DomainServer::handleHTTPRequest(HTTPConnection* connection, const QUrl& url
             // send the response
             connection->respond(HTTPConnection::StatusCode200, nodesDocument.toJson(), qPrintable(JSON_MIME_TYPE));
 
+            return true;
+        } else if (url.path() == URI_API_WORLD_SAVE) {
+            // the admin pages' banner while the world is too big to back up: the entity server's word that its last
+            // save was too big to send (its stats), and when this server's copy was last written (the last that fit)
+            QJsonObject worldSave;
+            auto entityServer = nodeList->soloNodeOfType(NodeType::EntityServer);
+            auto nodeData = entityServer ? static_cast<DomainServerNodeData*>(entityServer->getLinkedData()) : nullptr;
+            if (nodeData) {
+                // only its three fields, each by its type: nothing else from a node's stats reaches an admin's browser
+                static const int MAX_TIME_TEXT = 40;
+                auto refused = nodeData->getStatsJSONObject().value("world_save_refused").toObject();
+                auto size = refused.value("size_bytes");
+                auto limit = refused.value("limit_bytes");
+                auto at = refused.value("at");
+                if (size.isDouble() && limit.isDouble() && at.isString() && at.toString().size() <= MAX_TIME_TEXT) {
+                    worldSave["refused"] = QJsonObject { { "size_bytes", size.toDouble() },
+                                                         { "limit_bytes", limit.toDouble() },
+                                                         { "at", at.toString() } };
+                }
+            }
+            QFileInfo worldFile(getEntitiesFilePath());
+            if (worldFile.exists()) {
+                worldSave["last_good_save"] = worldFile.lastModified().toUTC().toString(Qt::ISODate);
+            }
+            connection->respond(HTTPConnection::StatusCode200, QJsonDocument(worldSave).toJson(), JSON_MIME_TYPE.toUtf8());
             return true;
         } else if (url.path() == URI_API_BACKUPS) {
             auto deferred = makePromise("getAllBackupsAndStatus");

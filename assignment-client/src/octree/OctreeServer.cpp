@@ -11,6 +11,7 @@
 
 #include "OctreeServer.h"
 
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
@@ -20,6 +21,7 @@
 #include <AccountManager.h>
 #include <Gzip.h>
 #include <HTTPConnection.h>
+#include <MessageLimits.h>
 #include <LogHandler.h>
 #include <shared/NetworkUtils.h>
 #include <NumericalConstants.h>
@@ -1480,6 +1482,15 @@ void OctreeServer::sendStatsPacket() {
 
     QJsonObject statsObject;
     statsObject[QString(getMyServerName()) + "Server"] = jsonArray;
+
+    // while the world file is too big to send to the domain server: the domain's admin pages show a banner from this
+    if (_persistManager && _persistManager->getRefusedSaveBytes() > 0) {
+        QJsonObject refused;
+        refused["size_bytes"] = (double)_persistManager->getRefusedSaveBytes();
+        refused["limit_bytes"] = (double)message_limits::WORLD_FILE_BYTES;
+        refused["at"] = QDateTime::fromMSecsSinceEpoch(_persistManager->getRefusedSaveAt(), Qt::UTC).toString(Qt::ISODate);
+        statsObject["world_save_refused"] = refused;
+    }
     addPacketStatsAndSendStatsPacket(statsObject);
 }
 

@@ -17,5 +17,6 @@
 <script src="js/moment-locale.min.js"></script>
 <script src="js/bootstrap-sortable.min.js"></script>
 <script src="js/content.js"></script>
+<script src="/js/world-save-banner.js"></script>
 
 <!--#include virtual="page-end.html"-->

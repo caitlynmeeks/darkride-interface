@@ -188,4 +188,5 @@
 <!--#include file="footer.html"-->
 <script src='js/underscore-min.js'></script>
 <script src='js/tables.js'></script>
+<script src='/js/world-save-banner.js'></script>
 <!--#include file="page-end.html"-->
