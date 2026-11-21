@@ -33,6 +33,7 @@
 #include <ui/TabletScriptingInterface.h>
 #include <display-plugins/DisplayPlugin.h>
 #include <PathUtils.h>
+#include <PrivateFileCache.h>
 #include <SettingHandle.h>
 #include <VrMenu.h>
 #include <ScriptEngines.h>
@@ -1049,6 +1050,8 @@ Menu::Menu() {
     connect(action, &QAction::triggered, [] {
         // The following caches are cleared immediately
         DependencyManager::get<AssetClient>()->clearCache();
+        // and every account's private files kept on this computer
+        PrivateFileCache::clearAll();
 #ifndef Q_OS_ANDROID
         FileTypeProfile::clearCache();
         TivoliWebEngineProfile::clearCache();

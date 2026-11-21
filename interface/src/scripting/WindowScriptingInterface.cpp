@@ -20,6 +20,7 @@
 #include <shared/QtHelpers.h>
 #include <SettingHandle.h>
 
+#include <plugins/PluginIndex.h>
 #include <plugins/PluginManager.h>
 #include <display-plugins/CompositorHelper.h>
 #include <AddressManager.h>
@@ -704,12 +705,15 @@ int WindowScriptingInterface::getDisplayPluginCount() {
     return (int)PluginManager::getInstance()->getDisplayPlugins().size();
 }
 
+// The three functions below take a script's number: one that is not in the list gets an empty answer.
 QString WindowScriptingInterface::getDisplayPluginName(int index) {
-    return PluginManager::getInstance()->getDisplayPlugins().at(index)->getName();
+    auto plugin = pluginAtIndex(PluginManager::getInstance()->getDisplayPlugins(), index);
+    return plugin ? plugin->getName() : QString();
 }
 
 bool WindowScriptingInterface::isDisplayPluginHmd(int index) {
-    return PluginManager::getInstance()->getDisplayPlugins().at(index)->isHmd();
+    auto plugin = pluginAtIndex(PluginManager::getInstance()->getDisplayPlugins(), index);
+    return plugin && plugin->isHmd();
 }
 
 int WindowScriptingInterface::getActiveDisplayPlugin() {
@@ -724,8 +728,11 @@ int WindowScriptingInterface::getActiveDisplayPlugin() {
 }
 
 void WindowScriptingInterface::setActiveDisplayPlugin(int index) {
-    auto name = PluginManager::getInstance()->getDisplayPlugins().at(index)->getName();
-    qApp->setActiveDisplayPlugin(name);
+    auto plugin = pluginAtIndex(PluginManager::getInstance()->getDisplayPlugins(), index);
+    if (!plugin) {
+        return;
+    }
+    qApp->setActiveDisplayPlugin(plugin->getName());
 }
 
 void WindowScriptingInterface::openWebBrowser() {

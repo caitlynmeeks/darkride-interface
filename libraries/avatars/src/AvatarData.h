@@ -179,6 +179,11 @@ namespace AvatarSkeletonTrait {
         int parentIndex;
         QString jointName;
     };
+
+    /// Why this skeleton trait can't be read, or empty when it reads whole: the header inside the data, the joints and
+    /// the name table inside the data, and every joint's name inside the table as unpackSkeletonData reads it. The avatar
+    /// mixer checks what an app sends with it, and an app what a world's avatar mixer sends.
+    QString refusal(const QByteArray& data);
 }
 
 namespace AvatarDataPacket {
@@ -1871,6 +1876,7 @@ protected:
     // the additional flags' changes (markAdditionalFlagsChanged); the version the last packet built from them had, and
     // the version the last packet sent with them had (the sending thread's own)
     std::atomic<uint32_t> _additionalFlagsVersion { 1 };  // 1: a sender's first packet carries them
+    mutable std::atomic<quint64> _skeletonRefusedWarnedAt { 0 };  // unpackSkeletonData's warning, at most once a minute
     uint32_t _additionalFlagsVersionBuilt { 0 };
     uint32_t _additionalFlagsVersionSent { 0 };
 
@@ -1937,6 +1943,7 @@ protected:
 
     mutable ReadWriteLockable _avatarSkeletonDataLock;
     std::vector<AvatarSkeletonTrait::UnpackedJointData> _avatarSkeletonData;
+    mutable std::atomic<quint64> _skeletonTooLargeWarnedAt { 0 };  // packSkeletonData's warning, at most once a minute
 
     // used to transform any sensor into world space, including the _hmdSensorMat, or hand controllers.
     ThreadSafeValueCache<glm::mat4> _sensorToLocalMatrixCache { glm::mat4() };

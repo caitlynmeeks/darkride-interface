@@ -11,8 +11,9 @@
 //  OpenGL (every run unless another backend was asked for and found, interface/src/graphics/GraphicsBackendChoice)
 //  it stays empty, and the start-up code that tests it runs the lines it always ran. Another backend fills it once,
 //  in main(), before the Application exists and before any thread that reads it; nothing writes it afterwards except
-//  the start-up fallback, on the main thread, before the graphics engine starts. There is no test of it per frame or
-//  per draw anywhere: the choice is which backend object and which display plugins start-up made.
+//  the view's start, on the main thread, before the graphics engine starts: a start that fails empties it (the
+//  start-up fallback), a start that succeeds sets the answers at the record's end. There is no test of it per frame
+//  or per draw anywhere: the choice is which backend object and which display plugins start-up made.
 //
 //  The record names no backend's types, so the files that test it include no backend's headers.
 //
@@ -42,6 +43,20 @@ struct PresentProgress {
     bool loopIdle { false };
 };
 
+// The view has no picture any more and cannot get one back in this run (the record's viewLost function). Plain
+// values only: the place is a fixed string of the backend's own code, never a driver's or a world's text.
+struct ViewLoss {
+    enum class Kind {
+        GpuLost,       // the graphics device was lost or stopped answering, or the backend could not be used at all
+        PictureLost    // the device still answers, but the view's window can no longer be drawn to
+    };
+    Kind kind { Kind::GpuLost };
+    const char* place { "" };
+    int result { 0 };
+    // the process's exit code after such a loss, whichever way it closes (a runner stops on the code)
+    static const int EXIT_CODE = 44;
+};
+
 struct BackendChoice {
     // Start the backend for this view: its device, its surface on the view's window, and the gpu::Context's backend
     // type. Called once from Application::initializeGL, before the view would get its OpenGL context. false = it
@@ -54,6 +69,29 @@ struct BackendChoice {
 
     // The presents' progress on that backend's display path. Reads atomics only; any thread.
     std::function<PresentProgress()> presentProgress;
+
+    // The app's arrival gate, for a backend that counts what it makes while a world is presented: true = the
+    // loading screen has gone, false = one is up again. Called on the main thread at that moment only (never per
+    // frame); with OpenGL the slot is empty.
+    std::function<void(bool worldPresented)> noteWorldPresented;
+
+    // The backend's display path lost the view's picture for the rest of this run (ViewLoss). A PLAIN FUNCTION
+    // POINTER, filled with the other slots, before the view starts, and never changed while a view runs. Called at
+    // most ONCE in a process, from whichever thread saw the loss (the present thread, or the main thread inside a
+    // window change), possibly under the display path's own lock: the function must only hand the value to the
+    // main thread (a queued call) and return. With OpenGL the slot is null and nothing calls it.
+    void (*viewLost)(const ViewLoss& loss) { nullptr };
+
+    // Whether this backend builds shaders made from text at run time (a shader material's own code). OpenGL does;
+    // a backend that can't sets it false once, on the main thread, after startBackend has succeeded and before the
+    // graphics engine starts (a failed start that falls back to OpenGL leaves it true). Read when a material loads,
+    // never per frame or per draw.
+    bool buildsTextShaders { true };
+
+    // Whether a snapshot of the second camera's picture can be read back on this backend's display path. OpenGL's
+    // can; the same rule as above for a backend whose path can't (such a snapshot is then answered with a null
+    // picture). Read when a snapshot is asked for, never per frame or per draw.
+    bool secondCameraPictures { true };
 };
 
 // The process's one record. Empty unless another backend than OpenGL was chosen at start-up.

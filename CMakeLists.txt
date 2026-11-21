@@ -81,6 +81,18 @@ endif()
 # when this is on. Off by default. The program file carries the option's state either way; the package step reads it.
 option(DARKRIDE_VULKAN_SETTING "Compile in the Use Vulkan (experimental) setting" OFF)
 
+# "This build can run Vulkan". Off by default: the app links neither Vulkan library of ours (vk, gpu-vk), holds no
+# code that opens a Vulkan library, and refuses a start that asks for Vulkan with one plain line
+# (interface/src/graphics/GraphicsBackendChoice). On: the app can be started with Vulkan asked for. A library
+# becomes a target only when something links it, and in this tree the app is the only thing that links these two: with
+# the option off they are not targets at all (nothing of them is compiled). The program file carries the option's
+# state either way; the package step reads it. The setting above needs this one.
+option(DARKRIDE_VULKAN_BACKEND "This build can run Vulkan" OFF)
+if (DARKRIDE_VULKAN_SETTING AND NOT DARKRIDE_VULKAN_BACKEND)
+    message(FATAL_ERROR "DARKRIDE_VULKAN_SETTING=ON needs DARKRIDE_VULKAN_BACKEND=ON: the Use Vulkan setting is only "
+                        "for a build that can run Vulkan. Turn both on, or the setting off.")
+endif()
+
 # ensure prebuild.py doesnt download qt if it's unneccesary
 if (DEFINED QT_CMAKE_PREFIX_PATH)
     set(ENV{QT_CMAKE_PREFIX_PATH} ${QT_CMAKE_PREFIX_PATH})

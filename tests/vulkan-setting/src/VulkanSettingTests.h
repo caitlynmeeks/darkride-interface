@@ -32,6 +32,13 @@ private slots:
     void testTheStartNoticeIsNone();
     void testNoticesShadersDrawnPlain();
     void testNoticesGpuLostOnce();
+    void testNoticesPictureLostOnce();
+    void testOneLossOfEitherKindInARun();
+    void testALossHasAReceiverOnlyWhenConnected();
+    void testTheMicrophoneFactIsSetOnlyByItsNote();
+    void testLossDetailsAreCappedAndPlain();
+    void testTheUntickIsSavedAtOnce();
+    void testTheExitCodeAfterALoss();
 
 private:
     QTemporaryDir _settingsFolder;

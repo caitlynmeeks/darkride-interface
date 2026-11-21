@@ -10,12 +10,16 @@
 #include "VulkanSettingTests.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QFile>
 #include <QtCore/QSettings>
+#include <QtCore/QThread>
 #include <QtTest/QSignalSpy>
 
 #include <BuildInfo.h>
 #include <SettingHandle.h>
+#include <DependencyManager.h>
 #include <SettingInterface.h>
+#include <SettingManager.h>
 
 #include <graphics/VulkanSetting.h>
 #include <scripting/SettingsScriptingInterface.h>
@@ -147,4 +151,108 @@ void VulkanSettingTests::testNoticesGpuLostOnce() {
     notices.noteGpuLost({ QStringLiteral("again") });
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toStringList().size(), 2);
+}
+
+void VulkanSettingTests::testNoticesPictureLostOnce() {
+    graphics::VulkanNotices notices;
+    QSignalSpy spy(&notices, &graphics::VulkanNotices::pictureLost);
+    notices.notePictureLost({ QStringLiteral("a place") });
+    notices.notePictureLost({ QStringLiteral("again") });
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toStringList().size(), 1);
+}
+
+// after a loss of one kind, a loss of the other kind sends nothing either: one closing dialog in a run
+void VulkanSettingTests::testOneLossOfEitherKindInARun() {
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy gpu(&notices, &graphics::VulkanNotices::gpuLost);
+        QSignalSpy picture(&notices, &graphics::VulkanNotices::pictureLost);
+        notices.noteGpuLost({});
+        notices.notePictureLost({});
+        QCOMPARE(gpu.count(), 1);
+        QCOMPARE(picture.count(), 0);
+    }
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy gpu(&notices, &graphics::VulkanNotices::gpuLost);
+        QSignalSpy picture(&notices, &graphics::VulkanNotices::pictureLost);
+        notices.notePictureLost({});
+        notices.noteGpuLost({});
+        QCOMPARE(picture.count(), 1);
+        QCOMPARE(gpu.count(), 0);
+    }
+}
+
+void VulkanSettingTests::testALossHasAReceiverOnlyWhenConnected() {
+    graphics::VulkanNotices notices;
+    QVERIFY(!notices.gpuLostHasReceiver());
+    QVERIFY(!notices.pictureLostHasReceiver());
+    QObject receiver;
+    connect(&notices, &graphics::VulkanNotices::gpuLost, &receiver, [](const QStringList&) {});
+    QVERIFY(notices.gpuLostHasReceiver());
+    QVERIFY(!notices.pictureLostHasReceiver());
+    connect(&notices, &graphics::VulkanNotices::pictureLost, &receiver, [](const QStringList&) {});
+    QVERIFY(notices.pictureLostHasReceiver());
+}
+
+// false in a new object and after either loss was noted; true only once its own note was called
+void VulkanSettingTests::testTheMicrophoneFactIsSetOnlyByItsNote() {
+    graphics::VulkanNotices notices;
+    QVERIFY(!notices.microphoneMutedForThisRun());
+    notices.noteGpuLost({});
+    notices.notePictureLost({});
+    notices.noteShadersDrawnPlain(3);
+    QVERIFY(!notices.microphoneMutedForThisRun());
+    notices.noteMicrophoneMutedForThisRun();
+    QVERIFY(notices.microphoneMutedForThisRun());
+}
+
+void VulkanSettingTests::testLossDetailsAreCappedAndPlain() {
+    const QString longName = QString(500, QLatin1Char('x'));
+    const QString dirty = QStringLiteral("a card\nwith a second line\tand a tab") + QChar(0x1b) + QStringLiteral("[31m") + QChar(0x202e);
+    const QStringList details = graphics::lossDetails(QStringLiteral("the frame's hand-over to the GPU"), -4, dirty, longName);
+    QCOMPARE(details.size(), 4);
+    for (const QString& line : details) {
+        QVERIFY(line.size() <= 120);
+        for (const QChar character : line) {
+            QVERIFY2(character.isPrint(), qPrintable(line));
+        }
+        QVERIFY(!line.contains(QLatin1Char('\n')));
+    }
+    QCOMPARE(details.at(0), QStringLiteral("Where: the frame's hand-over to the GPU"));
+    QCOMPARE(details.at(1), QStringLiteral("Result: -4"));
+    QVERIFY(details.at(2).startsWith(QStringLiteral("Graphics card: a card with a second line and a tab")));
+    QCOMPARE(details.at(3).size(), 120);
+    // no card and no driver known: their lines are left out, never empty
+    QCOMPARE(graphics::lossDetails(QStringLiteral("a place"), 0, QString(), QStringLiteral("  ")).size(), 2);
+}
+
+// the untick is in the settings FILE when the function returns: read as bytes, not through the settings' own cache
+void VulkanSettingTests::testTheUntickIsSavedAtOnce() {
+    const QByteArray version = BuildInfo::VERSION.toUtf8();
+    const auto fileBytes = [] {
+        QFile file(QSettings().fileName());
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    graphics::setVulkanSettingTicked(true);
+    QVERIFY(graphics::vulkanSettingTicked());
+    // the tick itself on disk first (the settings' writer run now, as the function under test runs it), so the
+    // second reading below shows a change of the file and not a tick that never reached it
+    auto manager = DependencyManager::get<Setting::Manager>();
+    QVERIFY(manager);
+    QVERIFY(QMetaObject::invokeMethod(manager.data(), "saveAll", manager->thread() == QThread::currentThread()
+                                                                      ? Qt::DirectConnection : Qt::BlockingQueuedConnection));
+    const QByteArray ticked = fileBytes();
+    QVERIFY2(ticked.contains("graphicsVulkanTickedForVersion"), ticked.constData());
+    QVERIFY2(ticked.contains(version), ticked.constData());
+
+    graphics::untickVulkanSettingAndSave();
+    QVERIFY(!graphics::vulkanSettingTicked());
+    const QByteArray unticked = fileBytes();
+    QVERIFY2(!unticked.contains(version), unticked.constData());
+}
+
+void VulkanSettingTests::testTheExitCodeAfterALoss() {
+    QCOMPARE(graphics::EXIT_CODE_AFTER_LOSS, 44);
 }

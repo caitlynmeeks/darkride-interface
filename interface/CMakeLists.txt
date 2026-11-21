@@ -236,8 +236,8 @@ endif ()
 # when the bundle changes, so a QML-only change reaches the app in an incremental build too (editor-ui, 11-04)
 set_property(TARGET ${TARGET_NAME} APPEND PROPERTY LINK_DEPENDS ${RESOURCES_RCC})
 
-if (WIN32)
-  # These are external plugins, but we need to do the 'add dependency' here so that their
+if (WIN32 AND QT_VERSION_MAJOR EQUAL 5)
+  # These are external plugins (Qt 5's audio plug-in only), but we need to do the 'add dependency' here so that their
   # binary directories get added to the fixup path
   add_dependency_external_projects(wasapi)
 endif()
@@ -260,9 +260,6 @@ link_hifi_libraries(
   ui-plugins display-plugins input-plugins
   # Platform specific GL libraries
   ${PLATFORM_GL_BACKEND}
-  # the Vulkan backend, compiled in and run only when Vulkan is chosen at start-up (src/graphics/GraphicsBackendChoice);
-  # no Vulkan library is linked (cmake/macros/TargetVulkan.cmake)
-  vk gpu-vk
   # Plaform specific input & display plugin libraries
   ${PLATFORM_PLUGIN_LIBRARIES}
   shaders
@@ -276,6 +273,17 @@ target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_DEVELOPER_MAKE=$<BOOL
 # app's own code only (src/graphics/VulkanSetting)
 target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_SETTING=$<BOOL:${DARKRIDE_VULKAN_SETTING}>)
 
+# "This build can run Vulkan" (the top CMakeLists' DARKRIDE_VULKAN_BACKEND option), always 0 or 1, for the app's own
+# code only (src/graphics/GraphicsBackendChoice). Only when it is on does the app link our Vulkan backend (run only
+# when Vulkan is chosen at start-up) and see the Vulkan headers; no Vulkan library is linked either way
+# (cmake/macros/TargetVulkan.cmake).
+target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_BACKEND=$<BOOL:${DARKRIDE_VULKAN_BACKEND}>)
+if (DARKRIDE_VULKAN_BACKEND)
+    # display-plugins-vk: the Vulkan view's display path (its present thread and display plugin); configured only here
+    link_hifi_libraries(vk gpu-vk display-plugins-vk)
+    target_vulkan()
+endif()
+
 # include the binary directory of render-utils for shader includes
 target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_BINARY_DIR}/libraries/render-utils")
 
@@ -283,8 +291,6 @@ target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_BINARY_DIR}/libraries
 target_openssl()
 
 target_opengl()
-# the Vulkan headers and VK_NO_PROTOTYPES for the backend choice (headers only, nothing linked)
-target_vulkan()
 target_json()
 target_gifh()
 

@@ -24,6 +24,7 @@
 #include <ContentAddresses.h>
 #include <ScriptNetworkPolicy.h>
 #include <AssetClient.h>
+#include <PrivateFileCache.h>
 #include <EntityNodeData.h>
 #include <OctreeSceneStats.h>
 #include <OffscreenUi.h>
@@ -1318,6 +1319,8 @@ void DomainSession::reloadResourceCaches() {
     qApp->getEntities()->clear();
 
     DependencyManager::get<AssetClient>()->clearCache();
+    // the private files kept for each account too, as the shared disk cache above
+    PrivateFileCache::clearAll();
     DependencyManager::get<ScriptCache>()->clearCache();
 
     // Clear all the resource caches

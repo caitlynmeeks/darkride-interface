@@ -9,26 +9,30 @@
 
 #include "VKShader.h"
 #include "VKTexture.h"
+#include "VKLive.h"
 
+#include <gpu/Context.h>
 #include <gpu/Shader.h>
 #include <gpu/ShaderConstants.h>
 #include <gpu/State.h>
 
-#include <QtCore/QDebug>
 #include <QtCore/QElapsedTimer>
 
-
 #include <algorithm>
-#include <cstdlib>
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <string>
 
 using namespace gpu;
 using namespace gpu::vk;
 
 bool PipelineKey::operator<(const PipelineKey& other) const {
-    const auto mine = std::tie(pipeline, format, primitive, colourCount, depth, samples);
-    const auto theirs = std::tie(other.pipeline, other.format, other.primitive, other.colourCount, other.depth, other.samples);
+    // by what the objects are (pipelineSerial, formatId), never by their addresses: see the struct
+    const auto mine = std::tie(pipelineSerial, formatId, primitive, colourCount, depth, samples);
+    const auto theirs = std::tie(other.pipelineSerial, other.formatId, other.primitive, other.colourCount, other.depth, other.samples);
     if (mine != theirs) {
         return mine < theirs;
     }
@@ -39,25 +43,677 @@ bool PipelineKey::operator<(const PipelineKey& other) const {
     return memcmp(strides, other.strides, sizeof(strides)) < 0;
 }
 
+// ---- What a gpu object is, for the cache's keys ----
+namespace {
+
+// A number for one gpu::Pipeline or one program (gpu::Shader): held in the object's own gpuObject place, so it is
+// destroyed with the object (on whichever thread that is: it owns nothing) and a new object that takes the dead one's
+// address starts with none and is given a new number. ONE counter for both kinds, 64 bits, only ever incremented:
+// a number is never given twice in a process, and 0 is never given.
+struct ObjectSerial : GPUObject {
+    ObjectSerial(uint64_t serial, bool program) : serial(serial), program(program) {}
+    ~ObjectSerial() override {
+        // the caches are told which number died, so their entries for it go (nothing is destroyed here)
+        VKPipelineCache::objectDied(serial, program);
+    }
+    const uint64_t serial;
+    const bool program;
+};
+
+std::atomic<uint64_t> nextObjectSerial { 1 };
+
+// CHECKED for both kinds (a dynamic_cast): 0 when the object's place holds something that is not a number of ours.
+// Asked once for each set of a pipeline, never per draw.
+template <typename U> uint64_t objectNumber(const U& object, bool program) {
+    GPUObject* held = Backend::getGPUObject<GPUObject>(object);
+    if (!held) {
+        ObjectSerial* made = new ObjectSerial(nextObjectSerial++, program);
+        Backend::setGPUObject(object, made);
+        return made->serial;
+    }
+    const ObjectSerial* mine = dynamic_cast<const ObjectSerial*>(held);
+    return (mine && mine->program == program) ? mine->serial : 0;
+}
+
+}   // namespace
+
+// Drawing thread only: how often a format's content number and a pipeline's number are asked in a frame (integer
+// adds; frameStart keeps the frame's figures and starts them again), and how many asks walked a format.
+static uint32_t formatLookupsThisFrame = 0;
+static uint32_t formatWalks = 0;
+static uint32_t pipelineNumbersThisFrame = 0;
+
+// The process's one table of contents and their numbers (1, 2, ...): asked only when a format's own kept number is
+// not its content's (a new or changed format), once for each such format. The same content gets the same number in
+// every cache. BOUNDED (security, 11-21: a script reaches it through the Graphics mesh calls, each new attribute
+// layout a new content): at most MAX_FORMAT_CONTENTS entries, each at most MAX_CONTENT_WORDS words long. A content
+// met when the table is full, or a longer one, gets NO number (0): its draws are left out and counted; a number is
+// never reused and never given to two contents. (2^32 is out of reach: the ceiling is 4,096.)
+static std::atomic<uint32_t> formatContentsKnown { 0 };
+static const uint32_t MAX_CONTENT_WORDS = 2 * 64;   // two words an attribute: 64 attributes (the engine's formats have under 16)
+static uint32_t formatNumberSlow(const uint64_t* words, uint32_t count) {
+    static std::mutex tableMutex;
+    static std::map<std::string, uint32_t> table;
+    if (count > MAX_CONTENT_WORDS) {
+        return 0;
+    }
+    const std::string content((const char*)words, count * sizeof(uint64_t));
+    std::lock_guard<std::mutex> guard(tableMutex);
+    const auto found = table.find(content);
+    if (found != table.end()) {
+        return found->second;
+    }
+    if (table.size() >= VKPipelineCache::MAX_FORMAT_CONTENTS) {
+        return 0;
+    }
+    const uint32_t id = (uint32_t)table.size() + 1;
+    table[content] = id;
+    formatContentsKnown.store(id);
+    return id;
+}
+
+// A format's content as a number. THE FORMAT KEEPS IT: the ask reads the format's generation and its numbered word
+// (Stream.h); equal generations = the number is the content's, and nothing is walked. Otherwise (a format never
+// asked, or changed since) the attributes are walked ONCE, the process's table gives the number, and the word is
+// written with the generation read BEFORE the walk, so a change during the walk makes the next ask walk again. A
+// change in place therefore changes the next draw's key.
+// The generation is 32 bits. A wrong match would need a multiple of 2^32 setter calls on ONE Format object between
+// two asks; no caller changes a format in place repeatedly, and a script's only path (graphics::Mesh::evalVertexFormat)
+// makes a new Format object for every change. If a caller that does is ever added, the generation becomes 64 bits.
+uint32_t VKPipelineCache::formatContentId(const Stream::Format& format) {
+    ++formatLookupsThisFrame;
+    const uint32_t generation = format.contentGeneration();
+    const uint64_t numbered = format.contentNumbered();
+    uint32_t id = (uint32_t)numbered;
+    if (id == 0 || (uint32_t)(numbered >> 32) != generation) {
+        id = numberFormat(format, generation);
+    }
+    return id;
+}
+
+// The walk: everything make() reads of a format, each field at a fixed width, two words an attribute
+// (Stream::Format::getKey is not used: its offset has no fixed width, so two contents could in principle spell the
+// same key), and the channels its attributes use. Rare: once for each format object and once more for each change.
+uint32_t VKPipelineCache::numberFormat(const Stream::Format& format, uint32_t generation) {
+    static const uint32_t MAX_WORDS = 32;         // two words an attribute: 16 attributes fit on the stack
+    uint64_t words[MAX_WORDS];
+    std::vector<uint64_t> more;                   // only for a format with more than 16 attributes (none is known)
+    uint32_t count = 0;
+    uint32_t channels = 0;
+    for (const auto& attribute : format.getAttributes()) {
+        const uint64_t first = (uint64_t)(uint8_t)attribute.first | ((uint64_t)(uint8_t)attribute.second._channel << 8)
+            | ((uint64_t)attribute.second._element.getRaw() << 16) | ((uint64_t)(uint32_t)attribute.second._frequency << 32);
+        const uint64_t second = (uint64_t)attribute.second._offset;
+        if (count + 2 <= MAX_WORDS) {
+            words[count] = first;
+            words[count + 1] = second;
+        } else if (count + 2 <= MAX_CONTENT_WORDS) {
+            if (more.empty()) {
+                more.assign(words, words + count);
+            }
+            more.push_back(first);
+            more.push_back(second);
+        }
+        count += 2;   // past MAX_CONTENT_WORDS only counted: the table then gives no number
+        if (attribute.second._channel < FORMAT_CHANNEL_BITS) {
+            channels |= 1u << attribute.second._channel;
+        }
+    }
+    const uint32_t id = formatNumberSlow(more.empty() ? words : more.data(), count);
+    ++formatWalks;
+    if (id == 0) {
+        // no number: nothing is written into the format (its next ask walks again and may find room never: counted)
+        if (++_counts.formatsPastTable <= LINES_A_KIND) {
+            vkutil::logLine("vertex format given no content number: the table of %u contents is full, or the format has more "
+                            "than %u attributes (%u here): its draws are left out", MAX_FORMAT_CONTENTS, MAX_CONTENT_WORDS / 2, count / 2);
+        }
+        return 0;
+    }
+    if (id >= _formatChannels.size()) {
+        _formatChannels.resize(id + 1, 0);
+    }
+    _formatChannels[id] = channels | FORMAT_CHANNELS_HELD;
+    format.setContentNumbered(generation, id);
+    return id;
+}
+
+// The channels a format's attributes use, as bits (channel 0 = bit 0), for the key's stride loop: kept with the number
+// at the one walk, so no draw walks the format's map. A number this cache has not walked itself (another cache
+// numbered the format) is walked here once.
+uint32_t VKPipelineCache::formatChannels(uint32_t id, const Stream::Format& format) {
+    if (id < _formatChannels.size() && (_formatChannels[id] & FORMAT_CHANNELS_HELD)) {
+        return _formatChannels[id] & ~FORMAT_CHANNELS_HELD;
+    }
+    uint32_t channels = 0;
+    for (const auto& attribute : format.getAttributes()) {
+        if (attribute.second._channel < FORMAT_CHANNEL_BITS) {
+            channels |= 1u << attribute.second._channel;
+        }
+    }
+    if (id != 0 && id <= MAX_FORMAT_CONTENTS) {
+        if (id >= _formatChannels.size()) {
+            _formatChannels.resize(id + 1, 0);
+        }
+        _formatChannels[id] = channels | FORMAT_CHANNELS_HELD;
+    }
+    return channels;
+}
+
+void VKPipelineCache::formatContentCheck() {
+    const Element element(VEC3, FLOAT, XYZ);
+    const auto fill = [&element](Stream::Format& format, uint32_t attributes, uint32_t lastOffset) {
+        for (uint32_t slot = 0; slot < attributes; ++slot) {
+            format.setAttribute((Stream::Slot)slot, (Stream::Slot)0, element, slot + 1 == attributes ? lastOffset : slot * 12);
+        }
+    };
+    Stream::Format a16, b16, c16, start16, a17, b17, c17;
+    fill(a16, 16, 1000);
+    fill(b16, 16, 1001);       // differs from a16 in the last attribute only
+    fill(c16, 16, 1000);       // another object with a16's content
+    fill(start16, 16, 15 * 12);   // the first 16 attributes of a17, and no more
+    fill(a17, 17, 1000);       // one more than the fixed buffer holds
+    fill(b17, 17, 1001);
+    fill(c17, 17, 1000);
+    const uint32_t before = formatLookupsThisFrame;
+    const uint32_t ids[7] { formatContentId(a16), formatContentId(b16), formatContentId(c16), formatContentId(start16),
+                            formatContentId(a17), formatContentId(b17), formatContentId(c17) };
+    const uint32_t walksBeforeAgain = formatWalks;
+    const uint32_t again16 = formatContentId(a16), again17 = formatContentId(a17);
+    const uint32_t walksForAgain = formatWalks - walksBeforeAgain;   // 0: an unchanged format is not walked again
+    // security's item 19: a format CHANGED IN PLACE gets its new content's number at the next ask, and its old one
+    // when it is changed back (c16 becomes b16's content, then a16's again)
+    c16.setAttribute((Stream::Slot)15, (Stream::Slot)0, element, 1001);
+    const uint32_t changed = formatContentId(c16);
+    c16.setAttribute((Stream::Slot)15, (Stream::Slot)0, element, 1000);
+    const uint32_t changedBack = formatContentId(c16);
+    // the channels kept with a number: the check's formats all feed channel 0 alone
+    const uint32_t channels16 = formatChannels(ids[0], a16);
+    formatLookupsThisFrame = before;   // not a frame's lookups
+    const bool pass = ids[0] != 0 && ids[4] != 0 && ids[0] == ids[2] && ids[0] != ids[1] && ids[4] == ids[6] && ids[4] != ids[5]
+        && ids[3] != ids[4] && ids[3] != ids[0] && ids[0] != ids[4] && again16 == ids[0] && again17 == ids[4]
+        && a17.getAttributes().size() == 17 && walksForAgain == 0 && changed == ids[1] && changedBack == ids[0]
+        && channels16 == 1u;
+    vkutil::logLine("format content check (16 and 17 attributes; two that differ only in the last attribute; a 16 that is a 17's "
+                    "start): %s: numbers 16: %u, last differs %u, same content %u, asked again %u; the 17's start alone %u; 17: %u, last "
+                    "differs %u, same content %u, asked again %u; the 17 holds %zu attributes; asked again walked %u formats; a 16 "
+                    "changed in place to the 'last differs' content %u, and back %u; the 16's channels as bits %u",
+                    pass ? "PASS" : "FAIL", ids[0], ids[1], ids[2], again16, ids[3], ids[4], ids[5], ids[6], again17,
+                    a17.getAttributes().size(), walksForAgain, changed, changedBack, channels16);
+}
+
+uint64_t VKPipelineCache::pipelineNumber(const Pipeline& pipeline) {
+    ++pipelineNumbersThisFrame;
+    return objectNumber(pipeline, false);
+}
+
+uint64_t VKPipelineCache::programNumber(const Shader& program) {
+    // a stage shader's place holds its VKShader, never a number: only a program is asked (0 = nothing is looked up)
+    return program.getType() == Shader::PROGRAM ? objectNumber(program, true) : 0;
+}
+
+bool gpu::vk::layoutCovers(const ProgramLayout& layout, const ShaderBindings& module, std::string& lacking) {
+    const size_t before = lacking.size();
+    const auto note = [&lacking](uint32_t set, uint32_t binding, const char* why) {
+        lacking += (lacking.empty() ? "set " : ", set ") + std::to_string(set) + " binding " + std::to_string(binding) + why;
+    };
+    for (const ShaderBindings::Shared& pair : module.shared) {
+        note(pair.set, pair.binding, " (two variables of the module at this one binding)");
+    }
+    for (uint32_t number : module.uniformBuffers) {
+        if (std::find(layout.uniformBuffers.begin(), layout.uniformBuffers.end(), number) == layout.uniformBuffers.end()) {
+            note(SET_UNIFORM_BUFFERS, number, "");
+        }
+    }
+    for (const TextureBinding& texture : module.textures) {
+        // the descriptor's type is the layout's: a texture buffer is a buffer view, everything else an image with a sampler
+        const TextureBinding* declared = nullptr;
+        for (const TextureBinding& candidate : layout.textures) {
+            if (candidate.binding == texture.binding) {
+                declared = &candidate;
+            }
+        }
+        if (!declared) {
+            note(SET_TEXTURES, texture.binding, "");
+        } else if ((declared->dim == TextureBinding::DIM_BUFFER) != (texture.dim == TextureBinding::DIM_BUFFER)) {
+            note(SET_TEXTURES, texture.binding, " (declared as the other kind of descriptor)");
+        } else if (declared->dim != texture.dim || declared->arrayed != texture.arrayed
+                   || declared->multisampled != texture.multisampled || declared->depth != texture.depth) {
+            // one descriptor, one image view: 2D against cube, an array against a single, a shadow sampler against a plain one
+            note(SET_TEXTURES, texture.binding, " (declared as another type of texture)");
+        }
+    }
+    for (uint32_t number : module.storageBuffers) {
+        if (std::find(layout.storageBuffers.begin(), layout.storageBuffers.end(), number) == layout.storageBuffers.end()) {
+            note(SET_RESOURCE_BUFFERS, number, "");
+        }
+    }
+    return lacking.size() == before;
+}
+
+static void destroyLayout(const vkutil::Context& context, const ProgramLayout& layout) {
+    if (layout.layout != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(context.device, layout.layout, nullptr);
+    }
+    for (VkDescriptorSetLayout set : layout.sets) {
+        if (set != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(context.device, set, nullptr);
+        }
+    }
+}
+
+// The living caches, for objectDied: one mutex over the list and over every cache's two lists of dead numbers. Never
+// destroyed (a gpu object can die while the process ends, after a static's own end).
+static std::mutex& cachesMutex() {
+    static std::mutex* const mutex = new std::mutex;
+    return *mutex;
+}
+static std::vector<VKPipelineCache*>& livingCaches() {
+    static std::vector<VKPipelineCache*>* const caches = new std::vector<VKPipelineCache*>;
+    return *caches;
+}
+
+VKPipelineCache::VKPipelineCache(const vkutil::Context& context) : _context(context), _vertexFormats(VertexFormatsTaken::ofDevice(context)) {
+    {
+        std::lock_guard<std::mutex> guard(cachesMutex());
+        livingCaches().push_back(this);
+    }
+    // the start's line: which of our vertex formats this device does NOT take (format numbers only). A pipeline that
+    // would feed an input with one of them is refused at make (vertexFeedFor).
+    std::string notTaken;
+    for (uint32_t index = 0; index < VertexFormatsTaken::COUNT; ++index) {
+        if (!_vertexFormats.takes(VertexFormatsTaken::LIST[index])) {
+            notTaken += (notTaken.empty() ? "" : ", ") + std::to_string((int)VertexFormatsTaken::LIST[index]);
+        }
+    }
+    vkutil::logLine("vertex formats not taken by this device (VkFormat numbers, of the %u the engine can feed): %s",
+                    VertexFormatsTaken::COUNT, notTaken.empty() ? "none" : notTaken.c_str());
+}
+
+void VKPipelineCache::objectDied(uint64_t serial, bool program) {
+    // any thread, inside a gpu object's end: two words written under a mutex nothing holds for long (the drawing
+    // thread only TRIES it, sweepDead), nothing looked up, nothing destroyed
+    std::lock_guard<std::mutex> guard(cachesMutex());
+    for (VKPipelineCache* cache : livingCaches()) {
+        std::vector<uint64_t>& list = program ? cache->_deadPrograms : cache->_deadPipelines;
+        if (list.size() >= MAX_DEAD_WAITING) {
+            // security, 11-19: the list has a ceiling (a cache that draws no new frame while a world makes and
+            // drops materials). A number not written down is only COUNTED: its entries then stay until the cache's
+            // end, as every dead entry did before this commit.
+            cache->_deadNotWritten.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        list.push_back(serial);
+        cache->_deadWaiting.store(true, std::memory_order_relaxed);
+    }
+}
+
+// What becomes of a dead gpu::Pipeline's and a dead program's entries: a number is never given again, so an entry
+// kept by a dead number would never be found again; it is taken out here.
+void VKPipelineCache::sweepDead() {
+    if (!_deadWaiting.load(std::memory_order_relaxed)) {
+        return;   // the usual frame: one load
+    }
+    std::vector<uint64_t> pipelines, programs;
+    {
+        // tried, never waited for (the holder may be a low-priority thread switched out)
+        std::unique_lock<std::mutex> guard(cachesMutex(), std::try_to_lock);
+        if (!guard.owns_lock()) {
+            return;   // the next frame takes them
+        }
+        pipelines.swap(_deadPipelines);
+        programs.swap(_deadPrograms);
+        _deadWaiting.store(false, std::memory_order_relaxed);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    _counts.deadPipelinesSwept += pipelines.size();
+    _counts.deadProgramsSwept += programs.size();
+    if (!pipelines.empty()) {
+        // one walk of the table, whatever number of deaths (a world left at once): is this entry's number among them
+        std::sort(pipelines.begin(), pipelines.end());
+        for (auto entry = _pipelines.begin(); entry != _pipelines.end();) {
+            if (std::binary_search(pipelines.begin(), pipelines.end(), entry->first.pipelineSerial)) {
+                if (entry->second.pipeline != VK_NULL_HANDLE) {
+                    ++_counts.deadEntriesRetired;
+                }
+                countKept(entry->second, -1);
+                retire(entry->second);   // destroyed once the frames that may name it are done (destroyRetired)
+                entry = _pipelines.erase(entry);
+            } else {
+                ++entry;
+            }
+        }
+    }
+    bool layoutRetired = false;
+    for (const uint64_t program : programs) {
+        // A dead program's layout: out of the kept map, stamped as a retired pipeline is (this frame's number);
+        // destroyRetired frees it once its five rules hold (VKPipeline.h, RetiredLayout).
+        // Not here: the frame recorded last may still be on the GPU with it bound, and descriptor sets made for it
+        // still exist until this frame's start has dropped them.
+        const auto found = _layouts.find(program);
+        if (found != _layouts.end()) {
+            _retiredLayouts.push_back(RetiredLayout { std::move(found->second), frameNumber() });
+            _layouts.erase(found);
+            ++_counts.deadLayoutsRetired;
+            layoutRetired = true;
+        }
+    }
+    if (layoutRetired) {
+        // Rule 5: the backend's kept descriptor sets may have been made for a layout retired now. One ask a sweep,
+        // however many layouts (the backend compares the number once a frame, after frameStart, in this same frame's
+        // start: VKBackend::beginFrame), as a texture's or a buffer's death asks. With sets not kept, the per-frame
+        // pool is reset there at every frame's start.
+        noteDeviceObjectDied();
+        _counts.layoutsMostWaiting = std::max(_counts.layoutsMostWaiting, _retiredLayouts.size());
+    }
+    _counts.longestSweepMs = std::max(_counts.longestSweepMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+}
+
+void VKPipelineCache::destroyRetired() {
+    if ((_retiredPipelines.empty() && _retiredLayouts.empty()) || !isLive()) {
+        return;   // not live (the tools): kept until the cache's end
+    }
+    if (deviceIsLost()) {
+        return;   // (d) below: a device seen lost is asked nothing more
+    }
+    // WHERE THIS SAFETY TEXT STANDS (11-21): (a)-(f) and the five rules below were read against the LAB's display
+    // path (VulkanLabDisplayPlugin.cpp; the line numbers are its). The product's display path is a later commit: it
+    // re-anchors each letter at its own file:line, and writes (d) anew, because the product does NOT end the process
+    // on a lost device. THAT COMMIT HAS WRITTEN (d) (below); the other letters still carry the lab file's line
+    // numbers and are re-anchored when the product's path is reviewed whole. Until then the build's switch that
+    // lets the setting be on stays off, so nothing live reaches this function.
+    // FRAME STAMPS (security's MUST, 11-21; they replace the trash-run number the texts below were first written
+    // for). A pipeline retired while frameNumber() read N left every table then, so nothing recorded after frame N
+    // names it; frames up to N may. It is destroyed only once lastFinishedFrame() has reached N (retiredReady):
+    // the display path raises that number only after a wait for a frame's own fence, or for the whole device, came
+    // back with success (VKLive.h), so every command buffer that could name it has run to its end. A frame whose
+    // submit failed or that was never handed over is never noted finished: what was retired in it waits for a
+    // later frame's finish (a larger number covers it; its own commands never ran). Nothing here waits for the
+    // GPU. The same rule a dead texture's image is destroyed by (recycleFinished). Where (a)-(f) below say "a
+    // trash run" or "the trash-run number has moved on", read "the frame it was retired in is known finished".
+    // Security's three questions (11-19), as read in VulkanLabDisplayPlugin.cpp at 4612782f77:
+    // (a) Who can still name it. Every present records a NEW command buffer: a held frame is not a kept buffer run
+    //     again, it is only composited again (beginFrame with newFrame false, then compositeLayers; :1349-1354),
+    //     and its draws ask this cache at their own recording. One frame is in flight at most (a present waits for
+    //     the last one, :1182; the view begins none while one is in flight, :558). The trash is emptied only with a
+    //     new frame queued and none in flight (:1030-1032), before that frame's recording begins. So after a
+    //     trash run, every buffer recorded before it has finished, and none recorded after it can name a pipeline
+    //     that left the tables before it.
+    // (b) No worker holds or makes it: a job's pipeline is taken out of the job when it is adopted (take()), and
+    //     only adopted pipelines are ever retired; a job that is let go destroys its own, never-drawn pipeline.
+    // (c) No frame finished (a minimised window, a resize, a lost device, a wait that timed out): the pipeline waits
+    //     here, and the cache's end destroys what waits, as before.
+    // (d) A LOST DEVICE, IN THE PRODUCT (written anew 11-21 with the "picture lost" commit; it replaces the lab's
+    //     text, in which every seen loss ended the process). A loss that is SEEN no longer ends the process: the
+    //     display path's pictureLost (VulkanDisplayPlugin.cpp:118, its ONE caller of gpu::vk::noteDeviceLost) sets
+    //     the process's lost flag (VKLive.cpp:55) at any of its eight device places, and from then on NOTHING is
+    //     asked of that device, not even a destroy (stricter than security's rule, which lets destroys and frees
+    //     run): this function returns at its top (the test above), the cache's end and the backend's end return
+    //     before their first destroy, the trash is never emptied again (destroyUpTo, VKLive.cpp:87), and the
+    //     display path begins and executes no frame, so frameStart is not reached again either. What waits here
+    //     then goes with the process. A loss NOT seen yet: this function may still call vkDestroyPipeline once
+    //     more. That stays valid: by the specification's "Lost Device" a loss destroys no child object, its handles
+    //     stay valid and are still to be destroyed, and a command that reports no error must still work. A create
+    //     call that fails on a lost device leaves a job with no pipeline: nothing to retire. A failed wait for the
+    //     device is never made again (the display path's dropSwapchain returns at its top once the flag is set). An
+    //     ordinary quit of the client destroys no device: Context::destroy's one client caller is a failed start's
+    //     take-down (VulkanView::takeDownFailedStart), which skips it when that start's device stopped answering.
+    // Performance's budget (11-19), BY TIME since the fourth lab commit: a run stops once DESTROY_BUDGET_MS is spent
+    // or MAX_DESTROYED_A_FRAME are destroyed, whichever comes first; the rest keep their stamps and go at the next
+    // frames' starts (a world left at once retires every hook pipeline together).
+    // Security's two questions on the time budget (19:05 11-19):
+    // (e) It cannot destroy a pipeline a frame in flight still uses. Which pipelines MAY be destroyed is decided by
+    //     `ready` alone, the same test as before (the trash-run number has moved on since the pipeline was retired:
+    //     (a) above). The budget is read only together with `ready` and can only turn a destroy into a wait: there
+    //     is no path on which the clock or the count makes a pipeline that is not ready be destroyed.
+    // (f) It cannot leave a retired pipeline alive for good. The clock is looked at AFTER a destroy, never before
+    //     the first one, so a run that finds a pipeline ready destroys at least one however slow the call was; the
+    //     list is walked from its front and keeps its order, so the oldest ready one goes first; and what still
+    //     waits when the cache ends is destroyed there (~VKPipelineCache), as before. A pipeline that waits longer
+    //     left every table when it was retired: nothing can name it while it waits, it only holds its memory.
+    // A DEAD PROGRAM's LAYOUT (the fifth lab commit; VKPipeline.h, RetiredLayout) goes in the same run, after the
+    // pipelines, under five rules. Why each makes the destroy safe:
+    // 1. `ready`: the frame the layout was retired in is known finished, as for a pipeline (FRAME STAMPS above):
+    //    every command buffer recorded before the retiring has finished, and none recorded later can name it: the
+    //    layout left _layouts at the retiring, a program's number is never given again, and a program is dead only
+    //    when no gpu::Pipeline holds it, so no frame still to be drawn carries a draw with it (a queued gpu::Frame
+    //    holds its Pipelines, a Pipeline holds its program). AND it was retired in an EARLIER frame's start: so
+    //    that frame's start has run to its end since, with the sets' drop of rule 5 in it. (With frame stamps the
+    //    second half follows from the first: this function runs at a frame's start, and the frame it runs in is
+    //    not finished. The test stays, written out.)
+    // 2. No job holds it: a PipelineJob filled with its handle keeps a count on its LayoutHold until the job is
+    //    destroyed, and jobs are filled and destroyed on this thread only (a worker's count moves to the list
+    //    this thread empties: VKHookWorkers.h), so the count read here cannot rise or fall under the read. A job
+    //    let go in sweepDead may still be inside vkCreateGraphicsPipelines naming the layout: then the count is 2
+    //    and the layout waits (counted: frames held by a job).
+    // 3. No retired pipeline waits: a layout is destroyed only in a run that left _retiredPipelines empty. A dead
+    //    program's Pipelines died before it (they hold it), so their pipelines were retired in the same sweep or
+    //    an earlier one and are destroyed first; a pipeline made with the layout is never alive after it.
+    // 4. No death went unwritten (_deadNotWritten): past the lists' ceiling a dead Pipeline's kept pipelines stay
+    //    in the tables with nothing to say whose they are; then no layout is freed before the cache's end, as
+    //    before this commit.
+    // 5. No descriptor set made for it is left: the retiring asked for the kept sets' drop (sweepDead), carried
+    //    out later in that same frame's start; sets that are not kept go with the per-frame pool at every frame's
+    //    start; and no set is made for it afterwards (rule 1's reason). A kept set's key carries the layout's
+    //    serial, never given again.
+    // So at the destroy nothing names the layout: no pipeline, no command buffer in flight, no set, no job. The
+    // specification's finer permissions (a set layout destroyed while sets made from it live; a pipeline layout
+    // destroyed after its pipelines were made) are not leaned on: drivers differ there.
+    // The budget is the pipelines' own, shared: one clock for the run, the same DESTROY_BUDGET_MS looked at after
+    // each layout (four destroy calls), the same ceiling by count with a layout counted as one. Questions (e) and
+    // (f) hold for a layout as written: the budget only turns a destroy into a wait, and what waits at the cache's
+    // end is destroyed there. "The first ready one of a run with nothing destroyed yet always goes" is true for a
+    // layout only when the pipelines' part of the same run destroyed nothing: the time spent carries over (one
+    // clock), so after pipelines the first ready layout may wait for the next frame (security, 11-19).
+    const uint64_t finished = lastFinishedFrame();
+    const uint64_t frame = frameNumber();
+    const auto start = std::chrono::steady_clock::now();
+    const auto spentMs = [start] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+    size_t keptCount = 0;
+    uint32_t destroyed = 0;
+    bool held = false;
+    bool timeSpent = false;
+    for (const Retired& retired : _retiredPipelines) {
+        const bool ready = retiredReady(retired.frameThen, finished);
+        if (ready && !timeSpent && destroyed < MAX_DESTROYED_A_FRAME) {
+            vkDestroyPipeline(_context.device, retired.pipeline, nullptr);
+            ++_counts.retiredDestroyed;
+            ++destroyed;
+            timeSpent = spentMs() >= DESTROY_BUDGET_MS;
+        } else {
+            held = held || ready;
+            _retiredPipelines[keptCount++] = retired;
+        }
+    }
+    _retiredPipelines.resize(keptCount);
+    uint32_t layoutsDestroyed = 0;
+    if (!_retiredLayouts.empty() && _retiredPipelines.empty()) {   // rule 3
+        if (_deadNotWritten.load(std::memory_order_relaxed) != 0) {
+            ++_counts.layoutFramesHeldByUnwritten;   // rule 4: they wait for the cache's end
+        } else {
+            size_t keptLayouts = 0;
+            bool heldByJob = false;
+            for (size_t index = 0; index < _retiredLayouts.size(); ++index) {
+                RetiredLayout& retired = _retiredLayouts[index];
+                const bool ready = retiredReady(retired.frameThen, finished) && frame > retired.frameThen;   // rule 1
+                const bool named = retired.layout.hold.use_count() > 1;                          // rule 2
+                if (ready && !named && !timeSpent && destroyed + layoutsDestroyed < MAX_DESTROYED_A_FRAME) {
+                    const double before = spentMs();
+                    destroyLayout(_context, retired.layout);
+                    const double after = spentMs();
+                    _counts.longestLayoutMs = std::max(_counts.longestLayoutMs, after - before);
+                    ++_counts.layoutsDestroyed;
+                    ++layoutsDestroyed;
+                    timeSpent = after >= DESTROY_BUDGET_MS;
+                } else {
+                    heldByJob = heldByJob || (ready && named);
+                    held = held || (ready && !named);
+                    if (keptLayouts != index) {
+                        _retiredLayouts[keptLayouts] = std::move(retired);
+                    }
+                    ++keptLayouts;
+                }
+            }
+            _retiredLayouts.erase(_retiredLayouts.begin() + (std::ptrdiff_t)keptLayouts, _retiredLayouts.end());
+            _counts.layoutFramesHeldByJob += heldByJob ? 1 : 0;
+        }
+    }
+    if (held) {
+        ++_counts.destroyHeldFrames;
+        ++(timeSpent ? _counts.destroyStoppedByTime : _counts.destroyStoppedByCount);
+    }
+    if (destroyed + layoutsDestroyed > 0) {
+        // on the drawing thread, at a frame's start: its longest run (pipelines and layouts together)
+        _counts.longestDestroyMs = std::max(_counts.longestDestroyMs, spentMs());
+        _counts.mostDestroyedARun = std::max(_counts.mostDestroyedARun, destroyed);
+        _counts.mostLayoutsARun = std::max(_counts.mostLayoutsARun, layoutsDestroyed);
+    }
+}
+
+// The number of a pair of shader names (asked once for each pipeline made: a string put together and one lookup)
+uint32_t VKPipelineCache::namesNumber(const std::string& vertexName, const std::string& pixelName) {
+    // a name is counted by its first MAX_NAME_LENGTH bytes (the build's names are short; should a
+    // builder's material ever name a shader, a long name can neither grow the list's strings nor the quit's line)
+    static const size_t MAX_NAME_LENGTH = 96;
+    const std::string names = vertexName.substr(0, MAX_NAME_LENGTH) + " + " + pixelName.substr(0, MAX_NAME_LENGTH);
+    const auto found = _namesNumbers.find(names);
+    if (found != _namesNumbers.end()) {
+        return found->second;
+    }
+    static const size_t MAX_NAMES = 4096;   // the build's shaders give some hundreds of pairs; past it: not counted
+    if (_names.size() >= MAX_NAMES) {
+        return 0;
+    }
+    _names.push_back(names);
+    _keptByNames.push_back(0);
+    _madeByNames.push_back(0);
+    return _namesNumbers[names] = (uint32_t)_names.size();
+}
+
+void VKPipelineCache::countKept(const VKPipelineObject& object, int by) {
+    if (object.pipeline == VK_NULL_HANDLE || object.namesNumber == 0 || object.namesNumber > _keptByNames.size()) {
+        return;
+    }
+    uint32_t& kept = _keptByNames[object.namesNumber - 1];
+    if (by > 0) {
+        ++kept;
+        ++_madeByNames[object.namesNumber - 1];
+    } else if (kept > 0) {
+        --kept;
+    }
+}
+
+void VKPipelineCache::sayKept() const {
+    size_t withPipeline = 0;
+    for (const auto& entry : _pipelines) {
+        withPipeline += entry.second.pipeline != VK_NULL_HANDLE ? 1 : 0;
+    }
+    uint32_t pairs = 0;
+    uint64_t counted = 0;
+    for (const auto& named : _namesNumbers) {
+        const uint32_t keptNow = _keptByNames[named.second - 1];
+        if (keptNow > 0) {
+            ++pairs;
+            counted += keptNow;
+            vkutil::logLine("kept pipeline pair: %s: kept %u, made so far %u", named.first.c_str(), keptNow, _madeByNames[named.second - 1]);
+        }
+    }
+    vkutil::logLine("kept pipelines: %zu with a pipeline (of %zu entries), %llu of them counted under %u pairs of shader names "
+                    "(%zu pairs met in all); %zu layouts; dead programs' layouts still waiting %zu, retired pipelines still waiting %zu",
+                    withPipeline, _pipelines.size(), (unsigned long long)counted, pairs, _names.size(), _layouts.size(),
+                    _retiredLayouts.size(), _retiredPipelines.size());
+}
+
+VKPipelineCache::Counts VKPipelineCache::counts() const {
+    Counts counts = _counts;
+    counts.formatWalks = formatWalks;
+    counts.formatContentsKnown = formatContentsKnown.load();
+    counts.deadNotWritten = _deadNotWritten.load(std::memory_order_relaxed);
+    counts.retiredWaiting = _retiredPipelines.size();
+    counts.layoutsWaiting = _retiredLayouts.size();
+    counts.keptPipelines = _pipelines.size();
+    counts.keptLayouts = _layouts.size();
+    return counts;
+}
+
 VKPipelineCache::~VKPipelineCache() {
+    {
+        // no number is written down for this cache from here on
+        std::lock_guard<std::mutex> guard(cachesMutex());
+        std::vector<VKPipelineCache*>& caches = livingCaches();
+        caches.erase(std::remove(caches.begin(), caches.end(), this), caches.end());
+    }
+    if (deviceIsLost()) {
+        return;   // a device seen lost is asked nothing, not even a destroy: what waits goes with the process
+    }
+    // every job ran in line and is gone: nothing names a pipeline, a layout or a module of this cache from another thread
     for (const auto& entry : _pipelines) {
         if (entry.second.pipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(_context.device, entry.second.pipeline, nullptr);
         }
     }
+    for (const Retired& retired : _retiredPipelines) {
+        vkDestroyPipeline(_context.device, retired.pipeline, nullptr);
+    }
     for (const auto& entry : _layouts) {
-        if (entry.second.layout != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(_context.device, entry.second.layout, nullptr);
-        }
-        for (VkDescriptorSetLayout set : entry.second.sets) {
-            if (set != VK_NULL_HANDLE) {
-                vkDestroyDescriptorSetLayout(_context.device, set, nullptr);
-            }
-        }
+        destroyLayout(_context, entry.second);
+    }
+    for (const RetiredLayout& retired : _retiredLayouts) {
+        destroyLayout(_context, retired.layout);
     }
 }
 
+void VKPipelineCache::frameStart() {
+    if (!_checkedOnce) {
+        _checkedOnce = true;
+        formatContentCheck();
+        VKTexture::fileNameCheck();   // the file-name rule of the texture lines, five addresses
+    }
+    _counts.formatLookupsLastFrame = formatLookupsThisFrame;
+    _counts.pipelineNumbersLastFrame = pipelineNumbersThisFrame;
+    formatLookupsThisFrame = 0;
+    pipelineNumbersThisFrame = 0;
+    // in this order: what the sweep retires now is stamped with this frame and waits for a later one
+    sweepDead();
+    destroyRetired();
+}
+
+// A key with a number of 0 (its gpu::Pipeline or its program has none), or whose format and content number do not go
+// together (a format with no number: the table's ceiling), is looked up in no table: nothing is made or kept for it
+// and its draw is left out. Never expected.
+bool VKPipelineCache::keyKnown(const PipelineKey& key) {
+    if (key.pipelineSerial != 0 && key.programSerial != 0 && key.pipeline && (key.format != nullptr) == (key.formatId != 0)) {
+        return true;
+    }
+    if (++_counts.keysNotKnown <= LINES_A_KIND) {
+        vkutil::logLine("pipeline key not known (pipeline number %llu, program number %llu, format %s, content number %u): the draw is left out",
+                        (unsigned long long)key.pipelineSerial, (unsigned long long)key.programSerial, key.format ? "set" : "none", key.formatId);
+    }
+    return false;
+}
+
+static const VKPipelineObject NO_PIPELINE;
+
 const VKPipelineObject& VKPipelineCache::get(const PipelineKey& key) {
+    _formatRefusedNow = false;   // says what THIS lookup's make did (the backend asks right after it)
+    return keyKnown(key) ? kept(key) : NO_PIPELINE;
+}
+
+VKPipelineCache::Drawn VKPipelineCache::forDraw(const PipelineKey& key) {
+    static const ProgramLayout NO_LAYOUT;
+    Drawn drawn;
+    _formatRefusedNow = false;
+    if (!keyKnown(key)) {
+        drawn.layout = &NO_LAYOUT;
+        drawn.object = &NO_PIPELINE;
+        return drawn;
+    }
+    drawn.layout = key.pipeline->getProgram() ? layoutFor(*key.pipeline->getProgram(), key.programSerial) : &NO_LAYOUT;
+    drawn.object = drawn.layout->layout != VK_NULL_HANDLE ? &kept(key) : &NO_PIPELINE;
+    return drawn;
+}
+
+// the kept pipeline of a known key: one map find at a draw; made (in line) on the first ask
+const VKPipelineObject& VKPipelineCache::kept(const PipelineKey& key) {
     const auto found = _pipelines.find(key);
     if (found != _pipelines.end()) {
         return found->second;
@@ -65,22 +721,44 @@ const VKPipelineObject& VKPipelineCache::get(const PipelineKey& key) {
     QElapsedTimer timer;
     timer.start();
     const VKPipelineObject pipeline = make(key);
+    if (_formatRefusedNow) {
+        return NO_PIPELINE;   // refused at make for its format's content: nothing is kept
+    }
     const double ms = timer.nsecsElapsed() / 1.0e6;
-    _makingMs += ms;
-    _slowestMs = std::max(_slowestMs, ms);
-    ++(pipeline.pipeline != VK_NULL_HANDLE ? _made : _failed);
-    return _pipelines[key] = pipeline;
+    _counts.makingMs += ms;
+    _counts.slowestMs = std::max(_counts.slowestMs, ms);
+    if (_afterLoading) {
+        // performance's counter: a pipeline made in a frame after the loading screen has gone
+        ++_counts.madeAfterLoading;
+        _counts.slowestAfterLoadingMs = std::max(_counts.slowestAfterLoadingMs, ms);
+        _counts.newestAfterLoadingNs =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    ++(pipeline.pipeline != VK_NULL_HANDLE ? _counts.made : _counts.failed);
+    countKept(pipeline, +1);
+    return _pipelines[key] = pipeline;   // a failed one too: asked once
 }
 
 // The descriptor sets a program's shaders name, read from their SPIR-V: uniform buffers in set 0, textures in set 1
 // (a texture buffer among them is a buffer view: the Mac's shader dialect reads the object transforms and the resource
 // buffers that way), storage buffers in set 2 (the other dialect's resource buffers).
-const ProgramLayout* VKPipelineCache::layoutFor(const Shader& program) {
-    const auto found = _layouts.find(&program);
+const ProgramLayout* VKPipelineCache::layoutFor(const Shader& program, uint64_t programNumber) {
+    if (programNumber == 0) {
+        static const ProgramLayout NOT_KNOWN;   // no number, so nothing is looked up, made or kept for it
+        return &NOT_KNOWN;
+    }
+    const auto found = _layouts.find(programNumber);
     if (found != _layouts.end()) {
         return &found->second;
     }
     ProgramLayout layout;
+    buildLayout(program, layout);
+    return &(_layouts[programNumber] = layout);
+}
+
+// The descriptor set layouts and the pipeline layout for a program, from its two stage shaders' modules. False when
+// the device refused one (said).
+bool VKPipelineCache::buildLayout(const Shader& program, ProgramLayout& layout) {
     // each binding is named for the stages that really read it (a layer over Metal spends a buffer slot per stage)
     std::vector<VkDescriptorSetLayoutBinding> bindings[3];
     const auto add = [&](uint32_t set, uint32_t number, VkDescriptorType type, VkShaderStageFlags stage) {
@@ -142,10 +820,13 @@ const ProgramLayout* VKPipelineCache::layoutFor(const Shader& program) {
     info.setLayoutCount = 3;
     info.pSetLayouts = layout.sets;
     ok = ok && vkCreatePipelineLayout(_context.device, &info, nullptr, &layout.layout) == VK_SUCCESS;
+    static uint64_t lastSerial = 0;   // drawing thread only, as every layout is built there
+    layout.hold = std::make_shared<LayoutHold>();   // (drawing thread: what a job naming this layout counts on)
+    layout.serial = ok ? ++lastSerial : 0;   // (a layout that was not made is never bound for: the draw leaves on its null handle)
     if (!ok) {
-        qWarning() << "VK pipeline layout not made for program" << program.getID();
+        vkutil::logLine("pipeline layout not made for program %u", (unsigned)program.getID());
     }
-    return &(_layouts[&program] = layout);
+    return ok;
 }
 
 // a vertex attribute's format: its scalars as they lie in the buffer
@@ -207,6 +888,29 @@ static VkBlendFactor evalBlendFactor(State::BlendArg arg) {
     }
 }
 
+// The gpu library's stencil operations, comparison functions and blend operations are cast straight to Vulkan's:
+// these lines hold the two lists against each other, value by value, so a reordered enum does not compile.
+static_assert((int)State::STENCIL_OP_KEEP == (int)VK_STENCIL_OP_KEEP && (int)State::STENCIL_OP_ZERO == (int)VK_STENCIL_OP_ZERO
+              && (int)State::STENCIL_OP_REPLACE == (int)VK_STENCIL_OP_REPLACE
+              && (int)State::STENCIL_OP_INCR_SAT == (int)VK_STENCIL_OP_INCREMENT_AND_CLAMP
+              && (int)State::STENCIL_OP_DECR_SAT == (int)VK_STENCIL_OP_DECREMENT_AND_CLAMP
+              && (int)State::STENCIL_OP_INVERT == (int)VK_STENCIL_OP_INVERT
+              && (int)State::STENCIL_OP_INCR == (int)VK_STENCIL_OP_INCREMENT_AND_WRAP
+              && (int)State::STENCIL_OP_DECR == (int)VK_STENCIL_OP_DECREMENT_AND_WRAP && (int)State::NUM_STENCIL_OPS == 8,
+              "gpu::State::StencilOp is cast to VkStencilOp");
+static_assert((int)NEVER == (int)VK_COMPARE_OP_NEVER && (int)LESS == (int)VK_COMPARE_OP_LESS && (int)EQUAL == (int)VK_COMPARE_OP_EQUAL
+              && (int)LESS_EQUAL == (int)VK_COMPARE_OP_LESS_OR_EQUAL && (int)GREATER == (int)VK_COMPARE_OP_GREATER
+              && (int)NOT_EQUAL == (int)VK_COMPARE_OP_NOT_EQUAL && (int)GREATER_EQUAL == (int)VK_COMPARE_OP_GREATER_OR_EQUAL
+              && (int)ALWAYS == (int)VK_COMPARE_OP_ALWAYS && (int)NUM_COMPARISON_FUNCS == 8,
+              "gpu::ComparisonFunction is cast to VkCompareOp");
+static_assert((int)State::BLEND_OP_ADD == (int)VK_BLEND_OP_ADD && (int)State::BLEND_OP_SUBTRACT == (int)VK_BLEND_OP_SUBTRACT
+              && (int)State::BLEND_OP_REV_SUBTRACT == (int)VK_BLEND_OP_REVERSE_SUBTRACT && (int)State::BLEND_OP_MIN == (int)VK_BLEND_OP_MIN
+              && (int)State::BLEND_OP_MAX == (int)VK_BLEND_OP_MAX && (int)State::NUM_BLEND_OPS == 5,
+              "gpu::State::BlendOp is cast to VkBlendOp");
+static_assert((int)State::WRITE_RED == (int)VK_COLOR_COMPONENT_R_BIT && (int)State::WRITE_GREEN == (int)VK_COLOR_COMPONENT_G_BIT
+              && (int)State::WRITE_BLUE == (int)VK_COLOR_COMPONENT_B_BIT && (int)State::WRITE_ALPHA == (int)VK_COLOR_COMPONENT_A_BIT,
+              "gpu::State::ColorMask is cast to VkColorComponentFlags");
+
 static VkStencilOpState evalStencil(const State::StencilTest& test, uint8 writeMask) {
     VkStencilOpState state {};
     // the gpu library's stencil operations and comparison functions are in Vulkan's order
@@ -242,8 +946,156 @@ static VkFormat matchKind(VkFormat format, NumberKind kind) {
     return format;
 }
 
+// every format evalVertexFormat can answer with (its twelve tables of four, and the three it names alone)
+const VkFormat VertexFormatsTaken::LIST[VertexFormatsTaken::COUNT] {
+    VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT,
+    VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16B16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT,
+    VK_FORMAT_R32_SINT, VK_FORMAT_R32G32_SINT, VK_FORMAT_R32G32B32_SINT, VK_FORMAT_R32G32B32A32_SINT,
+    VK_FORMAT_R32_UINT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32B32A32_UINT,
+    VK_FORMAT_R16_SINT, VK_FORMAT_R16G16_SINT, VK_FORMAT_R16G16B16_SINT, VK_FORMAT_R16G16B16A16_SINT,
+    VK_FORMAT_R16_UINT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16B16_UINT, VK_FORMAT_R16G16B16A16_UINT,
+    VK_FORMAT_R16_SNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16G16B16_SNORM, VK_FORMAT_R16G16B16A16_SNORM,
+    VK_FORMAT_R16_UNORM, VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16B16_UNORM, VK_FORMAT_R16G16B16A16_UNORM,
+    VK_FORMAT_R8_SINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8G8B8_SINT, VK_FORMAT_R8G8B8A8_SINT,
+    VK_FORMAT_R8_UINT, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8B8_UINT, VK_FORMAT_R8G8B8A8_UINT,
+    VK_FORMAT_R8_SNORM, VK_FORMAT_R8G8_SNORM, VK_FORMAT_R8G8B8_SNORM, VK_FORMAT_R8G8B8A8_SNORM,
+    VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8B8_UNORM, VK_FORMAT_R8G8B8A8_UNORM,
+    VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_A2B10G10R10_SNORM_PACK32, VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+};
+static_assert(VertexFormatsTaken::COUNT <= 64, "a bit a format");
+
+bool VertexFormatsTaken::takes(VkFormat format) const {
+    for (uint32_t index = 0; index < COUNT; ++index) {
+        if (LIST[index] == format) {
+            return ((bits >> index) & 1u) != 0;
+        }
+    }
+    return false;   // not a format of ours: never taken
+}
+
+VertexFormatsTaken VertexFormatsTaken::ofDevice(const vkutil::Context& context) {
+    VertexFormatsTaken taken;
+    for (uint32_t index = 0; index < COUNT; ++index) {
+        if (context.formatAnswer(LIST[index]).buffer & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) {
+            taken.bits |= (uint64_t)1 << index;
+        }
+    }
+    return taken;
+}
+
+// what kind of number a shader reads from a vertex format: signed or unsigned integers as they are, everything else
+// (floats, halves, normalized and packed formats) as floats
+static NumberKind kindOfVertexFormat(VkFormat format) {
+    switch (format) {
+        case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R8G8B8_SINT: case VK_FORMAT_R8G8B8A8_SINT:
+        case VK_FORMAT_R16_SINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16B16_SINT: case VK_FORMAT_R16G16B16A16_SINT:
+        case VK_FORMAT_R32_SINT: case VK_FORMAT_R32G32_SINT: case VK_FORMAT_R32G32B32_SINT: case VK_FORMAT_R32G32B32A32_SINT:
+            return NumberKind::SIGNED;
+        case VK_FORMAT_R8_UINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8B8_UINT: case VK_FORMAT_R8G8B8A8_UINT:
+        case VK_FORMAT_R16_UINT: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16B16_UINT: case VK_FORMAT_R16G16B16A16_UINT:
+        case VK_FORMAT_R32_UINT: case VK_FORMAT_R32G32_UINT: case VK_FORMAT_R32G32B32_UINT: case VK_FORMAT_R32G32B32A32_UINT:
+            return NumberKind::UNSIGNED;
+        default:
+            return NumberKind::FLOAT;
+    }
+}
+
+VertexFeedAnswer gpu::vk::vertexFeedFor(bool fed, const Element& element, NumberKind kind, const VertexFormatsTaken& taken) {
+    VertexFeedAnswer answer;
+    if (!fed) {
+        return answer;   // the constants: OpenGL's rule for an input the format does not feed
+    }
+    // the same bytes read as a signed integer when the shader's input is signed (matchKind): the one conversion
+    const VkFormat format = matchKind(evalVertexFormat(element), kind);
+    if (format == VK_FORMAT_UNDEFINED) {
+        answer.feed = VertexFeed::REFUSED_ELEMENT;
+    } else if (!taken.takes(format)) {
+        answer.feed = VertexFeed::REFUSED_BY_DEVICE;
+        answer.format = format;
+    } else if (kind != NumberKind::NONE && kindOfVertexFormat(format) != kind) {
+        // a float input fed integer data, an integer input fed float or normalized data, an unsigned input fed signed
+        answer.feed = VertexFeed::REFUSED_KIND;
+        answer.format = format;
+    } else {
+        answer.feed = VertexFeed::FORMAT;
+        answer.format = format;
+    }
+    return answer;
+}
+
+void PipelineJob::link() {
+    vertexInput.vertexBindingDescriptionCount = (uint32_t)bindings.size();
+    vertexInput.pVertexBindingDescriptions = bindings.data();
+    vertexInput.vertexAttributeDescriptionCount = (uint32_t)attributes.size();
+    vertexInput.pVertexAttributeDescriptions = attributes.data();
+    multisample.pSampleMask = &sampleMask;
+    colourBlend.attachmentCount = (uint32_t)blendAttachments.size();
+    colourBlend.pAttachments = blendAttachments.data();
+    dynamic.dynamicStateCount = 3;
+    dynamic.pDynamicStates = dynamics;
+    rendering.pColorAttachmentFormats = colours;
+    info.pNext = &rendering;
+    info.pStages = stages;
+    info.pVertexInputState = &vertexInput;
+    info.pInputAssemblyState = &assembly;
+    info.pViewportState = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState = &multisample;
+    info.pDepthStencilState = &depthStencil;
+    info.pColorBlendState = &colourBlend;
+    info.pDynamicState = &dynamic;
+}
+
+void PipelineJob::run() {
+    if (cancelled.load()) {
+        return;   // let go before it ran: nothing is made (result stays VK_NOT_READY)
+    }
+    const auto start = std::chrono::steady_clock::now();
+    result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
+    ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (result != VK_SUCCESS) {
+        pipeline = VK_NULL_HANDLE;
+    }
+}
+
+VkPipeline PipelineJob::take() {
+    const VkPipeline made = pipeline;
+    pipeline = VK_NULL_HANDLE;
+    return made;
+}
+
+PipelineJob::~PipelineJob() {
+    // made and never taken (left to the process when the device was seen lost: VKLive.h)
+    if (pipeline != VK_NULL_HANDLE && !deviceIsLost()) {
+        vkDestroyPipeline(device, pipeline, nullptr);
+    }
+}
+
+void VKPipelineCache::retire(const VKPipelineObject& object) {
+    if (object.pipeline == VK_NULL_HANDLE) {
+        return;
+    }
+    // not destroyed here (a frame recorded earlier may still name it): destroyRetired does it at a later frame's
+    // start, once the frames that could name it are done
+    _retiredPipelines.push_back(Retired { object.pipeline, frameNumber() });
+    ++_counts.retiredEver;
+    _counts.retiredMostWaiting = std::max(_counts.retiredMostWaiting, _retiredPipelines.size());
+}
+
 VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
     VKPipelineObject object;
+    if ((key.format ? formatContentId(*key.format) : 0) != key.formatId) {
+        // Once, at make: the format this pipeline would be built from must have the content the key names (a format
+        // changed in place while it was the bound one would not). Else no pipeline is made for the key and this draw
+        // is left out. Counted on its own, and NOT kept by the caller: a kept refusal would leave out, for good,
+        // every draw whose format really has the content the key names. takeFormatRefusal tells the backend.
+        _formatRefusedNow = true;
+        if (++_counts.refusedAtMake <= LINES_A_KIND) {
+            vkutil::logLine("pipeline refused at make: the vertex format's content is not the one its key names (content number "
+                            "%u in the key): no pipeline is made or kept for it, the content is read again", key.formatId);
+        }
+        return object;
+    }
     const Pipeline& pipeline = *key.pipeline;
     const ShaderPointer& program = pipeline.getProgram();
     const StatePointer& state = pipeline.getState();
@@ -255,13 +1107,38 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
     bool madeNow = false;
     const VKShader* vertexModule = vertexShader ? VKShader::sync(_context, *vertexShader, madeNow) : nullptr;
     const VKShader* pixelModule = pixelShader ? VKShader::sync(_context, *pixelShader, madeNow) : nullptr;
-    const ProgramLayout* layout = layoutFor(*program);
-    if (!vertexModule || !pixelModule || layout->layout == VK_NULL_HANDLE) {
+    const ProgramLayout* layout = layoutFor(*program, key.programSerial);
+    if (!vertexModule || !pixelModule || !vertexModule->hold || !pixelModule->hold || layout->layout == VK_NULL_HANDLE) {
         return object;
+    }
+    // the shaders' names in the build, for the lines (at most 96 bytes of each are ever printed)
+    const std::string& vertexName = vertexShader->getSource().name;
+    const std::string& pixelName = pixelShader->getSource().name;
+    // A module that names a binding its layout does not declare: the pipeline is NOT made (so never bound, and every
+    // draw with it is left out and counted). For every program.
+    {
+        std::string lacking;
+        const bool vertexCovered = layoutCovers(*layout, vertexModule->bindings, lacking);
+        const bool pixelCovered = layoutCovers(*layout, pixelModule->bindings, lacking);
+        if (!vertexCovered || !pixelCovered) {
+            if (++_counts.refusedByLayout <= LINES_A_KIND) {
+                vkutil::logLine("pipeline REFUSED (not made, never bound): %.96s + %.96s: its layout lacks %.400s", vertexName.c_str(),
+                                pixelName.c_str(), lacking.c_str());
+            }
+            return object;
+        }
     }
     object.layout = layout->layout;
 
-    VkPipelineShaderStageCreateInfo stages[2] {};
+    // Everything the create call reads is put in a job that owns it (PipelineJob in the header); the call itself is
+    // the job's run(), in line here.
+    PipelineJob job;
+    job.device = _context.device;
+    job.modules[0] = vertexModule->hold;
+    job.modules[1] = pixelModule->hold;
+    job.vertexName = vertexName;
+    job.pixelName = pixelName;
+    VkPipelineShaderStageCreateInfo* const stages = job.stages;
     stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
     stages[0].module = vertexModule->module;
@@ -270,19 +1147,22 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
     stages[0].pName = stages[1].pName = "main";
 
     // The vertex layout: each input the vertex shader reads comes from the format's attribute at that slot; the draw
-    // call info from its own per-instance buffer; anything else from the constants (OpenGL's current attribute values).
-    std::vector<VkVertexInputAttributeDescription> attributes;
-    std::vector<VkVertexInputBindingDescription> bindings;
+    // call info from its own per-instance buffer; an input the format does not feed from the constants (OpenGL's
+    // current attribute values). Which inputs: the build's reflection, in its order (every module is the build's).
+    std::vector<VkVertexInputAttributeDescription>& attributes = job.attributes;
+    std::vector<VkVertexInputBindingDescription>& bindings = job.bindings;
     const auto newBinding = [&](uint32_t stride, VkVertexInputRate rate) {
         bindings.push_back({ (uint32_t)bindings.size(), stride, rate });
         return (int8_t)(bindings.size() - 1);
     };
     const Shader::Reflection vertexReflection = vertexShader->getReflection(dialectInUse(), shader::Variant::Mono);
+    bool declaredAt[MAX_INPUT_LOCATIONS] {};
     for (const auto& input : vertexReflection.inputs) {
         if (input.second < 0 || input.second >= (int32_t)MAX_INPUT_LOCATIONS) {
             continue;
         }
         const uint32_t location = (uint32_t)input.second;
+        declaredAt[location] = true;
         const NumberKind kind = vertexModule->inputKinds[location];
         VkVertexInputAttributeDescription attribute {};
         attribute.location = location;
@@ -298,19 +1178,40 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
         const Stream::Attribute* fed = nullptr;
         if (key.format) {
             const auto found = key.format->getAttributes().find((Stream::Slot)location);
-            if (found != key.format->getAttributes().end() && found->second._channel < VKPipelineObject::MAX_CHANNELS) {
+            if (found != key.format->getAttributes().end()) {
+                if (found->second._channel >= VKPipelineObject::MAX_CHANNELS) {
+                    // fed from a channel past the backend's table: data that cannot be bound. A refusal like the
+                    // three below (the pipeline is NOT made), never the constants in the data's place. Never expected.
+                    if (++_counts.refusedByVertexFormat <= LINES_A_KIND) {
+                        vkutil::logLine("pipeline REFUSED for a vertex input (not made): %.96s + %.96s: input %u is fed from channel %u, "
+                                        "past the %u the backend binds", vertexName.c_str(), pixelName.c_str(), location,
+                                        (unsigned)found->second._channel, (unsigned)VKPipelineObject::MAX_CHANNELS);
+                    }
+                    return object;
+                }
                 fed = &found->second;
             }
         }
-        const VkFormat format = fed ? matchKind(evalVertexFormat(fed->_element), kind) : VK_FORMAT_UNDEFINED;
-        if (fed && format != VK_FORMAT_UNDEFINED) {
+        const VertexFeedAnswer feed = vertexFeedFor(fed != nullptr, fed ? fed->_element : Element(), kind, _vertexFormats);
+        if (feed.refused()) {
+            // ONE refusal for the three cases with no good answer (an element with no Vulkan format, a format the
+            // device does not take for vertex input, data of another kind than the input reads): the pipeline is
+            // NOT made. Never a conversion, never the constants in the data's place. Never expected.
+            if (++_counts.refusedByVertexFormat <= LINES_A_KIND) {
+                vkutil::logLine("pipeline REFUSED for a vertex input (not made): %.96s + %.96s: input %u, case %d, element type %d "
+                                "count %d, VkFormat %d, the input's kind %d", vertexName.c_str(), pixelName.c_str(), location,
+                                (int)feed.feed, (int)fed->_element.getType(), (int)fed->_element.getScalarCount(), (int)feed.format, (int)kind);
+            }
+            return object;
+        }
+        if (feed.feed == VertexFeed::FORMAT) {
             int8_t& binding = object.channelBinding[fed->_channel];
             if (binding < 0) {
                 binding = newBinding(key.strides[fed->_channel],
                                      fed->_frequency == Stream::PER_INSTANCE ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX);
             }
             attribute.binding = (uint32_t)binding;
-            attribute.format = format;
+            attribute.format = feed.format;
             attribute.offset = (uint32_t)fed->_offset;
         } else {
             // the constants: one buffer, sixteen float values then sixteen integer ones, every vertex reading the same
@@ -325,103 +1226,32 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
         }
         attributes.push_back(attribute);
     }
-    // LAB: the vertex-input check (VertexInputCheck in the header). The effective key is everything Vulkan is told
-    // about this pipeline; two keys with the same effective key made the same pipeline twice.
-    {
-        VertexInputCheck& check = _inputCheck;
-        ++check.pipelines;
-        bool declaredAt[MAX_INPUT_LOCATIONS] {};
-        for (const auto& input : vertexReflection.inputs) {
-            if (input.second >= 0 && input.second < (int32_t)MAX_INPUT_LOCATIONS) {
-                declaredAt[input.second] = true;
+    // The module reads an input the reflection does not list: no attribute was declared for it above, so the shader
+    // would read an input Vulkan was never told about. The pipeline is NOT made. For a shader from the build the
+    // module and the reflection come from one compile, so this is never expected.
+    for (uint32_t location = 0; location < MAX_INPUT_LOCATIONS; ++location) {
+        if (vertexModule->inputKinds[location] != NumberKind::NONE && !declaredAt[location]) {
+            if (++_counts.refusedByModuleInput <= LINES_A_KIND) {
+                vkutil::logLine("pipeline REFUSED (not made): %.96s: the module reads input %u, which its reflection does not list",
+                                vertexName.c_str(), location);
             }
-        }
-        for (const VkVertexInputAttributeDescription& attribute : attributes) {
-            ++check.declared;
-            if ((int8_t)attribute.binding == object.drawCallInfoBinding) {
-                ++check.fedByDrawCallInfo;
-            } else if ((int8_t)attribute.binding == object.defaultsBinding) {
-                ++check.fedByConstants;
-                if (key.format && key.format->getAttributes().count((Stream::Slot)attribute.location)) {
-                    ++check.noVulkanFormat;
-                }
-            } else {
-                ++check.fedByFormat;
-            }
-        }
-        for (uint32_t location = 0; location < MAX_INPUT_LOCATIONS; ++location) {
-            const bool inModule = vertexModule->inputKinds[location] != NumberKind::NONE;
-            if (inModule && !declaredAt[location]) {
-                ++check.moduleOnly;
-                qWarning() << "VK vertex input: the module reads location" << location << "but the reflection has no such input:"
-                    << vertexShader->getSource().name.c_str();
-            } else if (!inModule && declaredAt[location]) {
-                ++check.reflectionOnly;
-            }
-        }
-        uint32_t unused = 0;
-        if (key.format) {
-            for (const auto& attribute : key.format->getAttributes()) {
-                const uint32_t slot = (uint32_t)attribute.first;
-                if (slot >= MAX_INPUT_LOCATIONS || !declaredAt[slot]) {
-                    ++unused;
-                    ++check.unusedBySlot[slot < 16 ? slot : 15];
-                }
-            }
-        }
-        check.formatUnused += unused;
-        check.pipelinesWithUnused += unused ? 1 : 0;
-
-        std::string effective;
-        const auto put = [&effective](const void* bytes, size_t size) { effective.append((const char*)bytes, size); };
-        put(&key.pipeline, sizeof(key.pipeline));
-        put(&key.primitive, sizeof(key.primitive));
-        put(&key.colourCount, sizeof(key.colourCount));
-        put(key.colours, sizeof(key.colours));
-        put(&key.depth, sizeof(key.depth));
-        put(&key.samples, sizeof(key.samples));
-        put(object.channelBinding, sizeof(object.channelBinding));
-        put(&object.defaultsBinding, sizeof(object.defaultsBinding));
-        put(&object.drawCallInfoBinding, sizeof(object.drawCallInfoBinding));
-        for (const VkVertexInputBindingDescription& binding : bindings) {
-            const uint32_t fields[3] { binding.binding, binding.stride, (uint32_t)binding.inputRate };
-            put(fields, sizeof(fields));
-        }
-        std::vector<VkVertexInputAttributeDescription> byLocation = attributes;
-        std::sort(byLocation.begin(), byLocation.end(),
-                  [](const VkVertexInputAttributeDescription& a, const VkVertexInputAttributeDescription& b) { return a.location < b.location; });
-        for (const VkVertexInputAttributeDescription& attribute : byLocation) {
-            const uint32_t fields[4] { attribute.location, attribute.binding, (uint32_t)attribute.format, attribute.offset };
-            put(fields, sizeof(fields));
-        }
-        const bool duplicate = _effective[effective]++ > 0;
-        if (duplicate) {
-            ++check.duplicates;
-            check.duplicatesByUnused += unused ? 1 : 0;
+            return object;
         }
     }
 
-    VkPipelineVertexInputStateCreateInfo vertexInput { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-    vertexInput.vertexBindingDescriptionCount = (uint32_t)bindings.size();
-    vertexInput.pVertexBindingDescriptions = bindings.data();
-    vertexInput.vertexAttributeDescriptionCount = (uint32_t)attributes.size();
-    vertexInput.pVertexAttributeDescriptions = attributes.data();
-
-    VkPipelineInputAssemblyStateCreateInfo assembly { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
     switch (key.primitive) {
-        case POINTS: assembly.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST; break;
-        case LINES: assembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST; break;
-        case LINE_STRIP: assembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_STRIP; break;
-        case TRIANGLES: assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; break;
-        case TRIANGLE_STRIP: assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; break;
+        case POINTS: job.assembly.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST; break;
+        case LINES: job.assembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST; break;
+        case LINE_STRIP: job.assembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_STRIP; break;
+        case TRIANGLES: job.assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; break;
+        case TRIANGLE_STRIP: job.assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; break;
         default: return object;   // triangle fans: not on every device (none of Apple's)
     }
 
-    VkPipelineViewportStateCreateInfo viewport { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
-    viewport.viewportCount = 1;
-    viewport.scissorCount = 1;
+    job.viewport.viewportCount = 1;
+    job.viewport.scissorCount = 1;
 
-    VkPipelineRasterizationStateCreateInfo raster { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+    VkPipelineRasterizationStateCreateInfo& raster = job.raster;
     raster.depthClampEnable = state->isDepthClampEnable() && _context.features.depthClamp;
     raster.polygonMode = (state->getFillMode() == State::FILL_LINE && _context.features.fillModeNonSolid) ? VK_POLYGON_MODE_LINE
         : (state->getFillMode() == State::FILL_POINT && _context.features.fillModeNonSolid) ? VK_POLYGON_MODE_POINT : VK_POLYGON_MODE_FILL;
@@ -434,13 +1264,11 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
     raster.depthBiasSlopeFactor = state->getDepthBiasSlopeScale();
     raster.lineWidth = 1.0f;
 
-    const uint32_t sampleMask = state->getSampleMask();
-    VkPipelineMultisampleStateCreateInfo multisample { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-    multisample.rasterizationSamples = key.samples;
-    multisample.pSampleMask = &sampleMask;
-    multisample.alphaToCoverageEnable = state->isAlphaToCoverageEnabled();
+    job.sampleMask = state->getSampleMask();
+    job.multisample.rasterizationSamples = key.samples;
+    job.multisample.alphaToCoverageEnable = state->isAlphaToCoverageEnabled();
 
-    VkPipelineDepthStencilStateCreateInfo depthStencil { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+    VkPipelineDepthStencilStateCreateInfo& depthStencil = job.depthStencil;
     depthStencil.depthTestEnable = state->isDepthTestEnabled();
     depthStencil.depthWriteEnable = state->isDepthTestEnabled() && state->getDepthTestWriteMask() != 0;
     depthStencil.depthCompareOp = (VkCompareOp)state->getDepthTestFunc();
@@ -458,40 +1286,26 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
     blendAttachment.dstAlphaBlendFactor = evalBlendFactor(blend.getDestinationAlpha());
     blendAttachment.alphaBlendOp = (VkBlendOp)blend.getOperationAlpha();
     blendAttachment.colorWriteMask = (VkColorComponentFlags)state->getColorWriteMask();   // the same bits
-    std::vector<VkPipelineColorBlendAttachmentState> blendAttachments(key.colourCount, blendAttachment);
-    VkPipelineColorBlendStateCreateInfo colourBlend { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-    colourBlend.attachmentCount = key.colourCount;
-    colourBlend.pAttachments = blendAttachments.data();
+    job.blendAttachments.assign(key.colourCount, blendAttachment);
 
-    const VkDynamicState dynamics[] { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS };
-    VkPipelineDynamicStateCreateInfo dynamic { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
-    dynamic.dynamicStateCount = 3;
-    dynamic.pDynamicStates = dynamics;
+    memcpy(job.colours, key.colours, sizeof(job.colours));
+    job.rendering.colorAttachmentCount = key.colourCount;
+    job.rendering.depthAttachmentFormat = key.depth;
+    job.rendering.stencilAttachmentFormat = (evalAspect(key.depth) & VK_IMAGE_ASPECT_STENCIL_BIT) ? key.depth : VK_FORMAT_UNDEFINED;
 
-    VkPipelineRenderingCreateInfo rendering { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
-    rendering.colorAttachmentCount = key.colourCount;
-    rendering.pColorAttachmentFormats = key.colours;
-    rendering.depthAttachmentFormat = key.depth;
-    rendering.stencilAttachmentFormat = (evalAspect(key.depth) & VK_IMAGE_ASPECT_STENCIL_BIT) ? key.depth : VK_FORMAT_UNDEFINED;
-
-    VkGraphicsPipelineCreateInfo info { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
-    info.pNext = &rendering;
-    info.stageCount = 2;
-    info.pStages = stages;
-    info.pVertexInputState = &vertexInput;
-    info.pInputAssemblyState = &assembly;
-    info.pViewportState = &viewport;
-    info.pRasterizationState = &raster;
-    info.pMultisampleState = &multisample;
-    info.pDepthStencilState = &depthStencil;
-    info.pColorBlendState = &colourBlend;
-    info.pDynamicState = &dynamic;
-    info.layout = layout->layout;
-    vkutil::setValidationLabel("pipeline " + vertexShader->getSource().name + " + " + pixelShader->getSource().name);
-    const VkResult result = vkCreateGraphicsPipelines(_context.device, VK_NULL_HANDLE, 1, &info, nullptr, &object.pipeline);
+    job.info.stageCount = 2;
+    job.info.layout = layout->layout;
+    job.layoutHold = layout->hold;   // rule 2 of a dead program's layout: not destroyed while this job lives
+    object.namesNumber = namesNumber(job.vertexName, job.pixelName);
+    job.link();
+    job.label = "pipeline " + job.vertexName.substr(0, 96) + " + " + job.pixelName.substr(0, 96);
+    vkutil::setValidationLabel(job.label);
+    job.run();
+    const VkResult result = job.result;
+    object.pipeline = job.take();
     if (result != VK_SUCCESS) {
-        qWarning() << "VK pipeline not made: vkCreateGraphicsPipelines =" << (int)result << "for program" << program->getID()
-            << vertexShader->getSource().name.c_str() << pixelShader->getSource().name.c_str();
+        vkutil::logLine("pipeline not made: vkCreateGraphicsPipelines = %d for program %u (%.96s + %.96s)", (int)result,
+                        (unsigned)program->getID(), vertexName.c_str(), pixelName.c_str());
         object.pipeline = VK_NULL_HANDLE;
     }
     return object;

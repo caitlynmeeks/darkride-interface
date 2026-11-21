@@ -63,6 +63,7 @@
 #include <OffscreenUi.h>
 #include <ui/OffscreenQmlSurfaceCache.h>
 #include <PathUtils.h>
+#include <PrivateFileCache.h>
 #include <PhysicsEngine.h>
 #include <plugins/PluginManager.h>
 #include <RecordingScriptingInterface.h>
@@ -561,6 +562,10 @@ void Application::startServices() {
 
     // set the account manager's root URL and trigger a login request if we don't have the access token
     int authStep = StartupProfiler::begin("account manager: auth URL, saved account, profile request");
+    // the player's private files are kept for each account in a folder of its own, used only on the files host's "not
+    // modified". Before the profile request below, whose answer names the account; nothing is read or
+    // made on disk here
+    PrivateFileCache::enable(PathUtils::getAppLocalDataPath() + "private-files");
     accountManager->setIsAgent(true);
     // a saved sign-in the metaverse refuses (signed out everywhere, a password change) brings back the sign-in screen
     accountManager->setEndsRefusedSignIn(true);
@@ -681,6 +686,10 @@ void Application::connectServices() {
         // entry 33: the texture engine's loading boost (allocate and upload in turns, larger budgets) runs while the
         // loading screen is up and stops the frame the world is presented; the engine's normal rule and caps are back
         gpu::Texture::setTransferBoost(!physicsEnabled);
+        // a backend chosen in place of OpenGL is told the same moment (gpu/BackendChoice.h); with OpenGL: one test
+        if (const auto& noteWorldPresented = gpu::backendChoice().noteWorldPresented) {
+            noteWorldPresented(physicsEnabled);
+        }
     });
     connect(&domainHandler, &DomainHandler::connectedToDomain, &_display, &Display::updateWindowTitle);
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [] { StartupProfiler::instant("connected to a domain"); });
@@ -2006,6 +2015,8 @@ bool Application::initializeViewWithoutOpenGL() {
             return false;
         }
         _glWidget->setViewWindowHooks(std::move(hooks.windowGoing), std::move(hooks.windowCame));
+        // such a view cannot read the UI's picture until its platform's panels step (ui/ApplicationOverlay.h)
+        _applicationOverlay.setViewCannotReadUiPicture();
     }
 
     auto globalShareContext = qt_gl_global_share_context();

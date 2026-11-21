@@ -130,12 +130,17 @@ public:
     bool hasBoundOperator() const { return (bool)_boundOperator; }
     AABox getBound() { return _boundOperator(); }
 
-    gpu::Shader::Source _vertexSource;
-    gpu::Shader::Source _vertexSourceSkinned;
-    gpu::Shader::Source _vertexSourceSkinnedDQ;
-    gpu::Shader::Source _opaqueFragmentSource;
-    gpu::Shader::Source _opaqueForwardFragmentSource;   // lit in place, for the forward path (empty: the opaque one)
-    gpu::Shader::Source _transparentFragmentSource;
+    // The built-in templates a builder's shader text goes into, by id: prepare() reads them from the app's one table of
+    // shader sources (shader::Source::get, const) and copies one only where it builds a program. Up to 1.1.5 these
+    // were six whole copies of the sources in every Procedural, so every plain Box, Sphere or Shape entity (its
+    // renderer keeps a ProceduralMaterial, shader or not) carried 1.12 MB it never read. An id left unset reads the
+    // table's empty source (not valid()).
+    uint32_t _vertexSourceId{ shader::INVALID_SHADER };
+    uint32_t _vertexSourceSkinnedId{ shader::INVALID_SHADER };
+    uint32_t _vertexSourceSkinnedDQId{ shader::INVALID_SHADER };
+    uint32_t _opaqueFragmentSourceId{ shader::INVALID_SHADER };
+    uint32_t _opaqueForwardFragmentSourceId{ shader::INVALID_SHADER };   // lit in place, for the forward path (unset: the opaque one)
+    uint32_t _transparentFragmentSourceId{ shader::INVALID_SHADER };
 
     gpu::StatePointer _opaqueState{ std::make_shared<gpu::State>() };
     gpu::StatePointer _transparentState{ std::make_shared<gpu::State>() };

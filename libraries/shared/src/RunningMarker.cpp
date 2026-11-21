@@ -12,7 +12,6 @@
 #include "RunningMarker.h"
 
 #include <QFile>
-#include <QStandardPaths>
 
 #include "PathUtils.h"
 
@@ -47,5 +46,6 @@ void RunningMarker::deleteRunningMarkerFile() {
 }
 
 QString RunningMarker::getFilePath() const {
-    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/" + _name;
+    // through the helper, so a run with its own data folder (--cache, TIVOLI_APP_DATA_DIR) keeps its marker there
+    return PathUtils::getAppLocalDataPath() + _name;
 }

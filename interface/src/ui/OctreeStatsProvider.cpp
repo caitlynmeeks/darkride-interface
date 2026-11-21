@@ -165,7 +165,8 @@ void OctreeStatsProvider::updateOctreeStatsData() {
     auto averageElementsPerSecond = entities->getAverageElementsPerSecond();
     auto averageEntitiesPerSecond = entities->getAverageEntitiesPerSecond();
 
-    auto averageWaitLockPerPacket = entities->getAverageWaitLockPerPacket();
+    // the app's packet processor holds the tree's lock around each read, so the wait is its own figure
+    auto averageWaitLockPerPacket = qApp->getOctreePacketProcessor().getAverageWaitLockPerPacket();
     auto averageUncompressPerPacket = entities->getAverageUncompressPerPacket();
     auto averageReadBitstreamPerPacket = entities->getAverageReadBitstreamPerPacket();
 

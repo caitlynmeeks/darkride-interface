@@ -408,16 +408,19 @@ void WasmScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
     _fileNameString = url.toString();
     _isReloading = reload;
     if (!hasValidScriptSuffix(_fileNameString)) {
-        scriptErrorMessage("File extension of file: " + _fileNameString + " is not a currently supported script type");
+        scriptErrorMessage("File extension of file: " + addressForLog(_fileNameString) +
+                           " is not a currently supported script type");
+        _loadFailureReason = "not-a-script";
         emit errorLoadingScript(_fileNameString);
         return;
     }
     const int maxRetries = 0;
     auto scriptCache = DependencyManager::get<ScriptCache>();
     scriptCache->getScriptBytes(url.toString(), [this](const QString& url, const QByteArray& bytes, bool success, const QString& status) {
-        qCDebug(scriptengine) << "loadURL (module)" << url << status << QThread::currentThread();
+        qCDebug(scriptengine) << "loadURL (module)" << addressForLog(url) << status << QThread::currentThread();
         if (!success || bytes.isEmpty()) {
-            scriptErrorMessage("ERROR Loading module (" + status + "):" + url);
+            scriptErrorMessage("ERROR Loading module (" + status + "):" + addressForLog(url));
+            _loadFailureReason = loadFailureReason(QUrl(url), success ? QString() : status);
             emit errorLoadingScript(_fileNameString);
             return;
         }
@@ -741,6 +744,7 @@ WasmScriptEngine::ModuleInstancePointer WasmScriptEngine::makeInstance(const QSt
         error = "its world was left before it started";
         return nullptr;
     }
+    beforeGuestStart();
     instance->running = true;
     ++_callDepth;
     bool started = instance->host->callScriptStart(error);
@@ -1882,7 +1886,9 @@ void WasmScriptEngine::removeEventHandler(const EntityItemID& entityID, const QS
 QVariantMap WasmScriptEngine::scriptSource() const {
     QVariantMap program;
     program["fileName"] = _fileNameString;
-    program["source"] = _scriptContents;
+    // a world that was left gets no source, whichever of the two ways it is known by (the engine's own world, the
+    // calling thread's): nothing of it is evaluated any more
+    program["source"] = (worldWasLeft() || ScriptCaller::isRetired()) ? QString() : _scriptContents;
     return program;
 }
 

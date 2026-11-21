@@ -6,15 +6,21 @@
 //  Copyright 2026 Darkride contributors. MIT License.
 //
 #include "VKTexture.h"
+#include "VKLive.h"
 
 #include <gpu/Context.h>
 
 #include <QtCore/QDebug>
 
+#include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
+
+namespace gpu { namespace vk { void noteDeviceObjectDied(); } }
 
 using namespace gpu;
 using namespace gpu::vk;
@@ -38,6 +44,17 @@ VkFormat gpu::vk::evalFormat(const Element& element) {
         case COMPRESSED_BC5_XY: return VK_FORMAT_BC5_UNORM_BLOCK;
         case COMPRESSED_BC6_RGB: return VK_FORMAT_BC6H_UFLOAT_BLOCK;
         case COMPRESSED_BC7_SRGBA: return VK_FORMAT_BC7_SRGB_BLOCK;
+        // the block formats the Mac's own pictures are stored in (the built-in sky)
+        case COMPRESSED_ETC2_RGB: return VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK;
+        case COMPRESSED_ETC2_SRGB: return VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK;
+        case COMPRESSED_ETC2_RGB_PUNCHTHROUGH_ALPHA: return VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK;
+        case COMPRESSED_ETC2_SRGB_PUNCHTHROUGH_ALPHA: return VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK;
+        case COMPRESSED_ETC2_RGBA: return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+        case COMPRESSED_ETC2_SRGBA: return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
+        case COMPRESSED_EAC_RED: return VK_FORMAT_EAC_R11_UNORM_BLOCK;
+        case COMPRESSED_EAC_RED_SIGNED: return VK_FORMAT_EAC_R11_SNORM_BLOCK;
+        case COMPRESSED_EAC_XY: return VK_FORMAT_EAC_R11G11_UNORM_BLOCK;
+        case COMPRESSED_EAC_XY_SIGNED: return VK_FORMAT_EAC_R11G11_SNORM_BLOCK;
         case R11G11B10:
             return VK_FORMAT_B10G11R11_UFLOAT_PACK32;
         case RGB9E5:
@@ -123,27 +140,167 @@ VkImageAspectFlags gpu::vk::evalAspect(VkFormat format) {
     }
 }
 
+// Security's item 18 (11-18) and its rule of 11-19: a log line never carries a texture's address, only the FILE NAME
+// ALONE. A web address's tail can hold a signed link's signature or a token, its path or a Windows path a user's
+// name, and a data: or blob: address its content. So, in this order:
+//   - an address whose scheme is data: or blob: (letters of either case, after any leading blanks) prints fixed words;
+//   - nothing from the first '?' or '#' on;
+//   - only what follows the last '/' or '\';
+//   - at most 60 characters;
+//   - every character that is not printable ASCII, and every double quote, is written as '?' (a name comes from a
+//     world's file: it must not be able to end a line or its quotes);
+//   - nothing left: fixed words.
+// EVERY line of this library that names a texture goes through here (the 'not made' warnings and the draw path's two
+// lines too, since 11-19); it is declared in VKTexture.h.
+// fileNameCheck (below) holds it against five addresses at the backend's start.
+std::string gpu::vk::fileNameOnly(const std::string& source) {
+    size_t start = 0;
+    while (start < source.size() && (unsigned char)source[start] <= 0x20) {
+        ++start;
+    }
+    const auto schemeIs = [&source, start](const char* scheme) {   // the scheme in small letters, with its ':'
+        for (size_t at = 0; scheme[at] != 0; ++at) {
+            if (start + at >= source.size()) {
+                return false;
+            }
+            const char have = source[start + at];
+            if (((have >= 'A' && have <= 'Z') ? (char)(have + ('a' - 'A')) : have) != scheme[at]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (schemeIs("data:") || schemeIs("blob:")) {
+        return "(an address with no file name)";
+    }
+    std::string file = source.substr(0, source.find_first_of("?#"));
+    const size_t slash = file.find_last_of("/\\");
+    if (slash != std::string::npos) {
+        file.erase(0, slash + 1);
+    }
+    if (file.size() > 60) {
+        file.resize(60);
+    }
+    for (char& character : file) {
+        if (character < 0x20 || character > 0x7e || character == '"') {
+            character = '?';
+        }
+    }
+    return file.empty() ? std::string("(no file name)") : file;
+}
+
+// Security, 11-19: the rule above held against five addresses, one PASS / FAIL line at the backend's start, BEFORE
+// the first stored texture is made (as the format content check). The addresses are made up here; none is a real
+// one. The line goes through the helper library's log function (vkutil::logLine).
+void VKTexture::fileNameCheck() {
+    const std::string longName(70, 'n');
+    const char* const signedLink = "https://files.example/worlds/a%20b/sky.ktx?X-Signature=0123abcd&token=t#part";
+    const char* const windowsPath = "C:\\Users\\somebody\\Pictures\\wall.png";
+    const char* const dataAddress = " DATA:image/png;base64,AAAA/BBBB";
+    const char* const quoted = "http://127.0.0.1/a\"b\n.png";
+    const std::string results[5] { fileNameOnly(signedLink), fileNameOnly(windowsPath), fileNameOnly(dataAddress),
+                                   fileNameOnly(quoted), fileNameOnly("https://files.example/" + longName + ".ktx?x=1") };
+    const bool pass = results[0] == "sky.ktx" && results[1] == "wall.png" && results[2] == "(an address with no file name)"
+        && results[3] == "a?b?.png" && results[4] == std::string(60, 'n') && fileNameOnly("") == "(no file name)"
+        && fileNameOnly("blob:https://files.example/1234") == "(an address with no file name)";
+    vkutil::logLine("file name check (a signed link with a query, a Windows path with a user's folder, a DATA: address, a name "
+                    "with a quote and a line end, a name of 70 characters; then an empty address and a blob: one): %s: \"%s\", "
+                    "\"%s\", \"%s\", \"%s\", %zu characters", pass ? "PASS" : "FAIL", results[0].c_str(), results[1].c_str(),
+                    results[2].c_str(), results[3].c_str(), results[4].size());
+}
+
+// What the device says a format can be used for with optimal tiling: the answer the context took at device creation
+// (vkutil::Context::formatAnswers; performance, 11-21: after the start no frame asks the device anything). A format
+// outside Vulkan's core list reads as 0: no texture is made with it.
+static VkFormatFeatureFlags formatFeatures(const vkutil::Context& context, VkFormat format) {
+    return context.formatAnswer(format).optimalTiling;
+}
+
 static void complainOnce(const Texture& texture, const char* why) {
     static std::set<uint32_t> told;
     const Element element = texture.getTexelFormat();
     const uint32_t key = ((uint32_t)element.getSemantic() << 16) | ((uint32_t)element.getType() << 8) | (uint32_t)element.getDimension();
     if (told.insert(key).second) {
         qWarning() << "VK texture not made:" << why << "semantic" << (int)element.getSemantic() << "type" << (int)element.getType()
-            << "dimension" << (int)element.getDimension() << "for" << texture.source().c_str();
+            << "dimension" << (int)element.getDimension() << "for" << fileNameOnly(texture.source()).c_str();
     }
 }
 
 static VKTexture::StoredStats _storedStats;
+static std::atomic<bool> _storedNames { false };
+static bool _fileNameChecked { false };
+void VKTexture::setStoredNames(bool on) {
+    _storedNames = on;
+}
 const VKTexture::StoredStats& VKTexture::storedStats() {
     return _storedStats;
 }
 
 // One stored mip face, as the bytes Vulkan's copy wants: rows tight (the engine pads rows to 4 bytes, as OpenGL's
-// unpack does), and three channels widened to four (no GPU stores three). Empty when the size fits neither reading.
-static bool appendFace(std::vector<uint8_t>& out, const uint8_t* bytes, size_t size, const Element& stored, bool compressed,
-                       uint32_t width, uint32_t height, uint32_t slices) {
+// unpack does), and three channels widened to four (no GPU stores three). faceLayout says how many bytes that makes
+// from the stored size alone (false when the size fits neither reading of its rows); writeFace writes exactly that
+// many. (11-19: in two steps so a texture's faces go straight into the staging buffer, each planned before any is
+// read; they used to be gathered in a growing vector and copied again.)
+struct FaceLayout {
+    size_t outSize { 0 };
+    size_t rowStride { 0 };     // 0: block formats, the stored bytes as they are
+    size_t tightRow { 0 };
+    size_t rows { 0 };
+    uint32_t width { 0 };
+    uint32_t texel { 0 };
+    uint32_t channel { 0 };     // one channel's bytes when three channels are widened to four, else 0
+    uint8_t one[4] { 0xff, 0xff, 0xff, 0xff };   // the fourth channel: 1 in the channel's own kind of number
+};
+
+// One block's bytes for a block format (every one the engine names is 4 x 4 texels); 0 = a format not known here
+static uint32_t blockBytes(Semantic blocks) {
+    switch (blocks) {
+        case COMPRESSED_BC1_SRGB:
+        case COMPRESSED_BC1_SRGBA:
+        case COMPRESSED_BC4_RED:
+        case COMPRESSED_ETC2_RGB:
+        case COMPRESSED_ETC2_SRGB:
+        case COMPRESSED_ETC2_RGB_PUNCHTHROUGH_ALPHA:
+        case COMPRESSED_ETC2_SRGB_PUNCHTHROUGH_ALPHA:
+        case COMPRESSED_EAC_RED:
+        case COMPRESSED_EAC_RED_SIGNED:
+            return 8;
+        case COMPRESSED_BC3_SRGBA:
+        case COMPRESSED_BC5_XY:
+        case COMPRESSED_BC6_RGB:
+        case COMPRESSED_BC7_SRGBA:
+        case COMPRESSED_ETC2_RGBA:
+        case COMPRESSED_ETC2_SRGBA:
+        case COMPRESSED_EAC_XY:
+        case COMPRESSED_EAC_XY_SIGNED:
+            return 16;
+        default:
+            return 0;
+    }
+}
+
+static bool faceLayout(size_t size, const Element& stored, bool compressed, uint32_t width, uint32_t height, uint32_t slices,
+                       FaceLayout& layout) {
+    layout = FaceLayout();
+    layout.width = width;
     if (compressed) {
-        out.insert(out.end(), bytes, bytes + size);
+        // Security's check (11-19): the copy reads blocks across x blocks down x one block's bytes for each slice
+        // of the mip's extent, whatever the file says it stored: a stored size that is not exactly that is refused
+        // (a shorter one would let the copy read past the face's bytes, past the staging buffer for the last face).
+        // Each step is held under the stored size, so no product can wrap.
+        const uint64_t block = blockBytes(stored.getSemantic());
+        if (block == 0 || width == 0 || height == 0 || slices == 0) {
+            return false;
+        }
+        const uint64_t blocks = (((uint64_t)width + 3) / 4) * (((uint64_t)height + 3) / 4);
+        if (blocks > (uint64_t)size / block) {
+            return false;
+        }
+        const uint64_t oneSlice = blocks * block;
+        if (slices > (uint64_t)size / oneSlice || oneSlice * slices != (uint64_t)size) {
+            return false;
+        }
+        layout.outSize = size;
         return true;
     }
     const uint32_t texel = stored.getSize();
@@ -151,52 +308,56 @@ static bool appendFace(std::vector<uint8_t>& out, const uint8_t* bytes, size_t s
     if (texel == 0 || channels == 0) {
         return false;
     }
-    const size_t tightRow = (size_t)width * texel;
-    const size_t paddedRow = (tightRow + 3) & ~(size_t)3;
-    const size_t rows = (size_t)height * slices;
-    size_t rowStride = 0;
-    if (size == tightRow * rows) {
-        rowStride = tightRow;
-    } else if (size == paddedRow * rows) {
-        rowStride = paddedRow;
+    layout.texel = texel;
+    layout.tightRow = (size_t)width * texel;
+    const size_t paddedRow = (layout.tightRow + 3) & ~(size_t)3;
+    layout.rows = (size_t)height * slices;
+    if (size == layout.tightRow * layout.rows) {
+        layout.rowStride = layout.tightRow;
+    } else if (size == paddedRow * layout.rows) {
+        layout.rowStride = paddedRow;
     } else {
         return false;
     }
     if (channels != 3) {
-        if (rowStride == tightRow) {
-            out.insert(out.end(), bytes, bytes + size);
-        } else {
-            for (size_t row = 0; row < rows; ++row) {
-                out.insert(out.end(), bytes + row * rowStride, bytes + row * rowStride + tightRow);
-            }
-        }
+        layout.outSize = layout.tightRow * layout.rows;
         return true;
     }
-    // three channels to four: the fourth is 1 in the channel's own kind of number
-    const uint32_t channel = texel / 3;
-    uint8_t one[4] { 0xff, 0xff, 0xff, 0xff };
+    // three channels to four
+    layout.channel = texel / 3;
     if (stored.getType() == HALF) {
         const uint16_t value = 0x3c00;
-        memcpy(one, &value, 2);
+        memcpy(layout.one, &value, 2);
     } else if (stored.getType() == FLOAT) {
         const float value = 1.0f;
-        memcpy(one, &value, 4);
-    } else if (channel > 2) {
+        memcpy(layout.one, &value, 4);
+    } else if (layout.channel > 2) {
         return false;
     }
-    const size_t start = out.size();
-    out.resize(start + rows * width * channel * 4);
-    uint8_t* to = out.data() + start;
-    for (size_t row = 0; row < rows; ++row) {
-        const uint8_t* from = bytes + row * rowStride;
-        for (uint32_t x = 0; x < width; ++x) {
-            memcpy(to, from, texel);
-            memcpy(to + texel, one, channel);
-            to += channel * 4;
-            from += texel;
+    layout.outSize = layout.rows * width * layout.channel * 4;
+    return true;
+}
+
+static void writeFace(uint8_t* to, const uint8_t* bytes, const FaceLayout& layout) {
+    if (layout.channel == 0) {
+        if (layout.rowStride == 0 || layout.rowStride == layout.tightRow) {
+            memcpy(to, bytes, layout.outSize);
+        } else {
+            for (size_t row = 0; row < layout.rows; ++row) {
+                memcpy(to + row * layout.tightRow, bytes + row * layout.rowStride, layout.tightRow);
+            }
+        }
+        return;
+    }
+    for (size_t row = 0; row < layout.rows; ++row) {
+        const uint8_t* from = bytes + row * layout.rowStride;
+        for (uint32_t x = 0; x < layout.width; ++x) {
+            memcpy(to, from, layout.texel);
+            memcpy(to + layout.texel, layout.one, layout.channel);
+            to += layout.channel * 4;
+            from += layout.texel;
         }
     }
-    return true;
 }
 
 static void refuseStored(const Texture& texture, const char* why) {
@@ -207,35 +368,79 @@ static void refuseStored(const Texture& texture, const char* why) {
     snprintf(line, sizeof(line), "%s: type %d slices %u, stored semantic %d type %d dimension %d", why, (int)texture.getType(),
              (unsigned)texture.getNumSlices(), (int)stored.getSemantic(), (int)stored.getType(), (int)stored.getDimension());
     if (told.insert(line).second) {
-        qWarning() << "VK stored texture not made:" << line << "e.g." << texture.source().substr(0, 80).c_str();
+        qWarning() << "VK stored texture not made:" << line << "e.g." << fileNameOnly(texture.source()).c_str();
     }
 }
 
 // A texture with stored texels: an image of every stored mip from the first whole one down, filled by one copy.
+// (Its lines name the file by fileNameOnly, above.)
+
+VKTexture* VKTexture::imageOf(const Texture& texture) {
+    VKTexture* const made = Backend::getGPUObject<VKTexture>(texture);
+    return (made && made->hasImage()) ? made : nullptr;
+}
+
 VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& texture) {
-    // a refusal is remembered: the same texture is bound again at every draw that names it
-    static std::set<const Texture*> refused;
-    if (refused.count(&texture)) {
+    // A texture with no image yet keeps an object with no image (VKTexture::hasImage false) in its GPU-object place:
+    //  - 'refused': a refusal is for good (the same texture is bound again at every draw that names it). The mark is
+    //    on the texture's own object, so it goes when the texture does; a set of addresses would give a later
+    //    texture at the same address the earlier one's refusal;
+    //  - live, texels not arrived yet: not refused and no zeros: 'askedAtFrame' is this frame, the draw reads the
+    //    stand-in, and it is asked again at its first bind of a LATER frame (VKTexture::wantsSync: one integer
+    //    compare at every other bind of this frame; performance, 11-21).
+    // Neither touches an object that already holds an image (a texture being made again from a larger mip keeps the
+    // image it has).
+    VKTexture* const before = Backend::getGPUObject<VKTexture>(texture);
+    if (before && !before->hasImage() && before->refused) {
         return nullptr;
     }
+    const auto noImageObject = [&]() -> VKTexture* {
+        if (before) {
+            return before->hasImage() ? nullptr : before;
+        }
+        VKTexture* none = new VKTexture(context);
+        Backend::setGPUObject(texture, none);
+        return none;
+    };
     const auto refuse = [&](const char* why) -> VKTexture* {
-        refused.insert(&texture);
+        if (VKTexture* none = noImageObject()) {
+            none->refused = true;
+        }
         refuseStored(texture, why);
         return nullptr;
     };
-    // no texels to read (a texture made in memory, which a saved frame keeps empty; a 3D one): its real shape, all zeros,
-    // as OpenGL's replay leaves such a texture's storage (performance, 11-14).
-    const bool noZeroed = false;
+    const bool live = isLive();
+    const auto notYet = [&]() -> VKTexture* {
+        if (VKTexture* none = noImageObject()) {
+            none->askedAtFrame = frameNumber();
+        }
+        ++_storedStats.notYet;
+        return nullptr;
+    };
+    // no texels to read (a texture made in memory, which a saved frame keeps empty; a 3D one): not live, its real
+    // shape, all zeros, as OpenGL's replay leaves such a texture's storage (performance, 11-14)
     const auto zeroedOrRefuse = [&](const char* why) -> VKTexture* {
-        if (!noZeroed) {
-            if (VKTexture* zeroed = syncCleared(context, texture)) {
-                ++_storedStats.zeroed;
-                qWarning() << "VK stored texture given zeros at its real shape (" << why << "):" << texture.source().substr(0, 80).c_str();
-                return zeroed;
-            }
+        if (VKTexture* zeroed = ((before && before->hasImage()) ? nullptr : syncCleared(context, texture))) {
+            ++_storedStats.zeroed;   // ('before', an object with no image, is gone: the zeroed one took its place)
+            qWarning() << "VK stored texture given zeros at its real shape (" << why << "):" << fileNameOnly(texture.source()).c_str();
+            return zeroed;
         }
         return refuse(why);
     };
+    if (!texture.hasStorage()) {
+        if (live) {
+            return notYet();
+        }
+        if (VKTexture* zeroed = ((before && before->hasImage()) ? nullptr : syncCleared(context, texture))) {
+            ++_storedStats.zeroed;
+            return zeroed;
+        }
+        if (VKTexture* none = noImageObject()) {
+            none->refused = true;
+        }
+        ++_storedStats.refused;
+        return nullptr;   // nothing stored (a saved frame keeps no texels for it)
+    }
     const Element texel = texture.getTexelFormat();
     // a stored format nobody set (a captured texture whose KTX header names a format the reader has no entry for, as a
     // one-channel float): the texels are in the format the texture is read in
@@ -263,15 +468,17 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
         if (stored.getType() != texel.getType() || storedChannels != readChannels) {
             return refuse("stored and read formats differ in their numbers");
         }
-    } else if (!context.features.textureCompressionBC) {
-        return refuse("the device has no BC block formats");
+    } else {
+        const Semantic blocks = stored.getSemantic();
+        const bool etc = blocks >= COMPRESSED_ETC2_RGB && blocks <= COMPRESSED_EAC_XY_SIGNED;
+        if (etc ? !context.features.textureCompressionETC2 : !context.features.textureCompressionBC) {
+            return refuse(etc ? "the device has no ETC2 block formats" : "the device has no BC block formats");
+        }
     }
     if (format == VK_FORMAT_UNDEFINED || evalAspect(format) != VK_IMAGE_ASPECT_COLOR_BIT) {
         return refuse("no Vulkan format yet");
     }
-    VkFormatProperties properties {};
-    vkGetPhysicalDeviceFormatProperties(context.physical, format, &properties);
-    if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+    if (!(formatFeatures(context, format) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
         return refuse("the device can't sample this format");
     }
 
@@ -293,46 +500,69 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
         }
     }
     if (first == allMips) {
+        if (live) {
+            return notYet();
+        }
         return refuse("no stored mip is whole");
     }
-    std::vector<uint8_t> bytes;
+    // Pass 1, the sizes alone (nothing is read yet): where each face goes in ONE staging buffer of the exact size
+    struct PlannedFace {
+        uint16_t mip { 0 };
+        uint8_t face { 0 };
+        size_t storedSize { 0 };
+        size_t offset { 0 };
+        FaceLayout layout;
+    };
+    std::vector<PlannedFace> planned;          // one for each region, in the same order
     std::vector<VkBufferImageCopy> regions;
+    size_t total = 0;
     uint32_t levels = 0;
     for (uint16_t mip = first; mip < allMips; ++mip) {
         const Vec3u size = texture.evalMipDimensions(mip);
         bool whole = true;
-        const size_t mipStart = bytes.size();
+        const size_t mipStart = total;
         const size_t regionStart = regions.size();
         for (uint32_t face = 0; face < faces && whole; ++face) {
-            const Texture::PixelsPointer data = texture.isStoredMipFaceAvailable(mip, (uint8_t)face)
-                ? texture.accessStoredMipFace(mip, (uint8_t)face) : Texture::PixelsPointer();
-            if (!data || data->size() == 0) {
+            PlannedFace plan;
+            plan.mip = mip;
+            plan.face = (uint8_t)face;
+            plan.storedSize = texture.isStoredMipFaceAvailable(mip, (uint8_t)face)
+                ? (size_t)texture.getStoredMipFaceSize(mip, (uint8_t)face) : 0;
+            if (plan.storedSize == 0) {
                 whole = false;
                 break;
             }
-            // a copy starts at a multiple of the texel's size, and of 4
-            bytes.resize((bytes.size() + 15) & ~(size_t)15);
-            VkBufferImageCopy region {};
-            region.bufferOffset = bytes.size();
-            region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)(mip - first), isCube ? face : 0, isCube ? 1 : slices };
-            region.imageExtent = { size.x, size.y, 1 };
-            if (!appendFace(bytes, data->data(), data->size(), stored, compressed, size.x, size.y, slicesPerFace)) {
+            if (!faceLayout(plan.storedSize, stored, compressed, size.x, size.y, slicesPerFace, plan.layout)) {
                 if (mip == first) {
-                    return refuse("a stored mip's size fits no reading of its rows");
+                    return refuse(compressed ? "a stored mip's size is not its blocks' size"
+                                             : "a stored mip's size fits no reading of its rows");
                 }
                 whole = false;
                 break;
             }
+            // a copy starts at a multiple of the texel's size, and of 4
+            total = (total + 15) & ~(size_t)15;
+            plan.offset = total;
+            VkBufferImageCopy region {};
+            region.bufferOffset = total;
+            region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)(mip - first), isCube ? face : 0, isCube ? 1 : slices };
+            region.imageExtent = { size.x, size.y, 1 };
+            total += plan.layout.outSize;
+            planned.push_back(plan);
             regions.push_back(region);
         }
         if (!whole) {
-            bytes.resize(mipStart);
+            total = mipStart;
+            planned.resize(regionStart);
             regions.resize(regionStart);
             break;   // the mips after a missing one are left out: the image's levels must run on without a gap
         }
         ++levels;
     }
     if (levels == 0) {
+        if (live) {
+            return notYet();
+        }
         return zeroedOrRefuse("the first stored mip can't be read");
     }
     const Vec3u top = texture.evalMipDimensions(first);
@@ -352,13 +582,42 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
     VmaAllocationCreateInfo allocationInfo {};
     allocationInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
     vkutil::Buffer staging;
-    if (!vkutil::createBuffer(context, bytes.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::BufferAccess::CPU_WRITES, staging)
+    if (!vkutil::createBuffer(context, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::BufferAccess::CPU_WRITES, staging)
         || !staging.mapped) {
         return refuse("no memory for the copy");
     }
-    memcpy(staging.mapped, bytes.data(), bytes.size());
+    // Pass 2: each face straight from the storage's own bytes (a cached file's mapping where there is one) into its
+    // place; the face's bytes are let go before the next is asked for. A face is copied ONLY when its bytes are
+    // exactly the size pass 1 planned its place from (security, 11-21): a view of any other size, larger or smaller,
+    // is treated as bytes gone, so writeFace never reads or writes past what was planned.
+    for (size_t at = 0; at < planned.size(); ++at) {
+        const PlannedFace& plan = planned[at];
+        const Texture::PixelsPointer data = texture.accessStoredMipFaceView(plan.mip, plan.face);
+        if (data && data->size() == plan.storedSize) {
+            writeFace((uint8_t*)staging.mapped + plan.offset, data->data(), plan.layout);
+            continue;
+        }
+        // the bytes went between the two passes (a cache file removed): this mip and the ones after it are left out.
+        // The image is then made with 'keep' levels (info.mipLevels below), so no view can name a level that was
+        // neither written nor cleared.
+        const uint32_t keep = (uint32_t)(plan.mip - first);
+        if (keep == 0) {
+            vkutil::destroyBuffer(context, staging);
+            if (live) {
+                return notYet();
+            }
+            return zeroedOrRefuse("the first stored mip can't be read");
+        }
+        const size_t cut = (size_t)keep * faces;
+        total = planned[cut].offset;
+        planned.resize(cut);
+        regions.resize(cut);
+        levels = keep;
+        info.mipLevels = levels;
+        break;
+    }
     VKTexture* made = new VKTexture(context);
-    if (vmaCreateImage(context.allocator, &info, &allocationInfo, &made->image, &made->allocation, nullptr) != VK_SUCCESS) {
+    if (vkutil::createImageCounted(context.allocator, &info, &allocationInfo, &made->image, &made->allocation, nullptr) != VK_SUCCESS) {
         vkutil::destroyBuffer(context, staging);
         delete made;
         return refuse("the image could not be made");
@@ -370,33 +629,88 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
     made->mips = levels;
     made->cube = isCube;
     made->samples = VK_SAMPLE_COUNT_1_BIT;
+    made->firstMip = first;
+    made->checkedAtFrame = frameNumber();
     made->_layerViews.assign(made->layers, VK_NULL_HANDLE);
 
-    VkCommandBuffer once = context.beginOnce();
+    const SetupWork work = beginSetup(context);
+    VkCommandBuffer once = work.commands;
     made->toLayout(once, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     vkCmdCopyBufferToImage(once, staging.buffer, made->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)regions.size(), regions.data());
     made->toLayout(once, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    const bool copied = context.endOnce(once);
-    vkutil::destroyBuffer(context, staging);
+    const bool copied = endSetup(context, work, WaitedFor::StoredTexture);
+    if (work.waited) {
+        vkutil::destroyBuffer(context, staging);
+    } else {
+        // recorded in the frame's set-up buffer: the staging memory is read when the frame runs, and goes with the
+        // trash once that frame is done
+        const vkutil::Context* device = &context;
+        destroyLater([device, staging]() mutable { vkutil::destroyBuffer(*device, staging); });
+    }
     if (!copied) {
         delete made;
         return refuse("the copy was not carried out");
     }
     ++_storedStats.made;
-    _storedStats.bytes += bytes.size();
+    _storedStats.bytes += total;
+    _storedStats.lastBytes = total;
+    if (_storedNames.load(std::memory_order_relaxed)) {
+        // only while the diagnostic line is on (performance, 11-21: no string per stored texture otherwise).
+        // Security's item 18 (11-18): the FILE NAME ALONE (fileNameOnly, above); with which mip it was made from
+        _storedStats.newest = fileNameOnly(texture.source()) + " from mip " + std::to_string(first)
+            + " of " + std::to_string(allMips);
+    }
     Backend::setGPUObject(texture, made);
     return made;
 }
 
 VKTexture* VKTexture::sync(const vkutil::Context& context, const Texture& texture) {
+    const bool stored = texture.getUsageType() == TextureUsageType::RESOURCE
+        || texture.getUsageType() == TextureUsageType::STRICT_RESOURCE;
+    if (stored && !_fileNameChecked) {
+        _fileNameChecked = true;   // before the first stored texture is made, once (the present thread)
+        fileNameCheck();
+    }
     if (VKTexture* made = Backend::getGPUObject<VKTexture>(texture)) {
+        if (!made->hasImage()) {
+            // a stored texture with no image yet (see syncStored): refused for good, or asked once a frame
+            if (!stored || made->refused || !made->wantsSync(frameNumber())) {
+                return nullptr;
+            }
+            return syncStored(context, texture);
+        }
+        // Live: a stored texture made from a smaller mip is made again once the next larger mip has arrived whole;
+        // looked at every half second of frames or so, within the frame's allowance in count and bytes (VKLive.h).
+        // No streaming by detail level: the largest mip that is there.
+        // REACHED FROM THE DRAW'S BIND through VKTexture::wantsSync (an image with firstMip > 0), which must use the
+        // object this hands back: the one before is deleted when the new one takes its place, and its image and
+        // views go to the trash, so a frame in flight still reads them.
+        // THIS IS SAFE ONLY WHILE DESCRIPTOR SETS ARE MADE AGAIN EVERY FRAME (the pool is reset at each frame's
+        // start, keepSetsLevel() 0): no set of a later frame names the old views. If sets are ever kept across
+        // frames, a texture made again must drop every kept set that names the old image (security, 11-21).
+        const uint64_t CHECK_EVERY_FRAMES = 30;
+        if (made->firstMip > 0 && isLive() && frameNumber() >= made->checkedAtFrame + CHECK_EVERY_FRAMES) {
+            made->checkedAtFrame = frameNumber();
+            bool larger = true;
+            const uint32_t faces = texture.getNumStoredFaces();
+            for (uint32_t face = 0; face < faces && larger; ++face) {
+                larger = texture.isStoredMipFaceAvailable((uint16_t)(made->firstMip - 1), (uint8_t)face);
+            }
+            if (larger && takeRemakeAllowance()) {
+                if (VKTexture* better = syncStored(context, texture)) {
+                    ++_storedStats.madeAgain;
+                    noteRemade(_storedStats.lastBytes);
+                    return better;   // ('made' is gone: it was deleted when this one took its place)
+                }
+            }
+        }
         return made;
     }
-    if (texture.getUsageType() == TextureUsageType::RESOURCE || texture.getUsageType() == TextureUsageType::STRICT_RESOURCE) {
+    if (stored) {
         return syncStored(context, texture);
     }
     if (texture.getUsageType() == TextureUsageType::EXTERNAL) {
-        return nullptr;   // another context's picture (a web page, a panel): a stand-in on replay
+        return nullptr;   // another context's picture (a web page, a panel): a stand-in until the panels step
     }
     const VkFormat format = evalFormat(texture.getTexelFormat());
     if (format == VK_FORMAT_UNDEFINED) {
@@ -415,9 +729,13 @@ VKTexture* VKTexture::sync(const vkutil::Context& context, const Texture& textur
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = format;
     info.extent = { texture.getWidth(), texture.getHeight(), 1 };
-    info.mipLevels = 1;
-    info.arrayLayers = (uint32_t)texture.getNumSlices() * (isCube ? 6 : 1);
     info.samples = (VkSampleCountFlagBits)std::max<uint32_t>(1, texture.getNumSamples());
+    // every level the texture names, for a one-sample colour image (the terrain's layer arrays, a shadow cookie
+    // array): Batch::generateTextureMips fills them (VKTexture::generateMips); until then a shader sees level 0 alone
+    // (sampledMips = 1 below; sampleView covers sampledMips levels), so no view samples a level never written
+    const bool mipped = (aspect & VK_IMAGE_ASPECT_COLOR_BIT) && info.samples == VK_SAMPLE_COUNT_1_BIT && texture.getNumMips() > 1;
+    info.mipLevels = mipped ? (uint32_t)texture.getNumMips() : 1;
+    info.arrayLayers = (uint32_t)texture.getNumSlices() * (isCube ? 6 : 1);
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     // what a drawn-into image is used for: drawn into, sampled, copied from and to (a resolve, a blit, a picture)
     info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
@@ -428,10 +746,10 @@ VKTexture* VKTexture::sync(const vkutil::Context& context, const Texture& textur
     allocationInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
 
     VKTexture* made = new VKTexture(context);
-    const VkResult result = vmaCreateImage(context.allocator, &info, &allocationInfo, &made->image, &made->allocation, nullptr);
+    const VkResult result = vkutil::createImageCounted(context.allocator, &info, &allocationInfo, &made->image, &made->allocation, nullptr);
     if (result != VK_SUCCESS) {
         qWarning() << "VK texture not made: vmaCreateImage =" << (int)result << "format" << (int)format << info.extent.width << "x"
-            << info.extent.height << "samples" << (int)info.samples << "for" << texture.source().c_str();
+            << info.extent.height << "samples" << (int)info.samples << "for" << fileNameOnly(texture.source()).c_str();
         delete made;
         return nullptr;
     }
@@ -439,6 +757,8 @@ VKTexture* VKTexture::sync(const vkutil::Context& context, const Texture& textur
     made->aspect = aspect;
     made->extent = { info.extent.width, info.extent.height };
     made->layers = info.arrayLayers;
+    made->mips = info.mipLevels;
+    made->sampledMips = 1;
     made->cube = isCube;
     made->samples = info.samples;
     made->_layerViews.assign(made->layers, VK_NULL_HANDLE);
@@ -448,7 +768,10 @@ VKTexture* VKTexture::sync(const vkutil::Context& context, const Texture& textur
 
 VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture& texture) {
     if (VKTexture* made = Backend::getGPUObject<VKTexture>(texture)) {
-        return made;
+        if (made->hasImage()) {
+            return made;
+        }
+        // an object with no image (syncStored's): the cleared one made below takes its place
     }
     const VkFormat format = evalFormat(texture.getTexelFormat());
     const bool isCube = texture.getType() == Texture::TEX_CUBE, isVolume = texture.getType() == Texture::TEX_3D;
@@ -457,9 +780,7 @@ VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture&
         || (texture.getType() != Texture::TEX_2D && !isCube && !isVolume) || texture.getNumSamples() > 1) {
         return nullptr;
     }
-    VkFormatProperties properties {};
-    vkGetPhysicalDeviceFormatProperties(context.physical, format, &properties);
-    if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+    if (!(formatFeatures(context, format) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
         return nullptr;
     }
     VkImageCreateInfo info { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
@@ -479,7 +800,7 @@ VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture&
     VmaAllocationCreateInfo allocationInfo {};
     allocationInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
     VKTexture* made = new VKTexture(context);
-    if (vmaCreateImage(context.allocator, &info, &allocationInfo, &made->image, &made->allocation, nullptr) != VK_SUCCESS) {
+    if (vkutil::createImageCounted(context.allocator, &info, &allocationInfo, &made->image, &made->allocation, nullptr) != VK_SUCCESS) {
         delete made;
         return nullptr;
     }
@@ -492,13 +813,14 @@ VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture&
     made->volume = isVolume;
     made->samples = VK_SAMPLE_COUNT_1_BIT;
     made->_layerViews.assign(made->layers, VK_NULL_HANDLE);
-    VkCommandBuffer once = context.beginOnce();
+    const SetupWork work = beginSetup(context);
+    VkCommandBuffer once = work.commands;
     made->toLayout(once, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     const VkClearColorValue zeros {};
     const VkImageSubresourceRange whole { VK_IMAGE_ASPECT_COLOR_BIT, 0, made->mips, 0, made->layers };
     vkCmdClearColorImage(once, made->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeros, 1, &whole);
     made->toLayout(once, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    if (!context.endOnce(once)) {
+    if (!endSetup(context, work, WaitedFor::ClearedTexture)) {
         delete made;
         return nullptr;
     }
@@ -506,23 +828,35 @@ VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture&
     return made;
 }
 
-namespace gpu { namespace vk { void noteDeviceObjectDied(); } }
 
 VKTexture::~VKTexture() {
+    if (!hasImage()) {
+        return;   // an object with no image (refused, or texels not arrived): nothing of the device's to let go
+    }
     noteDeviceObjectDied();
+    // through the trash (VKLive.h): at once when not live, at the next emptying in the client
+    std::vector<VkImageView> views;
     for (VkImageView view : _sampleViews) {
         if (view != VK_NULL_HANDLE) {
-            vkDestroyImageView(context.device, view, nullptr);
+            views.push_back(view);
         }
     }
     for (VkImageView view : _layerViews) {
         if (view != VK_NULL_HANDLE) {
-            vkDestroyImageView(context.device, view, nullptr);
+            views.push_back(view);
         }
     }
-    if (image != VK_NULL_HANDLE) {
-        vmaDestroyImage(context.allocator, image, allocation);
-    }
+    const vkutil::Context* device = &context;
+    const VkImage deadImage = image;
+    const VmaAllocation deadAllocation = allocation;
+    destroyLater([device, views, deadImage, deadAllocation] {
+        for (VkImageView view : views) {
+            vkDestroyImageView(device->device, view, nullptr);
+        }
+        if (deadImage != VK_NULL_HANDLE) {
+            vkutil::destroyImageCounted(device->allocator, deadImage, deadAllocation);
+        }
+    });
 }
 
 VkImageView VKTexture::layerView(uint32_t layer) {
@@ -558,7 +892,8 @@ VkImageView VKTexture::sampleView(VkImageViewType type) {
         info.image = image;
         info.viewType = type;
         info.format = format;
-        info.subresourceRange = { (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? (VkImageAspectFlags)VK_IMAGE_ASPECT_DEPTH_BIT : aspect, 0, mips, 0, count };
+        info.subresourceRange = { (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? (VkImageAspectFlags)VK_IMAGE_ASPECT_DEPTH_BIT : aspect, 0,
+                                  sampledMips ? sampledMips : mips, 0, count };
         vkCreateImageView(context.device, &info, nullptr, &_sampleViews[type]);
     }
     return _sampleViews[type];
@@ -580,4 +915,72 @@ void VKTexture::toLayout(VkCommandBuffer commands, VkImageLayout to) {
     vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr,
                          1, &barrier);
     layout = to;
+}
+
+// one level range of every layer from one layout to another (generateMips walks the levels one by one)
+static void changeLevelRange(VkCommandBuffer commands, VkImage image, uint32_t firstLevel, uint32_t levels, uint32_t layers,
+                             VkImageLayout from, VkImageLayout to) {
+    VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+    barrier.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.oldLayout = from;
+    barrier.newLayout = to;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, firstLevel, levels, 0, layers };
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr,
+                         1, &barrier);
+}
+
+bool VKTexture::generateMips(VkCommandBuffer commands) {
+    if (image == VK_NULL_HANDLE || mips < 2 || samples != VK_SAMPLE_COUNT_1_BIT || aspect != VK_IMAGE_ASPECT_COLOR_BIT || volume
+        || layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        return false;
+    }
+    // the device's answer for the format, asked once a format (formatFeatures); it still gates the copy at every call
+    const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT
+        | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    if ((formatFeatures(context, format) & needed) != needed) {
+        return false;
+    }
+    // level 0 (what was drawn) to read-from, the rest to written-to; their old texels are not kept
+    toLayout(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    changeLevelRange(commands, image, 1, mips - 1, layers, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const int32_t w = (int32_t)extent.width, h = (int32_t)extent.height;
+    for (uint32_t level = 1; level < mips; ++level) {
+        VkImageBlit blit {};
+        blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, layers };
+        blit.srcOffsets[1] = { std::max(1, w >> (level - 1)), std::max(1, h >> (level - 1)), 1 };
+        blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, layers };
+        blit.dstOffsets[1] = { std::max(1, w >> level), std::max(1, h >> level), 1 };
+        vkCmdBlitImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                       VK_FILTER_LINEAR);
+        changeLevelRange(commands, image, level, 1, layers, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    }
+    layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;   // every level is, now
+    toLayout(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (sampledMips != 0 && sampledMips != mips) {
+        // the first fill: a shader's views were made over level 0 alone; they go to the trash (a frame in flight may
+        // still read them) and the next draw that names the image gets views over every level. ONCE a texture: after
+        // it sampledMips == mips, and a later call makes and trashes nothing (the count below then stands still)
+        std::vector<VkImageView> views;
+        for (VkImageView& view : _sampleViews) {
+            if (view != VK_NULL_HANDLE) {
+                views.push_back(view);
+                view = VK_NULL_HANDLE;
+            }
+        }
+        if (!views.empty()) {
+            _storedStats.viewsMadeAgain += (uint32_t)views.size();
+            noteDeviceObjectDied();   // a kept descriptor set may name one of them: the kept sets are dropped, as at any death
+            const vkutil::Context* device = &context;
+            destroyLater([device, views] {
+                for (VkImageView view : views) {
+                    vkDestroyImageView(device->device, view, nullptr);
+                }
+            });
+        }
+        sampledMips = mips;
+    }
+    return true;
 }

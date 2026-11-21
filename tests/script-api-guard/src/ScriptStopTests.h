@@ -31,6 +31,9 @@ private slots:
     void testAScriptOfALeftWorldDoesntStart();
     void testAWornAvatarsModuleRunsOnlyWithTheSwitch();
     void testAScriptOfAWorldLeftWhileItWasMadeDoesntStart();
+    void testAScriptOfAWorldLeftAsItsGuestStartsRunsNothing();
+    void testALeftWorldGetsItsFileNameAndNoSource();
+    void testALeftWorldMayAskForItsProgramAndNothingElseOfScript();
     void testALeftWorldHearsNoSignals();
     void testAnEndlessHandlerEndsAtTheDeadline();
     void testStuckHandlersShareOneDeadline();

@@ -26,6 +26,8 @@
 #include <QtCore/QUuid>
 #include <shared/WireStream.h>
 
+#include <AvatarData.h>
+
 namespace avatar_mixer_checks {
 
 // AvatarSkeletonTrait's packed layout (libraries/avatars AvatarData.h; AvatarMixerClientData.cpp checks these against
@@ -47,41 +49,7 @@ const quint32 MAX_IDENTITY_NAME_CHARS = 256;
 /// Why a SkeletonData trait isn't one an app sends, or empty when it is: the header, every joint and the name table
 /// inside the data, and every joint's name inside the table as AvatarData::unpackSkeletonData reads it.
 inline QString skeletonRefusal(const QByteArray& data) {
-    const int size = data.size();
-    if (size < SKELETON_HEADER_SIZE) {
-        return QStringLiteral("a skeleton shorter than its header");
-    }
-    const auto* bytes = reinterpret_cast<const unsigned char*>(data.constData());
-    const int numJoints = bytes[SKELETON_NUM_JOINTS_AT];
-    uint16_t tableLength;
-    memcpy(&tableLength, bytes + SKELETON_TABLE_LENGTH_AT, sizeof(tableLength));
-    const qint64 tableAt = SKELETON_HEADER_SIZE + qint64(numJoints) * SKELETON_JOINT_SIZE;
-    if (tableAt + tableLength > size) {
-        return QStringLiteral("a skeleton whose joints or names run past its end");
-    }
-    // the table is read with QString::fromUtf8, then each name as a piece of it counted in characters: every byte
-    // that doesn't continue a UTF-8 sequence gives at least one character (a bad one gives U+FFFD), so a piece inside
-    // that count is inside the string the app reads; a leading byte-order mark gives none
-    const unsigned char* table = bytes + tableAt;
-    int tableChars = 0;
-    for (int i = 0; i < tableLength; i++) {
-        if ((table[i] & 0xC0) != 0x80) {
-            tableChars++;
-        }
-    }
-    if (tableLength >= 3 && table[0] == 0xEF && table[1] == 0xBB && table[2] == 0xBF) {
-        tableChars--;
-    }
-    for (int joint = 0; joint < numJoints; joint++) {
-        const unsigned char* record = bytes + SKELETON_HEADER_SIZE + joint * SKELETON_JOINT_SIZE;
-        uint16_t stringStart;
-        memcpy(&stringStart, record + SKELETON_STRING_START_AT, sizeof(stringStart));
-        const int stringLength = record[SKELETON_STRING_LENGTH_AT];
-        if (int(stringStart) + stringLength > tableChars) {
-            return QStringLiteral("a skeleton joint whose name is outside the name table");
-        }
-    }
-    return QString();
+    return AvatarSkeletonTrait::refusal(data);  // the rule an app also reads a world's skeletons with
 }
 
 /// Skips one length-prefixed QByteArray or QString of at most maxBytes (0xFFFFFFFF = a null one); false when it is

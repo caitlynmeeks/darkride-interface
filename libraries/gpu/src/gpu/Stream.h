@@ -15,6 +15,7 @@
 #include <map>
 #include <array>
 #include <string>
+#include <atomic>
 
 #include <assert.h>
 
@@ -122,11 +123,32 @@ public:
 
         const GPUObjectPointer gpuObject{};
 
+        // The format's CONTENT as a number, kept by the format, so a backend that draws with it never walks the
+        // attribute map at a draw (the Vulkan backend's pipeline key). THE RULE: a setter pays one increment and
+        // nothing is read or written here at a draw by OpenGL. Two words:
+        //   the generation: every change of the content bumps it (evaluateCache, which every setter and the frame
+        //   reader end in);
+        //   the numbered word: the generation the content was numbered at (high 32 bits) and the number (low 32, 0 =
+        //   never numbered). A backend asks by reading both: equal generations = the number is the content's; else it
+        //   reads the generation, walks the attributes, gets the number from the process's table and writes the word
+        //   with the generation it read BEFORE the walk (a setter that ran meanwhile makes the next ask walk again).
+        // The format gives no number itself and asks no table.
+        // The two atomics take away the format's implicit copy and move: a Format is held by pointer everywhere
+        // (FormatPointer). Do not add a copy constructor to get one back: a copy would carry a number that is not
+        // the copy's own.
+        uint32_t contentGeneration() const { return _contentGeneration.load(std::memory_order_acquire); }
+        uint64_t contentNumbered() const { return _contentNumbered.load(std::memory_order_acquire); }
+        void setContentNumbered(uint32_t generation, uint32_t number) const {
+            _contentNumbered.store(((uint64_t)generation << 32) | number, std::memory_order_release);
+        }
+
     protected:
         AttributeMap _attributes;
         ChannelMap _channels;
         uint32 _elementTotalSize { 0 };
         std::string _key;
+        std::atomic<uint32_t> _contentGeneration { 1 };
+        mutable std::atomic<uint64_t> _contentNumbered { 0 };
 
         friend class Serializer;
         friend class Deserializer;

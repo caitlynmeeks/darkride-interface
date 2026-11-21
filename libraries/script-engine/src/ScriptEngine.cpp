@@ -25,9 +25,11 @@
 
 #include "WasmScriptEngine.h"
 
+#include <AccountManager.h>
 #include <DebugDraw.h>
 #include <EntityScriptingInterface.h>
 #include <MessagesClient.h>
+#include <NetworkingConstants.h>
 #include <PathUtils.h>
 #include <ResourceManager.h>
 #include <ResourceScriptingInterface.h>
@@ -211,7 +213,9 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
 
     // Check that script has a supported file extension
     if (!hasValidScriptSuffix(_fileNameString)) {
-        scriptErrorMessage("File extension of file: " + _fileNameString + " is not a currently supported script type");
+        scriptErrorMessage("File extension of file: " + addressForLog(_fileNameString) +
+                           " is not a currently supported script type");
+        _loadFailureReason = "not-a-script";
         emit errorLoadingScript(_fileNameString);
         return;
     }
@@ -219,9 +223,10 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
     const auto maxRetries = 0; // for consistency with previous scriptCache->getScript() behavior
     auto scriptCache = DependencyManager::get<ScriptCache>();
     scriptCache->getScriptContents(url.toString(), [this](const QString& url, const QString& scriptContents, bool isURL, bool success, const QString&status) {
-        qCDebug(scriptengine) << "loadURL" << url << status << QThread::currentThread();
+        qCDebug(scriptengine) << "loadURL" << addressForLog(url) << status << QThread::currentThread();
         if (!success) {
-            scriptErrorMessage("ERROR Loading file (" + status + "):" + url);
+            scriptErrorMessage("ERROR Loading file (" + status + "):" + addressForLog(url));
+            _loadFailureReason = loadFailureReason(QUrl(url), status);
             emit errorLoadingScript(_fileNameString);
             return;
         }
@@ -229,6 +234,29 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
         _scriptContents = scriptContents;
         emit scriptLoaded(url);
     }, reload, maxRetries);
+}
+
+QString ScriptEngine::addressForLog(const QString& address) {
+    const QUrl url(address);
+    if (!NetworkingConstants::isMetaverseFilesHost(url) || !url.path().startsWith("/f/")) {
+        return address;
+    }
+    return url.scheme() + "://" + url.host() + "/f/" + QString(QChar(0x2026)) + "/" + url.fileName();
+}
+
+QString ScriptEngine::loadFailureReason(const QUrl& url, const QString& status) {
+    if (status == "NotFound") {
+        return "not-found";
+    }
+    if (status == "AccessDenied") {
+        // our files host refuses a private file to a client that isn't signed in; signed in, the file is someone else's
+        const bool signedIn = DependencyManager::isSet<AccountManager>() && DependencyManager::get<AccountManager>()->isLoggedIn();
+        return NetworkingConstants::isMetaverseFilesHost(url) && !signedIn ? "signed-out" : "refused";
+    }
+    if (status == "Timeout" || status == "ServerUnavailable" || status == "HostNotFound") {
+        return "no-answer";
+    }
+    return "other";
 }
 
 QUrl ScriptEngine::currentScriptOrigin() const {
@@ -485,10 +513,27 @@ int ScriptEngine::getNumRunningEntityScripts() const {
     return sum;
 }
 
+// An error text is a sentence or two; the details are read by the app, sent on request and kept for as long as the
+// entity is known, so a longer one is kept by its beginning.
+const int ScriptEngine::MAX_ENTITY_SCRIPT_ERROR_INFO = 4096;
+
+QString ScriptEngine::entityScriptErrorInfo(const QString& errorInfo) {
+    if (errorInfo.size() <= MAX_ENTITY_SCRIPT_ERROR_INFO) {
+        return errorInfo;
+    }
+    int keep = MAX_ENTITY_SCRIPT_ERROR_INFO - 1;
+    if (errorInfo.at(keep - 1).isHighSurrogate()) {
+        --keep;   // the first half of a pair is not kept alone
+    }
+    return errorInfo.left(keep) + QChar(0x2026);
+}
+
 void ScriptEngine::setEntityScriptDetails(const EntityItemID& entityID, const EntityScriptDetails& details) {
     {
         QWriteLocker locker { &_entityScriptsLock };
-        _entityScripts[entityID] = details;
+        EntityScriptDetails& kept = _entityScripts[entityID];
+        kept = details;
+        kept.errorInfo = entityScriptErrorInfo(details.errorInfo);
     }
     emit entityScriptDetailsUpdated();
 }
@@ -498,7 +543,7 @@ void ScriptEngine::updateEntityScriptStatus(const EntityItemID& entityID, const 
         QWriteLocker locker { &_entityScriptsLock };
         EntityScriptDetails& details = _entityScripts[entityID];
         details.status = status;
-        details.errorInfo = errorInfo;
+        details.errorInfo = entityScriptErrorInfo(errorInfo);
     }
     emit entityScriptDetailsUpdated();
 }

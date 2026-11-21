@@ -12,6 +12,7 @@
 //
 #pragma once
 
+#include <string>
 #include <gpu/Texture.h>
 #include <vk/Context.h>
 
@@ -21,6 +22,10 @@ namespace gpu { namespace vk {
 
 // the Vulkan format for a texel format; VK_FORMAT_UNDEFINED when this backend has none yet
 VkFormat evalFormat(const Element& element);
+// What a log line may say of a texture's address: the file name alone (the rule is at its definition in
+// VKTexture.cpp). EVERY line in this library that names a texture goes through it; grep for 'source()' in both its
+// forms, '.source()' and '->source()', before adding one (security, 11-19: two lines of the draw path were missed).
+std::string fileNameOnly(const std::string& source);
 VkImageAspectFlags evalAspect(VkFormat format);
 
 class VKTexture : public GPUObject {
@@ -35,8 +40,21 @@ public:
     static VKTexture* syncCleared(const vkutil::Context& context, const Texture& texture);
     // how many stored textures were given their texels, how many bytes, and how many were refused, since the start
     // (zeroed: no readable texels in the saved frame, so an image of the real shape, all zeros)
-    struct StoredStats { uint32_t made { 0 }, refused { 0 }, zeroed { 0 }; uint64_t bytes { 0 }; };
+    // madeAgain: of the made, a texture made anew from a larger mip that arrived (sync). notYet: asks that found a
+    // live texture's texels not arrived (one a texture a frame at most). viewsMadeAgain: views sent to the trash by
+    // generateMips' first fill of a texture (it stands still once every such texture had its first fill).
+    // newest: the last one made, file name alone and its mip, kept ONLY while setStoredNames(true) (the diagnostic
+    // line's switch; security's ask of 11-18: a line that shows when an avatar's own textures land).
+    struct StoredStats {
+        uint32_t made { 0 }, refused { 0 }, zeroed { 0 }, madeAgain { 0 }, notYet { 0 }, viewsMadeAgain { 0 };
+        uint64_t bytes { 0 }, lastBytes { 0 };
+        std::string newest;
+    };
     static const StoredStats& storedStats();
+    static void setStoredNames(bool on);
+    // security, 11-19: the file-name rule of this file's log lines held against five made-up addresses; one PASS /
+    // FAIL line, once, before the first stored texture is made (sync calls it)
+    static void fileNameCheck();
     ~VKTexture() override;
 
     // the view of one layer (an array's slice, a cube's face), as a framebuffer attachment names it
@@ -46,6 +64,10 @@ public:
     VkImageView sampleView(VkImageViewType type);
     // moves the whole image to a layout, when it isn't in it (recorded into commands, outside any rendering)
     void toLayout(VkCommandBuffer commands, VkImageLayout layout);
+    // Batch::generateTextureMips: every level below the first filled from the one above it, each layer, with a
+    // linear filter (recorded into commands, outside any rendering); the image ends readable by a shader. False when
+    // the image has one level, several samples, no colour, or a format the device can't filter in a copy.
+    bool generateMips(VkCommandBuffer commands);
 
     const vkutil::Context& context;
     VkImage image { VK_NULL_HANDLE };
@@ -55,10 +77,33 @@ public:
     VkExtent2D extent { 0, 0 };
     uint32_t layers { 1 };
     uint32_t mips { 1 };
+    // the levels a shader's view shows. A drawn-into image is made with every level its texture names, but only
+    // level 0 is ever drawn: the rest hold nothing until generateMips fills them, so the view shows one level until
+    // then (0 = all of them, every other kind of image)
+    uint32_t sampledMips { 0 };
     bool cube { false };
     bool volume { false };   // a 3D image (one layer; read through a 3D view only)
     VkSampleCountFlagBits samples { VK_SAMPLE_COUNT_1_BIT };
     VkImageLayout layout { VK_IMAGE_LAYOUT_UNDEFINED };
+    // a stored texture's first mip in the image (0 = its largest), and the frame it was last looked at for a larger
+    // one (VKTexture::sync, live only)
+    uint16_t firstMip { 0 };
+    uint64_t checkedAtFrame { 0 };
+    // A stored texture's object with NO image (syncStored): refused for good, or (live) its texels had not arrived
+    // when it was asked for in frame askedAtFrame. Such an object's layout stays VK_IMAGE_LAYOUT_UNDEFINED, which
+    // is what a draw's bind tests before it reads a view: it reads the stand-in.
+    bool refused { false };
+    uint64_t askedAtFrame { 0 };
+    bool hasImage() const { return image != VK_NULL_HANDLE; }
+    // A texture's object only when it HAS an image, else null: for every place that takes a texture's object as a
+    // framebuffer's picture (a target to make readable, clear, resolve or copy from). A stored texture set as an
+    // attachment before its texels arrive has an object with no image; those places then see "not made".
+    static VKTexture* imageOf(const Texture& texture);
+    // For the draw's bind, which finds this object in the texture's GPU-object place: true when the bind must go
+    // through VKTexture::sync again and use what it hands back: texels not arrived and not yet asked for in this
+    // frame, or an image made from a smaller mip (sync then looks for a larger one every 30 frames). One or two
+    // integer compares; false for every drawn-into image and every stored one made from its largest mip.
+    bool wantsSync(uint64_t frame) const { return hasImage() ? firstMip > 0 : (!refused && askedAtFrame != frame); }
 
 private:
     explicit VKTexture(const vkutil::Context& context) : context(context) {}
