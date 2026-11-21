@@ -900,7 +900,13 @@ QVariant HostInterface::invoke(QObject* object, int methodIndex, const QVector<i
     if (returnType == QMetaType::Void && count == 0 && object->thread() != QThread::currentThread()
             && isDeliveredOnItsObjectsThread(meta, method)) {
         // returns to the script at once; a quit asked again while the first is under way does nothing
-        invoked = quitAskedByAScript.exchange(true) || method.invoke(object, Qt::QueuedConnection);
+        invoked = true;
+        if (!quitAskedByAScript.exchange(true)) {
+            invoked = method.invoke(object, Qt::QueuedConnection);
+            if (!invoked) {
+                quitAskedByAScript = false;  // nothing was posted: a later quit is delivered
+            }
+        }
     } else if (returnType == QMetaType::Void) {
         invoked = method.invoke(object, Qt::DirectConnection, generic[0], generic[1], generic[2], generic[3], generic[4],
                                 generic[5], generic[6], generic[7], generic[8], generic[9]);
