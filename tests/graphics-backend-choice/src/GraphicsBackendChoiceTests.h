@@ -24,6 +24,7 @@ private slots:
     void testVulkanAskedIsRefused();
     void testAnUnknownNameIsOpenGL();
     void testTheStartUpLinesWords();
+    void testTheStartUpNotes();
 };
 
 #endif // hifi_GraphicsBackendChoiceTests_h

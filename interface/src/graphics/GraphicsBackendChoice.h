@@ -25,6 +25,7 @@
 #define hifi_GraphicsBackendChoice_h
 
 #include <QtCore/QString>
+#include <QtCore/QStringList>
 
 namespace graphics {
 
@@ -34,6 +35,18 @@ void chooseBackend(const QString& asked);
 
 // The one line every start-up log carries: "Graphics backend: OpenGL", or what a Vulkan probe found.
 QString backendChoiceLine();
+
+// THE FIRST STATEMENT OF main(), before any thread, child process or Qt object exists (the main thread). A build
+// that can run Vulkan removes every environment variable whose name starts with VK_ or MVK_ (libraries/vk
+// Environment.h: a loader's or a driver's steering is not the person's shell's to give, and the app's helper
+// processes inherit what is left); the Vulkan library is opened only after this ran. The test shape
+// (DARKRIDE_VULKAN_SDK_LOADER) removes nothing. A build that cannot run Vulkan does nothing here.
+void clearVulkanEnvironment();
+
+// What a build that can run Vulkan says about its start besides the "Graphics backend:" line: how many variables
+// were removed, or that it is the test shape. None of them begins "Graphics backend:". Empty in a build that cannot
+// run Vulkan. Said by chooseBackend, and again by the start-up once the log file exists.
+QStringList startUpNotes();
 
 // THE START-UP LINES' WORDS (pure text; in every build shape, so the unit test pins them). A log holds exactly ONE
 // distinct "Graphics backend:" start-up line, and kits read it by its beginning (team/performance's backend-check.sh;
@@ -53,6 +66,14 @@ QString choice(const QString& chosen);
 QString started(const QString& gpu, const QString& driver, const QString& layers, const QString& probeMs, const QString& backend);
 // "Graphics backend: <chosen>; <what happened>: OpenGL"
 QString fellBack(const QString& chosen, const QString& whatHappened);
+// "Graphics test shape: ..." (begins exactly so: a kit reads the prefix and treats the log as void for timing)
+QString testShape();
+// "Graphics environment: <n> VK_ or MVK_ variable(s) removed before the start" (the count only, never a name), and
+// where the thread count was read (the Mac; threads > 0) ", <t> thread(s) in the process at that moment": 1 is the
+// main thread alone
+QString environmentCleared(int removed, int threads);
+// "Graphics environment: the VK_ and MVK_ variables could not all be removed ...; Vulkan is not used in this run"
+QString environmentNotCleared();
 }
 
 // A backend chosen in place of OpenGL could not start for the view (Application::initializeViewWithoutOpenGL): the

@@ -14,6 +14,12 @@
 #ifndef DARKRIDE_VULKAN_BACKEND
 #error "DARKRIDE_VULKAN_BACKEND is defined as 0 or 1 by interface/CMakeLists.txt"
 #endif
+#ifndef DARKRIDE_VULKAN_SDK_LOADER
+#error "DARKRIDE_VULKAN_SDK_LOADER is defined as 0 or 1 by interface/CMakeLists.txt"
+#endif
+#if DARKRIDE_VULKAN_SDK_LOADER && !DARKRIDE_VULKAN_BACKEND
+#error "DARKRIDE_VULKAN_SDK_LOADER=1 needs DARKRIDE_VULKAN_BACKEND=1 (the top CMakeLists refuses the pair too)"
+#endif
 
 #include <QtCore/QDebug>
 #include <QtCore/QElapsedTimer>
@@ -43,6 +49,7 @@
 #include <gpu/BackendChoice.h>
 #include <plugins/Forward.h>
 #include <display-plugins-vk/VulkanDisplayPlugin.h>
+#include <vk/Environment.h>
 #include <vk/Loader.h>
 #include <gpu/vk/VKCompiledIn.h>
 
@@ -71,6 +78,27 @@ extern const char darkrideBuildSwitchVulkanBackend[];
 __attribute__((used)) const char darkrideBuildSwitchVulkanBackend[] = "DARKRIDE-BUILD-SWITCH VULKAN_BACKEND=1";
 #else
 __attribute__((used)) const char darkrideBuildSwitchVulkanBackend[] = "DARKRIDE-BUILD-SWITCH VULKAN_BACKEND=0";
+#endif
+#endif
+}
+
+// The same for the Vulkan TEST SHAPE (the top CMakeLists' DARKRIDE_VULKAN_SDK_LOADER option): in the program file in
+// BOTH states and in every build shape, so the package step reads a positive "=0" and refuses "=1" or neither.
+extern "C" {
+#if defined(_MSC_VER)
+#pragma comment(linker, "/include:darkrideBuildSwitchVulkanSdkLoader")
+extern const char darkrideBuildSwitchVulkanSdkLoader[];
+#if DARKRIDE_VULKAN_SDK_LOADER
+const char darkrideBuildSwitchVulkanSdkLoader[] = "DARKRIDE-BUILD-SWITCH VULKAN_SDK_LOADER=1";
+#else
+const char darkrideBuildSwitchVulkanSdkLoader[] = "DARKRIDE-BUILD-SWITCH VULKAN_SDK_LOADER=0";
+#endif
+#else
+extern const char darkrideBuildSwitchVulkanSdkLoader[];
+#if DARKRIDE_VULKAN_SDK_LOADER
+__attribute__((used)) const char darkrideBuildSwitchVulkanSdkLoader[] = "DARKRIDE-BUILD-SWITCH VULKAN_SDK_LOADER=1";
+#else
+__attribute__((used)) const char darkrideBuildSwitchVulkanSdkLoader[] = "DARKRIDE-BUILD-SWITCH VULKAN_SDK_LOADER=0";
 #endif
 #endif
 }
@@ -373,6 +401,41 @@ QString graphics::backendChoiceLine() {
     return choiceLine();
 }
 
+void graphics::clearVulkanEnvironment() {
+#if DARKRIDE_VULKAN_BACKEND
+    vkutil::clearVulkanEnvironment();
+#endif
+}
+
+QStringList graphics::startUpNotes() {
+    QStringList notes;
+#if DARKRIDE_VULKAN_BACKEND
+    if (vkutil::sdkLoaderBuild()) {
+        notes << graphics::lines::testShape();
+    } else if (vkutil::vulkanEnvironmentCleared()) {
+        notes << graphics::lines::environmentCleared(vkutil::vulkanVariablesRemoved(), vkutil::threadsAtClearing());
+    } else {
+        notes << graphics::lines::environmentNotCleared();
+    }
+#endif
+    return notes;
+}
+
+QString graphics::lines::testShape() {
+    return QStringLiteral("Graphics test shape: this build opens the Vulkan SDK's loader and keeps the VK_ variables "
+                          "(DARKRIDE_VULKAN_SDK_LOADER); not a product build, not for timing");
+}
+
+QString graphics::lines::environmentCleared(int removed, int threads) {
+    const QString line = QStringLiteral("Graphics environment: %1 VK_ or MVK_ variable(s) removed before the start").arg(removed);
+    return threads > 0 ? line + QStringLiteral(", %1 thread(s) in the process at that moment").arg(threads) : line;
+}
+
+QString graphics::lines::environmentNotCleared() {
+    return QStringLiteral("Graphics environment: the VK_ and MVK_ variables could not all be removed before the start; "
+                          "Vulkan is not used in this run");
+}
+
 QString graphics::lines::chosen(const QString& gpu, const QString& driver, const QString& layers, const QString& probeMs,
                                 const QString& backend) {
     return QStringLiteral("Vulkan asked, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" chosen for the view")
@@ -400,6 +463,11 @@ void graphics::backendCouldNotStart() {
 }
 
 void graphics::chooseBackend(const QString& asked) {
+    // said at every start of a build that can run Vulkan, whatever is asked (the web helpers inherit the app's
+    // environment either way); ApplicationStartup says them again once the log file exists
+    for (const QString& note : graphics::startUpNotes()) {
+        qInfo().noquote() << note;
+    }
     if (asked.isEmpty()) {
         return;   // nothing asked: OpenGL, and nothing of Vulkan is touched
     }

@@ -93,3 +93,26 @@ void GraphicsBackendChoiceTests::testTheStartUpLinesWords() {
         QVERIFY(fellBack != started);
     }
 }
+
+// What a build that can run Vulkan says besides the "Graphics backend:" line. Their words are pinned here (kits read
+// "Graphics test shape:" and "Graphics environment:" by their beginning) and none of them is a "Graphics backend:"
+// line. This test is a build that CANNOT run Vulkan: it says none of them and removes no variable.
+void GraphicsBackendChoiceTests::testTheStartUpNotes() {
+    QCOMPARE(graphics::lines::testShape(),
+             QStringLiteral("Graphics test shape: this build opens the Vulkan SDK's loader and keeps the VK_ variables "
+                            "(DARKRIDE_VULKAN_SDK_LOADER); not a product build, not for timing"));
+    QCOMPARE(graphics::lines::environmentCleared(0, -1), QStringLiteral("Graphics environment: 0 VK_ or MVK_ variable(s) removed before the start"));
+    QCOMPARE(graphics::lines::environmentCleared(3, 1),
+             QStringLiteral("Graphics environment: 3 VK_ or MVK_ variable(s) removed before the start, 1 thread(s) in the process at that moment"));
+    QVERIFY(graphics::lines::environmentNotCleared().startsWith(QStringLiteral("Graphics environment: ")));
+    QVERIFY(graphics::lines::environmentNotCleared().endsWith(QStringLiteral("Vulkan is not used in this run")));
+    for (const QString& line : { graphics::lines::testShape(), graphics::lines::environmentCleared(1, 2), graphics::lines::environmentNotCleared() }) {
+        QVERIFY(!line.contains(QStringLiteral("Graphics backend:")));
+    }
+
+    QVERIFY(graphics::startUpNotes().isEmpty());
+    qputenv("VK_DARKRIDE_TEST_NAME", "kept");
+    graphics::clearVulkanEnvironment();
+    QCOMPARE(qgetenv("VK_DARKRIDE_TEST_NAME"), QByteArray("kept"));
+    qunsetenv("VK_DARKRIDE_TEST_NAME");
+}

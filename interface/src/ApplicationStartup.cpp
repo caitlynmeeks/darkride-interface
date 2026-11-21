@@ -592,6 +592,9 @@ void Application::startServices() {
     qCDebug(interfaceapp) << "[VERSION] BUILD_GLOBAL_SERVICES:" << BuildInfo::BUILD_GLOBAL_SERVICES;
     // the backend this run draws with, in the log file too (main() chose before the file logger existed)
     qCInfo(interfaceapp).noquote() << graphics::backendChoiceLine();
+    for (const QString& note : graphics::startUpNotes()) {   // a build that can run Vulkan: its environment line
+        qCInfo(interfaceapp).noquote() << note;
+    }
 #if USE_STABLE_GLOBAL_SERVICES
     qCDebug(interfaceapp) << "[VERSION] We will use STABLE global services.";
 #else
