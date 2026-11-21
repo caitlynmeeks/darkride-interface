@@ -1963,16 +1963,28 @@ void Model::applyMaterialMapping() {
             // for this (the Lightling's dark skin and glowing lines without the shader's pulse). The .fst's materialMap
             // only; a material entity keeps its own rule.
             if (networkMaterial && networkMaterial->isProcedural() && !buildsTextShaders) {
+                // Said once per model for the first few models, then once that more aren't named, and counted: the
+                // addresses come from what a world sends, so neither the set nor the log may grow with them.
+                // Debug, not info: the app hides hifi.* info lines unless Verbose Logging is on. The address and the
+                // material's name are a world's text, so they're printed quoted (a line break can't start a line).
+                static const size_t NAMED_MODELS = 20;
                 static std::mutex loggedMutex;
-                static std::set<QString> logged;
-                const QString modelURL = self->getURL().toString();
+                static std::set<QString> named;
+                static uint64_t leftOut = 0;
+                const QString modelURL = self->getURL().toDisplayString();
                 std::lock_guard<std::mutex> lock(loggedMutex);
-                if (logged.insert(modelURL).second) {
-                    // debug, not info: the app hides hifi.* info lines unless Verbose Logging is on
-                    qCDebug(renderutils).noquote() << "Model" << modelURL << "- its shader materials (the first:"
-                        << QString::fromStdString(mappedName) + ")"
-                        << "are left out: these graphics (Vulkan) can't build shader materials yet, so the model's own"
-                           " materials show there. With Vulkan off, the shader materials draw.";
+                ++leftOut;
+                if (named.size() < NAMED_MODELS) {
+                    if (named.insert(modelURL).second) {
+                        qCDebug(renderutils) << "Model" << modelURL << "- its shader materials (the first:"
+                            << QString::fromStdString(mappedName) << ") are left out: these graphics (Vulkan) can't build"
+                            " shader materials yet, so the model's own materials show there. With Vulkan off, the shader"
+                            " materials draw. Shader materials left out so far, all models:" << leftOut;
+                        if (named.size() == NAMED_MODELS) {
+                            qCDebug(renderutils) << "Further models' shader materials are left out the same way; they"
+                                " aren't named in the log from here.";
+                        }
+                    }
                 }
                 return;
             }
