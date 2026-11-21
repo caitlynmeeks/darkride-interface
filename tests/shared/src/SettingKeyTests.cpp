@@ -117,6 +117,26 @@ void SettingKeyTests::protectedKeys() {
     }
 }
 
+// The person's microphone (muted, held to talk), their personal space, the app's port and its cache's size, as the
+// script settings gate judges a write or a read of each: a protected name is refused to a world's script always, and
+// to the visitor's own script only while the network rule holds it.
+void SettingKeyTests::microphonePortAndCacheNames() {
+    auto refused = [](const char* key, bool worldScript, bool heldToNetworkRule) {
+        return Setting::isProtected(key) && Setting::refusedProtected(worldScript, heldToNetworkRule);
+    };
+    for (const char* key : { "Audio/mutedDesktop", "Audio/mutedHMD", "Audio/pushToTalkDesktop", "Audio/pushToTalkHMD",
+                             "IgnoreRadiusEnabled", "LimitedNodeList.LocalPort", "maximumCacheSize" }) {
+        QVERIFY2(refused(key, true, false), key);       // a world's script
+        QVERIFY2(refused(key, true, true), key);
+        QVERIFY2(refused(key, false, true), key);       // a script held to the network rule
+        QVERIFY2(!refused(key, false, false), key);     // the control: the visitor's own script keeps it
+    }
+    // the control beside them: a world's own name, and a sound level, go through for a world's script
+    for (const char* key : { "myWorld/score", "Audio/AvatarGain" }) {
+        QVERIFY2(!refused(key, true, false), key);
+    }
+}
+
 void SettingKeyTests::appKeys() {
     // a part of the app names a key it keeps (a menu: each tick under its own title, whatever the title): protected
     // from then on, however it is written, and nothing beside it
