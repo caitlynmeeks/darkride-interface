@@ -278,6 +278,9 @@ public:
     qint64 getCurrentSessionRuntime() const { return _sessionRunTimer.elapsed(); }
 
     bool isAboutToQuit() const { return _aboutToQuit; }
+    // true from onAboutToQuit's FIRST line (isAboutToQuit turns true only after its early steps: the closing notice,
+    // the avatar save, the beforeAboutToQuit handlers, the display's deactivate). Main thread only.
+    bool isShutdownBegun() const { return _shutdownBegun; }
     // What a focus loss does for held input, callable without one: every active input plug-in is told the focus went
     // and every key still held gets its release (focusOutEvent's own two steps; it never read its argument). For the
     // moment the view stops taking input for good (graphics/GraphicsBackendChoice.cpp, a lost picture). Main thread.
@@ -564,6 +567,7 @@ private:
     QElapsedTimer& _sessionRunTimer;
 
     bool _aboutToQuit{ false };
+    bool _shutdownBegun{ false };   // set on onAboutToQuit's first line, never cleared
 
 #ifndef Q_OS_ANDROID
     FileLogger* _logger{ nullptr };

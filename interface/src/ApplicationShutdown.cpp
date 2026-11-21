@@ -99,6 +99,9 @@ static void showClosingNotice(QWidget* window) {
 }
 
 void Application::onAboutToQuit() {
+    // FIRST LINE, before any step that runs events: a repeated exit request (the lost picture's close-at-once,
+    // graphics/GraphicsBackendChoice.cpp) stops asking once this is true, so it never ends a loop a step below waits in
+    _shutdownBegun = true;
     showClosingNotice(_window);
     // quickly save AvatarEntityData before the EntityTree is dismantled
     getMyAvatar()->saveAvatarEntityDataToSettings();
