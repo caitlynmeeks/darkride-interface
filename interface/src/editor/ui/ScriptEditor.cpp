@@ -14,6 +14,7 @@
 #include <functional>
 
 #include <QtCore/QDateTime>
+#include <QtCore/QLocale>
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QUrl>
@@ -27,6 +28,7 @@
 #include <DependencyManager.h>
 #include <EntityItemProperties.h>
 #include <EntityScriptingInterface.h>
+#include <EntitySizeCheck.h>
 #include <ScriptCallback.h>
 
 #include "../../InterfaceLogging.h"
@@ -122,9 +124,9 @@ ScriptEditor::ScriptEditor(const PropertySpec& spec, QWidget* parent) : Property
     connect(_url, &PropertyEditor::liveValue, this, &PropertyEditor::liveValue);
     connect(_url, &PropertyEditor::committed, this, &PropertyEditor::committed);
     connect(_url, &PropertyEditor::editCancelled, this, &PropertyEditor::editCancelled);
-    connect(_url, &PropertyEditor::liveValue, this, [this](const QVariant& value) { showInlineNote(value.toString()); });
-    connect(_url, &PropertyEditor::committed, this, [this](const QVariant& value) { showInlineNote(value.toString()); });
-    _inlineNote = new QLabel("An inline script this long can't reach visitors. Host it as a file and give its address.", this);
+    // (a Return with an inline script too big to save is refused before it's sent, the reason under the field by the
+    // Inspector: this note is for one already in the world, from before the check)
+    _inlineNote = new QLabel(this);
     _inlineNote->setObjectName("EditorScriptStatus");
     _inlineNote->setWordWrap(true);
     _inlineNote->hide();
@@ -162,13 +164,30 @@ ScriptEditor::ScriptEditor(const PropertySpec& spec, QWidget* parent) : Property
 ScriptEditor::~ScriptEditor() = default;
 
 void ScriptEditor::showInlineNote(const QString& text) {
-    // a script written into the field, not an address, reaches visitors only if it fits one entity packet with the
-    // rest of the entity: past that the world keeps it but every visitor gets no script and no error (servers, 11-01;
-    // the true edge is a little over 1 KB and varies, so the note comes at 1 KB)
-    static const int INLINE_SCRIPT_LIMIT_BYTES = 1024;
+    // a script written into the field, not an address, reaches visitors only if it fits one entity with the rest of
+    // it: the server's own test on the entity's type (servers' EntitySizeCheck, #75; was a fixed 1,024 bytes here)
     const QString script = text.trimmed();
     const bool address = !script.contains('\n') && !QUrl(script).scheme().isEmpty();
-    _inlineNote->setVisible(_spec.key == "script" && !address && script.toUtf8().size() > INLINE_SCRIPT_LIMIT_BYTES);
+    QString note;
+    if (!address && !script.isEmpty() && _ids.size() == 1) {
+        EntityItemProperties properties;
+        if (server()) {
+            properties.setServerScripts(script);
+        } else {
+            properties.setScript(script);
+        }
+        const auto type = EntityTypes::getEntityTypeFromName(
+            DependencyManager::get<EntityScriptingInterface>()->getEntityType(_ids.first()));
+        const EntitySizeProblem problem = EntitySizeCheck::findProblem(type, properties);
+        if (!problem.isEmpty()) {
+            const QLocale english(QLocale::English, QLocale::UnitedStates);
+            note = QString("This script is %1 bytes, and one property can hold at most %2, so it can't be saved. "
+                           "Host it as a file and give its address.")
+                       .arg(english.toString(problem.bytes), english.toString(problem.limit));
+        }
+    }
+    _inlineNote->setText(note);
+    _inlineNote->setVisible(!note.isEmpty());
 }
 
 bool ScriptEditor::isFor(const PropertySpec& spec) {
