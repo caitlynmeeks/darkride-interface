@@ -14,6 +14,9 @@
 #include <assert.h>
 
 #include <QJsonDocument>
+#include <QtCore/QMutex>
+#include <QtCore/QSet>
+#include <QtCore/QUuid>
 #include <QtCore/QProcessEnvironment>
 
 #include <AddressManager.h>
@@ -59,7 +62,16 @@ void EntityEditPacketSender::queueEditAvatarEntityMessage(EntityTreePointer enti
     OctreeElement::AppendState appendState = entity->appendEntityData(&packetData, params, extra);
 
     if (appendState != OctreeElement::COMPLETED) {
-        // this entity's payload is too big
+        // this entity's payload is too big: said once for each item, by its id alone
+        static QMutex saidLock;
+        static QSet<QUuid> said;
+        static const int MAX_SAID = 1024;
+        QMutexLocker locker(&saidLock);
+        if (!said.contains(entityItemID) && said.size() < MAX_SAID) {
+            said.insert(entityItemID);
+            qCWarning(entities).noquote() << "A worn item wasn't sent to others: it holds more than an avatar can carry. "
+                                             "Shorten its text or data. Item" << entityItemID.toString();
+        }
         return;
     }
 
