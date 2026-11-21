@@ -385,13 +385,13 @@ void VKPipelineCache::sweepDead() {
     }
     bool layoutRetired = false;
     for (const uint64_t program : programs) {
-        // A dead program's layout: out of the kept map, stamped as a retired pipeline is (the trash-run number) and
-        // with this frame's number; destroyRetired frees it once its five rules hold (VKPipeline.h, RetiredLayout).
+        // A dead program's layout: out of the kept map, stamped as a retired pipeline is (this frame's number);
+        // destroyRetired frees it once its five rules hold (VKPipeline.h, RetiredLayout).
         // Not here: the frame recorded last may still be on the GPU with it bound, and descriptor sets made for it
         // still exist until this frame's start has dropped them.
         const auto found = _layouts.find(program);
         if (found != _layouts.end()) {
-            _retiredLayouts.push_back(RetiredLayout { std::move(found->second), trashRuns(), frameNumber() });
+            _retiredLayouts.push_back(RetiredLayout { std::move(found->second), frameNumber() });
             _layouts.erase(found);
             ++_counts.deadLayoutsRetired;
             layoutRetired = true;
@@ -418,10 +418,15 @@ void VKPipelineCache::destroyRetired() {
     // on a lost device (this function, the cache's end and every destructor then run on a lost device; the
     // specification allows it: handles stay valid and are still to be destroyed). Until that commit is reviewed the
     // build's switch that lets the setting be on stays off, so nothing live reaches this function.
-    // A pipeline retired when trashRuns() read N left every table then, so nothing recorded later names it. Once
-    // the number has moved on, a point with no frame of this device unfinished has passed since (VKLive.h: the
-    // display path empties the trash only once the frame handed over last has finished), so no command buffer that
-    // names it is still being recorded or run. The same rule a dead texture's image is destroyed by.
+    // FRAME STAMPS (security's MUST, 11-21; they replace the trash-run number the texts below were first written
+    // for). A pipeline retired while frameNumber() read N left every table then, so nothing recorded after frame N
+    // names it; frames up to N may. It is destroyed only once lastFinishedFrame() has reached N (retiredReady):
+    // the display path raises that number only after a wait for a frame's own fence, or for the whole device, came
+    // back with success (VKLive.h), so every command buffer that could name it has run to its end. A frame whose
+    // submit failed or that was never handed over is never noted finished: what was retired in it waits for a
+    // later frame's finish (a larger number covers it; its own commands never ran). Nothing here waits for the
+    // GPU. The same rule a dead texture's image is destroyed by (recycleFinished). Where (a)-(f) below say "a
+    // trash run" or "the trash-run number has moved on", read "the frame it was retired in is known finished".
     // Security's three questions (11-19), as read in VulkanLabDisplayPlugin.cpp at 4612782f77:
     // (a) Who can still name it. Every present records a NEW command buffer: a held frame is not a kept buffer run
     //     again, it is only composited again (beginFrame with newFrame false, then compositeLayers; :1349-1354),
@@ -432,8 +437,8 @@ void VKPipelineCache::destroyRetired() {
     //     that left the tables before it.
     // (b) No worker holds or makes it: a job's pipeline is taken out of the job when it is adopted (take()), and
     //     only adopted pipelines are ever retired; a job that is let go destroys its own, never-drawn pipeline.
-    // (c) No trash run (a minimised window, a resize, a lost device): the pipeline waits here, and the cache's end
-    //     destroys what waits, as before. Two runs in a frame: the number only has to have moved once.
+    // (c) No frame finished (a minimised window, a resize, a lost device, a wait that timed out): the pipeline waits
+    //     here, and the cache's end destroys what waits, as before.
     // (d) A lost device (security, 11-19; read at 16a706a396 in VulkanLabDisplayPlugin.cpp, vk/Context.cpp and here).
     //     Every place the display path can be told of the loss ends the process at once, std::_Exit(44) in
     //     deviceLost (:228-233; called for the wait before a swapchain change :404, the wait for the last frame
@@ -459,13 +464,14 @@ void VKPipelineCache::destroyRetired() {
     //     left every table when it was retired: nothing can name it while it waits, it only holds its memory.
     // A DEAD PROGRAM's LAYOUT (the fifth lab commit; VKPipeline.h, RetiredLayout) goes in the same run, after the
     // pipelines, under five rules. Why each makes the destroy safe:
-    // 1. `ready`: the trash-run number has moved on since the layout was retired, as for a pipeline ((a) above):
+    // 1. `ready`: the frame the layout was retired in is known finished, as for a pipeline (FRAME STAMPS above):
     //    every command buffer recorded before the retiring has finished, and none recorded later can name it: the
     //    layout left _layouts at the retiring, a program's number is never given again, and a program is dead only
     //    when no gpu::Pipeline holds it, so no frame still to be drawn carries a draw with it (a queued gpu::Frame
     //    holds its Pipelines, a Pipeline holds its program). AND it was retired in an EARLIER frame's start: so
-    //    that frame's start has run to its end since, with the sets' drop of rule 5 in it, whatever thread moves
-    //    the trash-run number.
+    //    that frame's start has run to its end since, with the sets' drop of rule 5 in it. (With frame stamps the
+    //    second half follows from the first: this function runs at a frame's start, and the frame it runs in is
+    //    not finished. The test stays, written out.)
     // 2. No job holds it: a PipelineJob filled with its handle keeps a count on its LayoutHold until the job is
     //    destroyed, and jobs are filled and destroyed on this thread only (a worker's count moves to the list
     //    this thread empties: VKHookWorkers.h), so the count read here cannot rise or fall under the read. A job
@@ -490,7 +496,7 @@ void VKPipelineCache::destroyRetired() {
     // end is destroyed there. "The first ready one of a run with nothing destroyed yet always goes" is true for a
     // layout only when the pipelines' part of the same run destroyed nothing: the time spent carries over (one
     // clock), so after pipelines the first ready layout may wait for the next frame (security, 11-19).
-    const uint64_t runs = trashRuns();
+    const uint64_t finished = lastFinishedFrame();
     const uint64_t frame = frameNumber();
     const auto start = std::chrono::steady_clock::now();
     const auto spentMs = [start] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
@@ -499,7 +505,7 @@ void VKPipelineCache::destroyRetired() {
     bool held = false;
     bool timeSpent = false;
     for (const Retired& retired : _retiredPipelines) {
-        const bool ready = runs > retired.trashRunsThen;
+        const bool ready = retiredReady(retired.frameThen, finished);
         if (ready && !timeSpent && destroyed < MAX_DESTROYED_A_FRAME) {
             vkDestroyPipeline(_context.device, retired.pipeline, nullptr);
             ++_counts.retiredDestroyed;
@@ -520,7 +526,7 @@ void VKPipelineCache::destroyRetired() {
             bool heldByJob = false;
             for (size_t index = 0; index < _retiredLayouts.size(); ++index) {
                 RetiredLayout& retired = _retiredLayouts[index];
-                const bool ready = runs > retired.trashRunsThen && frame > retired.frameThen;   // rule 1
+                const bool ready = retiredReady(retired.frameThen, finished) && frame > retired.frameThen;   // rule 1
                 const bool named = retired.layout.hold.use_count() > 1;                          // rule 2
                 if (ready && !named && !timeSpent && destroyed + layoutsDestroyed < MAX_DESTROYED_A_FRAME) {
                     const double before = spentMs();
@@ -1058,7 +1064,7 @@ void VKPipelineCache::retire(const VKPipelineObject& object) {
     }
     // not destroyed here (a frame recorded earlier may still name it): destroyRetired does it at a later frame's
     // start, once the frames that could name it are done
-    _retiredPipelines.push_back(Retired { object.pipeline, trashRuns() });
+    _retiredPipelines.push_back(Retired { object.pipeline, frameNumber() });
     ++_counts.retiredEver;
     _counts.retiredMostWaiting = std::max(_counts.retiredMostWaiting, _retiredPipelines.size());
 }

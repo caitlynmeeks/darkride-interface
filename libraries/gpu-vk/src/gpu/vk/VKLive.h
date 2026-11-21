@@ -9,9 +9,9 @@
 //  one frame and waits for it), everything here does what a plain backend does: destroy at once, wait for set-up.
 //
 //  Live, set once when the client's backend is given its device:
-//   - a device object (a buffer, an image, its views) that dies is not destroyed at once but when the trash is next
-//     emptied, which the display path does only once the frame handed over last has finished: the frame being
-//     recorded, or still on the GPU, may name it;
+//   - a device object (a buffer, an image, its views) that dies is not destroyed at once: it is stamped with the
+//     number of the frame it died in and destroyed only once that frame is KNOWN finished (the frame being recorded,
+//     or still on the GPU, may name it). The display path says which frames are finished (noteFrameFinished);
 //   - a gpu::Buffer is read from its render copy and copied again when its pages are marked changed or its size changed;
 //   - a stored texture that had no whole mip yet is asked for again (once a frame at most), and one made from a
 //     smaller mip is made again once a larger mip has arrived, within a frame's allowance.
@@ -28,19 +28,37 @@ namespace gpu { namespace vk {
 void setLive(bool live);
 bool isLive();
 
-// Runs destroy at once when not live; live, at the next emptyTrash. ANY THREAD (a gpu object dies on the thread
-// that lets go of it last): the list is under a lock, and emptyTrash takes the list out under that lock before it
-// runs anything.
+// Runs destroy at once when not live; live, at a later recycleFinished or emptyTrash. ANY THREAD (a gpu object dies
+// on the thread that lets go of it last): the list is under a lock, and the emptying takes the entries out under
+// that lock before it runs anything.
 void destroyLater(std::function<void()> destroy);
-// The present thread. finishedFrame: the number (frameNumber()) of the last frame whose commands are KNOWN finished
-// (the caller waited for them). Each entry carries the frame it died in and is destroyed only when that frame is
-// finished: an object that died in a later frame may be named by commands still running, and stays for the next time.
-// THE RULE THE TRASH RESTS ON (security, 11-19): it is emptied at ONE place (the display path, with none of this
-// device's frames unfinished), and one device is live in the process (the list is the process's). A second emptying
-// site or a second live device breaks it.
+
+// THE LAST FINISHED FRAME (security's MUST, 11-21; it replaces "the trash is emptied only with no frame unfinished").
+// The number (frameNumber()) of the newest frame whose commands are KNOWN to have finished on the GPU. Everything
+// deferred here and in the pipeline cache (retired pipelines and layouts) is destroyed only at or under it.
+// noteFrameFinished is the display path's, and it is called at TWO kinds of place only:
+//   - after a wait for that frame's own fence came back with success (the wait for the frame handed over last);
+//   - after a wait for the whole device came back with success (before a swapchain is dropped): every frame handed
+//     over before that wait is then finished.
+// Never for a frame whose submit failed or that was never handed over, never after a wait that timed out or
+// reported a lost device, and never from a guess. The number only rises: a smaller one is ignored. One device is
+// live in the process (the number and the list are the process's); a second live device breaks it.
+// The present thread calls it; lastFinishedFrame reads an atomic (any thread).
+void noteFrameFinished(uint64_t frame);
+uint64_t lastFinishedFrame();
+
+// The present thread, any round, as often as it likes: destroys the entries whose frame is at or under
+// lastFinishedFrame() and leaves the rest. It waits for nothing and asks the GPU nothing but the destroys
+// themselves; with nothing ready it takes the lock, finds nothing and returns. The backend's recycle() is this.
+void recycleFinished();
+// The present thread, ONCE: last in its shutdown, after the last frame handed over was waited for and noted
+// finished (security's NEW 1). finishedFrame is that frame's number; entries above it stay undestroyed (their
+// frame was never finished: after a lost device or a timed-out wait the GPU is asked nothing, and the handles go
+// with the device). It does not raise lastFinishedFrame: the caller's noteFrameFinished did, or nothing may.
 void emptyTrash(uint64_t finishedFrame);
 uint64_t trashEmptied();   // objects destroyed through the trash so far
-// times the trash was emptied so far, empty or not: each is a point with no frame of this device unfinished
+// times the trash was looked through so far (recycleFinished and emptyTrash), ready entries or not. A COUNT ONLY:
+// since the frame stamps nothing may read "no frame unfinished" from it, and nothing does.
 uint64_t trashRuns();
 // the last emptying: how many objects it destroyed and how long it took (0, 0 when it found the trash empty)
 struct TrashRun { uint32_t objects { 0 }; uint64_t ns { 0 }; };

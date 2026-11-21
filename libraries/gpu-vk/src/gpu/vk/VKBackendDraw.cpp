@@ -787,8 +787,8 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
     }
     if (logThis && _pipeline.pipeline && _pipeline.pipeline->getProgram()) {
         const auto& shaders = _pipeline.pipeline->getProgram()->getShaders();
-        printf("VKDRAW to \"%s\": %s + %s:%s\n", _logDrawsTo.c_str(), shaders[0]->getSource().name.c_str(),
-               shaders[1]->getSource().name.c_str(), logLine.c_str());
+        vkutil::logLine("VKDRAW to \"%.96s\": %.96s + %.96s:%.600s", _logDrawsTo.c_str(), shaders[0]->getSource().name.c_str(),
+                        shaders[1]->getSource().name.c_str(), logLine.c_str());
     }
     // A set that names exactly what an earlier set of this frame named (same program layout, same buffers, offsets,
     // views and samplers) is that set again: found by its contents, not written twice. Sets live until the next frame
@@ -1079,9 +1079,9 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
                 line += note;
             }
         }
-        printf("VKINPUT%s; constants %s; colour %.2f %.2f %.2f %.2f; count %u indexed %d\n", line.c_str(),
-               object.defaultsBinding >= 0 ? "read" : "not read", _input.colour.r, _input.colour.g, _input.colour.b, _input.colour.a,
-               draw.count, (int)draw.indexed);
+        vkutil::logLine("VKINPUT%.600s; constants %s; colour %.2f %.2f %.2f %.2f; count %u indexed %d", line.c_str(),
+                        object.defaultsBinding >= 0 ? "read" : "not read", _input.colour.r, _input.colour.g, _input.colour.b, _input.colour.a,
+                        draw.count, (int)draw.indexed);
     }
     StageClock commandsClock(*this, STAGE_COMMANDS);
     if (object.pipeline != _pipeline.bound) {
@@ -1306,8 +1306,8 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
         // readable at once (see endRendering): the outline's draw reads it while another target is open
         into->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (_logTargets) {
-            printf("VKBLIT depth resolve \"%s\" (format %d, %d samples) -> \"%s\"\n", source->getName().c_str(), (int)from->format,
-                   (int)from->samples, destination->getName().c_str());
+            vkutil::logLine("VKBLIT depth resolve \"%.96s\" (format %d, %d samples) -> \"%.96s\"", source->getName().c_str(), (int)from->format,
+                            (int)from->samples, destination->getName().c_str());
         }
         return true;
     }
@@ -1327,9 +1327,9 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     endRendering();
     _seenTargets[destination->getName()] = destination->getRenderBuffer(0);
     if (_logTargets) {
-        printf("VKBLIT \"%s\" (format %d, %d samples) %d %d %d %d -> \"%s\" (format %d, %d samples) %d %d %d %d\n", source->getName().c_str(),
-               (int)sourceImage->format, (int)sourceImage->samples, from.x, from.y, from.z, from.w, destination->getName().c_str(),
-               (int)destinationImage->format, (int)destinationImage->samples, to.x, to.y, to.z, to.w);
+        vkutil::logLine("VKBLIT \"%.96s\" (format %d, %d samples) %d %d %d %d -> \"%.96s\" (format %d, %d samples) %d %d %d %d", source->getName().c_str(),
+                        (int)sourceImage->format, (int)sourceImage->samples, from.x, from.y, from.z, from.w, destination->getName().c_str(),
+                        (int)destinationImage->format, (int)destinationImage->samples, to.x, to.y, to.z, to.w);
     }
     sourceImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <mutex>
 #include <vector>
 
@@ -30,6 +31,7 @@ static std::atomic<uint64_t> trashDone { 0 };
 static std::atomic<uint64_t> trashRunCount { 0 };
 static TrashRun trashLastRun;                          // written and read on the present thread (emptyTrash, lastTrashRun)
 static std::atomic<uint64_t> framesBegun { 0 };
+static std::atomic<uint64_t> framesFinished { 0 };   // noteFrameFinished: only ever rises
 static std::mutex liveCountsMutex;
 static LiveCounts liveCounts;
 // the present thread only (noteFrameBegun, takeRemakeAllowance, noteRemade, takeRemakeCounts)
@@ -54,17 +56,44 @@ void gpu::vk::destroyLater(std::function<void()> destroy) {
     trash.push_back({ frameNumber(), std::move(destroy) });
 }
 
-void gpu::vk::emptyTrash(uint64_t finishedFrame) {
-    // The entries of frames up to finishedFrame are taken out under the lock, the later ones stay (in their order);
-    // what dies while these run goes into the list, for the next time.
+void gpu::vk::noteFrameFinished(uint64_t frame) {
+    // the present thread is the one writer; the loop only keeps the number from ever falling
+    uint64_t seen = framesFinished.load(std::memory_order_relaxed);
+    while (frame > seen && !framesFinished.compare_exchange_weak(seen, frame, std::memory_order_release, std::memory_order_relaxed)) {
+    }
+}
+
+uint64_t gpu::vk::lastFinishedFrame() {
+    return framesFinished.load(std::memory_order_acquire);
+}
+
+// The one body of both emptyings: entries at or under `upTo` AND at or under the last finished frame go. The
+// second test is what makes a wrong argument harmless: no caller can free an entry of an unfinished frame.
+static void destroyUpTo(uint64_t upTo) {
+    const uint64_t finishedFrame = std::min(upTo, lastFinishedFrame());
+    // The entries of frames up to finishedFrame are taken out under the lock, the later ones stay (in their order,
+    // moved down in place); what dies while these run goes into the list, for the next time. A round that finds
+    // nothing ready allocates nothing and runs nothing (this is called every round of the present loop).
     std::vector<TrashEntry> dead;
     {
         std::lock_guard<std::mutex> lock(trashMutex);
-        std::vector<TrashEntry> later;
-        for (auto& entry : trash) {
-            (entry.frame <= finishedFrame ? dead : later).push_back(std::move(entry));
+        size_t kept = 0;
+        for (size_t index = 0; index < trash.size(); ++index) {
+            if (trash[index].frame <= finishedFrame) {
+                dead.push_back(std::move(trash[index]));
+            } else {
+                if (kept != index) {
+                    trash[kept] = std::move(trash[index]);
+                }
+                ++kept;
+            }
         }
-        trash.swap(later);
+        trash.erase(trash.begin() + (std::ptrdiff_t)kept, trash.end());
+    }
+    if (dead.empty()) {
+        ++trashRunCount;
+        trashLastRun = TrashRun();
+        return;
     }
     const auto start = std::chrono::steady_clock::now();
     for (auto& entry : dead) {
@@ -74,10 +103,18 @@ void gpu::vk::emptyTrash(uint64_t finishedFrame) {
     ++trashRunCount;   // after the destroying: a reader that sees the new number sees a finished run
     const uint64_t took = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
     trashLastRun.objects = (uint32_t)dead.size();
-    trashLastRun.ns = dead.empty() ? 0 : took;
+    trashLastRun.ns = took;
     std::lock_guard<std::mutex> lock(liveCountsMutex);
     liveCounts.trashObjectsMax = std::max(liveCounts.trashObjectsMax, (uint32_t)dead.size());
     liveCounts.trashNsMax = std::max(liveCounts.trashNsMax, took);
+}
+
+void gpu::vk::recycleFinished() {
+    destroyUpTo(lastFinishedFrame());
+}
+
+void gpu::vk::emptyTrash(uint64_t finishedFrame) {
+    destroyUpTo(finishedFrame);
 }
 
 LiveCounts gpu::vk::takeLiveCounts() {

@@ -42,11 +42,25 @@ public:
     explicit VKBackend(const vkutil::Context* context);
     ~VKBackend() override;
 
+    // THE CLIENT'S ONE BACKEND (gpu::Context::init<VKBackend>() names createBackend, and every gpu::Context made
+    // afterwards asks it). setStartedDevice is THE ONE PLACE the started device is named: the start-up code that
+    // made the device (the BackendChoice record's startBackend function) calls it once, with the device, as its
+    // last step before gpu::Context::init<VKBackend>(), on the main thread, before any gpu::Context exists. It
+    // also turns the live rules on (VKLive.h). A start that fails before that step never calls it; a start that
+    // has called it does not fail afterwards (gpu::Context::init runs once in a process: another backend's init
+    // would then do nothing). The device must outlive every backend made on it. One device a process.
+    // createBackend with no device named: one log line, and a backend without a device (it walks and counts the
+    // batches and draws nothing); never a null backend, which gpu::Context's users would read through.
+    static void setStartedDevice(const vkutil::Context* context);
+    static void init() {}
+    static BackendPointer createBackend();
+
     const std::string& getVersion() const override;
     void render(const Batch& batch) override;
     void syncCache() override {}
     void syncProgram(const gpu::ShaderPointer& program) override {}
-    void recycle() const override {}
+    // every round of the display path: what died in a frame known finished is destroyed (VKLive.h); waits for nothing
+    void recycle() const override;
     void downloadFramebuffer(const FramebufferPointer& srcFramebuffer, const Vec4i& region, QImage& destImage) override {}
     bool supportedTextureFormat(const gpu::Element& format) override { return true; }
     bool isTextureManagementSparseEnabled() const override { return false; }

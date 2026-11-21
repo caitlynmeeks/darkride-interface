@@ -100,6 +100,27 @@ const VKBackend::CommandCall VKBackend::_commandCalls[Batch::NUM_COMMANDS] = {
 VKBackend::VKBackend() {
 }
 
+// the device the client's one backend is made on (VKBackend.h, setStartedDevice): written once at start-up on the
+// main thread before any gpu::Context exists, read by createBackend
+static const vkutil::Context* startedDevice { nullptr };
+
+void VKBackend::setStartedDevice(const vkutil::Context* context) {
+    startedDevice = context;
+    setLive(context != nullptr);
+}
+
+BackendPointer VKBackend::createBackend() {
+    if (!startedDevice) {
+        vkutil::logLine("the Vulkan backend was asked for before its device was named: this backend draws nothing");
+        return std::make_shared<VKBackend>();
+    }
+    return std::make_shared<VKBackend>(startedDevice);
+}
+
+void VKBackend::recycle() const {
+    recycleFinished();
+}
+
 void VKBackend::beginFrame(VkCommandBuffer commands, bool newFrame) {
     noteFrameBegun();   // the frame count the textures' once-a-frame asks and the remake allowance go by (VKLive.h)
     // The pipeline cache's frame start, BEFORE the per-frame state below is reset: dead gpu objects' entries go, and

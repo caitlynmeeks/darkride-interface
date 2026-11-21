@@ -159,6 +159,14 @@ struct VertexFeedAnswer {
 // made (never a conversion, never the constants in its place).
 VertexFeedAnswer vertexFeedFor(bool fed, const Element& element, NumberKind kind, const VertexFormatsTaken& taken);
 
+// May a pipeline or a layout retired in frame `frameThen` (frameNumber() at its retiring) be destroyed, when the
+// newest frame KNOWN finished is `finishedFrame` (VKLive.h, lastFinishedFrame)? Only once that frame itself is
+// finished: a frame up to the one it was retired in may name it, none after it can (it left every table at the
+// retiring). A plain function so the rule has unit rows (tests/gpu-vk); the cache's destroyRetired is its one caller.
+inline bool retiredReady(uint64_t frameThen, uint64_t finishedFrame) {
+    return finishedFrame >= frameThen;
+}
+
 // One pipeline's creation: everything vkCreateGraphicsPipelines reads, in arrays and structures the job itself owns,
 // plus a count on the two shader modules it names and on its layout. Filled on the drawing thread from the gpu
 // library's objects; run() then touches nothing but this object and the device. It is run IN LINE, on the drawing
@@ -331,12 +339,13 @@ private:
     // place and back; one line, PASS or FAIL
     void formatContentCheck();
     // Retired pipelines (their gpu::Pipeline died): a frame being recorded or still on the GPU may name one, so it
-    // is not destroyed at once (deferred destruction). Live (VKLive.h), it is stamped with trashRuns() and destroyed
-    // at a later frame's start once that number has moved on: a point with no frame unfinished has passed since
-    // nothing could name it any more. Not live (the tools), kept until the cache's end.
+    // is not destroyed at once (deferred destruction). Live (VKLive.h), it is stamped with the number of the frame
+    // it was retired in (frameNumber()) and destroyed at a later frame's start once that frame is KNOWN finished
+    // (lastFinishedFrame() has reached the stamp: retiredReady): every frame that could name it has then run to
+    // its end on the GPU. Not live (the tools), kept until the cache's end.
     struct Retired {
         VkPipeline pipeline { VK_NULL_HANDLE };
-        uint64_t trashRunsThen { 0 };
+        uint64_t frameThen { 0 };
     };
     std::vector<Retired> _retiredPipelines;
     // a budget BY TIME at one frame's start (a world left at once retires many pipelines together): a run stops once
@@ -348,7 +357,7 @@ private:
     void destroyRetired();
     // A DEAD PROGRAM's LAYOUT (its pipeline layout and three set layouts) is destroyed in destroyRetired too.
     // Only when ALL FIVE hold (the reasons are at destroyRetired):
-    //   1. the trash-run number has moved on since it was retired, and it was retired in an earlier frame;
+    //   1. the frame it was retired in is known finished (retiredReady), and it was retired in an earlier frame;
     //   2. no PipelineJob holds it (LayoutHold: this entry's count is the only one);
     //   3. no retired pipeline waits: layouts go only in a run that left _retiredPipelines empty;
     //   4. no death went unwritten at the lists' ceiling (_deadNotWritten is 0);
@@ -358,7 +367,6 @@ private:
     // counts as one). Not live (the tools): kept until the cache's end.
     struct RetiredLayout {
         ProgramLayout layout;
-        uint64_t trashRunsThen { 0 };
         uint64_t frameThen { 0 };
     };
     std::vector<RetiredLayout> _retiredLayouts;
