@@ -448,6 +448,7 @@ QWidget* InspectorPanel::buildSection(const QString& sectionId, QWidget* parent)
                 note = new QLabel(body);
                 note->setObjectName("EditorInspectorSizeNote");
                 note->setProperty("key", spec->key);   // for Test.inspectorField's sizeNote
+                note->setTextFormat(Qt::PlainText);   // its sentence is never read as rich text
                 note->setWordWrap(true);
                 note->setTextInteractionFlags(Qt::TextSelectableByMouse);
                 note->hide();
