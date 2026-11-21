@@ -218,10 +218,11 @@ void AvatarBookmarks::updateAvatarEntities(const QVariantList &avatarEntities) {
             if (propertiesItr != avatarEntityVariantMap.end()) {
                 EntityItemID id = idItr.value().toUuid();
                 newAvatarEntities.insert(id);
-                myAvatar->updateAvatarEntity(
-                    id, 
-                    propertiesItr.value().toJsonDocument().toJson(QJsonDocument::Compact)
-                );
+                // the properties come from a script or a bookmark as a map; a JSON document is taken as it is
+                const QVariant& properties = propertiesItr.value();
+                const QJsonDocument propertiesDocument = properties.userType() == QMetaType::QJsonDocument
+                    ? properties.toJsonDocument() : QJsonDocument::fromVariant(properties);
+                myAvatar->updateAvatarEntity(id, propertiesDocument.toJson(QJsonDocument::Compact));
             }
         }
     }
