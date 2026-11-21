@@ -330,6 +330,9 @@ static std::atomic<uint64_t> nextSerial { 1 };
 VKShader::VKShader(const vkutil::Context& context) : context(context), serial(nextSerial++) {}
 
 uint64_t VKShader::serialOf(const Shader& shader) {
+    if (shader.isProgram()) {
+        return 0;   // a program's backend slot holds its number object, never a VKShader (as sync refuses a program)
+    }
     const VKShader* made = Backend::getGPUObject<VKShader>(shader);
     return made ? made->serial : 0;
 }

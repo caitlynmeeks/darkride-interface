@@ -28,7 +28,7 @@ const VKBackend::CommandCall VKBackend::_commandCalls[Batch::NUM_COMMANDS] = {
     &VKBackend::do_drawIndexedInstanced,
     &VKBackend::do_unhandled,   // multiDrawIndirect
     &VKBackend::do_unhandled,   // multiDrawIndexedIndirect
-    &VKBackend::do_unhandled,   // drawIndexedInstances
+    &VKBackend::do_drawIndexedInstances,
 
     &VKBackend::do_setInputFormat,
     &VKBackend::do_setInputBuffer,
@@ -56,14 +56,16 @@ const VKBackend::CommandCall VKBackend::_commandCalls[Batch::NUM_COMMANDS] = {
     &VKBackend::do_unhandled,   // setFramebufferSwapChain
     &VKBackend::do_clearFramebuffer,
     &VKBackend::do_blit,
-    &VKBackend::do_unhandled,   // generateTextureMips
+    &VKBackend::do_generateTextureMips,
     &VKBackend::do_unhandled,   // generateTextureMipsWithPipeline
 
     &VKBackend::do_unhandled,   // advance
 
-    &VKBackend::do_unhandled,   // beginQuery
-    &VKBackend::do_unhandled,   // endQuery
-    &VKBackend::do_unhandled,   // getQuery
+    // The engine's range timers. No timer is taken: a query keeps its 0 (the per-job GPU times read 0 with Vulkan, as
+    // they do on the Mac's OpenGL); counted as handled, so the unhandled count names only what changes a picture
+    &VKBackend::do_nothing,     // beginQuery
+    &VKBackend::do_nothing,     // endQuery
+    &VKBackend::do_nothing,     // getQuery
 
     &VKBackend::do_resetStages,
 
@@ -98,13 +100,15 @@ const VKBackend::CommandCall VKBackend::_commandCalls[Batch::NUM_COMMANDS] = {
 VKBackend::VKBackend() {
 }
 
-void VKBackend::beginFrame(VkCommandBuffer commands) {
+void VKBackend::beginFrame(VkCommandBuffer commands, bool newFrame) {
     noteFrameBegun();   // the frame count the textures' once-a-frame asks and the remake allowance go by (VKLive.h)
     // The pipeline cache's frame start, BEFORE the per-frame state below is reset: dead gpu objects' entries go, and
     // retired pipelines and layouts whose time has come are destroyed. Every destroy here and below rests on the
-    // caller's wait for the frame before's commands. (A present that only composites the last frame again must not
-    // come through here: the display path's commit gives this function its "new frame" answer.)
-    _pipelines->frameStart();
+    // caller's wait for the frame before's commands. Only at a NEW frame: a present that only composites the frame
+    // drawn last again destroys nothing here (the display path says which it is).
+    if (newFrame) {
+        _pipelines->frameStart();
+    }
     _commands = commands;
     _output = Output();
     _pipeline.bound = VK_NULL_HANDLE;
@@ -112,6 +116,7 @@ void VKBackend::beginFrame(VkCommandBuffer commands) {
     _drawStats = DrawStats();
     // last frame's commands have run (the caller waits for them): its memory, views and descriptor sets are free again
     _scratchUsed = 0;
+    _defaultsWritten = DefaultsWritten();   // (the constants block written last lay in that memory)
     for (VkBufferView view : _frameViews) {
         vkDestroyBufferView(_context->device, view, nullptr);
     }
@@ -164,6 +169,7 @@ bool VKBackend::do_setFramebuffer(const Batch& batch, size_t paramOffset) {
     if (framebuffer != _output.framebuffer) {
         endRendering();
         _output.framebuffer = framebuffer;
+        _output.formatsKnown = false;
         _sets.dirty[1] = true;   // what may be read depends on what is drawn to
     }
     return true;
@@ -173,6 +179,7 @@ void VKBackend::endRendering() {
     if (_output.rendering) {
         _context->endRendering(_commands);
         _output.rendering = false;
+        _output.formatsKnown = false;   // read again at the next draw or begin: the framebuffer's pictures may be others by then
         // What was drawn is made readable at once, while no drawing is open: a later draw that reads it (the shadow
         // cascades, a resolved picture) then finds it readable and the target it draws to is not stopped and begun
         // again for it. Beginning a many-sample target a second time loads its depth, which is also what locks up
@@ -192,6 +199,53 @@ void VKBackend::endRendering() {
     }
 }
 
+bool VKBackend::targetFormats() {
+    if (_output.formatsKnown) {
+        return true;
+    }
+    const FramebufferPointer& framebuffer = _output.framebuffer;
+    if (!framebuffer || framebuffer->isSwapchain()) {
+        return false;   // the window's own images: not yet
+    }
+    VkFormat colours[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
+    uint32_t colourCount = 0;
+    VkFormat depth = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    for (uint32_t slot = 0; slot < Framebuffer::MAX_NUM_RENDER_BUFFERS; ++slot) {
+        const TexturePointer& texture = framebuffer->getRenderBuffer(slot);
+        if (!texture) {
+            continue;   // an empty slot: no format
+        }
+        const VKTexture* target = VKTexture::sync(*_context, *texture);
+        if (!target || !(target->aspect & VK_IMAGE_ASPECT_COLOR_BIT)) {
+            return false;
+        }
+        colours[slot] = target->format;
+        samples = target->samples;
+        colourCount = slot + 1;
+    }
+    if (const TexturePointer& texture = framebuffer->getDepthStencilBuffer()) {
+        const VKTexture* target = VKTexture::sync(*_context, *texture);
+        if (!target || !(target->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
+            return false;
+        }
+        depth = target->format;
+        samples = target->samples;
+    }
+    if (colourCount == 0 && depth == VK_FORMAT_UNDEFINED) {
+        return false;
+    }
+    memcpy(_output.colours, colours, sizeof(_output.colours));
+    _output.colourCount = colourCount;
+    _output.depth = depth;
+    _output.samples = samples;
+    _output.formatsKnown = true;
+    return true;
+}
+
+// The target's formats are NOT read here: they are targetFormats()'s (the same answer a draw's pipeline key was built
+// from). What this walk does check is that every picture it is about to begin with has exactly that format and sample
+// count; if one does not, the target is not begun (a pipeline made for other formats would be sent against it).
 bool VKBackend::beginRendering(const Clear& clear) {
     if (_output.rendering) {
         return true;
@@ -200,10 +254,11 @@ bool VKBackend::beginRendering(const Clear& clear) {
     if (!framebuffer || framebuffer->isSwapchain()) {
         return false;   // the window's own images: not yet
     }
+    if (!targetFormats()) {
+        return false;
+    }
     VkRenderingAttachmentInfo colours[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
-    memset(_output.colours, 0, sizeof(_output.colours));
-    _output.depth = VK_FORMAT_UNDEFINED;
-    _output.samples = VK_SAMPLE_COUNT_1_BIT;
+    bool asRead = true;
     uint32_t colourCount = 0;
     VkExtent2D extent { 0, 0 };
     for (uint32_t slot = 0; slot < Framebuffer::MAX_NUM_RENDER_BUFFERS; ++slot) {
@@ -211,12 +266,14 @@ bool VKBackend::beginRendering(const Clear& clear) {
         attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         const TexturePointer& texture = framebuffer->getRenderBuffer(slot);
         if (!texture) {
+            asRead = asRead && _output.colours[slot] == VK_FORMAT_UNDEFINED;
             continue;   // an empty slot stays a null view, which a draw's output to it skips
         }
         VKTexture* target = VKTexture::sync(*_context, *texture);
         if (!target || !(target->aspect & VK_IMAGE_ASPECT_COLOR_BIT)) {
             return false;
         }
+        asRead = asRead && target->format == _output.colours[slot] && target->samples == _output.samples;
         target->toLayout(_commands, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         attachment.imageView = target->layerView(framebuffer->getRenderBufferSubresource(slot));
         attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -224,8 +281,6 @@ bool VKBackend::beginRendering(const Clear& clear) {
         attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         attachment.clearValue.color = clear.colour;
         colourCount = slot + 1;
-        _output.colours[slot] = target->format;
-        _output.samples = target->samples;
         extent = target->extent;
     }
     VkRenderingAttachmentInfo depth { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
@@ -243,8 +298,7 @@ bool VKBackend::beginRendering(const Clear& clear) {
         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         depth.clearValue.depthStencil = { clear.depth, clear.stencil };
         hasDepth = true;
-        _output.depth = target->format;
-        _output.samples = target->samples;
+        asRead = asRead && target->format == _output.depth && target->samples == _output.samples;
         if (target->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) {
             stencil = depth;
             stencil.loadOp = (clear.masks & Framebuffer::BUFFER_STENCIL) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
@@ -253,6 +307,14 @@ bool VKBackend::beginRendering(const Clear& clear) {
         extent = target->extent;
     }
     if (colourCount == 0 && !hasDepth) {
+        return false;
+    }
+    if (!asRead || colourCount != _output.colourCount || (!hasDepth && _output.depth != VK_FORMAT_UNDEFINED)) {
+        // never expected (every log reads 0 of these lines): the formats are read again at the next draw
+        _output.formatsKnown = false;
+        if (++_targetsNotBegun <= 8) {
+            vkutil::logLine("target not begun: \"%.96s\": its pictures are not of the formats read for it", framebuffer->getName().c_str());
+        }
         return false;
     }
     VkRenderingInfo info { VK_STRUCTURE_TYPE_RENDERING_INFO };
@@ -268,18 +330,18 @@ bool VKBackend::beginRendering(const Clear& clear) {
         const TexturePointer& depthTexture = framebuffer->getDepthStencilBuffer();
         const VKTexture* firstTarget = first ? VKTexture::imageOf(*first) : nullptr;
         const VKTexture* depthTarget = depthTexture ? VKTexture::imageOf(*depthTexture) : nullptr;
-        printf("VKTARGET %u \"%s\" %u x %u, %u colour (format %d, %d samples, texture %p), depth format %d, clear mask 0x%08x "
-               "colour %.3f %.3f %.3f %.3f depth %.3f\n", _output.starts, framebuffer->getName().c_str(), extent.width, extent.height,
-               colourCount, firstTarget ? (int)firstTarget->format : 0, firstTarget ? (int)firstTarget->samples : 0, (void*)first.get(),
-               depthTarget ? (int)depthTarget->format : 0, clear.masks, clear.colour.float32[0], clear.colour.float32[1],
-               clear.colour.float32[2], clear.colour.float32[3], clear.depth);
+        // (no address in the line: security, 11-21)
+        vkutil::logLine("VKTARGET %u \"%.96s\" %u x %u, %u colour (format %d, %d samples), depth format %d, clear mask 0x%08x "
+                        "colour %.3f %.3f %.3f %.3f depth %.3f", _output.starts, framebuffer->getName().c_str(), extent.width, extent.height,
+                        colourCount, firstTarget ? (int)firstTarget->format : 0, firstTarget ? (int)firstTarget->samples : 0,
+                        depthTarget ? (int)depthTarget->format : 0, clear.masks, clear.colour.float32[0], clear.colour.float32[1],
+                        clear.colour.float32[2], clear.colour.float32[3], clear.depth);
     }
     if (framebuffer->getRenderBuffer(0)) {
         _seenTargets[framebuffer->getName()] = framebuffer->getRenderBuffer(0);
     }
     _output.rendering = true;
     _output.extent = extent;
-    _output.colourCount = colourCount;
     ++_output.starts;
     if (clear.masks != 0) {
         ++_output.startsCleared;
@@ -416,32 +478,19 @@ bool VKBackend::do_setInputFormat(const Batch& batch, size_t paramOffset) {
         return false;
     }
     const Stream::FormatPointer format = batch._streamFormats.get(batch._params[paramOffset]._uint);
-    // The colour for unfed inputs follows Windows OpenGL's rule exactly (pm, 11-13; GLBackend::do_setInputFormat,
-    // GLBackend::resetInputStage, GL45Backend::updateInput, GLBackend::do_glColor4f):
-    //  - a format counts as changed only when its CONTENT (Stream::Format::getKey) differs from the one in use; that
-    //    one lives across frames and is forgotten by resetStages, which also drops a change not yet drawn;
-    //  - a batch colour sets the flag "had a colour" to (colour is not white), only when the colour value changes;
-    //  - at a draw after a changed format: a format that feeds no colour, with the flag set, puts the colour back to
-    //    white; the flag becomes "this format feeds a colour".
-    // So a colour set for a mesh whose format has the same content as the one before it stays (the avatar's body in
-    // the Port Amarelle frames), and the next changed colourless format gets white (its hair).
-    // The lazy rule keeps Mac OpenGL's (4.1) outcome: there the rule runs at nearly every draw.
-    if (lazyColourRule()) {
-        if (format != _input.format) {
-            _input.formatChanged = true;
-        }
-    } else if (format != _input.ruleFormat) {
-        _input.ruleFormat = format;
-        if (format) {
-            if (_input.ruleKey != format->getKey()) {
-                _input.ruleKey = format->getKey();
-                _input.formatChanged = true;
-            }
-        } else {
-            _input.ruleKey.clear();
-            _input.formatChanged = true;
-        }
+    // The colour for unfed inputs, the callers' rule (VKBackend.h): every caller sets its format, then its colour,
+    // then draws (GeometryCache::renderShape: "Color must be set after input format"; the mesh parts: bindMesh, then
+    // the colour). So each format command puts the colour back to white and a colour set after it holds until the
+    // next format command. Nothing is carried from an earlier draw or frame. (OpenGL settles the colour at the DRAW,
+    // after the batch's colour command for it, so there the first draw after a changed format loses its colour to
+    // white and a draw that sets none reads what the last one left: an outcome that depends on the draw order.)
+    if (_input.colour != Vec4(1.0f)) {
+        _input.colour = Vec4(1.0f);
+        _input.defaultsOffset = NO_OFFSET;   // written again at the next draw that reads it
     }
+    // The pipeline key names the format's CONTENT. Its number is asked at each draw from the format itself
+    // (issueDraw; the format keeps it, so the ask walks nothing), never kept here: a format changed in place while
+    // it is the one set has another number at its next draw.
     _input.format = format;
     return true;
 }

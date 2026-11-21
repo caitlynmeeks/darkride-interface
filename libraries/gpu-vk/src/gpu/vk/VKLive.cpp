@@ -21,7 +21,11 @@ using namespace gpu::vk;
 
 static std::atomic<bool> liveClient { false };
 static std::mutex trashMutex;                         // covers 'trash' alone
-static std::vector<std::function<void()>> trash;
+struct TrashEntry {
+    uint64_t frame;   // frameNumber() when the object died: a frame up to this one may name it
+    std::function<void()> destroy;
+};
+static std::vector<TrashEntry> trash;
 static std::atomic<uint64_t> trashDone { 0 };
 static std::atomic<uint64_t> trashRunCount { 0 };
 static TrashRun trashLastRun;                          // written and read on the present thread (emptyTrash, lastTrashRun)
@@ -47,19 +51,24 @@ void gpu::vk::destroyLater(std::function<void()> destroy) {
         return;
     }
     std::lock_guard<std::mutex> lock(trashMutex);
-    trash.push_back(std::move(destroy));
+    trash.push_back({ frameNumber(), std::move(destroy) });
 }
 
-void gpu::vk::emptyTrash() {
-    // the list is taken out whole under the lock; what dies while these run goes into the new list, for the next time
-    std::vector<std::function<void()>> dead;
+void gpu::vk::emptyTrash(uint64_t finishedFrame) {
+    // The entries of frames up to finishedFrame are taken out under the lock, the later ones stay (in their order);
+    // what dies while these run goes into the list, for the next time.
+    std::vector<TrashEntry> dead;
     {
         std::lock_guard<std::mutex> lock(trashMutex);
-        dead.swap(trash);
+        std::vector<TrashEntry> later;
+        for (auto& entry : trash) {
+            (entry.frame <= finishedFrame ? dead : later).push_back(std::move(entry));
+        }
+        trash.swap(later);
     }
     const auto start = std::chrono::steady_clock::now();
-    for (auto& destroy : dead) {
-        destroy();
+    for (auto& entry : dead) {
+        entry.destroy();
     }
     trashDone += dead.size();
     ++trashRunCount;   // after the destroying: a reader that sees the new number sees a finished run

@@ -29,7 +29,10 @@
 
 namespace gpu { namespace vk {
 
-bool lazyColourRule();   // Mac OpenGL 4.1's outcome for unfed colours (VKBackendDraw.cpp)
+// The colour a draw's unfed vertex inputs read (OpenGL's current attribute value) follows ONE fixed rule, the callers'
+// own: every caller of Batch::_glColor4f sets its format, then its colour, then draws. So each format command puts
+// the colour back to white, and a colour set after it holds until the next format command: a draw reads its own
+// item's colour or white, whatever was drawn before it (VKBackend::do_setInputFormat). No variable chooses another.
 
 class VKBackend : public Backend {
 public:
@@ -59,7 +62,9 @@ public:
 
     // One frame's batches are rendered between these two: commands go into this command buffer, which the caller
     // begins, ends and submits. endFrame closes whatever target is still being drawn to.
-    void beginFrame(VkCommandBuffer commands);
+    // newFrame false: a present that shows the frame drawn last again and only composites; the pipeline cache's
+    // frame start (its destroys of retired pipelines) is then not run. The display path says which it is.
+    void beginFrame(VkCommandBuffer commands, bool newFrame = true);
     void endFrame();
     // LAB (performance's item 2, 11-14): the frame's recording goes on in another command buffer (already begun), so
     // the caller can hand the first one to the GPU while the rest is still being recorded. Between batches only.
@@ -93,6 +98,11 @@ public:
         uint32_t descriptorSets { 0 };     // descriptor sets written
         uint32_t descriptorSetsReused { 0 };   // sets found again by their contents instead of written
         uint64_t scratchBytes { 0 };       // per-frame memory used (cameras, object transforms, draw call infos)
+        // the constants a draw's unfed vertex inputs read (OpenGL's current attribute values; issueDraw): blocks
+        // written to this frame's memory, and draws that found the block written last holding their colour
+        uint32_t constantsWritten { 0 }, constantsReused { 0 };
+        // drawIndexedInstances left out because the batch's instance lists did not fit this frame's memory
+        uint32_t instanceListsNotWritten { 0 };
     };
     const DrawStats& getDrawStats() const { return _drawStats; }
     // for looking into a frame: the first colour texture of a framebuffer of this name that was drawn or copied to
@@ -159,6 +169,7 @@ private:
     bool do_drawIndexed(const Batch& batch, size_t paramOffset);
     bool do_drawInstanced(const Batch& batch, size_t paramOffset);
     bool do_drawIndexedInstanced(const Batch& batch, size_t paramOffset);
+    bool do_drawIndexedInstances(const Batch& batch, size_t paramOffset);
     bool do_setInputBuffer(const Batch& batch, size_t paramOffset);
     bool do_setIndexBuffer(const Batch& batch, size_t paramOffset);
     bool do_setModelTransform(const Batch& batch, size_t paramOffset);
@@ -170,6 +181,7 @@ private:
     bool do_setResourceTexture(const Batch& batch, size_t paramOffset);
     bool do_setResourceTextureTable(const Batch& batch, size_t paramOffset);
     bool do_blit(const Batch& batch, size_t paramOffset);
+    bool do_generateTextureMips(const Batch& batch, size_t paramOffset);
     bool do_resetStages(const Batch& batch, size_t paramOffset);
     bool do_startNamedCall(const Batch& batch, size_t paramOffset);
     bool do_stopNamedCall(const Batch& batch, size_t paramOffset);
@@ -183,6 +195,10 @@ private:
         uint32_t count { 0 };
         uint32_t first { 0 };
         uint32_t instances { 1 };
+        // drawIndexedInstances: where this draw's own list of per-instance draw call infos starts in the batch's
+        // inline lists (Batch::_instanceDrawCallInfos), an entry an instance
+        bool ownList { false };
+        uint32_t listStart { 0 };
     };
     bool issueDraw(const Batch& batch, const DrawCall& draw);
     bool bindDescriptorSets(const ProgramLayout& layout);
@@ -206,6 +222,10 @@ private:
     };
     bool beginRendering(const Clear& clear);
     void endRendering();
+    // The ONE reading of the current target's picture formats (its colours, how many, its depth, its samples), kept
+    // in _output while formatsKnown. A draw's pipeline key and beginRendering both take them from here and from
+    // nowhere else. False = no target to draw to (none, the window's own images, or an attachment of the wrong kind).
+    bool targetFormats();
 
     const vkutil::Context* _context { nullptr };
     bool _logTargets { false };
@@ -216,6 +236,9 @@ private:
         FramebufferPointer framebuffer;
         bool rendering { false };
         VkExtent2D extent { 0, 0 };
+        // written ONLY by targetFormats(); good while formatsKnown, which goes false wherever the target changes or
+        // its drawing ends (do_setFramebuffer, endRendering, resetState, a frame's begin)
+        bool formatsKnown { false };
         VkFormat colours[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
         uint32_t colourCount { 0 };
         VkFormat depth { VK_FORMAT_UNDEFINED };
@@ -245,13 +268,18 @@ private:
         BufferPointer indexBuffer;
         uint32_t indexOffset { 0 };
         Type indexType { UINT32 };
-        Vec4 colour { 1.0f };                       // the colour for a draw whose format has none
-        bool hadColour { true };                    // the format synced last fed a colour, or a batch set one that is not white
-        bool formatChanged { true };                // OpenGL's _invalidFormat: the colour rule runs at the next draw (issueDraw)
-        Stream::FormatPointer ruleFormat;           // OpenGL 4.5's _input._format: lives across frames, cleared by resetStages
-        std::string ruleKey;                        // its content key (OpenGL's _formatKey)
+        // the colour for a draw whose format has none: white at each format command, then what the batch sets
+        Vec4 colour { 1.0f };
         VkDeviceSize defaultsOffset { NO_OFFSET };  // where this frame's constants for unfed inputs are
     } _input;
+    // The constants block written last in this frame, and the colour in it (the block's only varying content). A draw
+    // whose colour equals it reads that block again instead of writing its own (every format command drops the
+    // offset, so a run of N items of one colour would write N blocks of 512 bytes). Kept apart from _input, which
+    // the stages' resets clear; forgotten at each frame's start, when the frame's memory is used again.
+    struct DefaultsWritten {
+        Vec4 colour { 1.0f };
+        VkDeviceSize offset { NO_OFFSET };
+    } _defaultsWritten;
     static const uint32_t MAX_UNIFORM_SLOTS = 32;
     struct UniformState {
         struct Slot {
@@ -273,11 +301,12 @@ private:
         VkDeviceSize objectsBytes { 0 };
         VkDeviceSize drawCallInfos { NO_OFFSET };
         std::map<std::string, VkDeviceSize> namedDrawCallInfos;
+        VkDeviceSize instanceDrawCallInfos { NO_OFFSET };   // the inline instance lists (drawIndexedInstances)
         int currentDraw { -1 };
     } _batch;
     // the descriptor sets bound last, kept while nothing they name has changed
     struct SetState {
-        const ProgramLayout* layout { nullptr };
+        uint64_t layoutSerial { 0 };   // ProgramLayout::serial of the layout they are bound to (never its address)
         // set 0 uniform buffers, set 1 textures and texture buffers, set 2 storage buffers (the 4.5 dialect's object
         // transforms and resource buffers; a program of the 4.1 dialect has none and its set 2 is never made)
         VkDescriptorSet sets[3] { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
@@ -325,6 +354,12 @@ private:
     std::unique_ptr<VKPipelineCache> _pipelines;
     uint32_t _drawsPrepared { 0 };
     uint32_t _drawsNotPrepared { 0 };
+    // Never expected (every log reads 0): draws left out because their pipeline key's target formats were not the
+    // begun target's, one line for each pipeline (by its number, not its address; 64 at most for the process);
+    // targets not begun because an attachment was not what was read (8 lines at most for the process)
+    std::set<uint64_t> _keyFormatsDiffered;
+    uint32_t _keyFormatsDifferedDraws { 0 };
+    uint32_t _targetsNotBegun { 0 };
     struct PipelineState {
         PipelinePointer pipeline;
         // the pipeline's own number and its program's (VKPipelineCache::pipelineNumber, programNumber), taken where

@@ -32,11 +32,13 @@ bool isLive();
 // that lets go of it last): the list is under a lock, and emptyTrash takes the list out under that lock before it
 // runs anything.
 void destroyLater(std::function<void()> destroy);
-// The present thread, with no frame of this device unfinished.
+// The present thread. finishedFrame: the number (frameNumber()) of the last frame whose commands are KNOWN finished
+// (the caller waited for them). Each entry carries the frame it died in and is destroyed only when that frame is
+// finished: an object that died in a later frame may be named by commands still running, and stays for the next time.
 // THE RULE THE TRASH RESTS ON (security, 11-19): it is emptied at ONE place (the display path, with none of this
 // device's frames unfinished), and one device is live in the process (the list is the process's). A second emptying
 // site or a second live device breaks it.
-void emptyTrash();
+void emptyTrash(uint64_t finishedFrame);
 uint64_t trashEmptied();   // objects destroyed through the trash so far
 // times the trash was emptied so far, empty or not: each is a point with no frame of this device unfinished
 uint64_t trashRuns();
