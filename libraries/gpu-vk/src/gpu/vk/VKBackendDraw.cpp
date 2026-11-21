@@ -9,6 +9,7 @@
 //  buffers, the camera and object transforms, uniform buffers and textures in descriptor sets, and the draw itself.
 //
 #include "VKBackend.h"
+#include "VKLive.h"
 
 #include "VKBuffer.h"
 #include "VKShader.h"
@@ -694,8 +695,12 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
             info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             const TexturePointer& texture = binding.binding < MAX_TEXTURE_SLOTS ? _resource.textures[binding.binding] : TexturePointer();
             VKTexture* image = texture ? Backend::getGPUObject<VKTexture>(*texture) : nullptr;
-            if (texture && !image && texture->getUsageType() != TextureUsageType::RENDERBUFFER) {
-                // a texture with stored texels (a file's): made and filled the first time a draw reads it
+            if (texture && texture->getUsageType() != TextureUsageType::RENDERBUFFER
+                && (!image || image->wantsSync(frameNumber()))) {
+                // A texture with stored texels (a file's): made and filled the first time a draw reads it. Asked
+                // again (wantsSync) when its texels had not arrived at an earlier frame's ask, or when its image was
+                // made from a smaller mip and a larger one may have arrived. What sync hands back is used from here
+                // on: null (no image: the stand-in), or an image that may be another one than before.
                 image = VKTexture::sync(*_context, *texture);
             }
             const bool isFloat = binding.kind == NumberKind::FLOAT || binding.kind == NumberKind::NONE;

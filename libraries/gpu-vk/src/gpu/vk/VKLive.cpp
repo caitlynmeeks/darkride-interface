@@ -1,0 +1,192 @@
+//
+//  VKLive.cpp
+//  libraries/gpu-vk/src/gpu/vk
+//
+//  Created by rendering (Darkride) on 2026-11-21.
+//  Copyright 2026 Darkride contributors. MIT License.
+//
+//  See VKLive.h. Reads no environment variable and writes no log line: the counters are read by the backend's
+//  diagnostic line.
+//
+#include "VKLive.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <vector>
+
+using namespace gpu;
+using namespace gpu::vk;
+
+static std::atomic<bool> liveClient { false };
+static std::mutex trashMutex;                         // covers 'trash' alone
+static std::vector<std::function<void()>> trash;
+static std::atomic<uint64_t> trashDone { 0 };
+static std::atomic<uint64_t> trashRunCount { 0 };
+static TrashRun trashLastRun;                          // written and read on the present thread (emptyTrash, lastTrashRun)
+static std::atomic<uint64_t> framesBegun { 0 };
+static std::mutex liveCountsMutex;
+static LiveCounts liveCounts;
+// the present thread only (noteFrameBegun, takeRemakeAllowance, noteRemade, takeRemakeCounts)
+static uint32_t remakesThisFrame { 0 };
+static uint64_t remakeBytesThisFrame { 0 };
+static RemakeCounts remakeCounts;
+
+void gpu::vk::setLive(bool live) {
+    liveClient = live;
+}
+
+bool gpu::vk::isLive() {
+    return liveClient.load(std::memory_order_relaxed);
+}
+
+void gpu::vk::destroyLater(std::function<void()> destroy) {
+    if (!isLive()) {
+        destroy();
+        return;
+    }
+    std::lock_guard<std::mutex> lock(trashMutex);
+    trash.push_back(std::move(destroy));
+}
+
+void gpu::vk::emptyTrash() {
+    // the list is taken out whole under the lock; what dies while these run goes into the new list, for the next time
+    std::vector<std::function<void()>> dead;
+    {
+        std::lock_guard<std::mutex> lock(trashMutex);
+        dead.swap(trash);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    for (auto& destroy : dead) {
+        destroy();
+    }
+    trashDone += dead.size();
+    ++trashRunCount;   // after the destroying: a reader that sees the new number sees a finished run
+    const uint64_t took = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+    trashLastRun.objects = (uint32_t)dead.size();
+    trashLastRun.ns = dead.empty() ? 0 : took;
+    std::lock_guard<std::mutex> lock(liveCountsMutex);
+    liveCounts.trashObjectsMax = std::max(liveCounts.trashObjectsMax, (uint32_t)dead.size());
+    liveCounts.trashNsMax = std::max(liveCounts.trashNsMax, took);
+}
+
+LiveCounts gpu::vk::takeLiveCounts() {
+    std::lock_guard<std::mutex> lock(liveCountsMutex);
+    const LiveCounts counts = liveCounts;
+    liveCounts = LiveCounts();
+    return counts;
+}
+
+uint64_t gpu::vk::trashEmptied() {
+    return trashDone.load();
+}
+
+uint64_t gpu::vk::trashRuns() {
+    return trashRunCount.load();
+}
+
+TrashRun gpu::vk::lastTrashRun() {
+    return trashLastRun;
+}
+
+uint64_t gpu::vk::frameNumber() {
+    return framesBegun.load(std::memory_order_relaxed);
+}
+
+void gpu::vk::noteFrameBegun() {
+    ++framesBegun;
+    remakesThisFrame = 0;
+    remakeBytesThisFrame = 0;
+}
+
+bool gpu::vk::takeRemakeAllowance() {
+    if (remakesThisFrame >= REMAKES_A_FRAME || remakeBytesThisFrame >= REMAKE_BYTES_A_FRAME) {
+        return false;
+    }
+    ++remakesThisFrame;
+    return true;
+}
+
+void gpu::vk::noteRemade(uint64_t bytes) {
+    remakeBytesThisFrame += bytes;
+    ++remakeCounts.count;
+    remakeCounts.bytes += bytes;
+    remakeCounts.frameBytesMax = std::max(remakeCounts.frameBytesMax, remakeBytesThisFrame);
+}
+
+RemakeCounts gpu::vk::takeRemakeCounts() {
+    const RemakeCounts counts = remakeCounts;
+    remakeCounts = RemakeCounts();
+    return counts;
+}
+
+static std::mutex waitedMutex;
+static WaitedSubmits waited;
+static uint64_t waitedFrame { ~0ULL };
+static uint32_t waitedInFrame { 0 };
+static uint64_t waitedFrameNs { 0 };
+
+bool gpu::vk::endOnceCounted(const vkutil::Context& context, VkCommandBuffer commands, WaitedFor kind) {
+    const auto start = std::chrono::steady_clock::now();
+    const bool ok = context.endOnce(commands);
+    const uint64_t took = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+    if (context.dry) {
+        return ok;   // recorded only: nothing was handed over or waited for
+    }
+    std::lock_guard<std::mutex> lock(waitedMutex);
+    const uint64_t frame = frameNumber();
+    if (frame != waitedFrame) {
+        waitedFrame = frame;
+        waitedInFrame = 0;
+        waitedFrameNs = 0;
+        ++waited.framesWithOne;
+    }
+    ++waitedInFrame;
+    waitedFrameNs += took;
+    ++waited.count;
+    ++waited.byKind[(uint32_t)kind];
+    waited.maxInAFrame = std::max(waited.maxInAFrame, waitedInFrame);
+    waited.nsSum += took;
+    waited.nsMax = std::max(waited.nsMax, took);
+    waited.frameNsMax = std::max(waited.frameNsMax, waitedFrameNs);
+    return ok;
+}
+
+static VkCommandBuffer frameSetupCommands { VK_NULL_HANDLE };   // the present thread only
+static std::atomic<uint32_t> setupRecorded { 0 };
+
+void gpu::vk::setSetupCommands(VkCommandBuffer commands) {
+    frameSetupCommands = commands;
+}
+
+SetupWork gpu::vk::beginSetup(const vkutil::Context& context) {
+    SetupWork work;
+    if (frameSetupCommands != VK_NULL_HANDLE && !context.dry) {
+        work.commands = frameSetupCommands;
+        work.waited = false;
+    } else {
+        work.commands = context.beginOnce();
+    }
+    return work;
+}
+
+bool gpu::vk::endSetup(const vkutil::Context& context, const SetupWork& work, WaitedFor kind) {
+    if (work.waited) {
+        return endOnceCounted(context, work.commands, kind);
+    }
+    ++setupRecorded;
+    return true;
+}
+
+uint32_t gpu::vk::takeSetupRecorded() {
+    return setupRecorded.exchange(0);
+}
+
+WaitedSubmits gpu::vk::takeWaitedSubmits() {
+    std::lock_guard<std::mutex> lock(waitedMutex);
+    const WaitedSubmits counts = waited;
+    waited = WaitedSubmits();
+    waitedFrame = ~0ULL;   // a frame that goes on past the reset counts again as a frame with one
+    return counts;
+}

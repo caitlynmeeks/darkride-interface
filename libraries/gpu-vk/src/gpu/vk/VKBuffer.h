@@ -29,6 +29,7 @@ public:
     const vkutil::Context& context;
     vkutil::Buffer buffer;
     VkDeviceSize size { 0 };   // the gpu::Buffer's bytes (the Vulkan buffer is never empty)
+    Stamp stamp { 0 };         // the render copy's stamp when this was made (it changes with the size)
 
 private:
     explicit VKBuffer(const vkutil::Context& context) : context(context) {}

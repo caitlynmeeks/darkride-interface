@@ -10,6 +10,7 @@
 
 #include "VKShader.h"
 #include "VKTexture.h"
+#include "VKLive.h"
 
 #include <gpu/Pipeline.h>
 
@@ -98,6 +99,7 @@ VKBackend::VKBackend() {
 }
 
 void VKBackend::beginFrame(VkCommandBuffer commands) {
+    noteFrameBegun();   // the frame count the textures' once-a-frame asks and the remake allowance go by (VKLive.h)
     _commands = commands;
     _output = Output();
     _pipeline.bound = VK_NULL_HANDLE;
