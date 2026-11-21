@@ -55,15 +55,15 @@ void VulkanNoticeTests::testClosingDialogSaysTheMicrophone() {
     const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
     const vulkannotice::Dialog on = vulkannotice::withMicrophone(lost, false);
     const vulkannotice::Dialog muted = vulkannotice::withMicrophone(lost, true);
-    QCOMPARE(on.body, lost.body + " Your microphone is on: people nearby can hear you.");
-    QCOMPARE(muted.body, lost.body + " Your microphone is muted.");
+    QCOMPARE(on.body, lost.body + "\n\nYour microphone is on: people nearby can hear you.");   // its own paragraph
+    QCOMPARE(muted.body, lost.body + "\n\nYour microphone is muted.");
     QCOMPARE(on.title, lost.title);
     QCOMPARE(on.button, lost.button);
     // the order: the dialog's own sentences, the microphone, the unsaved scripts last
     const vulkannotice::Dialog all = vulkannotice::withUnsavedScripts(
         vulkannotice::withMicrophone(vulkannotice::pictureLostDialog(), false), { "seat.js", "door.js" });
     QCOMPARE(all.body, QString("This happened after the window or display changed. Darkride needs to close. The Vulkan "
-                               "setting is now off, so when you open it again it uses its usual graphics (OpenGL). Your "
+                               "setting is now off, so when you open it again it uses its usual graphics (OpenGL).\n\nYour "
                                "microphone is on: people nearby can hear you. Your changes to 2 scripts since you last "
                                "saved will be lost."));
 }
@@ -243,6 +243,11 @@ void VulkanNoticeTests::testUnsavedScriptsLine() {
     const vulkannotice::Dialog told = vulkannotice::withUnsavedScripts(lost, { shownname::quoted("a\nb") });
     QCOMPARE(told.title, lost.title);
     QCOMPARE(told.button, lost.button);
-    QVERIFY(told.body.startsWith(lost.body + " Your changes to "));   // last, never first
-    QVERIFY(!told.body.contains('\n'));
+    QVERIFY(told.body.startsWith(lost.body + "\n\nYour changes to "));   // last, never first; a paragraph of its own
+    QCOMPARE(told.body.count('\n'), 2);   // the paragraph break and nothing a name brought
+    // after the microphone's sentence it goes on in the same paragraph: one break in the body
+    const vulkannotice::Dialog both = vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(lost, true),
+                                                                       { shownname::quoted("seat.js") });
+    QVERIFY(both.body.contains("Your microphone is muted. Your changes to "));
+    QCOMPARE(both.body.count('\n'), 2);
 }

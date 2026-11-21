@@ -79,8 +79,14 @@ QString microphoneLine(bool muted) {
                  : QStringLiteral("Your microphone is on: people nearby can hear you.");
 }
 
+// A closing dialog's body is two paragraphs: what happened and what comes next, then what it means right now (the
+// microphone, the unsaved scripts), which sits just above the button. popup::Alert draws the break between them.
+static QString paragraphBreak() {
+    return QStringLiteral("\n\n");
+}
+
 Dialog withMicrophone(const Dialog& dialog, bool muted) {
-    return { dialog.title, dialog.body + QChar(' ') + microphoneLine(muted), dialog.button };
+    return { dialog.title, dialog.body + paragraphBreak() + microphoneLine(muted), dialog.button };
 }
 
 QString unsavedScriptsLine(const QStringList& names) {
@@ -99,7 +105,9 @@ Dialog withUnsavedScripts(const Dialog& dialog, const QStringList& names) {
     if (line.isEmpty()) {
         return dialog;
     }
-    return { dialog.title, dialog.body + QChar(' ') + line, dialog.button };
+    // after the microphone's sentence in the second paragraph; it starts that paragraph where there is none
+    const QString join = dialog.body.contains(paragraphBreak()) ? QStringLiteral(" ") : paragraphBreak();
+    return { dialog.title, dialog.body + join + line, dialog.button };
 }
 
 QString detailsText(const QStringList& details) {
