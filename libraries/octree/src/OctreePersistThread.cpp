@@ -33,6 +33,7 @@
 #include <PerfStat.h>
 #include <PathUtils.h>
 #include <Gzip.h>
+#include <MessageLimits.h>
 
 #include "OctreeLogging.h"
 #include "OctreeUtils.h"
@@ -66,7 +67,12 @@ void OctreePersistThread::start() {
     cleanupOldReplacementBackups();
 
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
-    packetReceiver.registerListener(PacketType::OctreeDataFileReply, this, "handleOctreeDataFileReply");
+    // the world file comes from the domain server's own address only, judged at its first part; the handler
+    // checks it again whole
+    packetReceiver.registerListener(PacketType::OctreeDataFileReply, this, "handleOctreeDataFileReply", false,
+                                    MessageLimit::fromAddress([] {
+        return DependencyManager::get<NodeList>()->getDomainHandler().getSockAddr();
+    }, message_limits::WORLD_FILE_BYTES));
 
     auto nodeList = DependencyManager::get<NodeList>();
     const DomainHandler& domainHandler = nodeList->getDomainHandler();
@@ -352,6 +358,28 @@ void OctreePersistThread::sendLatestEntityDataToDS() {
 
     QByteArray data;
     if (_tree->toJSON(&data, nullptr, true)) {
+        // Past the size a world can be, the domain server would refuse it: it isn't sent, so the domain's copy and its
+        // backups stay at the last save that fit, and the domain's admin pages say so (OctreeServer's stats). This
+        // server's own file keeps every save.
+        if (data.size() > message_limits::WORLD_FILE_BYTES) {
+            static const auto REFUSED_SAVE_LINE_INTERVAL = std::chrono::minutes(10);
+            auto now = std::chrono::steady_clock::now();
+            if (_refusedSaveBytes == 0 || now - _lastRefusedSaveLine >= REFUSED_SAVE_LINE_INTERVAL) {
+                _lastRefusedSaveLine = now;
+                qCWarning(octree) << "The world file is" << data.size() << "bytes gzipped, over the"
+                                  << message_limits::WORLD_FILE_BYTES << "bytes a world can be: it isn't sent to the"
+                                  << "domain server, so its backups stop at the last save that fit."
+                                  << "Make the world smaller to back it up again.";
+            }
+            _refusedSaveBytes = data.size();
+            _refusedSaveAt = QDateTime::currentMSecsSinceEpoch();
+            return;
+        }
+        if (_refusedSaveBytes != 0) {
+            qCInfo(octree) << "The world file fits again (" << data.size() << "bytes gzipped): backed up again";
+            _refusedSaveBytes = 0;
+            _refusedSaveAt = 0;
+        }
         auto message = NLPacketList::create(PacketType::OctreeDataPersist, QByteArray(), true, true);
         message->write(data);
         nodeList->sendPacketList(std::move(message), domainHandler.getSockAddr());

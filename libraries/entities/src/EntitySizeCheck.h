@@ -54,6 +54,22 @@ namespace EntitySizeCheck {
     /// Logs the refusal (the entity, the property and its size, never the value; once per entity and property) and
     /// tells EntitySizeNotices. `entityID` is null for an add.
     void reportRefusal(const EntitySizeProblem& problem, const QUuid& entityID, bool isAdd);
+
+    /// Whether a new worn item (an entity the visitor's own avatar carries) of `type` with `properties` fits what an
+    /// avatar can carry (AvatarTraits::MAXIMUM_TRAIT_SIZE): a stand-in of the type is packed once, as the sender packs
+    /// the item itself. True when no stand-in can be made: the sender's own pack still decides. The item's data is
+    /// appended without a list for a next pass, as the sender appends it.
+    bool wornItemFits(EntityTypes::EntityType type, const EntityItemProperties& properties);
+
+    /// The same for a change to a worn item: a stand-in holding what `entity` holds now, with `change` applied.
+    bool wornItemFitsWith(const EntityItemPointer& entity, const EntityItemProperties& change);
+
+    /// Logs that a worn item wasn't made (`entityID` null) or wasn't changed, and what to do (never a value; once per
+    /// item for a change, and no more than once in a few seconds for new items), and tells EntitySizeNotices.
+    void reportWornItemRefusal(const QUuid& entityID);
+
+    /// What reportWornItemRefusal tells EntitySizeNotices, for a person to read.
+    QString wornItemSentence(bool isAdd);
 }
 
 /// Refusals of EntitySizeCheck, for the app's own editor: C++ only, not part of any script API.
@@ -64,7 +80,8 @@ public:
 
 signals:
     /// An add (`entityID` null) or edit refused before it was applied. `byWorldScript` when a world's own script made it
-    /// (ScriptCaller::isWorld): no message on screen for those, only the log's warning.
+    /// (ScriptCaller::isWorld): no message on screen for those, only the log's warning. For a worn item that would hold
+    /// more than an avatar can carry, `property` is empty, `bytes` is 0 and `limit` is the most an avatar carries.
     void refused(const QUuid& entityID, const QString& property, int bytes, int limit, const QString& sentence,
                  bool byWorldScript);
 };

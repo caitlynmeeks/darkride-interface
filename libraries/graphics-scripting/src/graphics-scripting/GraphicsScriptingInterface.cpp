@@ -12,6 +12,7 @@
 #include "GraphicsScriptingUtil.h"
 #include "OBJWriter.h"
 #include "RegisteredMetaTypes.h"
+#include <ModelScriptingInterface.h>
 #include "ScriptEngineLogging.h"
 #include "ScriptableMesh.h"
 #include "ScriptableMeshPart.h"
@@ -258,6 +259,10 @@ QString GraphicsScriptingInterface::exportModelToOBJ(const scriptable::Scriptabl
         QList<scriptable::MeshPointer> meshes;
         foreach (auto meshProxy, in) {
             if (meshProxy) {
+                // written out through its parts' indices: only a mesh whose parts stay inside its buffers
+                if (!ModelScriptingInterface::meshPartsInRange(getMeshPointer(meshProxy))) {
+                    return QString();
+                }
                 meshes.append(getMeshPointer(meshProxy));
             }
         }

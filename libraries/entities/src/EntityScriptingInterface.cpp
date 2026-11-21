@@ -61,7 +61,10 @@ EntityScriptingInterface::EntityScriptingInterface(bool bidOnSimulationOwnership
             &EntityScriptingInterface::canGetAndSetPrivateUserDataChanged);
 
     auto& packetReceiver = nodeList->getPacketReceiver();
-    packetReceiver.registerListener(PacketType::EntityScriptCallMethod, this, "handleEntityScriptCallMethodPacket");
+    packetReceiver.registerListener(PacketType::EntityScriptCallMethod, this, "handleEntityScriptCallMethodPacket", false,
+                                    MessageLimit::fromNodeType(NodeType::EntityScriptServer,
+                                                               message_limits::ENTITY_SCRIPT_CALL_BYTES,
+                                                               message_limits::ENTITY_SCRIPT_CALL_SENDER_BYTES));
 }
 
 void EntityScriptingInterface::queueEntityMessage(PacketType packetType,
@@ -480,6 +483,11 @@ QUuid EntityScriptingInterface::addEntityInternal(const EntityItemProperties& pr
             EntitySizeCheck::reportRefusal(problem, QUuid(), true);
             return QUuid();
         }
+    } else if (entityHostType == entity::HostType::AVATAR &&
+               !EntitySizeCheck::wornItemFits(propertiesWithSimID.getType(), propertiesWithSimID)) {
+        // a worn item holding more than an avatar can carry is not made: no one else would ever see it
+        EntitySizeCheck::reportWornItemRefusal(QUuid());
+        return QUuid();
     }
 
     EntityItemID id;
@@ -686,6 +694,16 @@ QUuid EntityScriptingInterface::cloneEntity(const QUuid& entityIDToCloneAsNamed)
     bool cloneAvatarEntity = properties.getCloneAvatarEntity();
     properties.convertToCloneProperties(entityIDToClone);
 
+    // a copy is the visitor's own only when its original is; anything else is the world's, whoever asks for it
+    bool originMadeByWorld = true;
+    if (_entityTree) {
+        _entityTree->withReadLock([&] {
+            originMadeByWorld = EntityTree::CopyOfWorldEntity::originIsWorlds(
+                _entityTree->findEntityByEntityItemID(entityIDToClone));
+        });
+    }
+    EntityTree::CopyOfWorldEntity copy(originMadeByWorld);
+
     if (properties.getEntityHostType() == entity::HostType::LOCAL) {
         // Local entities are only cloned locally
         return addEntityInternal(properties, entity::HostType::LOCAL);
@@ -889,6 +907,14 @@ QUuid EntityScriptingInterface::editEntity(const QUuid& id, const EntityItemProp
         EntitySizeProblem problem = EntitySizeCheck::findProblem(entity->getType(), properties);
         if (!problem.isEmpty()) {
             EntitySizeCheck::reportRefusal(problem, entityID, false);
+            return QUuid();
+        }
+    } else if (entity && entity->isAvatarEntity() && entity->isMyAvatarEntity() &&
+               EntitySizeCheck::mayCarryTooBigValue(properties)) {
+        // a change that would leave the visitor's own worn item holding more than an avatar can carry is refused whole,
+        // before any of it is applied. Only a change bringing a long value is measured (a moved or resized item never is).
+        if (!EntitySizeCheck::wornItemFitsWith(entity, properties)) {
+            EntitySizeCheck::reportWornItemRefusal(entityID);
             return QUuid();
         }
     }

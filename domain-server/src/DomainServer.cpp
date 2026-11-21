@@ -18,6 +18,7 @@
 #include <chrono>
 
 #include <QDir>
+#include <QFileInfo>
 #include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -66,6 +67,9 @@
 
 #include <OctreeDataUtils.h>
 #include <shared/WireStream.h>
+
+// the world's own entity server, by the address it sends from (defined with the world file handlers)
+static bool isFromEntityServer(const HifiSockAddr& sender);
 
 using namespace std::chrono;
 
@@ -785,7 +789,10 @@ void DomainServer::setupNodeListAndAssignments() {
     packetReceiver.registerListener(PacketType::RequestAssignment, this, "processRequestAssignmentPacket");
     packetReceiver.registerListener(PacketType::DomainListRequest, this, "processListRequestPacket");
     packetReceiver.registerListener(PacketType::DomainServerPathQuery, this, "processPathQueryPacket");
-    packetReceiver.registerListener(PacketType::NodeJsonStats, this, "processNodeJSONStatsPacket");
+    // stats come from the world's assignment clients only; the source id is claimed, not verified, so the sending
+    // address must be that node's own
+    packetReceiver.registerListener(PacketType::NodeJsonStats, this, "processNodeJSONStatsPacket", false,
+                                    MessageLimit::fromAssignmentClient(message_limits::NODE_JSON_STATS_BYTES));
     packetReceiver.registerListener(PacketType::DomainDisconnectRequest, this, "processNodeDisconnectRequestPacket");
     packetReceiver.registerListener(PacketType::AvatarZonePresence, this, "processAvatarZonePresencePacket");
 
@@ -804,7 +811,11 @@ void DomainServer::setupNodeListAndAssignments() {
     packetReceiver.registerListener(PacketType::ICEServerHeartbeatACK, this, "processICEServerHeartbeatACK");
 
     packetReceiver.registerListener(PacketType::OctreeDataFileRequest, this, "processOctreeDataRequestMessage");
-    packetReceiver.registerListener(PacketType::OctreeDataPersist, this, "processOctreeDataPersistMessage");
+    // a world file save, only from the world's own entity server: judged at its first part, and again whole
+    packetReceiver.registerListener(PacketType::OctreeDataPersist, this, "processOctreeDataPersistMessage", false,
+                                    MessageLimit::bySender([](const HifiSockAddr& senderAddress, const Node*) -> qint64 {
+        return isFromEntityServer(senderAddress) ? message_limits::WORLD_FILE_BYTES : 0;
+    }));
 
     packetReceiver.registerListener(PacketType::OctreeFileReplacement, this, "handleOctreeFileReplacementRequest");
     packetReceiver.registerListener(PacketType::DomainContentReplacementFromUrl, this, "handleDomainContentReplacementFromURLRequest");
@@ -1973,6 +1984,7 @@ bool DomainServer::handleHTTPRequest(HTTPConnection* connection, const QUrl& url
     const QString URI_API_BACKUPS_ID = "/api/backups/";
     const QString URI_API_BACKUPS_DOWNLOAD_ID = "/api/backups/download/";
     const QString URI_API_BACKUPS_RECOVER = "/api/backups/recover/";
+    const QString URI_API_WORLD_SAVE = "/api/world-save";
 
     const QString UUID_REGEX_STRING = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -2170,6 +2182,31 @@ bool DomainServer::handleHTTPRequest(HTTPConnection* connection, const QUrl& url
             // send the response
             connection->respond(HTTPConnection::StatusCode200, nodesDocument.toJson(), qPrintable(JSON_MIME_TYPE));
 
+            return true;
+        } else if (url.path() == URI_API_WORLD_SAVE) {
+            // the admin pages' banner while the world is too big to back up: the entity server's word that its last
+            // save was too big to send (its stats), and when this server's copy was last written (the last that fit)
+            QJsonObject worldSave;
+            auto entityServer = nodeList->soloNodeOfType(NodeType::EntityServer);
+            auto nodeData = entityServer ? static_cast<DomainServerNodeData*>(entityServer->getLinkedData()) : nullptr;
+            if (nodeData) {
+                // only its three fields, each by its type: nothing else from a node's stats reaches an admin's browser
+                static const int MAX_TIME_TEXT = 40;
+                auto refused = nodeData->getStatsJSONObject().value("world_save_refused").toObject();
+                auto size = refused.value("size_bytes");
+                auto limit = refused.value("limit_bytes");
+                auto at = refused.value("at");
+                if (size.isDouble() && limit.isDouble() && at.isString() && at.toString().size() <= MAX_TIME_TEXT) {
+                    worldSave["refused"] = QJsonObject { { "size_bytes", size.toDouble() },
+                                                         { "limit_bytes", limit.toDouble() },
+                                                         { "at", at.toString() } };
+                }
+            }
+            QFileInfo worldFile(getEntitiesFilePath());
+            if (worldFile.exists()) {
+                worldSave["last_good_save"] = worldFile.lastModified().toUTC().toString(Qt::ISODate);
+            }
+            connection->respond(HTTPConnection::StatusCode200, QJsonDocument(worldSave).toJson(), JSON_MIME_TYPE.toUtf8());
             return true;
         } else if (url.path() == URI_API_BACKUPS) {
             auto deferred = makePromise("getAllBackupsAndStatus");

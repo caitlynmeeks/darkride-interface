@@ -320,6 +320,9 @@ private:
     // the same edit where it is no longer read or names the earlier model, and returns the entities to bake
     QList<QUuid> collisionFileFollows(const QString& key, const QList<QUuid>& ids, QVector<EntityItemProperties>& before,
                                       QVector<EntityItemProperties>& after) const;
+    /// A value too big to save, by the server's own test (EntitySizeCheck): true when refused, with the reason
+    /// shown under the Inspector's field; nothing is applied and no undo step is taken.
+    bool refuseTooBig(const QString& key, const QList<QUuid>& ids, const QVector<EntityItemProperties>& after);
     void onInspectorEditCancelled(const QString& key);
     // a picture chosen for an Inspector field (a light's Cookie): uploaded, then set on the entities selected now
     void onInspectorUpload(const QString& key, const QString& localPath);

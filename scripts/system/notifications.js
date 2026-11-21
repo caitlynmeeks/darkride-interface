@@ -553,7 +553,8 @@
     }
 
     function onSnapshotTaken(pathStillSnapshot, notify) {
-        if (notify) {
+        // no path: the snapshot couldn't be taken, and the app has said so
+        if (notify && pathStillSnapshot) {
             var imageProperties = {
                 path: "file:///" + pathStillSnapshot,
                 aspectRatio: Window.innerWidth / Window.innerHeight

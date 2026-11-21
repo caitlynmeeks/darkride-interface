@@ -11,6 +11,8 @@
 
 #include "AudioInjector.h"
 
+#include <cmath>
+
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDataStream>
 
@@ -131,6 +133,21 @@ void AudioInjector::restart() {
     }
 }
 
+int AudioInjector::byteOffsetFor(float secondOffset, int numChannels, qint64 numBytes) {
+    // false for zero, a negative time, NaN and infinity
+    if (!(secondOffset > 0.0f) || !std::isfinite(secondOffset) || numChannels <= 0 || numBytes <= 0) {
+        return 0;
+    }
+    // whole frames, so a stereo or ambisonic sound never starts between its channels; in double, so a huge time can't
+    // overflow an int
+    const qint64 frameBytes = (qint64)numChannels * AudioConstants::SAMPLE_SIZE;
+    const double frames = std::floor((double)AudioConstants::SAMPLE_RATE * (double)secondOffset);
+    if (frames * (double)frameBytes >= (double)numBytes) {
+        return 0;
+    }
+    return (int)((qint64)frames * frameBytes);
+}
+
 bool AudioInjector::inject(bool(AudioInjectorManager::*injection)(const AudioInjectorPointer&)) {
     AudioInjectorOptions options;
     withWriteLock([&] {
@@ -138,13 +155,9 @@ bool AudioInjector::inject(bool(AudioInjectorManager::*injection)(const AudioInj
         options = _options;
     });
 
-    int byteOffset = 0;
-    if (options.secondOffset > 0.0f) {
-        int numChannels = options.ambisonic ? 4 : (options.stereo ? 2 : 1);
-        byteOffset = (int)(AudioConstants::SAMPLE_RATE * options.secondOffset * numChannels);
-        byteOffset *= AudioConstants::SAMPLE_SIZE;
-    }
-    _currentSendOffset = byteOffset;
+    // the start time is clamped to the sound here, for the local player and the network side alike
+    int numChannels = options.ambisonic ? 4 : (options.stereo ? 2 : 1);
+    _currentSendOffset = byteOffsetFor(options.secondOffset, numChannels, _audioData ? _audioData->getNumBytes() : 0);
 
     if (!injectLocally()) {
         finishLocalInjection();

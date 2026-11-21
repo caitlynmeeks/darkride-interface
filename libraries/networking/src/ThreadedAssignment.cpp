@@ -118,6 +118,11 @@ void ThreadedAssignment::addPacketStatsAndSendStatsPacket(QJsonObject statsObjec
     ioStats["inbound_pps"] = nodeList->getInboundPPS();
     ioStats["outbound_kbps"] = nodeList->getOutboundKbps();
     ioStats["outbound_pps"] = nodeList->getOutboundPPS();
+    // messages of several packets refused since this server started, and the bytes of messages arriving now
+    // (MessageLimits.h); both are read safely from this thread
+    auto& packetReceiver = nodeList->getPacketReceiver();
+    ioStats["messages_refused"] = (qint64)packetReceiver.getRefusedMessageCount();
+    ioStats["message_bytes_pending"] = packetReceiver.getPendingMessageBytes();
 
     statsObject["io_stats"] = ioStats;
 
