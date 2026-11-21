@@ -90,7 +90,7 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     QCommandLineOption displayOption("display", "preferred display plug-ins, in order", "a,b");
     QCommandLineOption disableDisplaysOption("disable-displays", "display plug-ins to leave out", "a,b");
     QCommandLineOption disableInputsOption("disable-inputs", "input plug-ins to leave out", "a,b");
-    QCommandLineOption graphicsBackendOption("graphics-backend", "opengl (the default) or vulkan: for support and testing; vulkan only looks for a GPU and says what it found, in a build that can run Vulkan", "name");
+    QCommandLineOption graphicsBackendOption("graphics-backend", "opengl (the default) or vulkan: for support and testing; in a build that can run Vulkan, vulkan draws the 3D view with Vulkan (panels and menus are not drawn yet) and falls back to opengl when it cannot start; other builds stay on opengl", "name");
     QCommandLineOption noAudioInputOption("noAudioInput", "open no microphone (no permission prompt): silence is sent");
 
     for (const auto& option : { urlOption, allowMultipleInstancesOption, cacheOption, scriptsOption, tokensOption,
