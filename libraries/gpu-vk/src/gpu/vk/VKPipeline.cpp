@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -736,7 +737,34 @@ const VKPipelineObject& VKPipelineCache::kept(const PipelineKey& key) {
     }
     ++(pipeline.pipeline != VK_NULL_HANDLE ? _counts.made : _counts.failed);
     countKept(pipeline, +1);
+    if (_afterLoading && _lateLinesSaid < LATE_LINES) {
+        sayLate(key, pipeline, ms);
+    }
     return _pipelines[key] = pipeline;   // a failed one too: asked once
+}
+
+// One line for a pipeline made after loading: which pair of shader names, and what in its key made it a new one
+// (the pair's count says whether the program was drawn before with another state, format or target). Written where
+// the pipeline was just made (a make takes milliseconds; this is one formatted line), never at a draw that finds its
+// pipeline, and at most LATE_LINES times in the process's life: a world that keeps making pipelines cannot fill a
+// log with them (the count in the diagnostics line goes on). Names as the kept-pipelines line cuts them.
+void VKPipelineCache::sayLate(const PipelineKey& key, const VKPipelineObject& pipeline, double ms) {
+    ++_lateLinesSaid;
+    const bool named = pipeline.namesNumber != 0 && pipeline.namesNumber <= _names.size();
+    const uint32_t ofPair = named ? _madeByNames[pipeline.namesNumber - 1] : 0;
+    char colours[Framebuffer::MAX_NUM_RENDER_BUFFERS * 8 + 8] = "none";
+    size_t at = 0;
+    for (uint32_t i = 0; i < key.colourCount && i < Framebuffer::MAX_NUM_RENDER_BUFFERS && at + 8 < sizeof(colours); ++i) {
+        at += (size_t)snprintf(colours + at, sizeof(colours) - at, i == 0 ? "%d" : " %d", (int)key.colours[i]);
+    }
+    const unsigned long long state = key.pipeline && key.pipeline->getState()
+        ? (unsigned long long)(key.pipeline->getState()->getSignature().to_ullong()) : 0ull;
+    vkutil::logLine("pipeline made after loading, line %u of at most %u: %s; %s in %.1f ms; pipelines of this pair made so far %u; "
+                    "key: pipeline number %llu, program number %llu, format content %u, primitive %d, colour formats %s, depth format %d, "
+                    "samples %d, state fields set 0x%llx",
+                    _lateLinesSaid, LATE_LINES, named ? _names[pipeline.namesNumber - 1].c_str() : "a pair with no name kept",
+                    pipeline.pipeline != VK_NULL_HANDLE ? "made" : "FAILED", ms, ofPair, (unsigned long long)key.pipelineSerial,
+                    (unsigned long long)key.programSerial, key.formatId, (int)key.primitive, colours, (int)key.depth, (int)key.samples, state);
 }
 
 // The descriptor sets a program's shaders name, read from their SPIR-V: uniform buffers in set 0, textures in set 1

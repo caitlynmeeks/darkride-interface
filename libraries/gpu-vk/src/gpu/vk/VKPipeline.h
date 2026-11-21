@@ -315,6 +315,10 @@ private:
     VKPipelineObject make(const PipelineKey& key);
     bool keyKnown(const PipelineKey& key);
     const VKPipelineObject& kept(const PipelineKey& key);
+    // the name line of a pipeline made after loading (performance's rule: each one named and ruled, or none)
+    void sayLate(const PipelineKey& key, const VKPipelineObject& pipeline, double ms);
+    static const uint32_t LATE_LINES = 32;
+    uint32_t _lateLinesSaid { 0 };
 
     const vkutil::Context& _context;
     const VertexFormatsTaken _vertexFormats;
