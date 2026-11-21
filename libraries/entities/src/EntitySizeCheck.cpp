@@ -14,13 +14,19 @@
 #include <set>
 #include <utility>
 
+#include <atomic>
+
 #include <QCoreApplication>
 #include <QLocale>
 
+#include <AvatarTraits.h>
+#include <OctreePacketData.h>
 #include <ScriptCaller.h>
+#include <SharedUtil.h>
 
 #include "EntitiesLogging.h"
 #include "EntityItem.h"
+#include "EntityTreeElement.h"
 
 namespace {
 
@@ -154,6 +160,19 @@ std::mutex reportedMutex;
 std::set<std::pair<QUuid, int>> reported;
 const size_t MAX_REPORTED = 1000;
 
+// A worn item's stand-in, packed as EntityEditPacketSender packs the item for the avatar.
+bool packsAsWornItem(const EntityItemPointer& standIn) {
+    OctreePacketData packetData(false, AvatarTraits::MAXIMUM_TRAIT_SIZE);
+    EncodeBitstreamParams params;
+    EntityTreeElementExtraEncodeDataPointer none { nullptr };
+    return standIn->appendEntityData(&packetData, params, none) == OctreeElement::COMPLETED;
+}
+
+// refused changes to worn items already in the log, by item; and when a refused new one was last logged
+std::set<QUuid> reportedWornItems;
+std::atomic<quint64> lastWornAddReported { 0 };
+const quint64 WORN_ADD_REPORT_EVERY_USECS = 5 * USECS_PER_SECOND;
+
 }  // namespace
 
 QString EntitySizeProblem::sentence(const QString& otherLabel) const {
@@ -229,6 +248,62 @@ void EntitySizeCheck::reportRefusal(const EntitySizeProblem& problem, const QUui
     }
     emit EntitySizeNotices::instance()->refused(entityID, problem.name, problem.bytes, problem.limit,
                                                 problem.sentence(), byWorldScript);
+}
+
+bool EntitySizeCheck::wornItemFits(EntityTypes::EntityType type, const EntityItemProperties& properties) {
+    // the stand-in has no parent, so it never makes itself known to one; where an item hangs doesn't change its size
+    EntityItemProperties alone = properties;
+    alone.setParentID(QUuid());
+    EntityItemPointer standIn = EntityTypes::constructBaseEntityItem(type, QUuid::createUuid(), alone);
+    return !standIn || packsAsWornItem(standIn);
+}
+
+bool EntitySizeCheck::wornItemFitsWith(const EntityItemPointer& entity, const EntityItemProperties& change) {
+    EntityItemProperties now = entity->getProperties();
+    now.setParentID(QUuid());
+    EntityItemPointer standIn = EntityTypes::constructBaseEntityItem(entity->getType(), QUuid::createUuid(), now);
+    if (!standIn) {
+        return true;
+    }
+    if (change.parentIDChanged()) {
+        EntityItemProperties alone = change;
+        alone.setParentID(QUuid());
+        standIn->setProperties(alone);
+    } else {
+        standIn->setProperties(change);
+    }
+    return packsAsWornItem(standIn);
+}
+
+QString EntitySizeCheck::wornItemSentence(bool isAdd) {
+    return isAdd ? QString("Too big to wear: this item holds more than an avatar can carry. Shorten its text or data.")
+                 : QString("Too big to save: with this change the item would hold more than an avatar can carry. "
+                           "Shorten its text or data. Nothing changed.");
+}
+
+void EntitySizeCheck::reportWornItemRefusal(const QUuid& entityID) {
+    const bool isAdd = entityID.isNull();
+    bool log = true;
+    if (isAdd) {
+        const quint64 now = usecTimestampNow();
+        quint64 last = lastWornAddReported.load();
+        log = (last == 0 || now - last >= WORN_ADD_REPORT_EVERY_USECS) &&
+            lastWornAddReported.compare_exchange_strong(last, now);
+    } else {
+        std::lock_guard<std::mutex> lock(reportedMutex);
+        log = reportedWornItems.size() < MAX_REPORTED && reportedWornItems.insert(entityID).second;
+    }
+    if (log) {
+        if (isAdd) {
+            qCWarning(entities) << "A worn item wasn't made: it holds more than an avatar can carry. "
+                                   "Shorten its text or data.";
+        } else {
+            qCWarning(entities).noquote() << "A change to a worn item wasn't made: with it the item would hold more than "
+                                             "an avatar can carry. Shorten its text or data. Item" << entityID.toString();
+        }
+    }
+    emit EntitySizeNotices::instance()->refused(entityID, QString(), 0, AvatarTraits::MAXIMUM_TRAIT_SIZE,
+                                                wornItemSentence(isAdd), ScriptCaller::isWorld());
 }
 
 EntitySizeNotices* EntitySizeNotices::instance() {

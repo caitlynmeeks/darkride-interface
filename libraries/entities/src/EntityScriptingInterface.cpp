@@ -483,6 +483,11 @@ QUuid EntityScriptingInterface::addEntityInternal(const EntityItemProperties& pr
             EntitySizeCheck::reportRefusal(problem, QUuid(), true);
             return QUuid();
         }
+    } else if (entityHostType == entity::HostType::AVATAR &&
+               !EntitySizeCheck::wornItemFits(propertiesWithSimID.getType(), propertiesWithSimID)) {
+        // a worn item holding more than an avatar can carry is not made: no one else would ever see it
+        EntitySizeCheck::reportWornItemRefusal(QUuid());
+        return QUuid();
     }
 
     EntityItemID id;
@@ -902,6 +907,14 @@ QUuid EntityScriptingInterface::editEntity(const QUuid& id, const EntityItemProp
         EntitySizeProblem problem = EntitySizeCheck::findProblem(entity->getType(), properties);
         if (!problem.isEmpty()) {
             EntitySizeCheck::reportRefusal(problem, entityID, false);
+            return QUuid();
+        }
+    } else if (entity && entity->isAvatarEntity() && entity->isMyAvatarEntity() &&
+               EntitySizeCheck::mayCarryTooBigValue(properties)) {
+        // a change that would leave the visitor's own worn item holding more than an avatar can carry is refused whole,
+        // before any of it is applied. Only a change bringing a long value is measured (a moved or resized item never is).
+        if (!EntitySizeCheck::wornItemFitsWith(entity, properties)) {
+            EntitySizeCheck::reportWornItemRefusal(entityID);
             return QUuid();
         }
     }
