@@ -170,6 +170,21 @@ void closeAtOnce(const char* why) {
     fprintf(stderr, "%s (%s; exit code %d)\n", CLOSE_AT_ONCE_LINE_PREFIX, why, graphics::EXIT_CODE_AFTER_LOSS);
     fflush(stderr);
     QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS);
+    // THE EXIT IS ASKED AGAIN until the app is really closing. An exit ends the event loops that run NOW: if the one
+    // running is a start-up dialog's own loop, entered before the app's main loop (QThread::loopLevel counts it
+    // too), only that one ends, start-up carries on, and the main loop, which begins afterwards, never hears of
+    // it. So a main-thread timer asks again four times a second and stops at the first tick that finds the app
+    // closing (Application::onAboutToQuit has begun): it never ends a loop the shutdown itself waits in.
+    auto again = new QTimer(qApp);
+    again->setInterval(250);
+    QObject::connect(again, &QTimer::timeout, again, [again] {
+        if (qApp->isAboutToQuit()) {
+            again->stop();
+            return;
+        }
+        QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS);
+    });
+    again->start();
 }
 
 // THE LOSS, ON THE MAIN THREAD (the one queued call of viewLost below; at most once in a process). In this order:
