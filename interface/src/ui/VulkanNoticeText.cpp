@@ -58,10 +58,29 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
     return false;
 }
 
+// the closing dialogs' shared sentences: the setting is already off when one shows
+static QString closingBody() {
+    return QStringLiteral("Darkride needs to close. The Vulkan setting is now off, so when you open it again it uses its "
+                          "usual graphics (OpenGL).");
+}
+
 Dialog gpuLostDialog() {
-    return { QStringLiteral("Graphics stopped working"),
-             QStringLiteral("Darkride needs to close. Open it again to carry on with its usual graphics (OpenGL)."),
+    return { QStringLiteral("Graphics stopped working"), closingBody(), QStringLiteral("Close Darkride") };
+}
+
+Dialog pictureLostDialog() {
+    return { QStringLiteral("Vulkan couldn't redraw the window"),
+             QStringLiteral("This happened after the window or display changed. ") + closingBody(),
              QStringLiteral("Close Darkride") };
+}
+
+QString microphoneLine(bool muted) {
+    return muted ? QStringLiteral("Your microphone is muted.")
+                 : QStringLiteral("Your microphone is on: people nearby can hear you.");
+}
+
+Dialog withMicrophone(const Dialog& dialog, bool muted) {
+    return { dialog.title, dialog.body + QChar(' ') + microphoneLine(muted), dialog.button };
 }
 
 QString unsavedScriptsLine(const QStringList& names) {

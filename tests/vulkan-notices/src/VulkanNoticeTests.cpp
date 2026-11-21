@@ -40,7 +40,32 @@ void VulkanNoticeTests::testStartDialogs() {
 
     const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
     QCOMPARE(lost.button, QString("Close Darkride"));
-    QVERIFY(!lost.body.contains("setting"));   // this sentence names no setting: it may exist in a build without one
+    // the setting is off before the dialog shows, and the body says what the next start will be
+    QCOMPARE(lost.body, QString("Darkride needs to close. The Vulkan setting is now off, so when you open it again it uses "
+                                "its usual graphics (OpenGL)."));
+
+    const vulkannotice::Dialog picture = vulkannotice::pictureLostDialog();
+    QCOMPARE(picture.title, QString("Vulkan couldn't redraw the window"));
+    QCOMPARE(picture.body, QString("This happened after the window or display changed. ") + lost.body);
+    QCOMPARE(picture.button, lost.button);
+    QVERIFY(picture.title != lost.title);
+}
+
+void VulkanNoticeTests::testClosingDialogSaysTheMicrophone() {
+    const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
+    const vulkannotice::Dialog on = vulkannotice::withMicrophone(lost, false);
+    const vulkannotice::Dialog muted = vulkannotice::withMicrophone(lost, true);
+    QCOMPARE(on.body, lost.body + " Your microphone is on: people nearby can hear you.");
+    QCOMPARE(muted.body, lost.body + " Your microphone is muted.");
+    QCOMPARE(on.title, lost.title);
+    QCOMPARE(on.button, lost.button);
+    // the order: the dialog's own sentences, the microphone, the unsaved scripts last
+    const vulkannotice::Dialog all = vulkannotice::withUnsavedScripts(
+        vulkannotice::withMicrophone(vulkannotice::pictureLostDialog(), false), { "seat.js", "door.js" });
+    QCOMPARE(all.body, QString("This happened after the window or display changed. Darkride needs to close. The Vulkan "
+                               "setting is now off, so when you open it again it uses its usual graphics (OpenGL). Your "
+                               "microphone is on: people nearby can hear you. Your changes to 2 scripts since you last "
+                               "saved will be lost."));
 }
 
 void VulkanNoticeTests::testDetailsAreCappedPlainLines() {

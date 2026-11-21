@@ -49,8 +49,17 @@ struct Dialog {
 // RunningWithoutPanels, which says nothing: no build offers the box without its panels drawn).
 bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog);
 
-// The GPU was lost during a session: the app has to close.
+// The GPU was lost during a session: the app has to close. The setting is turned off before the dialog shows, so
+// the body says what the next start will be.
 Dialog gpuLostDialog();
+
+// The view's picture could not be made again after a window or display change: the app has to close, the same way.
+Dialog pictureLostDialog();
+
+// A dialog whose one button closes Darkride says, after its own sentences, whether the microphone is on: the view
+// has stopped drawing, and the person can't see that people nearby still hear them. The state as the dialog opens.
+QString microphoneLine(bool muted);
+Dialog withMicrophone(const Dialog& dialog, bool muted);
 
 // A dialog whose one button closes Darkride says, last in its body, what that loses: the Code panel's scripts with
 // typing that isn't saved (worded as the quit check gives them: one is named, several are counted). "" and the
