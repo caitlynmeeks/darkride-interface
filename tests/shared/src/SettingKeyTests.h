@@ -21,6 +21,7 @@ private slots:
     void neverToScripts();
     void refusedProtected();
     void protectedKeys();
+    void microphonePortAndCacheNames();
     void appKeys();
 };
 

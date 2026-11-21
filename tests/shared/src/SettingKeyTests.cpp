@@ -95,16 +95,45 @@ void SettingKeyTests::protectedKeys() {
                              "Navigate/x", "Tools/x", "Help/x", "Display/x", "display\\x", "/Display//x/" }) {
         QVERIFY2(Setting::isProtected(key), key);
     }
+    // the person's microphone (muted, held to talk), their personal space, the app's port and its cache's size
+    for (const char* key : { "Audio/mutedDesktop", "Audio/mutedHMD", "Audio/pushToTalkDesktop", "Audio/pushToTalkHMD",
+                             "audio\\muteddesktop", "/Audio//pushToTalkHMD/", "IgnoreRadiusEnabled",
+                             "ignoreradiusenabled", "LimitedNodeList.LocalPort", "limitednodelist.localport",
+                             "maximumCacheSize", "MAXIMUMCACHESIZE" }) {
+        QVERIFY2(Setting::isProtected(key), key);
+    }
     for (const char* key : { "myWorld/score", "privateX/y", "Avatars", "LocationNote", "game/level", "keepMeLoggedInX",
                              "keepMeLoggedIn2/x", "addressBook/x", "myWorld/keepMeLoggedIn/x",
-                             // the settings beside them that stay open: sound levels and mutes
-                             "Audio/AvatarGain", "Audio/mutedDesktop", "Audio/pushToTalkDesktop", "Audio/Desktop",
-                             "alsoTakeAnimatedSnapshot", "myWorld/cacheDirectory",
+                             // the settings beside them that stay open: sound levels, and names that only look
+                             // like the protected ones
+                             "Audio/AvatarGain", "Audio/Desktop", "Audio/muted", "Audio/mutedDesktop2",
+                             "myWorld/Audio/mutedDesktop", "IgnoreRadiusEnabledX", "LimitedNodeList.LocalPorts",
+                             "myWorld/maximumCacheSize", "alsoTakeAnimatedSnapshot", "myWorld/cacheDirectory",
                              // a world's own names that only look like the app's
                              "windowX/layout", "windows", "WindowGeometryX", "myWorld/WindowGeometry", "Files/x",
                              "Editor/x", "Viewer/x", "Displays/x", "myWorld/Display/x", "Helpers/x", "Toolset/x",
                              "Building/x", "viewportResolutionScale2" }) {
         QVERIFY2(!Setting::isProtected(key), key);
+    }
+}
+
+// The person's microphone (muted, held to talk), their personal space, the app's port and its cache's size, as the
+// script settings gate judges a write or a read of each: a protected name is refused to a world's script always, and
+// to the visitor's own script only while the network rule holds it.
+void SettingKeyTests::microphonePortAndCacheNames() {
+    auto refused = [](const char* key, bool worldScript, bool heldToNetworkRule) {
+        return Setting::isProtected(key) && Setting::refusedProtected(worldScript, heldToNetworkRule);
+    };
+    for (const char* key : { "Audio/mutedDesktop", "Audio/mutedHMD", "Audio/pushToTalkDesktop", "Audio/pushToTalkHMD",
+                             "IgnoreRadiusEnabled", "LimitedNodeList.LocalPort", "maximumCacheSize" }) {
+        QVERIFY2(refused(key, true, false), key);       // a world's script
+        QVERIFY2(refused(key, true, true), key);
+        QVERIFY2(refused(key, false, true), key);       // a script held to the network rule
+        QVERIFY2(!refused(key, false, false), key);     // the control: the visitor's own script keeps it
+    }
+    // the control beside them: a world's own name, and a sound level, go through for a world's script
+    for (const char* key : { "myWorld/score", "Audio/AvatarGain" }) {
+        QVERIFY2(!refused(key, true, false), key);
     }
 }
 
