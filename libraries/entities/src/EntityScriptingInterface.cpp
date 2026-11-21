@@ -686,6 +686,16 @@ QUuid EntityScriptingInterface::cloneEntity(const QUuid& entityIDToCloneAsNamed)
     bool cloneAvatarEntity = properties.getCloneAvatarEntity();
     properties.convertToCloneProperties(entityIDToClone);
 
+    // a copy of a world's entity is the world's, whoever asks for it
+    bool originMadeByWorld = false;
+    if (_entityTree) {
+        _entityTree->withReadLock([&] {
+            EntityItemPointer original = _entityTree->findEntityByEntityItemID(entityIDToClone);
+            originMadeByWorld = original && original->isMadeByWorld();
+        });
+    }
+    EntityTree::CopyOfWorldEntity copy(originMadeByWorld);
+
     if (properties.getEntityHostType() == entity::HostType::LOCAL) {
         // Local entities are only cloned locally
         return addEntityInternal(properties, entity::HostType::LOCAL);

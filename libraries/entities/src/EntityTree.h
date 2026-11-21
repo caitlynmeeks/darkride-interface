@@ -127,6 +127,17 @@ public:
 
     EntityItemPointer addEntity(const EntityItemID& entityID, const EntityItemProperties& properties, bool isClone = false, const bool isImport = false);
 
+    // While one lives on a thread, the avatar and local entities that thread adds are copies of a world's entity, and
+    // the world's too, whoever asked for the copy (EntityScriptingInterface::cloneEntity).
+    class CopyOfWorldEntity {
+    public:
+        explicit CopyOfWorldEntity(bool isCopyOfWorldEntity);
+        ~CopyOfWorldEntity();
+        static bool isActive();
+    private:
+        bool _previous;
+    };
+
     // use this method if you only know the entityID
     // isPhysics: the edit is a simulation owner's update (PacketType::EntityPhysics), not an explicit edit (round 7)
     bool updateEntity(const EntityItemID& entityID, const EntityItemProperties& properties, const SharedNodePointer& senderNode = SharedNodePointer(nullptr),

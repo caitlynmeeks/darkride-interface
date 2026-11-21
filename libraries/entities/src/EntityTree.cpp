@@ -49,6 +49,20 @@ static const quint64 DELETED_ENTITIES_EXTRA_USECS_TO_CONSIDER = USECS_PER_MSEC *
 const float EntityTree::DEFAULT_MAX_TMP_ENTITY_LIFETIME = 60 * 60; // 1 hour
 static const QString DOMAIN_UNLIMITED = "domainUnlimited";
 
+static thread_local bool addingCopyOfWorldEntity = false;
+
+EntityTree::CopyOfWorldEntity::CopyOfWorldEntity(bool isCopyOfWorldEntity) : _previous(addingCopyOfWorldEntity) {
+    addingCopyOfWorldEntity = isCopyOfWorldEntity;
+}
+
+EntityTree::CopyOfWorldEntity::~CopyOfWorldEntity() {
+    addingCopyOfWorldEntity = _previous;
+}
+
+bool EntityTree::CopyOfWorldEntity::isActive() {
+    return addingCopyOfWorldEntity;
+}
+
 EntityTree::EntityTree(bool shouldReaverage) :
     Octree(shouldReaverage)
 {
@@ -1069,11 +1083,12 @@ EntityItemPointer EntityTree::addEntity(const EntityItemID& entityID, const Enti
         if (recordCreationTime) {
             result->recordCreationTime();
         }
+        // who made it, before anything else can see it: a world's script (the guards mark its calls on its own thread),
+        // or a copy of a world's entity, is the world; otherwise the visitor's side (the app, the visitor's own scripts)
+        const bool madeByWorld = ScriptCaller::isWorld() || CopyOfWorldEntity::isActive();
         if (result->isLocalEntity()) {
-            // who made it, before anything else can see it: a world's script (the guards mark its calls on its own
-            // thread) or the visitor's side (the app, the visitor's own scripts)
-            result->setLocalOwner(ScriptCaller::isWorld() ? entity::LocalOwner::WORLD : entity::LocalOwner::VISITOR);
-        } else if (result->isMyAvatarEntity() && ScriptCaller::isWorld()) {
+            result->setLocalOwner(madeByWorld ? entity::LocalOwner::WORLD : entity::LocalOwner::VISITOR);
+        } else if (result->isMyAvatarEntity() && madeByWorld) {
             // an avatar entity a world's script made (a hat the world hands out) is the world's: it may change it
             // while the visitor is there, and it is never saved with the visitor's avatar (MyAvatar)
             result->setLocalOwner(entity::LocalOwner::WORLD);
