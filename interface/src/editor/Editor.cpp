@@ -93,6 +93,7 @@
 #include "avatar/AvatarManager.h"
 #include "avatar/MyAvatar.h"
 #include "EditorCreate.h"
+#include "SizeNoticeLine.h"
 #include "EditorWorld.h"
 #include "EditorEntityList.h"
 #include "EntityTreeModel.h"
@@ -238,36 +239,22 @@ Editor::Editor() : _selection(this), _undo(this), _terrain(&_undo, this) {
             [this, lastShown = QString(), sinceShown = QElapsedTimer()](
                 const QUuid& entityID, const QString& property, int, int limit, const QString& sentence,
                 bool byWorldScript) mutable {
-                if (byWorldScript) {
+                // what to say, if anything: a world's own script's refusal says nothing here (SizeNoticeLine)
+                const sizenoticeline::Line line = sizenoticeline::forRefusal(entityID.isNull(), property, limit, sentence,
+                                                                             byWorldScript);
+                if (!line.show) {
                     return;
                 }
                 // a script that retries a refused edit over and over: the line it already shows is left alone, and
                 // set again once per STATUS_CLEAR_MS so it stays while the refusals go on (performance 11-21)
-                const QString shown = property.isEmpty()
-                    ? QString(entityID.isNull() ? "new %1" : "change %1").arg(limit) : sentence;
-                if (shown == lastShown && sinceShown.isValid() && sinceShown.elapsed() < STATUS_CLEAR_MS) {
+                if (line.key == lastShown && sinceShown.isValid() && sinceShown.elapsed() < STATUS_CLEAR_MS) {
                     return;
                 }
-                lastShown = shown;
+                lastShown = line.key;
                 sinceShown.start();
-                if (!property.isEmpty()) {
-                    setStatus(sentence, STATUS_CLEAR_MS * 2);
-                    return;
-                }
-                // a worn item that would hold more than an avatar can carry (no property named; a null id = a new
-                // item): one sentence on the bar, the why and what to do in its tooltip (mary 11-21)
-                const bool isNew = entityID.isNull();
-                const QString most = QLocale(QLocale::English).toString(limit);
-                setStatus(isNew ? QString("Too big to wear: this item holds more than the %1 bytes an avatar can "
-                                          "carry.").arg(most)
-                                : QString("Too big to save: this change would make the item hold more than the %1 "
-                                          "bytes an avatar can carry.").arg(most),
-                          STATUS_CLEAR_MS * 2);
-                if (_statusLabel) {
-                    _statusLabel->setToolTip(QString("Everything in a worn item travels with the avatar.\n"
-                                                     "Shorten its User Data, Script or Description, or move a long "
-                                                     "script into a file.\n") +
-                                             (isNew ? "Nothing was added." : "Nothing changed."));
+                setStatus(line.text, STATUS_CLEAR_MS * 2);
+                if (_statusLabel && !line.tooltip.isEmpty()) {
+                    _statusLabel->setToolTip(line.tooltip);
                 }
             });
     _undo.setSelectionApplier([this](const QList<QUuid>& ids) {
