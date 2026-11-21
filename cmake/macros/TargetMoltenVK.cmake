@@ -37,9 +37,15 @@ macro(TARGET_MOLTENVK)
         set(MOLTENVK_DYLIB "$ENV{HOME}/VulkanSDK/1.4.363.1/macOS/lib/libMoltenVK.dylib" CACHE FILEPATH
             "The Vulkan SDK 1.4.363.1's universal libMoltenVK.dylib, copied into the app (checked by its SHA-256)")
 
-        if (CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+        # the architecture this build makes: the one asked for, or (none asked) the machine's own
+        if (CMAKE_OSX_ARCHITECTURES)
+            set(_MOLTENVK_BUILD_ARCH "${CMAKE_OSX_ARCHITECTURES}")
+        else ()
+            set(_MOLTENVK_BUILD_ARCH "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+        endif ()
+        if (NOT _MOLTENVK_BUILD_ARCH STREQUAL "arm64")
             message(FATAL_ERROR "A Mac build that can run Vulkan is arm64 only (MoltenVK's pin is its arm64 slice); "
-                                "this build asks for '${CMAKE_OSX_ARCHITECTURES}'. Build for arm64, or turn "
+                                "this build makes '${_MOLTENVK_BUILD_ARCH}'. Build for arm64, or turn "
                                 "DARKRIDE_VULKAN_BACKEND off.")
         endif ()
         if (NOT EXISTS "${MOLTENVK_DYLIB}")
