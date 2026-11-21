@@ -281,9 +281,12 @@ bool EntitySizeCheck::wornItemFitsWith(const EntityItemPointer& entity, const En
 }
 
 QString EntitySizeCheck::wornItemSentence(bool isAdd) {
-    return isAdd ? QString("Too big to wear: this item holds more than an avatar can carry. Shorten its text or data.")
-                 : QString("Too big to save: with this change the item would hold more than an avatar can carry. "
-                           "Shorten its text or data. Nothing changed.");
+    // the item's own size isn't known: its pack stops where the room ends
+    const QString limit = QLocale(QLocale::English, QLocale::UnitedStates).toString((int)AvatarTraits::MAXIMUM_TRAIT_SIZE);
+    return isAdd ? QString("Too big to wear: this item holds more than the %1 bytes an avatar can carry. "
+                           "Shorten its userData, script or description. Nothing was added.").arg(limit)
+                 : QString("Too big to save: this change would make the item hold more than the %1 bytes an avatar can "
+                           "carry. Shorten its userData, script or description. Nothing changed.").arg(limit);
 }
 
 void EntitySizeCheck::reportWornItemRefusal(const QUuid& entityID) {
@@ -304,11 +307,9 @@ void EntitySizeCheck::reportWornItemRefusal(const QUuid& entityID) {
     }
     if (log) {
         if (isAdd) {
-            qCWarning(entities) << "A worn item wasn't made: it holds more than an avatar can carry. "
-                                   "Shorten its text or data.";
+            qCWarning(entities).noquote() << wornItemSentence(true);
         } else {
-            qCWarning(entities).noquote() << "A change to a worn item wasn't made: with it the item would hold more than "
-                                             "an avatar can carry. Shorten its text or data. Item" << entityID.toString();
+            qCWarning(entities).noquote() << wornItemSentence(false) << "Item" << entityID.toString();
         }
     }
     emit EntitySizeNotices::instance()->refused(entityID, QString(), 0, AvatarTraits::MAXIMUM_TRAIT_SIZE,
