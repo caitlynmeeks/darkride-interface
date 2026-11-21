@@ -12,7 +12,7 @@
 
 #include <SettingKey.h>
 
-QTEST_MAIN(SettingKeyTests)
+QTEST_GUILESS_MAIN(SettingKeyTests)   // no window: it runs where there is no display
 
 void SettingKeyTests::normalizedKey_data() {
     // a key as QSettings stores it: what a check of the key must look at
@@ -86,11 +86,49 @@ void SettingKeyTests::protectedKeys() {
                              "window/namedBuildLayouts", "/window//namedLayouts/", "startUpApp" }) {
         QVERIFY2(Setting::isProtected(key), key);
     }
+    // how the app's own window comes up, its layout, and the ticks of the app's own menus (kept under each menu's
+    // title), however they are written
+    for (const char* key : { "WindowGeometry", "windowgeometry", "/WindowState/", "activeDisplayPlugin",
+                             "viewportResolutionScale", "VIEWPORTRESOLUTIONSCALE", "window/layout", "window/buildLayout",
+                             "window/frontTabs", "window/buildFrontTabs", "window/layoutHasModes", "WINDOW\\layout",
+                             "//window//layout", "File/x", "Edit/x", "View/x", "view/Panels/x", "Build/Create/x",
+                             "Navigate/x", "Tools/x", "Help/x", "Display/x", "display\\x", "/Display//x/" }) {
+        QVERIFY2(Setting::isProtected(key), key);
+    }
     for (const char* key : { "myWorld/score", "privateX/y", "Avatars", "LocationNote", "game/level", "keepMeLoggedInX",
                              "keepMeLoggedIn2/x", "addressBook/x", "myWorld/keepMeLoggedIn/x",
-                             // the settings beside them that stay open: sound levels and mutes, the window's layout switch
+                             // the settings beside them that stay open: sound levels and mutes
                              "Audio/AvatarGain", "Audio/mutedDesktop", "Audio/pushToTalkDesktop", "Audio/Desktop",
-                             "window/layoutHasModes", "alsoTakeAnimatedSnapshot", "myWorld/cacheDirectory" }) {
+                             "alsoTakeAnimatedSnapshot", "myWorld/cacheDirectory",
+                             // a world's own names that only look like the app's
+                             "windowX/layout", "windows", "WindowGeometryX", "myWorld/WindowGeometry", "Files/x",
+                             "Editor/x", "Viewer/x", "Displays/x", "myWorld/Display/x", "Helpers/x", "Toolset/x",
+                             "Building/x", "viewportResolutionScale2" }) {
+        QVERIFY2(!Setting::isProtected(key), key);
+    }
+}
+
+void SettingKeyTests::appKeys() {
+    // a part of the app names a key it keeps (a menu: each tick under its own title, whatever the title): protected
+    // from then on, however it is written, and nothing beside it
+    for (const char* key : { "A New Menu/Show Something", "Sound/Mute Everything", "A New Menu/Inside/Deeper Tick" }) {
+        QVERIFY2(!Setting::isProtected(key), key);
+    }
+    Setting::protectAppKey("A New Menu/Show Something");
+    Setting::protectAppKey("/Sound//Mute Everything/");
+    Setting::protectAppKey("A New Menu\\Inside\\Deeper Tick");
+    Setting::protectAppKey("A New Menu/Show Something");    // twice is fine
+    Setting::protectAppKey("");                             // nothing to name
+    Setting::protectAppKey("//");
+    for (const char* key : { "A New Menu/Show Something", "a new menu/show something", "/A New Menu//Show Something/",
+                             "A New Menu\\Show Something", "Sound/Mute Everything", "SOUND\\MUTE EVERYTHING",
+                             "A New Menu/Inside/Deeper Tick" }) {
+        QVERIFY2(Setting::isProtected(key), key);
+        QVERIFY2(!Setting::neverToScripts(key), key);
+    }
+    // the key itself, not what is beside or under it: a world keeps its own values under the same first name
+    for (const char* key : { "A New Menu/Show Something Else", "A New Menu/Show Something/x", "A New Menu", "Sound/level",
+                             "Sound", "myWorld/A New Menu/Show Something", "" }) {
         QVERIFY2(!Setting::isProtected(key), key);
     }
 }
