@@ -1,0 +1,77 @@
+//
+//  ShownName.cpp
+//  interface/src/ui
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#include "ShownName.h"
+
+#include <QtCore/QChar>
+#include <QtCore/QVector>
+
+namespace shownname {
+
+namespace {
+
+const uint ELLIPSIS = 0x2026;
+
+void append(QString& text, uint point) {
+    if (QChar::requiresSurrogates(point)) {
+        text.append(QChar(QChar::highSurrogate(point)));
+        text.append(QChar(QChar::lowSurrogate(point)));
+    } else {
+        text.append(QChar(ushort(point)));
+    }
+}
+
+}
+
+QString plain(const QString& name) {
+    QString line;
+    line.reserve(name.size());
+    const auto points = name.toUcs4();   // by character, so a pair of surrogates is never cut or judged by halves
+    for (const auto point : points) {
+        switch (QChar::category(point)) {
+            case QChar::Other_Control:
+            case QChar::Separator_Line:
+            case QChar::Separator_Paragraph:
+                line.append(QChar(' '));   // a line break or a tab parted two words
+                break;
+            case QChar::Other_Format:
+            case QChar::Other_Surrogate:
+            case QChar::Other_PrivateUse:
+            case QChar::Other_NotAssigned:
+                break;
+            default:
+                append(line, point);
+        }
+    }
+    line = line.simplified();
+
+    const auto kept = line.toUcs4();
+    if (kept.size() <= MAX_LENGTH) {
+        return line;
+    }
+    const int head = MAX_LENGTH / 2;
+    const int tail = MAX_LENGTH - 1 - head;
+    QString cut;
+    for (int i = 0; i < head; i++) {
+        append(cut, kept[i]);
+    }
+    append(cut, ELLIPSIS);
+    for (int i = int(kept.size()) - tail; i < int(kept.size()); i++) {
+        append(cut, kept[i]);
+    }
+    return cut;
+}
+
+QString quoted(const QString& name) {
+    const QString line = plain(name);
+    return line.isEmpty() ? QString() : QChar(0x201C) + line + QChar(0x201D);
+}
+
+}

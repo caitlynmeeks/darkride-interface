@@ -22,6 +22,7 @@
 #include "MainWindow.h"
 #include "graphics/VulkanSetting.h"
 #include "ui/Popup.h"
+#include "ui/QuitCheck.h"
 #include "ui/VulkanNoticeText.h"
 
 namespace vulkanmenu {
@@ -81,8 +82,6 @@ void install() {
         vulkannotice::Dialog dialog;
         if (vulkannotice::startDialogFor(notice.kind, dialog)) {
             showDialog(dialog, vulkannotice::detailsText(notice.details));
-        } else if (notice.kind == graphics::BackendStartNotice::Kind::RunningWithoutPanels) {
-            showLine(vulkannotice::withoutPanelsLine());
         }
     });
 }
@@ -91,8 +90,10 @@ void listenTo(graphics::VulkanNotices* notices) {
     static vulkannotice::Listener* listener = new vulkannotice::Listener(
         showLine,
         [](const vulkannotice::Dialog& dialog, const QString& details) {
-            // the one button closes Darkride; so does closing the dialog any other way
-            showDialog(dialog, details, []() { qApp->quit(); });
+            // the one button closes Darkride; so does closing the dialog any other way. The unsaved scripts are
+            // read now, as the dialog is made; the terrain still waiting is saved first, as at any quit
+            showDialog(vulkannotice::withUnsavedScripts(dialog, quitcheck::unsavedScriptNames()), details,
+                       []() { quitcheck::closeAfterSaving(); });
         },
         qApp);
     listener->listenTo(notices);

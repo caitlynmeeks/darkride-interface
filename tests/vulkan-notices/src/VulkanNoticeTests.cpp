@@ -13,6 +13,7 @@
 #include <QtTest/QtTest>
 
 #include "graphics/VulkanSetting.h"
+#include "ui/ShownName.h"
 #include "ui/VulkanNoticeText.h"
 
 QTEST_MAIN(VulkanNoticeTests)
@@ -116,4 +117,61 @@ void VulkanNoticeTests::testNothingWithoutASignal() {
     listener.listenTo(&notices);
     notices.noteShadersDrawnPlain(0);
     QCOMPARE(calls, 0);
+}
+
+// a name from a world is shown as one short plain line in quotes
+void VulkanNoticeTests::testShownName() {
+    const QChar open(0x201C), close(0x201D), ellipsis(0x2026);
+    QCOMPARE(shownname::plain("seat.js"), QString("seat.js"));
+    QCOMPARE(shownname::quoted("seat.js"), open + QString("seat.js") + close);
+    QCOMPARE(shownname::quoted(""), QString());
+    QCOMPARE(shownname::quoted(QString(" \n") + QChar(0x200B)), QString());   // nothing left to show
+
+    // a tag stays as written (the label is plain text); a line break and a tab part words; a direction override, a
+    // zero-width joiner and an escape character leave nothing behind
+    const QString odd = QString("<b>a</b>\nb\tc") + QChar(0x202E) + "d" + QChar(0x200D) + "e" + QChar(0x1b) + "[1m";
+    QCOMPARE(shownname::plain(odd), QString("<b>a</b> b cde [1m"));
+
+    // 300 characters with all of that: one line, capped, start and end kept around one ellipsis
+    const QString longName = odd + QString(300, 'x') + "name.js";
+    const QString cut = shownname::plain(longName);
+    QCOMPARE(cut.size(), shownname::MAX_LENGTH);
+    QCOMPARE(cut.count(ellipsis), 1);
+    QVERIFY(cut.startsWith("<b>a</b> b cde [1m"));
+    QVERIFY(cut.endsWith("name.js"));
+    for (const QChar c : cut) {
+        QVERIFY(c.isPrint());
+    }
+    QCOMPARE(shownname::plain(QString(shownname::MAX_LENGTH, 'y')), QString(shownname::MAX_LENGTH, 'y'));   // fits
+
+    // characters outside the first plane count as one each and are never cut in half
+    const QString face = QString(QChar(0xD83D)) + QChar(0xDE00);
+    QString faces;
+    for (int i = 0; i < 60; i++) {
+        faces += face;
+    }
+    const QString cutFaces = shownname::plain(faces);
+    QCOMPARE(int(cutFaces.toUcs4().size()), shownname::MAX_LENGTH);
+    QCOMPARE(cutFaces.count(face), shownname::MAX_LENGTH - 1);
+}
+
+// the closing dialogs' last sentence: one script named, several counted, none = the dialog as it was
+void VulkanNoticeTests::testUnsavedScriptsLine() {
+    const QChar open(0x201C), close(0x201D);
+    QCOMPARE(vulkannotice::unsavedScriptsLine({}), QString());
+    QCOMPARE(vulkannotice::unsavedScriptsLine({ "seat.js" }),
+             QString("Your changes to ") + open + "seat.js" + close + " since you last saved will be lost.");
+    QCOMPARE(vulkannotice::unsavedScriptsLine({ "seat.js", "door.js", "" }),
+             QString("Your changes to 3 scripts since you last saved will be lost."));
+    QCOMPARE(vulkannotice::unsavedScriptsLine({ "" }),
+             QString("Your changes to 1 scripts since you last saved will be lost."));   // as the quit question counts it
+
+    const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
+    const vulkannotice::Dialog same = vulkannotice::withUnsavedScripts(lost, {});
+    QCOMPARE(same.body, lost.body);
+    const vulkannotice::Dialog told = vulkannotice::withUnsavedScripts(lost, { "a\nb" });
+    QCOMPARE(told.title, lost.title);
+    QCOMPARE(told.button, lost.button);
+    QVERIFY(told.body.startsWith(lost.body + " Your changes to "));   // last, never first
+    QVERIFY(!told.body.contains('\n'));
 }

@@ -20,6 +20,7 @@
 #ifndef hifi_QuitCheck_h
 #define hifi_QuitCheck_h
 
+#include <QtCore/QStringList>
 #include <QtCore/QtGlobal>
 
 namespace quitcheck {
@@ -35,6 +36,14 @@ bool mayQuit();
 
 // File > Quit and Cmd+Q: the check, then the quit.
 void askThenQuit();
+
+// What a quit would lose of the Code panel: the names of the scripts with typing that isn't saved, read now.
+QStringList unsavedScriptNames();
+
+// A close the app can't avoid (its graphics are gone), from the person's click on that dialog's one button: the
+// terrain still waiting goes up as at any quit, then the app quits, saved or not. No question: there is no Cancel
+// to offer. What can't be saved (unsavedScriptNames) is said by the dialog before the click.
+void closeAfterSaving();
 
 // The app's Quit event (Application::event): true when it is a person's request from outside the app (the Dock's
 // Quit, another app asking it to quit), which the check sees before Qt closes any window. False for the system ending

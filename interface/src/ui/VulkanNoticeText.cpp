@@ -10,6 +10,8 @@
 
 #include "VulkanNoticeText.h"
 
+#include "ui/ShownName.h"
+
 #if DARKRIDE_VULKAN_SETTING
 
 namespace vulkannotice {
@@ -24,11 +26,6 @@ QString tickedLine() {
 
 QString untickedLine() {
     return QStringLiteral("The usual graphics (OpenGL) return the next time you start Darkride.");
-}
-
-QString withoutPanelsLine() {
-    return QStringLiteral("Drawing with Vulkan (experimental). The panels over the view and web pages in worlds "
-                          "don't show yet.");
 }
 
 QString shadersPlainLine() {
@@ -67,6 +64,24 @@ Dialog gpuLostDialog() {
     return { QStringLiteral("Graphics stopped working"),
              QStringLiteral("Darkride needs to close. Open it again to carry on with its usual graphics (OpenGL)."),
              QStringLiteral("Close Darkride") };
+}
+
+QString unsavedScriptsLine(const QStringList& names) {
+    if (names.isEmpty()) {
+        return QString();
+    }
+    // one script by its name, in quotes and as one plain short line (it can come from a world); several counted
+    const QString name = names.size() == 1 ? shownname::quoted(names.first()) : QString();
+    return QStringLiteral("Your changes to %1 since you last saved will be lost.")
+        .arg(!name.isEmpty() ? name : QStringLiteral("%1 scripts").arg(names.size()));
+}
+
+Dialog withUnsavedScripts(const Dialog& dialog, const QStringList& names) {
+    const QString line = unsavedScriptsLine(names);
+    if (line.isEmpty()) {
+        return dialog;
+    }
+    return { dialog.title, dialog.body + QChar(' ') + line, dialog.button };
 }
 
 QString detailsText(const QStringList& details) {

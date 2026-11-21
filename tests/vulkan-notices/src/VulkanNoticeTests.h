@@ -21,6 +21,8 @@ private slots:
     void testShadersLineOnceASession();
     void testGpuLostOnce();
     void testNothingWithoutASignal();
+    void testShownName();
+    void testUnsavedScriptsLine();
 };
 
 #endif // hifi_VulkanNoticeTests_h

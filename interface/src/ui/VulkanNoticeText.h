@@ -35,7 +35,6 @@ namespace vulkannotice {
 QString menuLabel();            // Developer > Render's item
 QString tickedLine();           // the small notice after a tick
 QString untickedLine();         // ... and after an untick
-QString withoutPanelsLine();    // a Vulkan run in a build whose panels aren't drawn in its view yet
 QString shadersPlainLine();     // a builder's shader drew plain
 
 // A failure's dialog: a short title, one sentence, the detail lines behind Details, and ONE button that names what
@@ -47,11 +46,17 @@ struct Dialog {
 };
 
 // The dialog of a start that asked for Vulkan and didn't get it. False for the kinds that have none (None, and
-// RunningWithoutPanels, which is a small notice: withoutPanelsLine).
+// RunningWithoutPanels, which says nothing: no build offers the box without its panels drawn).
 bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog);
 
 // The GPU was lost during a session: the app has to close.
 Dialog gpuLostDialog();
+
+// A dialog whose one button closes Darkride says, last in its body, what that loses: the Code panel's scripts with
+// typing that isn't saved (their names as the quit check gives them: one is named, several are counted). "" and the
+// dialog as it was when there are none. The terrain isn't named: it is saved before the app closes.
+QString unsavedScriptsLine(const QStringList& names);
+Dialog withUnsavedScripts(const Dialog& dialog, const QStringList& names);
 
 // The detail lines as one plain text: at most MAX_DETAIL_LINES lines of at most MAX_DETAIL_LINE_LENGTH characters,
 // control characters taken out (the lines carry text a driver supplies). Shown as plain text only.
