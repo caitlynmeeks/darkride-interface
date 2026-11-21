@@ -10,7 +10,11 @@
 
 #include "SettingKey.h"
 
+#include <QtCore/QReadLocker>
+#include <QtCore/QReadWriteLock>
+#include <QtCore/QSet>
 #include <QtCore/QStringList>
+#include <QtCore/QWriteLocker>
 
 namespace {
 // a tracking key no script needs
@@ -32,11 +36,38 @@ const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keep
                                     "previousAnimatedSnapStoryID", "Audio/Desktop/INPUT", "Audio/Desktop/OUTPUT",
                                     "Audio/VR/INPUT", "Audio/VR/OUTPUT", "io.darkride.peoplePanel.profile",
                                     "cacheDirectory", "savedAttachmentData", "window/namedLayouts",
-                                    "window/namedBuildLayouts", "startUpApp" };
+                                    "window/namedBuildLayouts", "startUpApp",
+                                    // how the app's own window comes up: its place and state, the display it
+                                    // shows on, the size it draws at (the person's own choices, kept by the app)
+                                    "WindowGeometry", "WindowState", "activeDisplayPlugin", "viewportResolutionScale" };
 const QStringList PROTECTED_PREFIXES { "RunningScripts/", "AddressManager/", "Start-Up Location/", "Avatar/", "Scripting/",
                                        "Settings/", "Developer/", "Darkride Options/", "private/", "Networking/",
-                                       "Account/", "AccountManager/", "FaceTracking/", "SDL2/", "OpenVR/" };
+                                       "Account/", "AccountManager/", "FaceTracking/", "SDL2/", "OpenVR/",
+                                       // the window's layout (its panels and tabs), and the ticks of the app's own
+                                       // menus, which the app keeps under each menu's title
+                                       "window/", "File/", "Edit/", "View/", "Build/", "Navigate/", "Tools/", "Help/",
+                                       "Display/" };
 const QStringList PROTECTED_SUFFIXES { "Location" };
+
+// The keys the app's own parts named while it runs (protectAppKey), as stored, in lower case. Scripts ask from their
+// own threads.
+QReadWriteLock appKeysLock;
+QSet<QString> appKeys;
+}
+
+void Setting::protectAppKey(const QString& key) {
+    const QString stored = normalizedKey(key).toLower();
+    if (stored.isEmpty()) {
+        return;
+    }
+    {
+        QReadLocker locker(&appKeysLock);
+        if (appKeys.contains(stored)) {
+            return;     // the usual case: a menu saves its ticks again and again
+        }
+    }
+    QWriteLocker locker(&appKeysLock);
+    appKeys.insert(stored);
 }
 
 QString Setting::normalizedKey(const QString& key) {
@@ -91,7 +122,8 @@ bool Setting::isProtected(const QString& key) {
             return true;
         }
     }
-    return false;
+    QReadLocker locker(&appKeysLock);
+    return appKeys.contains(setting.toLower());
 }
 
 bool Setting::refusedProtected(bool worldScript, bool heldToNetworkRule) {

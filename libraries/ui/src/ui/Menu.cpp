@@ -13,6 +13,7 @@
 #include <QShortcut>   // QtWidgets in Qt 5, QtGui in Qt 6
 
 #include <SettingHandle.h>
+#include <SettingKey.h>
 #include <shared/QtHelpers.h>
 
 #include "../VrMenu.h"
@@ -47,6 +48,8 @@ void Menu::loadAction(Settings& settings, QAction& action) {
         prefix += group;
         prefix += "/";
     }
+    // a tick is the person's own choice, kept by the app: the name it is kept under is the app's from here on
+    Setting::protectAppKey(prefix + action.text());
     if (action.isChecked() != settings.value(prefix + action.text(), action.isChecked()).toBool()) {
         action.trigger();
     }
@@ -58,6 +61,7 @@ void Menu::saveAction(Settings& settings, QAction& action) {
         prefix += group;
         prefix += "/";
     }
+    Setting::protectAppKey(prefix + action.text());
     settings.setValue(prefix + action.text(), action.isChecked());
 }
 
