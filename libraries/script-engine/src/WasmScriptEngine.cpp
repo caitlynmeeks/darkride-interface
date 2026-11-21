@@ -62,6 +62,7 @@ const QString WASM_SUFFIX = QStringLiteral("wasm");
 const QString JS_SUFFIX = QStringLiteral("js");
 const int MIN_TIMEOUT_FOR_COARSE_TIMER = 200;  // below this a Qt timer is made precise, as the QtScript engine does
 const int MAX_SCRIPT_QUITTING_TIME_MS = 500;
+const int MAX_TERMINATED_THREAD_WAIT_MS = 2000;  // for a terminated thread to be gone, before going on without it
 const int MAX_SCRIPT_ENDING_TIME_MS = 3000;  // for the scriptEnding handlers, before the modules are interrupted
 const int MAX_STOPPED_CALL_TIME_MS = 2000;   // of that, for a call a stop found running to finish; the handlers have the rest
 const int DEFAULT_SCRIPT_CALL_LIMIT_MS = 5000;  // a call into a JavaScript script, of the script's own time
@@ -1136,14 +1137,25 @@ void WasmScriptEngine::waitTillDoneRunning() {
         };
         // counted from the first stop: scripts stopped together, as at a quit, reach the deadline together, so the wait
         // on one after another adds nothing however many handlers are stuck
-        if (!waitServingCalls(endingTimeLeftMs())) {
+        bool stopped = waitServingCalls(endingTimeLeftMs());
+        if (!stopped) {
             interruptRunningCall();
-            if (!waitServingCalls(MAX_SCRIPT_QUITTING_TIME_MS)) {
-                qCWarning(scriptengine) << "WebAssembly script engine did not stop, terminating its thread:" << getFilename();
-                workerThread->terminate();
-            }
+            stopped = waitServingCalls(MAX_SCRIPT_QUITTING_TIME_MS);
         }
-        scriptInfoMessage("Script Engine has stopped:" + getFilename());
+        if (!stopped) {
+            qCWarning(scriptengine) << "WebAssembly script engine did not stop, terminating its thread:" << getFilename();
+            workerThread->terminate();
+            // terminate() only asks: the thread ends when the system gets to it, and until then it can still run. The
+            // caller goes on to take apart what the script used, so the thread is waited for here; no calls are served
+            // for it any more. The wait has an end, so a thread the system can't end doesn't hold the quit for ever.
+            stopped = workerThread->wait(MAX_TERMINATED_THREAD_WAIT_MS);
+        }
+        if (stopped) {
+            scriptInfoMessage("Script Engine has stopped:" + getFilename());
+        } else {
+            qCWarning(scriptengine) << "WebAssembly script engine's thread is still running" << MAX_TERMINATED_THREAD_WAIT_MS
+                                    << "ms after it was terminated; going on without it:" << getFilename();
+        }
     }
 }
 
