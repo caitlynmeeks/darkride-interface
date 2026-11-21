@@ -15,8 +15,34 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QStringList>
 
+#if DARKRIDE_VULKAN_BACKEND
 #include <vk/Loader.h>
 #include <gpu/vk/VKCompiledIn.h>
+#else
+#include <cstdio>
+#endif
+
+// The build option "this build can run Vulkan", written into the program file in BOTH states (as VulkanSetting.cpp
+// does for the setting's option), so the package step reads a positive answer either way and refuses a program that
+// shows neither. Nothing reads it while the app runs.
+extern "C" {
+#if defined(_MSC_VER)
+#pragma comment(linker, "/include:darkrideBuildSwitchVulkanBackend")
+extern const char darkrideBuildSwitchVulkanBackend[];
+#if DARKRIDE_VULKAN_BACKEND
+const char darkrideBuildSwitchVulkanBackend[] = "DARKRIDE-BUILD-SWITCH VULKAN_BACKEND=1";
+#else
+const char darkrideBuildSwitchVulkanBackend[] = "DARKRIDE-BUILD-SWITCH VULKAN_BACKEND=0";
+#endif
+#else
+extern const char darkrideBuildSwitchVulkanBackend[];
+#if DARKRIDE_VULKAN_BACKEND
+__attribute__((used)) const char darkrideBuildSwitchVulkanBackend[] = "DARKRIDE-BUILD-SWITCH VULKAN_BACKEND=1";
+#else
+__attribute__((used)) const char darkrideBuildSwitchVulkanBackend[] = "DARKRIDE-BUILD-SWITCH VULKAN_BACKEND=0";
+#endif
+#endif
+}
 
 namespace {
 
@@ -49,6 +75,16 @@ void graphics::chooseBackend(const QString& asked) {
         return;
     }
 
+#if !DARKRIDE_VULKAN_BACKEND
+    // Vulkan asked of a build that cannot run it: refused here, the one place the asking is read (the start option
+    // and the DARKRIDE_GRAPHICS_BACKEND variable both arrive as "asked"). One fixed sentence, to the terminal and
+    // the log, never a dialog; no Vulkan library is looked for.
+    static const char* const REFUSAL = "Vulkan isn't part of this build, so Darkride is using its usual graphics (OpenGL).";
+    fprintf(stderr, "%s\n", REFUSAL);
+    choiceLine() = QStringLiteral("Graphics backend: OpenGL (Vulkan asked; not part of this build)");
+    qInfo().noquote() << REFUSAL;
+    qInfo().noquote() << choiceLine();
+#else
     // Vulkan asked. This step's whole answer: is there a Vulkan library, and which GPU would it be. No device is
     // created and no window is touched; the instance is destroyed again inside the probe.
     QElapsedTimer timer;
@@ -77,4 +113,5 @@ void graphics::chooseBackend(const QString& asked) {
     }
     choiceLine() = line;
     qInfo().noquote() << line;
+#endif
 }
