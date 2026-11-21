@@ -327,6 +327,38 @@ static LiveShaders& live() {
 
 static std::atomic<uint64_t> nextSerial { 1 };
 
+static std::atomic<uint32_t> builderTextShaders { 0 };
+static std::atomic<uint32_t> otherTextShaders { 0 };
+
+TextShader gpu::vk::textShaderKind(const Shader::Source& source) {
+    static const std::string VERSION_KEY { "//PROCEDURAL_VERSION" };
+    static const std::string BLOCK_KEY { "//PROCEDURAL_BLOCK" };
+    static const char* const VERSION_LINES[] = {
+        "#define PROCEDURAL_V1", "#define PROCEDURAL_V2", "#define PROCEDURAL_V3", "#define PROCEDURAL_V4",
+    };
+    if (source.replacements.empty()) {
+        return TextShader::BUILD;
+    }
+    if (source.replacements.size() == 1) {
+        const auto& only = *source.replacements.begin();
+        if (only.first == VERSION_KEY) {
+            for (const char* line : VERSION_LINES) {
+                if (only.second == line) {
+                    return TextShader::BUILD;   // nothing of a builder in it
+                }
+            }
+        }
+    }
+    return source.replacements.count(BLOCK_KEY) ? TextShader::BUILDER_TEXT : TextShader::OTHER_TEXT;
+}
+
+TextShaderCounts gpu::vk::textShaderCounts() {
+    TextShaderCounts counts;
+    counts.builderText = builderTextShaders.load(std::memory_order_relaxed);
+    counts.otherText = otherTextShaders.load(std::memory_order_relaxed);
+    return counts;
+}
+
 VKShader::VKShader(const vkutil::Context& context) : context(context), serial(nextSerial++) {}
 
 uint64_t VKShader::serialOf(const Shader& shader) {
@@ -412,6 +444,17 @@ const VKShader* VKShader::sync(const vkutil::Context& context, const Shader& sha
     }
     made->hold = std::make_shared<ModuleHold>(context.device, module);
     made->module = module;
+    // A shader made from text has just been given its template's build module (see TextShader): counted once a
+    // shader object, and said once for the process. No text of the shader is read, kept or printed.
+    const TextShader kind = textShaderKind(shader.getSource());
+    if (kind != TextShader::BUILD) {
+        const uint32_t before = (kind == TextShader::BUILDER_TEXT ? builderTextShaders : otherTextShaders)++;
+        if (before == 0) {
+            vkutil::logLine(kind == TextShader::BUILDER_TEXT
+                ? "a shader material's own code is not compiled in the Vulkan view: its surfaces are drawn with the plain material (said once; counted)"
+                : "a shader with text put in at run time is not compiled in the Vulkan view: it is drawn as its build shader (said once; counted)");
+        }
+    }
     {
         std::lock_guard<std::mutex> guard(live().mutex);
         live().list.push_back(made);

@@ -78,6 +78,19 @@ struct ModuleHold {
     VkShaderModule module;
 };
 
+// A shader made from text (its source carries replacements: a shader material's own code, a debug view's) is NOT
+// compiled in the Vulkan view at this step: it gets the build's module of its template, so it draws as the template
+// draws with nothing put in. What a source is, read from the source alone:
+enum class TextShader : uint8_t {
+    BUILD,          // no replacement, or only the engine's own version line (one of its four): the build's module IS its module
+    BUILDER_TEXT,   // it carries a builder's code (the //PROCEDURAL_BLOCK key): drawn with the plain template
+    OTHER_TEXT,     // any other replacement (a debug view's text, a version line that is not the engine's): the same
+};
+TextShader textShaderKind(const Shader::Source& source);
+// shaders given a module so far that were drawn plain in place of their text, by kind (any thread may read)
+struct TextShaderCounts { uint32_t builderText { 0 }; uint32_t otherText { 0 }; };
+TextShaderCounts textShaderCounts();
+
 class VKShader : public GPUObject {
 public:
     // The shader's module, made on first ask. A shader that can't have one is remembered as failed (and logged) so
