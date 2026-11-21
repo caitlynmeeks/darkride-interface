@@ -114,3 +114,13 @@ void VulkanEnvironmentTests::testTheClearing() {
 void VulkanEnvironmentTests::testTheMacLibraryName() {
     QCOMPARE(QByteArray(macLibraryName()), sdkLoaderBuild() ? QByteArray("libvulkan.1.dylib") : QByteArray("libMoltenVK.dylib"));
 }
+
+// The library's own file says which shape it was compiled in, and sdkLoaderBuild() answers from that text.
+void VulkanEnvironmentTests::testTheLibraryNamesItsShape() {
+    const QByteArray marker(sdkLoaderMarker());
+    QCOMPARE(marker, sdkLoaderBuild() ? QByteArray("DARKRIDE-BUILD-SWITCH VK_LIBRARY_SDK_LOADER=1")
+                                      : QByteArray("DARKRIDE-BUILD-SWITCH VK_LIBRARY_SDK_LOADER=0"));
+    // not the program's own line: a search for that one must not find this one
+    QVERIFY(!marker.contains("VULKAN_SDK_LOADER"));
+}
+

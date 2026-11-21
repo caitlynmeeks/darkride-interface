@@ -32,6 +32,10 @@ bool isVulkanVariableName(const char* name, size_t length, bool caseBlind);
 // This library was compiled in the test shape (DARKRIDE_VULKAN_SDK_LOADER=1).
 bool sdkLoaderBuild();
 
+// The text this library's file carries for that: "DARKRIDE-BUILD-SWITCH VK_LIBRARY_SDK_LOADER=0" (product) or "=1"
+// (test shape). A package or test check reads it from the file with `strings`; sdkLoaderBuild() answers from it.
+const char* sdkLoaderMarker();
+
 // The first statement of main(), on the main thread, before any other thread exists (removing a variable races
 // another thread's read of the environment). Product shape: removes every VK_ / MVK_ name, walks again, and sets
 // the flag only when that second walk finds none. Test shape: removes nothing and sets the flag. A second call does

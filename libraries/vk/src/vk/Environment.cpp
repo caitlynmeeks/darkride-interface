@@ -37,6 +37,30 @@ extern char** environ;
 #include <string>
 #include <vector>
 
+// The shape this LIBRARY was compiled in, written into the library's own file in BOTH states, so a check that holds
+// only the library (a shared libtivoli-vk on the Mac and Linux) reads a positive "=0" and refuses "=1" or neither.
+// The app's program file carries its own "VULKAN_SDK_LOADER" line (GraphicsBackendChoice.cpp); this one has another
+// name on purpose: where the library is linked into the program (Windows) both lines stand in one file, and each
+// still says which code it speaks for. sdkLoaderBuild() answers from this text.
+extern "C" {
+#if defined(_MSC_VER)
+#pragma comment(linker, "/include:darkrideBuildSwitchVkLibrarySdkLoader")
+extern const char darkrideBuildSwitchVkLibrarySdkLoader[];
+#if DARKRIDE_VULKAN_SDK_LOADER
+const char darkrideBuildSwitchVkLibrarySdkLoader[] = "DARKRIDE-BUILD-SWITCH VK_LIBRARY_SDK_LOADER=1";
+#else
+const char darkrideBuildSwitchVkLibrarySdkLoader[] = "DARKRIDE-BUILD-SWITCH VK_LIBRARY_SDK_LOADER=0";
+#endif
+#else
+extern const char darkrideBuildSwitchVkLibrarySdkLoader[];
+#if DARKRIDE_VULKAN_SDK_LOADER
+__attribute__((used)) const char darkrideBuildSwitchVkLibrarySdkLoader[] = "DARKRIDE-BUILD-SWITCH VK_LIBRARY_SDK_LOADER=1";
+#else
+__attribute__((used)) const char darkrideBuildSwitchVkLibrarySdkLoader[] = "DARKRIDE-BUILD-SWITCH VK_LIBRARY_SDK_LOADER=0";
+#endif
+#endif
+}
+
 namespace vkutil {
 
 namespace {
@@ -152,7 +176,12 @@ bool isVulkanVariableName(const char* name, size_t length, bool caseBlind) {
 }
 
 bool sdkLoaderBuild() {
-    return DARKRIDE_VULKAN_SDK_LOADER != 0;
+    // read from the marker itself, so the answer and the text in the file cannot differ
+    return sdkLoaderMarker()[sizeof(darkrideBuildSwitchVkLibrarySdkLoader) - 2] == '1';
+}
+
+const char* sdkLoaderMarker() {
+    return darkrideBuildSwitchVkLibrarySdkLoader;
 }
 
 int countVulkanVariables() {

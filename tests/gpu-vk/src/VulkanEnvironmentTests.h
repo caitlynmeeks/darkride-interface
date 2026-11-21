@@ -23,6 +23,7 @@ private slots:
     void testWhichNamesAreVulkanNames();
     void testTheClearing();
     void testTheMacLibraryName();
+    void testTheLibraryNamesItsShape();
 };
 
 #endif // hifi_VulkanEnvironmentTests_h
