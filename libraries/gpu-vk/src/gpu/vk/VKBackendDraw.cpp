@@ -198,6 +198,7 @@ VkDeviceSize VKBackend::scratchWrite(const void* data, VkDeviceSize size, VkDevi
     alignment = std::max<VkDeviceSize>(alignment, 1);
     const VkDeviceSize offset = (_scratchUsed + alignment - 1) / alignment * alignment;
     if (!_scratch.mapped || offset + size > _scratch.size) {
+        ++_drawStats.frameMemoryFull;
         return NO_OFFSET;
     }
     memcpy((uint8_t*)_scratch.mapped + offset, data, size);
@@ -1145,8 +1146,15 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
                 ++_drawStats.constantsWritten;
             }
         }
-        const VkDeviceSize offset = _input.defaultsOffset == NO_OFFSET ? 0 : _input.defaultsOffset;
-        const VkBuffer handle = _input.defaultsOffset == NO_OFFSET ? _zeros.buffer : _scratch.buffer;
+        if (_input.defaultsOffset == NO_OFFSET) {
+            // no room in the frame's memory for the block: the draw is left out, never sent reading zeros in the
+            // constants' place (a wrong colour), as a group whose instance list has no room is left out
+            ++_drawStats.constantsNotWritten;
+            ++_drawStats.notIssued;
+            return false;
+        }
+        const VkDeviceSize offset = _input.defaultsOffset;
+        const VkBuffer handle = _scratch.buffer;
         vkCmdBindVertexBuffers(_commands, (uint32_t)object.defaultsBinding, 1, &handle, &offset);
     }
     if (object.drawCallInfoBinding >= 0) {

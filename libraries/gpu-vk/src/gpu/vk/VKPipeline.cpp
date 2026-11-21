@@ -1159,7 +1159,17 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
         const Stream::Attribute* fed = nullptr;
         if (key.format) {
             const auto found = key.format->getAttributes().find((Stream::Slot)location);
-            if (found != key.format->getAttributes().end() && found->second._channel < VKPipelineObject::MAX_CHANNELS) {
+            if (found != key.format->getAttributes().end()) {
+                if (found->second._channel >= VKPipelineObject::MAX_CHANNELS) {
+                    // fed from a channel past the backend's table: data that cannot be bound. A refusal like the
+                    // three below (the pipeline is NOT made), never the constants in the data's place. Never expected.
+                    if (++_counts.refusedByVertexFormat <= LINES_A_KIND) {
+                        vkutil::logLine("pipeline REFUSED for a vertex input (not made): %.96s + %.96s: input %u is fed from channel %u, "
+                                        "past the %u the backend binds", vertexName.c_str(), pixelName.c_str(), location,
+                                        (unsigned)found->second._channel, (unsigned)VKPipelineObject::MAX_CHANNELS);
+                    }
+                    return object;
+                }
                 fed = &found->second;
             }
         }

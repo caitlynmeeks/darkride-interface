@@ -103,6 +103,10 @@ public:
         uint32_t constantsWritten { 0 }, constantsReused { 0 };
         // drawIndexedInstances left out because the batch's instance lists did not fit this frame's memory
         uint32_t instanceListsNotWritten { 0 };
+        // Never expected (pass line 0 in every log). Writes the frame's memory had no room for (every scratchWrite
+        // that handed back no offset), and draws left out because their constants block was one of them
+        uint32_t frameMemoryFull { 0 };
+        uint32_t constantsNotWritten { 0 };
     };
     const DrawStats& getDrawStats() const { return _drawStats; }
     // for looking into a frame: the first colour texture of a framebuffer of this name that was drawn or copied to
