@@ -94,8 +94,9 @@ public:
     // Test.tracePresents / Test.takePresentTrace, with OpenGLDisplayPlugin's sample fields. Two fields differ in
     // meaning on this path, and every result that quotes them says so: swapUsecs is the WHOLE hand-over (the
     // frame's submit to the GPU and the present call; neither waits for the display unless the swapchain's mode
-    // does), and gpuMs is the figure the governor is handed (an EARLIER frame's GPU time, averaged; 0 where the
-    // device has no GPU timer, which the start line says).
+    // does), and gpuMs is the figure the governor is handed (EARLIER NEW frames' GPU time, averaged: batches,
+    // composite and the copy to the window, where OpenGL's spans the batches only; 0 where the device has no GPU
+    // timer, which the start line says).
     void setPresentTracing(bool on) override;
     std::vector<PresentSample> takePresentTrace() override;
     int getRequiredThreadCount() const override { return 1; }
@@ -162,9 +163,10 @@ private:
     std::atomic<bool> _pacing { false };   // activated: the paced period is reported upward
 
     // THE GOVERNOR'S GPU FIGURE (notePresentCost's second argument; RefreshRateController and RefreshRateManager
-    // are unchanged). Present thread only. On a device with GPU timestamps: the whole frame's timestamp pair, a
-    // moving average over 8 readings (the window of the OpenGL path's range timer, gpu/Query.h), read without a
-    // wait, so an earlier frame's. On a device without: see governorGpuMs in the .cpp.
+    // are unchanged). Present thread only. On a device with GPU timestamps: the whole frame's timestamp pair, NEW
+    // FRAMES ONLY (a held frame's present only composites), a moving average over 8 readings (the window of the
+    // OpenGL path's range timer, gpu/Query.h), read without a wait, so an earlier frame's. On a device without:
+    // see governorGpuMs in the .cpp (0 = "no reading").
     MovingAverage<float, 8> _gpuAverage;
     bool _gpuAverageHasSample { false };
     float _lastMadeWaitFigureMs { 0.0f };   // no timestamps: submit to finished, from a wait that was really made
@@ -176,6 +178,8 @@ private:
         uint64_t presents { 0 }, newFrames { 0 }, notDrawn { 0 };
         uint64_t waitsOverOneMs { 0 };
         float longestWaitMs { 0.0f };
+        uint64_t acquiresOverOneMs { 0 };   // the swapchain's next image, waited for inside the clocked work
+        float longestAcquireMs { 0.0f };
         uint64_t submitsOverThreeMs { 0 };
         float longestSubmitMs { 0.0f };
         uint64_t frameMemoryFull { 0 }, constantsNotWritten { 0 }, instanceListsNotWritten { 0 };

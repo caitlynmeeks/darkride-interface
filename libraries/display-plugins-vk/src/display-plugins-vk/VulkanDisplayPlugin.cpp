@@ -19,6 +19,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 #include <QtCore/QCoreApplication>
@@ -103,6 +104,12 @@ const char* presentModeWords(VkPresentModeKHR mode) {
 [[noreturn]] void deviceLost(const char* where, VkResult result) {
     qCCritical(displayPlugins) << "Vulkan view: DEVICE LOST at" << where << "(result" << (int)result
                                << "): the client ends here (exit 44). Run nothing further; send this log.";
+    // std::_Exit flushes nothing, and the log FILE is written by a thread of its own (FileLogger's queue): the line
+    // above may not reach it. So the same words go to the terminal, flushed, where a runner's capture reads them.
+    // (The commit that gives the "picture lost" dialogs a sender replaces this exit.)
+    fprintf(stderr, "Vulkan view: DEVICE LOST at %s (result %d): the client ends here (exit 44).\n", where, (int)result);
+    fflush(stdout);
+    fflush(stderr);
     std::_Exit(44);
 }
 
@@ -130,11 +137,16 @@ public:
     bool start(QWindow* window, gpu::ViewWindowHooks& hooks, std::string& error);
     const vkutil::Context& context() const { return _context; }
     bool started() const { return _started; }
-    bool frameInFlight() const { return _frameInFlight; }
+    bool frameInFlight() {
+        std::lock_guard<std::mutex> lock(_mutex);
+        return _frameInFlight;
+    }
 
     // Present thread: THE ONE WAIT for the frame handed over last (so its command buffers and the backend's
     // per-frame memory can be used again). Bounded: 2 s, then asked again at the next present and counted. Returns
     // the milliseconds it took. On success the frame is noted finished (gpu::vk::noteFrameFinished, site 1 of 2).
+    // Takes the view's mutex for the whole call: the main thread's swapchain change (windowGoing, windowCame) reads
+    // and writes the same flag and fence under it, and is not always under the global view-change lock.
     float waitForLastFrame();
     bool lastWaitFoundDone { true };   // the frame was finished already when asked: no wait was made
     float lastStatusMs { 0.0f };       // the status read
@@ -143,6 +155,7 @@ public:
     // moment (a measure when the wait was made, an upper bound when it was found done); cleared by the reader
     bool finishFresh { false };
     float finishMs { 0.0f };
+    bool finishWasNew { false };       // that frame executed a NEW gpu frame (a held frame's present only composites)
 
     // Present thread: takes the lock, the swapchain's next image and begins both command buffers; false when
     // there is nothing to draw to now (no surface, no size, the image not ready, a begin refused), with the lock
@@ -155,7 +168,9 @@ public:
     // window's image, the frame handed to the GPU and the image to the display; lets the lock go. frameNumber is
     // gpu::vk::frameNumber() of the frame just recorded. Returns the microseconds of the WHOLE hand-over (the
     // submit and the present call); the two are also kept apart below.
-    uint32_t endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber);
+    // executedNewFrame: this present executed a new gpu frame (false: a held frame, composited again);
+    // traceFrame: the frame trace's record of the frame shown (0: none). Both are kept for the frame's GPU time.
+    uint32_t endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber, bool executedNewFrame, uint64_t traceFrame);
     // present thread, before endFrame: this frame's picture is also copied to memory the CPU reads (a snapshot)
     void wantReadback() { _readbackWanted = true; }
     // present thread, after that endFrame: waits for the frame and gives the picture, top row first, at the
@@ -169,17 +184,25 @@ public:
     // own, both inside the ONE submit (no gap for the CPU's feed, no swapchain wait inside), read at the next
     // beginFrame, when that frame's fence has signalled: the read never waits. A trend figure, not an absolute:
     // it rises when the card clocks down at a low rate, and MoltenVK's timestamps read low.
+    // NEW FRAMES ONLY: the pair of a present that only composited a held frame again is not read (counted). The
+    // OpenGL path's timer sits inside executeFrame, which a held present never calls; a figure that took repeats
+    // would read the GPU lighter exactly when frames are held.
     bool frameTimerOn() const { return _frameTimer != VK_NULL_HANDLE; }
     bool frameGpuFresh { false };       // a new reading since the reader last looked
     float lastFrameGpuMs { 0.0f };
+    uint64_t frameGpuTraceFrame { 0 };  // the frame trace's record of the frame that reading is of (0: none)
 
     // plain counts since the start
     uint32_t swapchainsMade { 0 }, swapchainsRefused { 0 };
     uint64_t imagesNotReady { 0 }, blackFrames { 0 }, framesNotFinishedInTime { 0 };
     uint64_t beginFailures { 0 }, submitFailures { 0 }, presentFailures { 0 };
-    uint64_t frameGpuNotReady { 0 }, frameGpuZero { 0 };
+    uint64_t frameGpuNotReady { 0 }, frameGpuZero { 0 }, frameGpuOfHeldFrames { 0 };
+    uint64_t deviceWaits { 0 };             // vkDeviceWaitIdle before a swapchain change (unbounded by Vulkan's own rule)
+    float longestDeviceWaitMs { 0.0f };
+    uint64_t acquireSemaphoresNotMade { 0 };
 
 private:
+    float waitForLastFrameLocked();
     void windowGoing();
     void windowCame(QWindow* window);
     bool makeSurface(QWindow* window, std::string& error);
@@ -214,6 +237,8 @@ private:
     VkFence _done { VK_NULL_HANDLE };
     bool _frameInFlight { false };
     uint64_t _inFlightFrame { 0 };        // the backend's number of the frame in flight
+    bool _inFlightWasNew { false };       // the frame handed over last executed a new gpu frame
+    uint64_t _inFlightTraceFrame { 0 };   // and its record in the frame trace
     uint64_t _lastHandedOverFrame { 0 };  // the newest frame ever handed to the GPU (0: none yet)
     int64_t _submittedAtNs { 0 };
     uint32_t _imageIndex { 0 };
@@ -252,8 +277,14 @@ bool VulkanView::makeAcquireSemaphore() {
         _acquired = VK_NULL_HANDLE;
     }
     VkSemaphoreCreateInfo semaphoreInfo { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+    if (vkCreateSemaphore(_context.device, &semaphoreInfo, nullptr, &_acquired) != VK_SUCCESS) {
+        // none now: "spent" stays as it was, and the next swapchain change asks again (dropSwapchain, reached every
+        // half second through ensureSwapchain while there is none)
+        _acquired = VK_NULL_HANDLE;
+        return false;
+    }
     _acquiredSpent = false;
-    return vkCreateSemaphore(_context.device, &semaphoreInfo, nullptr, &_acquired) == VK_SUCCESS;
+    return true;
 }
 
 bool VulkanView::start(QWindow* window, gpu::ViewWindowHooks& hooks, std::string& error) {
@@ -374,7 +405,12 @@ void VulkanView::dropSwapchain() {
     if (_context.device == VK_NULL_HANDLE) {
         return;
     }
+    // Unbounded by Vulkan's own rule: a GPU that never answers holds this thread here (the main thread at a window
+    // change, the present thread at a resize), under the view's mutex. Counted, with the longest, for the end line.
+    const int64_t waitStart = steadyNs();
     const VkResult idle = vkDeviceWaitIdle(_context.device);
+    ++deviceWaits;
+    longestDeviceWaitMs = std::max(longestDeviceWaitMs, (float)(steadyNs() - waitStart) / 1.0e6f);
     if (idle != VK_SUCCESS) {
         // lost, or the device could not answer: either way no frame is known finished and nothing may be destroyed
         deviceLost("the wait before a swapchain change", idle);
@@ -387,11 +423,12 @@ void VulkanView::dropSwapchain() {
         gpu::vk::noteFrameFinished(_lastHandedOverFrame);
     }
     if (_frameInFlight) {
-        vkResetFences(_context.device, 1, &_done);
+        const VkResult reset = vkResetFences(_context.device, 1, &_done);
+        if (reset != VK_SUCCESS) {
+            // a fence left signalled would pass the next frame as finished before it ran: as a failed device wait
+            deviceLost("the fence's reset before a swapchain change", reset);
+        }
         _frameInFlight = false;
-    }
-    if (_acquiredSpent && !makeAcquireSemaphore()) {
-        qCWarning(displayPlugins) << "Vulkan view: the semaphore for the next image could not be made again";
     }
     for (VkSemaphore semaphore : _rendered) {
         if (semaphore != VK_NULL_HANDLE) {
@@ -401,6 +438,14 @@ void VulkanView::dropSwapchain() {
     _rendered.clear();
     _swapchain.destroy(_context);
     _swapchainStale = true;
+    // AFTER the swapchain whose acquire may have signalled it is gone: the semaphore for the next image is made
+    // anew when it may hold a signal nothing will take, and made when there is none (an earlier try failed).
+    if ((_acquiredSpent || _acquired == VK_NULL_HANDLE) && !makeAcquireSemaphore()) {
+        if (acquireSemaphoresNotMade++ == 0) {
+            qCWarning(displayPlugins) << "Vulkan view: the semaphore for the next image could not be made; said once,"
+                                         " asked again every half second and counted. Nothing is drawn until it is.";
+        }
+    }
 }
 
 void VulkanView::windowGoing() {
@@ -427,7 +472,8 @@ void VulkanView::windowCame(QWindow* window) {
 }
 
 bool VulkanView::ensureSwapchain(const glm::uvec2& wantedPixels) {
-    if (_surface == VK_NULL_HANDLE || _acquired == VK_NULL_HANDLE || wantedPixels.x == 0 || wantedPixels.y == 0) {
+    // (no semaphore for the next image is NOT an answer here: dropSwapchain below makes it again, every half second)
+    if (_surface == VK_NULL_HANDLE || wantedPixels.x == 0 || wantedPixels.y == 0) {
         return false;
     }
     if (_swapchain.swapchain != VK_NULL_HANDLE && !_swapchainStale && wantedPixels == _wantedAtCreate) {
@@ -453,7 +499,6 @@ bool VulkanView::ensureSwapchain(const glm::uvec2& wantedPixels) {
     _swapchain.unsyncedOrder = vkutil::UnsyncedOrder::MailboxFirst;
     _swapchain.wantedImagesWithMailbox = 3;
 #endif
-    const int64_t createStartNs = steadyNs();
     if (!_swapchain.create(_context, _surface, { wantedPixels.x, wantedPixels.y }, true, error)) {
         if (swapchainsRefused++ == 0) {
             qCWarning(displayPlugins) << "Vulkan view: no swapchain (said once; asked again every half second and counted):" << error.c_str();
@@ -493,7 +538,7 @@ bool VulkanView::ensureSwapchain(const glm::uvec2& wantedPixels) {
         << presentModeWords(_swapchain.presentMode)
         << (mailboxMayWait ? "; with fewer than 3 images the next image may be waited for, as under FIFO" : "")
         << "; made by the " << (_inStart ? "start" : "present thread") << " in "
-        << (double)(steadyNs() - createStartNs) / 1.0e6 << " ms";
+        << (double)(steadyNs() - now) / 1.0e6 << " ms, the device wait before it included";
     return true;
 }
 
@@ -509,9 +554,8 @@ void VulkanView::makeFrameTimer() {
     if (bits == 0 || vkCreateQueryPool(_context.device, &info, nullptr, &_frameTimer) != VK_SUCCESS) {
         _frameTimer = VK_NULL_HANDLE;
         // (this branch has run on no device so far: the Mac and both of the laptop's cards have timestamps)
-        qCWarning(displayPlugins) << "Vulkan view: no GPU timer on this device (no timestamps on the queue, or no query pool)."
-            " The refresh governor is handed the time from a frame's hand-over to finding it finished instead, which"
-            " reads high: after a heavy spot this device can stay at half rate longer than one with a GPU timer would";
+        qCWarning(displayPlugins) << "Vulkan view: no GPU timer on this device (no timestamps on the queue, or no query pool):"
+            " the governor's GPU test is off except for 30 s after a frame was really waited for";
         return;
     }
     _frameTimerMask = bits >= 64 ? ~0ULL : ((1ULL << bits) - 1);
@@ -526,6 +570,10 @@ void VulkanView::readFrameTimer() {
         return;
     }
     _frameTimerWritten = false;
+    if (!_inFlightWasNew) {
+        ++frameGpuOfHeldFrames;   // a held frame composited again: not the frame's GPU time, not read
+        return;
+    }
     uint64_t results[4] {};   // a value and its availability, twice
     const VkResult got = vkGetQueryPoolResults(_context.device, _frameTimer, 0, 2, sizeof(results), results, 2 * sizeof(uint64_t),
                                                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
@@ -538,10 +586,16 @@ void VulkanView::readFrameTimer() {
         ++frameGpuZero;
     }
     lastFrameGpuMs = (float)((double)ticks * _frameTimerPeriodNs / 1.0e6);
+    frameGpuTraceFrame = _inFlightTraceFrame;
     frameGpuFresh = true;
 }
 
 float VulkanView::waitForLastFrame() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return waitForLastFrameLocked();
+}
+
+float VulkanView::waitForLastFrameLocked() {
     lastStatusMs = 0.0f;
     lastWaitMs = 0.0f;
     if (!_frameInFlight) {
@@ -578,14 +632,19 @@ float VulkanView::waitForLastFrame() {
     // SITE 1 OF 2: this frame's own fence came back with success
     gpu::vk::noteFrameFinished(_inFlightFrame);
     finishMs = (float)(steadyNs() - _submittedAtNs) / 1.0e6f;
+    finishWasNew = _inFlightWasNew;
     finishFresh = true;
-    vkResetFences(_context.device, 1, &_done);
+    const VkResult reset = vkResetFences(_context.device, 1, &_done);
+    if (reset != VK_SUCCESS) {
+        deviceLost("the last frame's fence's reset", reset);   // as in dropSwapchain
+    }
     _frameInFlight = false;
     return lastStatusMs + lastWaitMs;
 }
 
 bool VulkanView::beginFrame(const glm::uvec2& wantedPixels) {
     _mutex.lock();
+    lastAcquireUs = 0;   // this present's, or none asked
     // once: the size the present thread's first frame asks for beside the swapchain it finds, BEFORE
     // ensureSwapchain looks: equal = the start's swapchain is the one the first frame draws to
     if (!_firstFrameSaid && wantedPixels.x != 0 && wantedPixels.y != 0) {
@@ -644,7 +703,7 @@ bool VulkanView::beginFrame(const glm::uvec2& wantedPixels) {
     return true;
 }
 
-uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber) {
+uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber, bool executedNewFrame, uint64_t traceFrame) {
     const VkImage windowImage = _swapchain.images[_imageIndex];
     vkutil::changeLayout(_commands, windowImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     _readbackTaken = false;
@@ -713,6 +772,8 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber)
         _frameInFlight = true;
         _inFlightFrame = frameNumber;
         _lastHandedOverFrame = frameNumber;
+        _inFlightWasNew = executedNewFrame;
+        _inFlightTraceFrame = traceFrame;
         _submittedAtNs = afterSubmit;
         _frameTimerWritten = _frameTimer != VK_NULL_HANDLE;
         VkPresentInfoKHR present { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
@@ -756,11 +817,12 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber)
 }
 
 QImage VulkanView::takeReadback() {
+    std::lock_guard<std::mutex> lock(_mutex);   // as waitForLastFrame: the flag and the fence are the main thread's too
     if (!_readbackTaken) {
         return QImage();
     }
     _readbackTaken = false;
-    waitForLastFrame();
+    waitForLastFrameLocked();
     if (_frameInFlight || !_readback.mapped || _readbackExtent.width == 0 || _readbackExtent.height == 0) {
         return QImage();
     }
@@ -768,7 +830,7 @@ QImage VulkanView::takeReadback() {
     // by the conversion owns its bytes, so the buffer can be written again by a later snapshot
     QImage stored(reinterpret_cast<const uchar*>(_readback.mapped), (int)_readbackExtent.width, (int)_readbackExtent.height,
                   (int)_readbackExtent.width * 4, QImage::Format_RGBA8888);
-    return stored.mirrored(false, true).convertToFormat(QImage::Format_ARGB32);
+    return stored.flipped(Qt::Vertical).convertToFormat(QImage::Format_ARGB32);
 }
 
 // A fixed set of samples for the diagnostics' 10 s lines: no allocation after it is made; what does not fit is
@@ -952,7 +1014,7 @@ bool VulkanDisplayPlugin::activate() {
         auto& cursorManager = Cursor::Manager::instance();
         for (const auto iconId : cursorManager.registeredIcons()) {
             auto& cursorData = _cursorsData[iconId];
-            QImage image = QImage(cursorManager.getIconImage(iconId)).mirrored().convertToFormat(QImage::Format_RGBA8888);
+            QImage image = QImage(cursorManager.getIconImage(iconId)).flipped(Qt::Vertical).convertToFormat(QImage::Format_RGBA8888);
             cursorData.image = image;
             cursorData.size = toGlm(image.size());
         }
@@ -1191,11 +1253,16 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", frames not begun " << view.beginFailures
         << ", frames not handed over " << view.submitFailures
         << ", pictures not handed to the display " << view.presentFailures
+        << ", the semaphore for the next image not made " << view.acquireSemaphoresNotMade
         << ". ALSO: swapchains made " << view.swapchainsMade << " (refused " << view.swapchainsRefused
         << "), images not ready " << view.imagesNotReady
         << ", waits for the last frame over 1 ms " << _counts.waitsOverOneMs << " (longest " << _counts.longestWaitMs
+        << " ms), next image over 1 ms " << _counts.acquiresOverOneMs << " (longest " << _counts.longestAcquireMs
         << " ms), submits over 3 ms " << _counts.submitsOverThreeMs << " (longest " << _counts.longestSubmitMs
-        << " ms), second-camera snapshots answered with no picture " << _counts.secondCameraSnapshots
+        << " ms), device waits before a swapchain change " << view.deviceWaits << " (longest " << view.longestDeviceWaitMs
+        << " ms), frame GPU time: no result yet " << view.frameGpuNotReady << ", both timestamps the same " << view.frameGpuZero
+        << ", pairs of held frames not read " << view.frameGpuOfHeldFrames
+        << "; second-camera snapshots answered with no picture " << _counts.secondCameraSnapshots
         << ", snapshots of a present that drew nothing " << _counts.snapshotsOfNothing
         << ", shader materials drawn plain " << textShaders.builderText << ", other text shaders drawn plain " << textShaders.otherText
         << ". (\"pipelines made after loading\" counts nothing until the display path is told when loading ends.)";
@@ -1349,15 +1416,15 @@ float VulkanDisplayPlugin::governorGpuMs(int64_t nowNs) {
         return _gpuAverageHasSample ? (float)_gpuAverage.average : 0.0f;   // 0 only before the first finished frame's reading
     }
     // NO TIMESTAMPS ON THIS DEVICE (run on no device so far). The time from a frame's hand-over to finding it
-    // finished: a measure when the wait was really made, only an upper bound when the frame was found finished
-    // already (it finished some time during the pacing sleep). Handed: the SMALLER of the newest such time and the
-    // last one from a wait really made (a bound under the last measure is true news; a bound over it is not). The
-    // measure is forgotten after 30 s with no wait made; the bound alone is handed then. It reads high, so such a
-    // device errs towards the half rate (smooth before fast); 0 only before the first finished frame.
+    // finished is a measure only when the wait was really made; found finished already, it is a bound of about one
+    // present period, always over the governor's GPU line, and a device handed that could never return to the full
+    // rate. So (ruled by physics and performance, 11-21): the last measure from a wait really made for a NEW
+    // frame is handed while it is under 30 s old; otherwise 0, which here means "no reading": the governor's GPU
+    // test is then off, and its slack test still catches a slow GPU. The start line says so.
     static const int64_t MEASURE_KEPT_NS = 30LL * 1000000000LL;
     if (view.finishFresh) {
         view.finishFresh = false;
-        if (!view.lastWaitFoundDone) {
+        if (!view.lastWaitFoundDone && view.finishWasNew) {
             _lastMadeWaitFigureMs = view.finishMs;
             _lastMadeWaitAtNs = nowNs;
         }
@@ -1365,10 +1432,7 @@ float VulkanDisplayPlugin::governorGpuMs(int64_t nowNs) {
     if (_lastMadeWaitAtNs != 0 && nowNs - _lastMadeWaitAtNs > MEASURE_KEPT_NS) {
         _lastMadeWaitAtNs = 0;
     }
-    if (_lastMadeWaitAtNs != 0) {
-        return std::min(view.finishMs, _lastMadeWaitFigureMs);
-    }
-    return view.finishMs;
+    return _lastMadeWaitAtNs != 0 ? _lastMadeWaitFigureMs : 0.0f;
 }
 
 // The pacer's contract (PresentPacing.h), item by item, in the OpenGL present's order.
@@ -1394,8 +1458,9 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
     ++_counts.presents;
 
     uint32_t handOverUs = 0;
+    int64_t handedOverNs = 0;   // when the hand-over returned: the slack's time (below)
     bool drawn = false;
-    float recordedMs = 0.0f;
+    float recordedMs = 0.0f;    // the diagnostics' only
     if (_currentFrame) {
         {
             Lock lock(_presentMutex);
@@ -1422,8 +1487,17 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
             FrameTrace::set(traceFrame, "present.repeat", _presentedNewFrame ? 0.0 : 1.0);
             FrameTrace::set(traceFrame, "present.late_us", (double)pacer->getPresentLateUs());
         }
-        if (_backendReady && view.beginFrame(getSurfacePixels())) {
-            const int64_t recordStart = steadyNs();
+        const bool begun = _backendReady && view.beginFrame(getSurfacePixels());
+        if (_backendReady) {
+            // the wait for the swapchain's next image (up to 100 ms) is inside the clocked work and the cost: a
+            // leg with such waits reads its slow executes and drops beside this count (0 when none was asked)
+            if (view.lastAcquireUs > 1000) {
+                ++_counts.acquiresOverOneMs;
+            }
+            _counts.longestAcquireMs = std::max(_counts.longestAcquireMs, (float)view.lastAcquireUs / 1.0e3f);
+        }
+        if (begun) {
+            const int64_t recordStart = _diag ? steadyNs() : 0;
             auto backend = static_cast<gpu::vk::VKBackend*>(_gpuContext->getBackend().get());   // checked once, at customize
             gpu::vk::setSetupCommands(view.setupCommands());
             backend->beginFrame(view.commands(), _presentedNewFrame);
@@ -1439,7 +1513,9 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
             if (snapshot) {
                 view.wantReadback();
             }
-            recordedMs = (float)(steadyNs() - recordStart) / 1.0e6f;
+            if (_diag) {
+                recordedMs = (float)(steadyNs() - recordStart) / 1.0e6f;
+            }
             gpu::vk::VKTexture* picture = nullptr;
             if (_compositeFramebuffer && _compositeFramebuffer->getRenderBuffer(0)) {
                 picture = gpu::Backend::getGPUObject<gpu::vk::VKTexture>(*_compositeFramebuffer->getRenderBuffer(0));
@@ -1454,7 +1530,8 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
             pacer->clockEndTime();                              // 3
             // THE HAND-OVER: the frame to the GPU (the submit) and the picture to the display (the present call).
             // Outside the clocked work, as OpenGL's last copy and swap are.
-            handOverUs = view.endFrame(picture, frameNumber);
+            handOverUs = view.endFrame(picture, frameNumber, _presentedNewFrame, _currentFrame->traceFrame);
+            handedOverNs = steadyNs();
             drawn = true;
             if (view.lastSubmitUs > 3000) {
                 ++_counts.submitsOverThreeMs;
@@ -1468,14 +1545,19 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
             }
         } else {
             ++_counts.notDrawn;
+            handedOverNs = steadyNs();
             answerSnapshots(QImage());
             pacer->clockEndTime();
         }
     } else {
         pacer->clockEndTime();
     }
+    if (handedOverNs == 0) {
+        handedOverNs = steadyNs();
+    }
     // AFTER the hand-over, never between the slot's wake and the present: what died in a frame known finished is
-    // destroyed (it waits for nothing; with nothing ready it takes one lock and returns). Every round.
+    // destroyed (it waits for nothing; with nothing ready it takes one lock and returns). Every round. Its time,
+    // and a snapshot's, stay in the present's cost and are NOT in the slack: the picture was handed over before.
     if (_backendReady) {
         _gpuContext->recycle();
     }
@@ -1488,7 +1570,9 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
     pacer->notePresentCost(presentUsecs > handOverUs ? (int)(presentUsecs - handOverUs) : 0, gpuMs);
     const int64_t deadlineNs = pacer->getPresentDeadlineNs();
     if (deadlineNs > 0) {
-        const int64_t slackNs = deadlineNs - nowNs;
+        // read when the hand-over returned (OpenGL reads it right after its swap): a long destroy round after it
+        // is not a missed present
+        const int64_t slackNs = deadlineNs - handedOverNs;
         pacer->notePresentSlack((int)(slackNs / 1000));
         if (FrameTrace::enabled() && _currentFrame) {
             FrameTrace::set(_currentFrame->traceFrame, "present.slack_us", (double)slackNs / 1000.0);
@@ -1496,13 +1580,14 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
     }
     if (FrameTrace::enabled() && _currentFrame && drawn) {
         // this path's own columns: the three calls that could hold a wait, and the frame GPU time. gpu_ms is
-        // written only at a present that read a NEW pair, and never on a device with no GPU timer: an empty cell
-        // is "no reading", a 0 is never written to mean it.
+        // written only at a present that read a new pair of a NEW frame, INTO THAT FRAME'S OWN RECORD (the frame
+        // handed over one present earlier, not the one shown now), and never on a device with no GPU timer: an
+        // empty cell is "no reading", a 0 is never written to mean it.
         FrameTrace::set(_currentFrame->traceFrame, "present.acquire_us", (double)view.lastAcquireUs);
         FrameTrace::set(_currentFrame->traceFrame, "present.submit_us", (double)view.lastSubmitUs);
         FrameTrace::set(_currentFrame->traceFrame, "present.call_us", (double)view.lastPresentCallUs);
-        if (view.frameTimerOn() && view.frameGpuFresh) {
-            FrameTrace::set(_currentFrame->traceFrame, "present.gpu_ms", (double)view.lastFrameGpuMs);
+        if (view.frameTimerOn() && view.frameGpuFresh && view.frameGpuTraceFrame != 0) {
+            FrameTrace::set(view.frameGpuTraceFrame, "present.gpu_ms", (double)view.lastFrameGpuMs);
         }
     }
     if (_presentTracing) {
