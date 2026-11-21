@@ -133,3 +133,23 @@ void AudioDeviceChoiceTests::noDevicesOpensNothing() {
     QCOMPARE(indexForSavedDevice(QAudio::AudioOutput, none, "LG ULTRAGEAR", "Mac Studio Speakers", false), -1);
     QCOMPARE(indexForSavedDevice(QAudio::AudioInput, none, "AirPods Pro", "Mac Studio Microphone", false), -1);
 }
+
+void AudioDeviceChoiceTests::presentSavedDeviceIsTheNamedLookup() {
+    // the audio client looks the saved device up first and asks the system's default name only when it is missing
+    // (AudioClient.cpp, savedAudioDeviceForMode): that holds only while a present saved device's answer is the plain
+    // lookup's, in every mode and context
+    QList<QList<NamedDevice>> lists { desktopOutputs(), withHeadset(desktopOutputs(), "Headphones (Oculus Virtual Audio Device)"),
+                                      desktopInputs(), withHeadset(desktopInputs(), "Microphone (Oculus Virtual Audio Device)") };
+    for (const auto& devices : lists) {
+        for (const NamedDevice& device : devices) {
+            for (QAudio::Mode mode : { QAudio::AudioOutput, QAudio::AudioInput }) {
+                for (bool isHmd : { false, true }) {
+                    int named = indexOfNamedDevice(devices, device.name, isHmd);
+                    if (named >= 0) {
+                        QCOMPARE(indexForSavedDevice(mode, devices, device.name, "Mac Studio Speakers", isHmd), named);
+                    }
+                }
+            }
+        }
+    }
+}

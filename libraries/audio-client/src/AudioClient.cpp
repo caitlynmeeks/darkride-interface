@@ -670,7 +670,12 @@ static HifiAudioDeviceInfo savedAudioDeviceForMode(QAudio::Mode mode, const QStr
     for (const HifiAudioDeviceInfo& device : devices) {
         named.push_back({ device.deviceName(), device.isDefault(), device.getDeviceType() });
     }
-    int index = hifi::audio::indexForSavedDevice(mode, named, savedName, defaultAudioDeviceName(mode), isHmd);
+    // the saved device first; the default name (a system query: COM on Windows) only when it is missing, for an output
+    // (indexForSavedDevice gives the same answer as this first step whenever the saved device is present)
+    int index = hifi::audio::indexOfNamedDevice(named, savedName, isHmd);
+    if (index < 0 && mode == QAudio::AudioOutput) {
+        index = hifi::audio::indexForSavedDevice(mode, named, savedName, defaultAudioDeviceName(mode), isHmd);
+    }
     if (index < 0) {
         return HifiAudioDeviceInfo();
     }

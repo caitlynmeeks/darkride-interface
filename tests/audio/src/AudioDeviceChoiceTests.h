@@ -26,6 +26,7 @@ private slots:
     void namesCompareWithoutSurroundingSpaces();
     void otherContextNeverMatches();
     void noDevicesOpensNothing();
+    void presentSavedDeviceIsTheNamedLookup();
 };
 
 #endif // hifi_AudioDeviceChoiceTests_h
