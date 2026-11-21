@@ -39,7 +39,12 @@ const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keep
                                     "window/namedBuildLayouts", "startUpApp",
                                     // how the app's own window comes up: its place and state, the display it
                                     // shows on, the size it draws at (the person's own choices, kept by the app)
-                                    "WindowGeometry", "WindowState", "activeDisplayPlugin", "viewportResolutionScale" };
+                                    "WindowGeometry", "WindowState", "activeDisplayPlugin", "viewportResolutionScale",
+                                    // whether the person's microphone is muted or held to talk, whether their
+                                    // personal space is on, the port the app uses, and how much disk its cache takes
+                                    "Audio/mutedDesktop", "Audio/mutedHMD", "Audio/pushToTalkDesktop",
+                                    "Audio/pushToTalkHMD", "IgnoreRadiusEnabled", "LimitedNodeList.LocalPort",
+                                    "maximumCacheSize" };
 const QStringList PROTECTED_PREFIXES { "RunningScripts/", "AddressManager/", "Start-Up Location/", "Avatar/", "Scripting/",
                                        "Settings/", "Developer/", "Darkride Options/", "private/", "Networking/",
                                        "Account/", "AccountManager/", "FaceTracking/", "SDL2/", "OpenVR/",
