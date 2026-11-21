@@ -1012,6 +1012,9 @@ int AvatarData::parseDataFromBuffer(const QByteArray& buffer) {
     const unsigned char* sourceBuffer = startPosition;
 
     // read the packet flags
+    if (buffer.size() < (int)sizeof(packetStateFlags)) {
+        return buffer.size();
+    }
     memcpy(&packetStateFlags, sourceBuffer, sizeof(packetStateFlags));
     sourceBuffer += sizeof(packetStateFlags);
 
@@ -1341,6 +1344,9 @@ int AvatarData::parseDataFromBuffer(const QByteArray& buffer) {
     if (hasHandControllers) {
         auto startSection = sourceBuffer;
 
+        // each hand: a six-byte rotation and a six-byte position
+        const int HAND_CONTROLLERS_BYTES = 2 * (6 + 6);
+        PACKET_READ_CHECK(HandControllers, HAND_CONTROLLERS_BYTES);
         sourceBuffer = unpackHandController(sourceBuffer, _controllerLeftHandMatrixCache);
         sourceBuffer = unpackHandController(sourceBuffer, _controllerRightHandMatrixCache);
 
@@ -1536,7 +1542,7 @@ int AvatarData::parseDataFromBuffer(const QByteArray& buffer) {
         _jointDefaultPoseFlagsUpdateRate.increment();
     }
 
-    int numBytesRead = sourceBuffer - startPosition;
+    int numBytesRead = std::min((int)(sourceBuffer - startPosition), (int)buffer.size());
     _averageBytesReceived.updateAverage(numBytesRead);
 
     _parseBufferRate.increment(numBytesRead);
