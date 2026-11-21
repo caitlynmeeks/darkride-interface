@@ -451,7 +451,9 @@ void AudioDevices::onDeviceSelected(QAudio::Mode mode, const HifiAudioDeviceInfo
 
 void AudioDevices::onDeviceChanged(QAudio::Mode mode, const HifiAudioDeviceInfo& device) {
     if (mode == QAudio::AudioInput) {
-        if (_requestedInputDevice == device) {
+        // an empty request never matches: the dummy input (a missing saved microphone) is a null device too, and
+        // matching it saved an empty name over the person's choice (security, #247)
+        if (!_requestedInputDevice.getDevice().isNull() && _requestedInputDevice == device) {
             onDeviceSelected(QAudio::AudioInput, device,
                              _contextIsHMD ? _inputs._selectedHMDDevice : _inputs._selectedDesktopDevice,
                              _contextIsHMD);
@@ -459,7 +461,8 @@ void AudioDevices::onDeviceChanged(QAudio::Mode mode, const HifiAudioDeviceInfo&
         }
         _inputs.onDeviceChanged(device, _contextIsHMD);
     } else { // if (mode == QAudio::AudioOutput)
-        if (_requestedOutputDevice == device) {
+        // an empty request never matches (as for the input: a null device must never save an empty name)
+        if (!_requestedOutputDevice.getDevice().isNull() && _requestedOutputDevice == device) {
             onDeviceSelected(QAudio::AudioOutput, device,
                              _contextIsHMD ? _outputs._selectedHMDDevice : _outputs._selectedDesktopDevice,
                              _contextIsHMD);
