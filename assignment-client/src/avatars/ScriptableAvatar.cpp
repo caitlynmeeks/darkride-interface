@@ -13,7 +13,6 @@
 
 #include <QCoreApplication>
 #include <QDebug>
-#include <QFileInfo>
 #include <QThread>
 #include <mutex>
 #include <glm/gtx/transform.hpp>
@@ -54,22 +53,15 @@ static QUrl withoutQuery(QUrl url) {
     return url;
 }
 
-// The .fst to read the skeleton from: the avatar's own, or, for the bundled mannequin (a qrc: URL, and an assignment
-// client carries no qrc resources), the copy beside the assignment client (CMakeLists.txt). The default avatar, which
-// a blank address also gets, is the Lightling at its web address (AvatarData::defaultFullAvatarModelUrl), read from
-// there like any other avatar, so this skeleton is the one every viewer draws.
+// The .fst to read the skeleton from: the one every viewer draws. That is the avatar's own, except for the bundled
+// mannequin: its qrc: address goes out blank (AvatarData::getWireSafeSkeletonModelURL), and viewers draw a blank address
+// as the default avatar, so the body reads the default's skeleton (AvatarData::defaultFullAvatarModelUrl, the Lightling at
+// its web address), as a blank address does. Reading the mannequin's own skeleton gave joints no viewer could use, and
+// the body stood in its rest pose for everyone else.
 static QUrl skeletonFSTURL(const QUrl& skeletonModelURL) {
     static const QUrl BUNDLED_MANNEQUIN = PathUtils::resourcesUrl("/meshes/defaultAvatar_full.fst");
     if (skeletonModelURL == BUNDLED_MANNEQUIN) {
-        const QString builtIn = QCoreApplication::applicationDirPath() + "/resources/meshes/defaultAvatar_full.fst";
-        if (QFileInfo::exists(builtIn)) {
-            return QUrl::fromLocalFile(builtIn);
-        }
-        static std::once_flag warned;
-        std::call_once(warned, [&builtIn] {
-            qCWarning(avatars) << "No default avatar at" << builtIn
-                               << "- an agent with no model of its own won't animate";
-        });
+        return AvatarData::defaultFullAvatarModelUrl();
     }
     return skeletonModelURL;
 }
