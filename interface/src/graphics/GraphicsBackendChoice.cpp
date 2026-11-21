@@ -28,6 +28,8 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QEvent>
+#include <QtCore/QThread>
+#include <QtCore/QTimer>
 #include <QtWidgets/QWidget>
 
 #include <AudioClient.h>
@@ -182,10 +184,29 @@ void closeAtOnce(const char* why) {
 //  5. the kind's signal, to the closing dialog (ui/VulkanMenuItem), whose button saves the terrain and ends the app
 //     with graphics::EXIT_CODE_AFTER_LOSS.
 // Nothing here waits for the GPU, and nothing here is asked of it.
+//
+// A LOSS DURING START-UP. The queued call can be delivered before the app's event loop runs (start-up code that
+// lets events through while the Application is still being made). Then QCoreApplication::exit would do nothing (it
+// ends a loop that runs; the app would stay up with a lost picture and nobody told), and the closing dialog's
+// receiver is not connected yet. So step 1 is done at once, and the rest waits, asked again every 50 ms on a
+// timer of the main thread, until the loop runs: by then start-up has connected the receiver, and an exit ends
+// the app.
+void afterTheUntick(const gpu::ViewLoss& loss);
+
 void viewLostOnMain(const gpu::ViewLoss& loss) {
 #if DARKRIDE_VULKAN_SETTING
     graphics::untickVulkanSettingAndSave();
 #endif
+    afterTheUntick(loss);
+}
+
+void afterTheUntick(const gpu::ViewLoss& loss) {
+    if (QThread::currentThread()->loopLevel() == 0) {
+        static const int ASK_AGAIN_MS = 50;
+        const gpu::ViewLoss copy = loss;
+        QTimer::singleShot(ASK_AGAIN_MS, qApp, [copy] { afterTheUntick(copy); });
+        return;
+    }
     if (qApp->isAboutToQuit()) {
         qCritical().noquote() << "Graphics backend: the picture was lost with Vulkan while Darkride was closing already; it goes on closing";
         return;
