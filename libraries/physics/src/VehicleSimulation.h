@@ -160,6 +160,13 @@ public:
     // this process is driving the vehicle from local controls (the driver's seat here, or it owns the vehicle)
     bool isLocalDriver(EntityMotionState* state) const;
 
+    // The local driver has let go, for the REST OF THIS RUN: from the next substep every vehicle driven from this
+    // process's local controls takes VehicleInput::letGo's input (no throttle, the brake held) whatever a script, a
+    // key or a stick asks, and sends it on as the driver's own. NEVER CLEARED: call it only where the app cannot go
+    // on afterwards (the picture is lost and the app closes). Any thread; needs no VehicleSimulation.
+    static void localDriverLetGo();
+    static bool hasLocalDriverLetGo();
+
     // the server-state corrections, counted (item 6 of the instruments plan): for the Stats line
     const CorrectionCounters& getCorrectionCounters() const { return _corrections; }
 
