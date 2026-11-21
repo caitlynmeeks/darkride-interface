@@ -687,11 +687,11 @@ QUuid EntityScriptingInterface::cloneEntity(const QUuid& entityIDToCloneAsNamed)
     properties.convertToCloneProperties(entityIDToClone);
 
     // a copy of a world's entity is the world's, whoever asks for it
-    bool originMadeByWorld = false;
+    bool originMadeByWorld = true;
     if (_entityTree) {
         _entityTree->withReadLock([&] {
-            EntityItemPointer original = _entityTree->findEntityByEntityItemID(entityIDToClone);
-            originMadeByWorld = original && original->isMadeByWorld();
+            originMadeByWorld = EntityTree::CopyOfWorldEntity::originIsWorlds(
+                _entityTree->findEntityByEntityItemID(entityIDToClone));
         });
     }
     EntityTree::CopyOfWorldEntity copy(originMadeByWorld);

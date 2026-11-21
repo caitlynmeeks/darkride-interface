@@ -134,6 +134,8 @@ public:
         explicit CopyOfWorldEntity(bool isCopyOfWorldEntity);
         ~CopyOfWorldEntity();
         static bool isActive();
+        // whether a copy of this original is the world's: a world-made original, or none found (fail closed)
+        static bool originIsWorlds(const EntityItemPointer& original);
     private:
         bool _previous;
     };
