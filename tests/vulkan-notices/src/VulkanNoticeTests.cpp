@@ -158,6 +158,9 @@ void VulkanNoticeTests::testShownName() {
     QCOMPARE(shownname::quoted(QString("a") + close + " was saved. " + open + "b\"c"),
              open + QString("a' was saved. 'b'c") + close);
 
+    QCOMPARE(shownname::plain(QString("a") + QChar(0x201E) + QChar(0x201F) + QChar(0x2033) + QChar(0xFF02) + "b"),
+             QString("a''''b"));   // the look-alikes too
+
     // a script in a thing's own field: only the thing's name is inside the quotes
     QCOMPARE(shownname::scriptIn("Cube", false), QString("the script in ") + open + "Cube" + close);
     QCOMPARE(shownname::scriptIn("Cube", true), QString("the server script in ") + open + "Cube" + close);

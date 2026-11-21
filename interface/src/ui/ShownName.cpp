@@ -19,6 +19,13 @@ namespace {
 
 const uint ELLIPSIS = 0x2026;
 
+// the straight one, the curly pair, and the ones that read like them: low and reversed quotes, the double prime, the
+// full-width one
+bool isDoubleQuote(uint point) {
+    return point == '"' || point == 0x201C || point == 0x201D || point == 0x201E || point == 0x201F
+        || point == 0x2033 || point == 0xFF02;
+}
+
 void append(QString& text, uint point) {
     if (QChar::requiresSurrogates(point)) {
         text.append(QChar(QChar::highSurrogate(point)));
@@ -49,7 +56,7 @@ QString plain(const QString& name) {
             default:
                 // the name's own double quotes become single ones: it can't close the quotes it stands in and
                 // read on as the app's words
-                append(line, point == '"' || point == 0x201C || point == 0x201D ? uint('\'') : uint(point));
+                append(line, isDoubleQuote(point) ? uint('\'') : uint(point));
         }
     }
     line = line.simplified();
