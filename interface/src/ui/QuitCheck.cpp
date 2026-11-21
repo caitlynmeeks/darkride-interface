@@ -207,14 +207,18 @@ QStringList unsavedScriptNames() {
     return DependencyManager::isSet<CodeEditor>() ? DependencyManager::get<CodeEditor>()->unsavedNames() : QStringList();
 }
 
-void closeAfterSaving(int exitCode) {
+void closeAfterSaving(std::function<void()> exit) {
     if (!goingAheadNow && !qApp->isAboutToQuit() && !asking) {
         asking = true;   // a quit asked for meanwhile waits for this one
         saveTerrain();   // once, 15 s at most; saved or not (the log says which), the app closes
         asking = false;
         goingAheadNow = true;
     }
-    QCoreApplication::exit(exitCode);   // quit() is exit(0)
+    if (exit) {
+        exit();
+    } else {
+        QCoreApplication::exit(0);   // what quit() is; no window is asked first
+    }
 }
 
 void askThenQuit() {

@@ -20,6 +20,8 @@
 #ifndef hifi_QuitCheck_h
 #define hifi_QuitCheck_h
 
+#include <functional>
+
 #include <QtCore/QStringList>
 #include <QtCore/QtGlobal>
 
@@ -43,9 +45,10 @@ QStringList unsavedScriptNames();
 
 // A close the app can't avoid (its graphics are gone), from the person's click on that dialog's one button: the
 // terrain still waiting goes up as at any quit, then the app quits, saved or not. No question: there is no Cancel
-// to offer. What can't be saved (unsavedScriptNames) is said by the dialog before the click. exitCode: what the
-// process returns (a loss of the graphics has its own code, which test runners read).
-void closeAfterSaving(int exitCode = 0);
+// to offer. What can't be saved (unsavedScriptNames) is said by the dialog before the click. exit: how the app is
+// ended once the save is over, the caller's own (a loss of the graphics has its own exit, with its own code, which
+// test runners read); none given = the plain quit.
+void closeAfterSaving(std::function<void()> exit = {});
 
 // The app's Quit event (Application::event): true when it is a person's request from outside the app (the Dock's
 // Quit, another app asking it to quit), which the check sees before Qt closes any window. False for the system ending

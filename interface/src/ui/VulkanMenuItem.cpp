@@ -102,7 +102,9 @@ void listenTo(graphics::VulkanNotices* notices) {
                 || graphics::vulkanNotices()->microphoneMutedForThisRun();
             showDialog(vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(dialog, muted),
                                                         quitcheck::unsavedScriptNames()), details,
-                       []() { quitcheck::closeAfterSaving(graphics::EXIT_CODE_AFTER_LOSS); });
+                       []() {
+                           quitcheck::closeAfterSaving([]() { QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS); });
+                       });
         },
         qApp);
     listener->listenTo(notices);
