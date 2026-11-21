@@ -42,12 +42,22 @@ bool Swapchain::create(const Context& context, VkSurfaceKHR surface, VkExtent2D 
     }
     VkSwapchainCreateInfoKHR info { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
     info.surface = surface;
-    info.minImageCount = std::max(capabilities.minImageCount, 2u);
+    info.minImageCount = std::max(capabilities.minImageCount, wantedImages);
     if (capabilities.maxImageCount != 0) {
         info.minImageCount = std::min(info.minImageCount, capabilities.maxImageCount);
     }
-    info.imageFormat = formats[0].format;
-    info.imageColorSpace = formats[0].colorSpace;
+    VkSurfaceFormatKHR chosen = formats[0];
+    if (preferSrgb) {
+        for (const VkSurfaceFormatKHR& offered : formats) {
+            if ((offered.format == VK_FORMAT_B8G8R8A8_SRGB || offered.format == VK_FORMAT_R8G8B8A8_SRGB)
+                && offered.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                chosen = offered;
+                break;
+            }
+        }
+    }
+    info.imageFormat = chosen.format;
+    info.imageColorSpace = chosen.colorSpace;
     info.imageExtent = capabilities.currentExtent.width != 0xFFFFFFFFu ? capabilities.currentExtent : fallbackExtent;
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -66,6 +76,7 @@ bool Swapchain::create(const Context& context, VkSurfaceKHR surface, VkExtent2D 
     vkGetSwapchainImagesKHR(context.device, swapchain, &count, images.data());
     format = info.imageFormat;
     extent = info.imageExtent;
+    presentMode = mode;
     return true;
 }
 
@@ -73,7 +84,12 @@ void Swapchain::destroy(const Context& context) {
     if (swapchain != VK_NULL_HANDLE) {
         vkDestroySwapchainKHR(context.device, swapchain, nullptr);
     }
+    // what was asked of the swapchain outlives it: the next create (a resize) asks the same
+    const bool keepPreference = preferSrgb;
+    const uint32_t keepImages = wantedImages;
     *this = Swapchain();
+    preferSrgb = keepPreference;
+    wantedImages = keepImages;
 }
 
 }

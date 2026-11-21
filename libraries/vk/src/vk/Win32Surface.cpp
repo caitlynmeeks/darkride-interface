@@ -4,7 +4,7 @@
 //  Created by rendering (Darkride) on 2026-11-13.
 //  Copyright 2026 Darkride contributors. MIT License.
 //
-//  WRITTEN ON THE MAC, NOT YET COMPILED ON WINDOWS.
+//  written on the Mac; built and run on the Windows laptop since 11-18, both graphics cards.
 //
 #ifdef _WIN32
 

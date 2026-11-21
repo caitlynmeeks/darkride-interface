@@ -58,6 +58,8 @@ std::string Stream::Attribute::getKey() const {
 }
 
 void Stream::Format::evaluateCache() {
+    // the content changes here and nowhere else (the setters and the frame reader end in this call)
+    _contentGeneration.fetch_add(1, std::memory_order_release);
     _key.clear();
     _channels.clear();
     _elementTotalSize = 0;
