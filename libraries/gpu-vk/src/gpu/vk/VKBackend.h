@@ -97,6 +97,13 @@ public:
     uint32_t getShaderModulesFailed() const { return _shadersFailed; }
     // Vulkan pipelines made so far, and this frame's draws that found one / found none
     const VKPipelineCache* getPipelineCache() const { return _pipelines.get(); }
+    // the display path's word that the loading screen has gone (true) or is back (false), on the thread that
+    // executes frames; handed to the pipeline cache (VKPipeline.h, setAfterLoading)
+    void setAfterLoading(bool after) {
+        if (_pipelines) {
+            _pipelines->setAfterLoading(after);
+        }
+    }
     uint32_t getDrawsPrepared() const { return _drawsPrepared; }
     uint32_t getDrawsNotPrepared() const { return _drawsNotPrepared; }
     // this frame's draws issued to the device, and what they were given

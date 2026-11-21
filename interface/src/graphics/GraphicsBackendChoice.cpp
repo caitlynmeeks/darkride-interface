@@ -183,6 +183,7 @@ void graphics::chooseBackend(const QString& asked) {
             choice.startBackend = &startVulkanView;
             choice.makeDisplayPlugins = &makeVulkanDisplayPlugins;
             choice.presentProgress = &vkdisplay::presentProgress;
+            choice.noteWorldPresented = &vkdisplay::noteWorldPresented;
         }
     }
     choiceLine() = line;

@@ -56,6 +56,11 @@ struct BackendChoice {
     // The presents' progress on that backend's display path. Reads atomics only; any thread.
     std::function<PresentProgress()> presentProgress;
 
+    // The app's arrival gate, for a backend that counts what it makes while a world is presented: true = the
+    // loading screen has gone, false = one is up again. Called on the main thread at that moment only (never per
+    // frame); with OpenGL the slot is empty.
+    std::function<void(bool worldPresented)> noteWorldPresented;
+
     // Whether this backend builds shaders made from text at run time (a shader material's own code). OpenGL does;
     // a backend that can't sets it false once, on the main thread, after startBackend has succeeded and before the
     // graphics engine starts (a failed start that falls back to OpenGL leaves it true). Read when a material loads,

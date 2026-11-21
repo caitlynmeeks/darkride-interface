@@ -685,6 +685,10 @@ void Application::connectServices() {
         // entry 33: the texture engine's loading boost (allocate and upload in turns, larger budgets) runs while the
         // loading screen is up and stops the frame the world is presented; the engine's normal rule and caps are back
         gpu::Texture::setTransferBoost(!physicsEnabled);
+        // a backend chosen in place of OpenGL is told the same moment (gpu/BackendChoice.h); with OpenGL: one test
+        if (const auto& noteWorldPresented = gpu::backendChoice().noteWorldPresented) {
+            noteWorldPresented(physicsEnabled);
+        }
     });
     connect(&domainHandler, &DomainHandler::connectedToDomain, &_display, &Display::updateWindowTitle);
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [] { StartupProfiler::instant("connected to a domain"); });

@@ -77,6 +77,8 @@ int64_t steadyNs() {
 // present thread: one relaxed add a present, as the OpenGL loop pays.
 std::atomic<uint64_t> presentsDone { 0 };
 std::atomic<bool> loopIdle { true };
+// the app's arrival gate as the main thread last said it (vkdisplay::noteWorldPresented); read once a present
+std::atomic<bool> worldPresented { false };
 
 // The swapchain's present mode in words, for the line written each time a swapchain is made. What each can do to a
 // picture or to a ride figure is part of the line, so a report quotes it and judges nothing the mode cannot show.
@@ -864,6 +866,10 @@ bool vkdisplay::startView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks, std:
     return VulkanView::instance().start(viewWindow, hooks, error);
 }
 
+void vkdisplay::noteWorldPresented(bool presented) {
+    worldPresented.store(presented, std::memory_order_relaxed);
+}
+
 gpu::PresentProgress vkdisplay::presentProgress() {
     gpu::PresentProgress progress;
     progress.presentsDone = presentsDone.load(std::memory_order_relaxed);
@@ -1265,7 +1271,8 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << "; second-camera snapshots answered with no picture " << _counts.secondCameraSnapshots
         << ", snapshots of a present that drew nothing " << _counts.snapshotsOfNothing
         << ", shader materials drawn plain " << textShaders.builderText << ", other text shaders drawn plain " << textShaders.otherText
-        << ". (\"pipelines made after loading\" counts nothing until the display path is told when loading ends.)";
+        << ". (\"pipelines made after loading\" counts those made while a world is presented: from the arrival gate"
+           " opening to the next loading screen.)";
     if (_diag && backend->getPipelineCache()) {
         backend->getPipelineCache()->sayKept();
     }
@@ -1559,6 +1566,14 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
     // destroyed (it waits for nothing; with nothing ready it takes one lock and returns). Every round. Its time,
     // and a snapshot's, stay in the present's cost and are NOT in the slack: the picture was handed over before.
     if (_backendReady) {
+        // The loading screen has gone, or is back (the app's arrival gate, vkdisplay::noteWorldPresented): the
+        // pipeline cache is told on this thread, the one that makes pipelines, at the first present after the
+        // change. One relaxed load and one compare a present.
+        const bool presentedNow = worldPresented.load(std::memory_order_relaxed);
+        if (presentedNow != _worldPresentedTold) {
+            _worldPresentedTold = presentedNow;
+            static_cast<gpu::vk::VKBackend*>(_gpuContext->getBackend().get())->setAfterLoading(presentedNow);
+        }
         _gpuContext->recycle();
     }
     const uint64_t presentUsecs = usecTimestampNow() - startPresent;

@@ -57,6 +57,12 @@ namespace vkdisplay {
     // Fills the hooks the view's widget calls when Qt takes the view's window away or gives it another.
     bool startView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks, std::string& error);
 
+    // For the record's noteWorldPresented function: the app's arrival gate (true = the loading screen has gone and
+    // the world is presented; false = a loading screen is up again). One atomic store; any thread. The present
+    // thread tells the backend's pipeline cache at its next present, so "pipelines made after loading" counts
+    // from the same moment on this path as the OpenGL path's warm-up and texture boost end.
+    void noteWorldPresented(bool presented);
+
     // For the record's presentProgress function: two atomics kept by the present thread. Any thread.
     gpu::PresentProgress presentProgress();
 }
@@ -187,6 +193,7 @@ private:
     };
     Counts _counts;
     bool _refusalSaid { false };
+    bool _worldPresentedTold { false };   // present thread: what the pipeline cache was last told
 
     // The diagnostics' reader: made at activate only when TIVOLI_VULKAN_DIAG is set (read once, there), filled and
     // printed on the present thread. Without it nothing is kept, sorted or built into a string.
