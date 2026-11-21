@@ -29,7 +29,8 @@
  * @property {boolean} ambientOcclusionEnabled - <code>true</code> if ambient occlusion is enabled, <code>false</code> if it's disabled.
  * @property {Render.AntialiasingMethod} antialiasingMethod - The anti-aliasing method being used.
  * @property {number} msaaSamples - The forward render method's multisampling: 1 (none), 2, 4 or 8 samples a pixel.
- * @property {number} viewportResolutionScale - The view port resolution scale, <code>&gt; 0.0</code>.
+ * @property {number} viewportResolutionScale - The view port resolution scale, <code>0.1</code> to <code>2.0</code>.
+ *     A value outside that range is ignored.
  * @property {boolean} nametagsEnabled - <code>true</code> if nametags are enabled, <code>false</code> if they're disabled.
  * @property {boolean} nametagsShowSelf - <code>true</code> if your nametag should appear above you, <code>false</code> if not.
  * @property {number} maximumTextureMemory - The maximum texture memory in MB.

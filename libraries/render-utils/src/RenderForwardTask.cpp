@@ -19,6 +19,7 @@
 #include <gpu/Texture.h>
 #include <graphics/ShaderConstants.h>
 #include <render/ShapePipeline.h>
+#include <render/ResolutionScale.h>
 
 #include <render/FilterTask.h>
 
@@ -57,9 +58,8 @@ using namespace render;
 extern void initForwardPipelines(ShapePlumber& plumber, const render::ShapePipeline::BatchSetter& batchSetter, const render::ShapePipeline::ItemSetter& itemSetter);
 
 void PreparePrimaryFramebufferMSAAConfig::setResolutionScale(float scale) {
-    const float SCALE_RANGE_MIN = 0.1f;
-    const float SCALE_RANGE_MAX = 5.0f;
-    resolutionScale = std::max(SCALE_RANGE_MIN, std::min(SCALE_RANGE_MAX, scale));
+    // a finite number inside the range, or the scale stays as it is (render/ResolutionScale.h)
+    resolutionScale = render::usableResolutionScale(scale, resolutionScale);
 }
 
 void PreparePrimaryFramebufferMSAAConfig::setNumSamples(int num) {
