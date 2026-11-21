@@ -72,6 +72,11 @@ public:
 
     bool isFinished() const { return (stateHas(AudioInjectorState::Finished)); }
 
+    /// The byte where a sound starts playing for a start time of secondOffset seconds (AudioInjectorOptions): whole
+    /// frames of numChannels, always inside the sound's numBytes. A time at or past the sound's end, or one that isn't a
+    /// positive finite number, starts it from the beginning, as the network side does.
+    static int byteOffsetFor(float secondOffset, int numChannels, qint64 numBytes);
+
     int getCurrentSendOffset() const { return _currentSendOffset; }
     void setCurrentSendOffset(int currentSendOffset) { _currentSendOffset = currentSendOffset; }
 
