@@ -287,7 +287,17 @@ void Snapshot::takeNextSnapshot() {
                 // 4. Right
                 // 5. Up
                 if (_snapshotIndex < 6) {
-                    _imageArray[_snapshotIndex] = snapshot;
+                    // every side is a whole picture of the side's size: a side that came without one, or smaller, is
+                    // a plain black side
+                    const int side = static_cast<int>(CUBEMAP_SIDE_PIXEL_DIMENSION);
+                    if (snapshot.isNull() || snapshot.width() < side || snapshot.height() < side) {
+                        qCDebug(interfaceapp) << "360 snapshot: side" << _snapshotIndex << "has no whole picture";
+                        QImage blank(side, side, QImage::Format_RGB32);
+                        blank.fill(Qt::black);
+                        _imageArray[_snapshotIndex] = blank;
+                    } else {
+                        _imageArray[_snapshotIndex] = snapshot;
+                    }
                 }
 
                 SecondaryCameraJobConfig* config = static_cast<SecondaryCameraJobConfig*>(qApp->getRenderEngine()->getConfiguration()->getConfig("SecondaryCamera"));
@@ -468,6 +478,11 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
                                       const QString& userSelectedFilename,
                                       const QString& userSelectedPathname,
                                       bool forUserFiles) {
+    // nothing to save: no file is made (and none is named or uploaded)
+    if (shot.isNull()) {
+        qCDebug(interfaceapp) << "Snapshot: there is no picture to save";
+        return nullptr;
+    }
     // A snapshot for the user's files, which anyone with its link can read, doesn't carry the address it was taken at
     // (the world's, with the avatar's position).
     if (!forUserFiles) {
