@@ -63,6 +63,8 @@ struct VKBackend::StageClock {
 
 // Descriptor sets are made again every frame (level 0). Keeping them across frames (levels 1 and 2 of the code below)
 // is its own design item and entry (the master plan's sections 5 to 7); until then the level is a constant.
+// A kept set that was written with a stand-in for an unwritten layer must also be made again once that layer is
+// written (VKBackend::bindDescriptorSets' test of VKTexture::readableAs), beside the rule at VKTexture::sync.
 int gpu::vk::keepSetsLevel() {
     return 0;
 }
@@ -488,11 +490,12 @@ static VkImageViewType viewTypeOf(const TextureBinding& binding) {
     }
 }
 
-// One texel (white; depth 1; zero for integer kinds) in the shape and kind of number the shader reads, made the first
-// time a binding of that shape has nothing to feed it.
-VkImageView VKBackend::standInView(const TextureBinding& binding) {
+// One texel (black with full alpha; depth 1; zero for integer kinds) in the shape and kind of number the shader reads,
+// made the first time a binding of that shape has nothing to feed it. zeros = the texel 0, 0, 0, 0 instead: what a
+// texture with no stored texels reads as until it is first drawn into (VKTexture::readsZeros).
+VkImageView VKBackend::standInView(const TextureBinding& binding, bool zeros) {
     const uint32_t key = binding.dim | (binding.arrayed ? 0x10 : 0) | (binding.multisampled ? 0x20 : 0) | (binding.depth ? 0x40 : 0)
-        | ((uint32_t)binding.kind << 8);
+        | (zeros ? 0x80 : 0) | ((uint32_t)binding.kind << 8);
     const auto found = _standIns.find(key);
     if (found != _standIns.end()) {
         return found->second.view;
@@ -513,7 +516,7 @@ VkImageView VKBackend::standInView(const TextureBinding& binding) {
     info.samples = binding.multisampled ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (binding.multisampled || binding.depth) {
+    if (standInAttachmentUse(binding.depth, binding.multisampled)) {
         // an image of several samples, or of depth, must be one that can be drawn into
         info.usage |= binding.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     }
@@ -525,34 +528,36 @@ VkImageView VKBackend::standInView(const TextureBinding& binding) {
         return VK_NULL_HANDLE;
     }
     const VkImageSubresourceRange whole { aspect, 0, 1, 0, info.arrayLayers };
-    // recorded into the frame's set-up commands when there are some (no submit is waited for inside a frame)
-    const SetupWork work = beginSetup(*_context);
-    VkCommandBuffer once = work.commands;
-    // every layer (a cube has six), which the helper's one-layer change doesn't cover
-    VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
-    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = made.image;
-    barrier.subresourceRange = whole;
-    vkCmdPipelineBarrier(once, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    // First contents (VKWritten.h): by a pass's clear on load where the image can be drawn into (depth, several
+    // samples), else by one buffer copy; never a clear command. Recorded into the frame's set-up commands when there
+    // are some (no submit is waited for inside a frame).
+    FirstFill fill;
     if (binding.depth) {
-        const VkClearDepthStencilValue value { 1.0f, 0 };
-        vkCmdClearDepthStencilImage(once, made.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &whole);
-    } else {
-        VkClearColorValue value {};
+        fill.clear.depthStencil = { 1.0f, 0 };
+    } else if (isFloat && !zeros) {
         // black with full alpha: what the Mac's OpenGL reads from a unit nothing is bound to
-        if (isFloat) {
-            value.float32[3] = 1.0f;
-        }
-        vkCmdClearColorImage(once, made.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &whole);
+        fill.clear.color.float32[3] = 1.0f;
+        fill.texel[3] = 255;
+        fill.zeros = false;
     }
-    barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    vkCmdPipelineBarrier(once, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-    endSetup(*_context, work, WaitedFor::StandIn);
+    const SetupWork work = beginSetup(*_context);
+    std::function<void()> after;
+    const bool recorded = recordFirstContents(*_context, work.commands, made.image, info, aspect, fill, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, after);
+    const bool ran = endSetup(*_context, work, WaitedFor::StandIn);
+    if (after) {
+        if (work.waited) {
+            after();
+        } else {
+            destroyLater(after);   // read when the frame runs: it goes with the trash once that frame is done
+        }
+    }
+    if (!recorded || !ran) {
+        // an unwritten image is never read: no stand-in of this shape, and the draw that asked is left out (counted)
+        vkutil::destroyImageCounted(_context->allocator, made.image, made.allocation);
+        ++_firstContents.standInsNotMade;
+        qWarning() << "VK stand-in texture not filled, shape" << key;
+        return VK_NULL_HANDLE;
+    }
 
     VkImageViewCreateInfo view { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     view.image = made.image;
@@ -697,7 +702,9 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                 image = VKTexture::sync(*_context, *texture);
             }
             const bool isFloat = binding.kind == NumberKind::FLOAT || binding.kind == NumberKind::NONE;
-            if (image && image->layout != VK_IMAGE_LAYOUT_UNDEFINED && isFloat
+            // (VKWritten.h) a view is read only when every layer it covers was written whole
+            const bool unwrittenLayer = image && image->layout != VK_IMAGE_LAYOUT_UNDEFINED && !image->readableAs(viewTypeOf(binding));
+            if (image && image->layout != VK_IMAGE_LAYOUT_UNDEFINED && !unwrittenLayer && isFloat
                 && (image->samples != VK_SAMPLE_COUNT_1_BIT) == binding.multisampled
                 && (!binding.depth || (image->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))) {
                 bool drawnTo = false;
@@ -716,7 +723,8 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
             if (logThis) {
                 char note[160];
                 snprintf(note, sizeof(note), " t%u:%s", binding.binding, info.imageView != VK_NULL_HANDLE ? "target"
-                         : !texture ? "unset" : !image ? "file" : image->layout == VK_IMAGE_LAYOUT_UNDEFINED ? "never-drawn" : "mismatch");
+                         : !texture ? "unset" : !image ? "file" : image->layout == VK_IMAGE_LAYOUT_UNDEFINED ? "never-drawn"
+                         : unwrittenLayer ? "unwritten-layer" : "mismatch");
                 logLine += note;
                 if (texture && info.imageView == VK_NULL_HANDLE) {
                     logLine += "(" + fileNameOnly(texture->source()) + ")";
@@ -727,11 +735,24 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                 toRead[toReadCount++] = image;
                 ++_drawStats.realTextures;
             } else {
-                info.imageView = standInView(binding);
+                // (a texture with no stored texels that nothing has drawn into yet reads as zeros)
+                info.imageView = standInView(binding, image && image->readsZeros
+                                             && (image->layout == VK_IMAGE_LAYOUT_UNDEFINED || unwrittenLayer));
                 info.sampler = samplerFor(Sampler::Desc(), binding.depth);
                 ++_drawStats.standInTextures;
                 ++(!texture ? _drawStats.standInUnset : !image ? _drawStats.standInNoImage
-                   : image->layout == VK_IMAGE_LAYOUT_UNDEFINED ? _drawStats.standInNeverDrawn : _drawStats.standInMismatch);
+                   : (image->layout == VK_IMAGE_LAYOUT_UNDEFINED || unwrittenLayer) ? _drawStats.standInNeverDrawn : _drawStats.standInMismatch);
+                if (image && image->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+                    ++_firstContents.standInsByLayout;
+                } else if (unwrittenLayer) {
+                    ++_firstContents.standInsByLayer;
+                    if (_firstContents.standInNames.size() < 8) {
+                        const std::string name = fileNameOnly(texture->source());
+                        if (std::find(_firstContents.standInNames.begin(), _firstContents.standInNames.end(), name) == _firstContents.standInNames.end()) {
+                            _firstContents.standInNames.push_back(name);
+                        }
+                    }
+                }
                 if (texture && !image && _noImageSeen.insert(texture.get()).second) {
                     static const char* const USAGES[] { "a target", "a file's or made in memory", "the same, strict", "another context's picture" };
                     const int usage = (int)texture->getUsageType();
@@ -1280,9 +1301,14 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
         && !destination->getRenderBuffer(0) && source->getDepthStencilBuffer() && destination->getDepthStencilBuffer()) {
         VKTexture* from = VKTexture::imageOf(*source->getDepthStencilBuffer());
         VKTexture* into = VKTexture::sync(*_context, *destination->getDepthStencilBuffer());
+        if (from && from->layout != VK_IMAGE_LAYOUT_UNDEFINED && !from->written.written(source->getDepthStencilBufferSubresource())) {
+            ++_firstContents.readsRefused;
+            from = nullptr;   // its layer was never written whole: not a source
+        }
         if (!from || !into || from == into || from->layout == VK_IMAGE_LAYOUT_UNDEFINED || from->samples == VK_SAMPLE_COUNT_1_BIT
             || into->samples != VK_SAMPLE_COUNT_1_BIT || from->format != into->format || from->extent.width != into->extent.width
             || from->extent.height != into->extent.height || !(from->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
+            ++_firstContents.blitsRefused;
             qWarning() << "VK depth resolve not done: from" << source->getName().c_str() << "to" << destination->getName().c_str();
             return false;
         }
@@ -1306,6 +1332,9 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
         info.pStencilAttachment = hasStencil ? &depth : nullptr;
         _context->beginRendering(_commands, &info);
         _context->endRendering(_commands);
+        // the resolve wrote the pass's whole area, which is the whole layer (the two extents are equal, above), in
+        // every aspect the pass names
+        into->written.mark(destination->getDepthStencilBufferSubresource());
         // readable at once (see endRendering): the outline's draw reads it while another target is open
         into->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (_logTargets) {
@@ -1316,13 +1345,19 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     }
     if (!source || !destination || source->isSwapchain() || destination->isSwapchain() || !source->getRenderBuffer(0)
         || !destination->getRenderBuffer(0)) {
+        ++_firstContents.blitsRefused;
         qWarning() << "VK blit not done: from" << (source ? source->getName().c_str() : "(none)") << "to"
             << (destination ? destination->getName().c_str() : "(none)") << ": a window's own image, or no colour on one side";
         return false;
     }
     VKTexture* sourceImage = VKTexture::imageOf(*source->getRenderBuffer(0));
     VKTexture* destinationImage = VKTexture::sync(*_context, *destination->getRenderBuffer(0));
+    if (sourceImage && sourceImage->layout != VK_IMAGE_LAYOUT_UNDEFINED && !sourceImage->written.written(0)) {
+        ++_firstContents.readsRefused;
+        sourceImage = nullptr;   // its layer was never written whole: not a source
+    }
     if (!sourceImage || !destinationImage || sourceImage == destinationImage || sourceImage->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        ++_firstContents.blitsRefused;
         qWarning() << "VK blit not done: from" << source->getName().c_str() << "to" << destination->getName().c_str()
             << ": the source was never drawn to, or both sides are one image";
         return false;
@@ -1334,13 +1369,26 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
                         (int)sourceImage->format, (int)sourceImage->samples, from.x, from.y, from.z, from.w, destination->getName().c_str(),
                         (int)destinationImage->format, (int)destinationImage->samples, to.x, to.y, to.z, to.w);
     }
+    // (VKWritten.h) a copy into part of a layer never written whole: the layer's first contents come first
+    const bool wholeLayer = regionCoversLayer(to.x, to.y, to.z, to.w, destinationImage->extent.width, destinationImage->extent.height);
+    if (copyNeedsClearFirst(destinationImage->written.written(0), wholeLayer)) {
+        destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        clearWholeLayer(*destinationImage, 0);
+        ++_firstContents.clearsBeforeCopy;
+    }
     sourceImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    if (destinationImage->layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+        // (the writers list, rows 7 and 8) toLayout records nothing when the layout is already this one: the write
+        // below then has no barrier between it and the write before it. Counted; never expected.
+        ++_firstContents.writesWithNoBarrier;
+    }
     destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     _sets.dirty[1] = true;
     const VkImageSubresourceLayers layer { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
     if (sourceImage->samples != VK_SAMPLE_COUNT_1_BIT) {
         const bool sameSize = (from.z - from.x) == (to.z - to.x) && (from.w - from.y) == (to.w - to.y);
         if (!sameSize || sourceImage->format != destinationImage->format || destinationImage->samples != VK_SAMPLE_COUNT_1_BIT) {
+            ++_firstContents.blitsRefused;
             qWarning() << "VK blit not done: a resolve between formats" << (int)sourceImage->format << (int)destinationImage->format
                 << "or sizes" << (from.z - from.x) << (to.z - to.x);
             return false;
@@ -1352,6 +1400,10 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
         region.extent = { (uint32_t)(from.z - from.x), (uint32_t)(from.w - from.y), 1 };
         vkCmdResolveImage(_commands, sourceImage->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destinationImage->image,
                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        ++_firstContents.resolves;
+        if (wholeLayer) {
+            destinationImage->written.mark(0);
+        }
         destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);   // readable at once (see endRendering)
         return true;
     }
@@ -1363,6 +1415,13 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     region.dstOffsets[1] = { to.z, to.w, 1 };
     vkCmdBlitImage(_commands, sourceImage->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destinationImage->image,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
+    ++_firstContents.blits;
+    if (destinationImage->samples != VK_SAMPLE_COUNT_1_BIT) {
+        ++_firstContents.blitsIntoSeveralSamples;
+    }
+    if (wholeLayer) {
+        destinationImage->written.mark(0);
+    }
     if (destinationImage->samples == VK_SAMPLE_COUNT_1_BIT) {
         destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);   // readable at once (see endRendering)
     }
@@ -1380,10 +1439,16 @@ bool VKBackend::do_generateTextureMips(const Batch& batch, size_t paramOffset) {
     if (!image) {
         return false;   // never drawn into or bound: nothing to copy from
     }
+    if (!image->written.all()) {
+        ++_firstContents.readsRefused;
+        return false;   // a layer's level 0 was never written whole: nothing to fill the levels from
+    }
     endRendering();
     if (!image->generateMips(_commands)) {
         return false;
     }
+    ++_firstContents.mipGenerations;
+    _firstContents.mipLevels += image->mips - 1;
     _sets.dirty[1] = true;   // a set that names the image holds its old view (and its layout moved)
     return true;
 }

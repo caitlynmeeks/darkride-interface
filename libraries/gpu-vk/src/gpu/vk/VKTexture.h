@@ -16,9 +16,35 @@
 #include <gpu/Texture.h>
 #include <vk/Context.h>
 
+#include "VKWritten.h"
+
+#include <functional>
 #include <vector>
 
 namespace gpu { namespace vk {
+
+// What a whole new image is first filled with (recordFirstContents): the pass's clear value where the image can be
+// drawn into; one texel's four bytes where it cannot (zeros = every byte 0, any plain format).
+struct FirstFill {
+    VkClearValue clear {};
+    uint8_t texel[4] { 0, 0, 0, 0 };
+    bool zeros { true };
+};
+// since the start: whole new images given their first contents by passes, by one buffer copy (and its bytes), and
+// images left without because neither way could be recorded (never expected)
+struct FirstContentsCounts {
+    uint64_t byPass { 0 };
+    uint64_t byCopy { 0 };
+    uint64_t copyBytes { 0 };
+    uint64_t refused { 0 };
+};
+FirstContentsCounts firstContentsCounts();
+// First contents of a WHOLE new image (every level, every layer and depth slice), recorded into 'commands': the image
+// goes from UNDEFINED to finalLayout with every texel written. The way is VKWritten.h's firstWayFor(the image's usage).
+// 'after' is what must be destroyed once the recording has RUN (the pass's views, or the copy's buffer): the caller
+// calls it after a waited submit, or hands it to destroyLater. False = nothing was recorded and the image is unwritten.
+bool recordFirstContents(const vkutil::Context& context, VkCommandBuffer commands, VkImage image, const VkImageCreateInfo& info,
+                         VkImageAspectFlags aspect, const FirstFill& fill, VkImageLayout finalLayout, std::function<void()>& after);
 
 // the Vulkan format for a texel format; VK_FORMAT_UNDEFINED when this backend has none yet
 VkFormat evalFormat(const Element& element);
@@ -34,6 +60,8 @@ public:
     // A texture drawn into gets an empty image; one with stored texels gets them copied in, through a set-up command
     // buffer of its own that is waited for (so: never inside a frame's timing; fine for the lab's first replay).
     static VKTexture* sync(const vkutil::Context& context, const Texture& texture);
+    // (First contents, 11-21: a flat one is made and NOT written: it reads the zeros stand-in until a pass first draws
+    // into it; a cube or a 3D one gets zeros over every texel by one buffer copy. No clear command.)
     // LAB: a colour target a saved frame reads but never draws: its image at real size, every mip and layer, all zeros.
     // Also what a texture gets whose saved frame holds no readable texels (flat, cube or 3D): OpenGL's replay gives it
     // storage of its real shape that is never written
@@ -83,8 +111,21 @@ public:
     uint32_t sampledMips { 0 };
     bool cube { false };
     bool volume { false };   // a 3D image (one layer; read through a 3D view only)
+    // a flat texture with no stored texels (syncCleared): until it is first drawn into, a shader reading it gets the
+    // ZEROS stand-in (0, 0, 0, 0), not the unbound unit's black with full alpha
+    bool readsZeros { false };
     VkSampleCountFlagBits samples { VK_SAMPLE_COUNT_1_BIT };
     VkImageLayout layout { VK_IMAGE_LAYOUT_UNDEFINED };
+    // which layers hold contents written over their whole extent (VKWritten.h has the rule). Unset for every layer
+    // of a new object; set by the fill or copy an image is made with, a pass begun with a clear on load over the
+    // whole layer, a copy or resolve into the whole layer.
+    WrittenLayers written;
+    // may a view of this shape be read: every layer it covers is written (one compare once all are)
+    bool readableAs(VkImageViewType type) const {
+        const uint32_t count = (type == VK_IMAGE_VIEW_TYPE_2D_ARRAY || type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) ? layers
+            : type == VK_IMAGE_VIEW_TYPE_CUBE ? 6 : 1;
+        return written.written(0, count);
+    }
     // a stored texture's first mip in the image (0 = its largest), and the frame it was last looked at for a larger
     // one (VKTexture::sync, live only)
     uint16_t firstMip { 0 };

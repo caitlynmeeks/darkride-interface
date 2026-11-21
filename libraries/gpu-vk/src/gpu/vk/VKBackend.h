@@ -29,6 +29,8 @@
 
 namespace gpu { namespace vk {
 
+class VKTexture;
+
 // The colour a draw's unfed vertex inputs read (OpenGL's current attribute value) follows ONE fixed rule, the callers'
 // own: every caller of Batch::_glColor4f sets its format, then its colour, then draws. So each format command puts
 // the colour back to white, and a colour set after it holds until the next format command: a draw reads its own
@@ -132,6 +134,26 @@ public:
         uint32_t constantsNotWritten { 0 };
     };
     const DrawStats& getDrawStats() const { return _drawStats; }
+    // First contents (VKWritten.h has the rule), since the start. Plain counters of the recording thread.
+    struct FirstContents {
+        uint64_t firstClears { 0 };           // attachment layers given their first clear by the backend
+        uint64_t firstClearsByOwnPass { 0 };  // of those: by a pass of their own (the begin's area was not the whole layer)
+        uint64_t clearsBeforeCopy { 0 };      // passes with a clear on load before a copy or resolve into part of a layer
+        uint64_t clearsInsidePass { 0 };      // clears recorded inside an open pass
+        uint64_t clearsInsidePassScissored { 0 };   // of those: cut by the scissor rectangle
+        uint64_t standInsByLayout { 0 };      // bindings fed the stand-in: the image was never drawn or copied into
+        uint64_t standInsByLayer { 0 };       // bindings fed the stand-in: a layer the view covers is unwritten
+        uint64_t readsRefused { 0 };          // copies, resolves and mip fills not done: their source is unwritten
+        uint64_t areasNotOfOneSize { 0 };     // begins whose attachments were not all of one size
+        uint64_t standInsNotMade { 0 };       // stand-ins whose first contents could not be recorded (never expected)
+        // writes outside a pass, by kind (the writers list), and the two never-expected cases beside them
+        uint64_t blits { 0 }, resolves { 0 }, mipGenerations { 0 }, mipLevels { 0 };
+        uint64_t blitsRefused { 0 };          // batch.blit calls not carried out
+        uint64_t blitsIntoSeveralSamples { 0 };   // blits whose destination has several samples a texel
+        uint64_t writesWithNoBarrier { 0 };   // a transfer write recorded while toLayout found the layout unchanged
+        std::vector<std::string> standInNames;   // the first 8 textures fed a stand-in by their layers, file name alone
+    };
+    const FirstContents& getFirstContents() const { return _firstContents; }
     // for looking into a frame: the first colour texture of a framebuffer of this name that was drawn or copied to
     TexturePointer getSeenTarget(const std::string& name) const {
         const auto found = _seenTargets.find(name);
@@ -236,7 +258,7 @@ private:
     static const VkDeviceSize NO_OFFSET = ~(VkDeviceSize)0;
     VkDeviceSize scratchWrite(const void* data, VkDeviceSize size, VkDeviceSize alignment);
     // one-texel stand-ins for what a binding names but nothing feeds, by the shape the shader reads
-    VkImageView standInView(const TextureBinding& binding);
+    VkImageView standInView(const TextureBinding& binding, bool zeros = false);
     VkSampler samplerFor(const Sampler::Desc& desc, bool forceComparison);
 
     // Drawing to the current framebuffer begins when the first clear or draw needs it, so a clear that comes first
@@ -248,6 +270,9 @@ private:
         uint32_t stencil { 0 };
     };
     bool beginRendering(const Clear& clear);
+    // one layer's first contents: a pass of its own over the layer's whole extent, clear on load of every aspect
+    // (zeros; depth 0, stencil 0), nothing drawn. The image must be in its attachment layout and no pass open.
+    void clearWholeLayer(VKTexture& target, uint32_t layer);
     void endRendering();
     // The ONE reading of the current target's picture formats (its colours, how many, its depth, its samples), kept
     // in _output while formatsKnown. A draw's pipeline key and beginRendering both take them from here and from
@@ -387,6 +412,7 @@ private:
     std::set<uint64_t> _keyFormatsDiffered;
     uint32_t _keyFormatsDifferedDraws { 0 };
     uint32_t _targetsNotBegun { 0 };
+    FirstContents _firstContents;
     struct PipelineState {
         PipelinePointer pipeline;
         // the pipeline's own number and its program's (VKPipelineCache::pipelineNumber, programNumber), taken where

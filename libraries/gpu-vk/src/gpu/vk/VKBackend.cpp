@@ -264,6 +264,31 @@ bool VKBackend::targetFormats() {
     return true;
 }
 
+void VKBackend::clearWholeLayer(VKTexture& target, uint32_t layer) {
+    const bool colour = (target.aspect & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+    VkRenderingAttachmentInfo attachment { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+    attachment.imageView = target.layerView(layer);
+    attachment.imageLayout = colour ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    if (attachment.imageView == VK_NULL_HANDLE) {
+        return;   // no such layer: nothing is marked
+    }
+    VkRenderingInfo info { VK_STRUCTURE_TYPE_RENDERING_INFO };
+    info.renderArea = { { 0, 0 }, target.extent };
+    info.layerCount = 1;
+    if (colour) {
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &attachment;
+    } else {
+        info.pDepthAttachment = (target.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? &attachment : nullptr;
+        info.pStencilAttachment = (target.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? &attachment : nullptr;
+    }
+    _context->beginRendering(_commands, &info);
+    _context->endRendering(_commands);
+    target.written.mark(layer);
+}
+
 // The target's formats are NOT read here: they are targetFormats()'s (the same answer a draw's pipeline key was built
 // from). What this walk does check is that every picture it is about to begin with has exactly that format and sample
 // count; if one does not, the target is not begun (a pipeline made for other formats would be sent against it).
@@ -279,7 +304,9 @@ bool VKBackend::beginRendering(const Clear& clear) {
         return false;
     }
     VkRenderingAttachmentInfo colours[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
-    bool asRead = true;
+    VKTexture* colourTargets[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
+    VKTexture* depthTarget = nullptr;
+    bool asRead = true, oneSize = true;
     uint32_t colourCount = 0;
     VkExtent2D extent { 0, 0 };
     for (uint32_t slot = 0; slot < Framebuffer::MAX_NUM_RENDER_BUFFERS; ++slot) {
@@ -301,6 +328,8 @@ bool VKBackend::beginRendering(const Clear& clear) {
         attachment.loadOp = (clear.masks & (1u << slot)) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         attachment.clearValue.color = clear.colour;
+        colourTargets[slot] = target;
+        oneSize = oneSize && (colourCount == 0 || (extent.width == target->extent.width && extent.height == target->extent.height));
         colourCount = slot + 1;
         extent = target->extent;
     }
@@ -325,7 +354,11 @@ bool VKBackend::beginRendering(const Clear& clear) {
             stencil.loadOp = (clear.masks & Framebuffer::BUFFER_STENCIL) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
             hasStencil = true;
         }
-        extent = target->extent;
+        depthTarget = target;
+        oneSize = oneSize && (colourCount == 0 || (extent.width == target->extent.width && extent.height == target->extent.height));
+        if (colourCount == 0 || target->extent.width < extent.width || target->extent.height < extent.height) {
+            extent = target->extent;
+        }
     }
     if (colourCount == 0 && !hasDepth) {
         return false;
@@ -337,6 +370,52 @@ bool VKBackend::beginRendering(const Clear& clear) {
             vkutil::logLine("target not begun: \"%.96s\": its pictures are not of the formats read for it", framebuffer->getName().c_str());
         }
         return false;
+    }
+    // First contents (VKWritten.h): a layer not yet written whole is never loaded. Where the pass's area is the whole
+    // layer its load operation becomes a clear (the batch's value where the batch named one, else zeros); where it is
+    // not, the layer first gets a pass of its own. After this block every attachment layer of the pass is written.
+    if (!oneSize) {
+        ++_firstContents.areasNotOfOneSize;
+    }
+    const auto covers = [&](const VKTexture& target) { return target.extent.width == extent.width && target.extent.height == extent.height; };
+    for (uint32_t slot = 0; slot < colourCount; ++slot) {
+        VKTexture* target = colourTargets[slot];
+        const uint32_t layer = target ? framebuffer->getRenderBufferSubresource(slot) : 0;
+        if (!target || target->written.written(layer)) {
+            continue;
+        }
+        const BeginChoice choice = beginChoice(false, (clear.masks & (1u << slot)) != 0, covers(*target));
+        ++_firstContents.firstClears;
+        if (choice.ownPassFirst) {
+            ++_firstContents.firstClearsByOwnPass;
+            clearWholeLayer(*target, layer);
+            continue;
+        }
+        if (choice.forced) {
+            colours[slot].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            colours[slot].clearValue.color = VkClearColorValue {};
+        }
+        target->written.mark(layer);
+    }
+    if (depthTarget) {
+        const uint32_t layer = framebuffer->getDepthStencilBufferSubresource();
+        if (!depthTarget->written.written(layer)) {
+            const bool depthNamed = (clear.masks & Framebuffer::BUFFER_DEPTH) != 0;
+            const bool stencilNamed = (clear.masks & Framebuffer::BUFFER_STENCIL) != 0;
+            ++_firstContents.firstClears;
+            if (beginChoice(false, depthNamed, covers(*depthTarget)).ownPassFirst) {
+                ++_firstContents.firstClearsByOwnPass;
+                clearWholeLayer(*depthTarget, layer);
+            } else {
+                // every aspect the image has: one named alone must not leave the other loaded unwritten
+                const VkClearDepthStencilValue value { depthNamed ? clear.depth : 0.0f, stencilNamed ? clear.stencil : 0u };
+                depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                depth.clearValue.depthStencil = value;
+                stencil.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                stencil.clearValue.depthStencil = value;
+                depthTarget->written.mark(layer);
+            }
+        }
     }
     VkRenderingInfo info { VK_STRUCTURE_TYPE_RENDERING_INFO };
     info.renderArea = { { 0, 0 }, extent };
@@ -443,6 +522,11 @@ bool VKBackend::do_clearFramebuffer(const Batch& batch, size_t paramOffset) {
             rect.rect = { { x0, y0 }, { (uint32_t)(x1 - x0), (uint32_t)(y1 - y0) } };
         }
         rect.layerCount = 1;
+        // (every attachment here was written whole when its pass began: beginRendering)
+        ++_firstContents.clearsInsidePass;
+        if (scissored) {
+            ++_firstContents.clearsInsidePassScissored;
+        }
         vkCmdClearAttachments(_commands, count, attachments, 1, &rect);
     }
     return true;
