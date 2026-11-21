@@ -815,6 +815,34 @@ void HostInterfaceTests::testWorldLeft() {
     Q_UNUSED(self);
 }
 
+// A script asks the application to quit from its own thread: the call returns at once, the quit runs on the object's
+// thread, and asking again does nothing. Any other method of the object runs where the script called it.
+void HostInterfaceTests::testAQuitIsDeliveredOnItsObjectsThreadOnce() {
+    Fixture f;
+    QString error;
+    QVERIFY2(f.start(error), qPrintable(error));
+    TestScriptingInterface test;
+    QThread objectsThread;
+    test.moveToThread(&objectsThread);
+    f.objects.registerGlobal("Test", &test);
+    const int32_t testHandle = f.objects.global("Test");
+
+    // the object's thread isn't serving calls yet: both calls return all the same, and nothing has run
+    QVERIFY(!HostInterface::isErrorRecord(f.call(testHandle, "quit", {})));
+    QVERIFY(!HostInterface::isErrorRecord(f.call(testHandle, "quit", {})));
+    QCOMPARE(test.quits.load(), 0);
+    f.call(testHandle, "other", {});
+    QCOMPARE(test.others.load(), 1);  // run here, on the caller's thread, as every other call is
+
+    objectsThread.start();
+    QTRY_COMPARE(test.quits.load(), 1);
+    QVERIFY(test.onObjectsThread.load());
+    f.call(testHandle, "quit", {});
+    objectsThread.quit();
+    QVERIFY(objectsThread.wait());
+    QCOMPARE(test.quits.load(), 1);  // asked three times, run once
+}
+
 void HostInterfaceTests::testDeliveryCost() {
     // not a check: prints how many signal deliveries a second a gated host makes to a live world's module
     const int WORLD = 9221;

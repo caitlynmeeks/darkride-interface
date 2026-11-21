@@ -8,6 +8,8 @@
 
 #include "HostInterface.h"
 
+#include <atomic>
+
 #include <ScriptCaller.h>
 #include <QtCore/QCborValue>
 #include <QtCore/QDebug>
@@ -16,6 +18,7 @@
 #include <QtCore/QMetaObject>
 #include <QtCore/QMetaProperty>
 #include <QtCore/QObject>
+#include <QtCore/QThread>
 
 #include "MetaObjectDescription.h"
 #include "SignalRelay.h"
@@ -759,6 +762,22 @@ bool isFloatingType(int type) {
 
 const int SURPLUS_ARGUMENT_COST = 3;  // an argument an overload ignores costs as much as the worst coercion
 
+// The methods delivered on their object's own thread, as a queued call, when a script calls them from its thread:
+// asking the application to quit belongs to the main thread, and is asked once.
+bool isDeliveredOnItsObjectsThread(const QMetaObject* meta, const QMetaMethod& method) {
+    if (method.name() != "quit") {
+        return false;
+    }
+    for (; meta; meta = meta->superClass()) {
+        if (qstrcmp(meta->className(), "TestScriptingInterface") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::atomic<bool> quitAskedByAScript { false };
+
 // How far a value is from a parameter's type: 0 for the type itself or its family, more for a coercion.
 // With overloads, the one whose arguments cost least is called, as QtScript scores its candidates.
 int conversionCost(int from, int type) {
@@ -878,7 +897,11 @@ QVariant HostInterface::invoke(QObject* object, int methodIndex, const QVector<i
     const int returnType = returnTypeOf(method);
     bool invoked = false;
     QVariant result;
-    if (returnType == QMetaType::Void) {
+    if (returnType == QMetaType::Void && count == 0 && object->thread() != QThread::currentThread()
+            && isDeliveredOnItsObjectsThread(meta, method)) {
+        // returns to the script at once; a quit asked again while the first is under way does nothing
+        invoked = quitAskedByAScript.exchange(true) || method.invoke(object, Qt::QueuedConnection);
+    } else if (returnType == QMetaType::Void) {
         invoked = method.invoke(object, Qt::DirectConnection, generic[0], generic[1], generic[2], generic[3], generic[4],
                                 generic[5], generic[6], generic[7], generic[8], generic[9]);
     } else if (returnType == QMetaType::UnknownType) {
