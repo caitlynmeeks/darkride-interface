@@ -68,6 +68,10 @@ static QString getTargetDevice(bool hmd, QAudio::Mode mode) {
     return deviceName;
 }
 
+QString scripting::savedAudioDeviceName(bool contextIsHMD, QAudio::Mode mode) {
+    return getTargetDevice(contextIsHMD, mode);
+}
+
 static void checkHmdDefaultsChange(QAudio::Mode mode) {
     QString name;
     foreach(DisplayPluginPointer displayPlugin, PluginManager::getInstance()->getAllDisplayPlugins()) {

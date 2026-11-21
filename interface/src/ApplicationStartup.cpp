@@ -87,6 +87,7 @@
 #include "DiscoverabilityManager.h"
 #include "GLCanvas.h"
 #include "scripting/Audio.h"
+#include "scripting/AudioDevices.h"
 #include "scripting/TestScriptingInterface.h"
 #include "scripting/HMDScriptingInterface.h"
 #include "scripting/ControllerScriptingInterface.h"
@@ -637,6 +638,9 @@ void Application::startServices() {
             }
         });
         audioIO->setNoAudioInput(ClientOptions::get().noAudioInput);
+        // the display plug-ins start later, so the app is in its desktop context here; a headset's saved output
+        // applies when its context starts
+        audioIO->setStartOutputDeviceName(scripting::savedAudioDeviceName(false, QAudio::AudioOutput));
         audioIO->startThread();
     }
 
