@@ -16,6 +16,8 @@ QString sentence(Failure failure) {
     switch (failure) {
         case Failure::NoPicture:
             return QStringLiteral("Couldn't take the snapshot: the window was changing size just then. Try again.");
+        case Failure::NoPicture360:
+            return QStringLiteral("Couldn't take the 360 snapshot just then. Try again.");
         case Failure::NoGifFrames:
             return QStringLiteral("Couldn't make the GIF: the window changed size while it recorded. Try again.");
         case Failure::NoSecondCamera360:
@@ -31,8 +33,9 @@ QString sentence(Failure failure) {
                                   "Settings > Snapshots.");
         case Failure::NotSaved:
             return QStringLiteral("Couldn't save the snapshot. Check its folder in Settings > Snapshots.");
+        case Failure::NotSavedHere:
+            return QStringLiteral("Couldn't save the snapshot on this computer. Try again.");
         case Failure::None:
-        case Failure::Cancelled:
             break;
     }
     return QString();

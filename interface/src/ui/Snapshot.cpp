@@ -379,7 +379,8 @@ void Snapshot::finish360(QImage outputImage) {
     snapshotwords::Failure why = snapshotwords::Failure::None;
     QString path;
     if (_sidesWithoutPicture >= 6) {
-        why = secondCameraHasPictures() ? snapshotwords::Failure::NoPicture : snapshotwords::Failure::NoSecondCamera360;
+        why = secondCameraHasPictures() ? snapshotwords::Failure::NoPicture360
+                                        : snapshotwords::Failure::NoSecondCamera360;
     } else {
         path = saveSnapshot(outputImage, _snapshotFilename, QString(), &why);
     }
@@ -520,7 +521,7 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
     snapshotwords::Failure& failure = why ? *why : unused;
     failure = snapshotwords::Failure::None;
     // a picture that couldn't be written leaves no file behind, and says why
-    auto written = [&shot, &failure](QFile* file, int quality) {
+    auto written = [&shot, &failure, forUserFiles](QFile* file, int quality) {
         const bool saved = shot.save(file, 0, quality);
         const bool flushed = file->flush();
         file->close();
@@ -532,6 +533,9 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
         QStorageInfo storage(folder);
         failure = snapshotwords::whyNotSaved(storage.isValid() ? storage.bytesAvailable() : -1, shot.sizeInBytes(),
                                              QFileInfo(folder).isWritable());
+        if (forUserFiles && failure != snapshotwords::Failure::DiskFull) {
+            failure = snapshotwords::Failure::NotSavedHere;   // Darkride's own folder, not one the person chose
+        }
         qCDebug(interfaceapp) << "Snapshot: the picture couldn't be written";
         return false;
     };
@@ -594,7 +598,7 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
 
         if (snapshotFullPath.isEmpty()) {
             snapshotFullPath =
-                OffscreenUi::getExistingDirectory(nullptr, "Choose Snapshots Directory",
+                OffscreenUi::getExistingDirectory(nullptr, "Choose a Folder for Snapshots",
                                                   QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
             _snapshotsLocation.set(snapshotFullPath);
         }
@@ -617,11 +621,11 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
                 qApp->getApplicationCompositor().getReticleInterface()->setAllowMouseCapture(true);
 
                 snapshotFullPath =
-                    OffscreenUi::getExistingDirectory(nullptr, "Write Error - Choose New Snapshots Directory",
+                    OffscreenUi::getExistingDirectory(nullptr, "Choose a Folder for Snapshots",
                                                       QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
                 if (snapshotFullPath.isEmpty()) {
                     delete imageFile;
-                    failure = snapshotwords::Failure::Cancelled;
+                    failure = snapshotwords::Failure::FolderNotWritable;   // no other folder chosen
                     return NULL;
                 }
                 delete imageFile;

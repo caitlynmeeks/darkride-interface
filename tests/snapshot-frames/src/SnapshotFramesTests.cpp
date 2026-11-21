@@ -61,15 +61,14 @@ void SnapshotFramesTests::testFirstFrameEmpty() {
 }
 
 // each way a snapshot fails has one sentence, all different, a full stop at the end, and no place for a name or a
-// path in it; no failure and a cancelled folder chooser say nothing
+// path in it; no failure says nothing
 void SnapshotFramesTests::testEveryFailureHasItsSentence() {
     using snapshotwords::Failure;
     QVERIFY(snapshotwords::sentence(Failure::None).isEmpty());
-    QVERIFY(snapshotwords::sentence(Failure::Cancelled).isEmpty());
     QSet<QString> seen;
-    for (const Failure failure : { Failure::NoPicture, Failure::NoGifFrames, Failure::NoSecondCamera360,
-                                   Failure::NoSecondCamera, Failure::DiskFull, Failure::FolderNotWritable,
-                                   Failure::NotSaved }) {
+    for (const Failure failure : { Failure::NoPicture, Failure::NoPicture360, Failure::NoGifFrames,
+                                   Failure::NoSecondCamera360, Failure::NoSecondCamera, Failure::DiskFull,
+                                   Failure::FolderNotWritable, Failure::NotSaved, Failure::NotSavedHere }) {
         const QString line = snapshotwords::sentence(failure);
         QVERIFY(!line.isEmpty());
         QVERIFY(line.endsWith('.'));

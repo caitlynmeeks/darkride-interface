@@ -63,7 +63,7 @@ public:
     // `why`, when given, says why no file was made (the returned path is then empty)
     QString saveSnapshot(QImage image, const QString& filename, const QString& pathname = QString(),
                          snapshotwords::Failure* why = nullptr);
-    // Says a failed snapshot's sentence in the corner of the window (nothing for None and Cancelled). From any thread.
+    // Says a failed snapshot's sentence in the corner of the window (nothing for None). From any thread.
     static void sayFailed(snapshotwords::Failure failure);
     // Whether the graphics in use give the second camera a picture (a 360 snapshot, a script's second-camera
     // snapshot). Where they don't, such a snapshot is "not available", never "try again".
