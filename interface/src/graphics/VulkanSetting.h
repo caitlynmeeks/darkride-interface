@@ -42,6 +42,24 @@ bool vulkanSettingTicked();
 // Stores or clears the tick, with the app's version. Its one caller is the menu item's own click handler.
 void setVulkanSettingTicked(bool ticked);
 
+// THE ONE UNTICK THE APP MAKES BY ITSELF: clears the tick and SAVES it to the settings file before it returns (the
+// settings' own writer is asked to write now and waited for: one small file write), so a process that ends right
+// after starts on its usual graphics next time. The same private key as the functions above. Main thread. Its
+// callers are the app's own two failure paths and nothing else: a start whose device stopped answering, and a
+// picture lost during a run (both in graphics/GraphicsBackendChoice.cpp). A build without the setting: nothing is
+// named, read or stored.
+void untickVulkanSettingAndSave();
+
+// The process's exit code after the picture was lost with Vulkan, whichever way the app closes: the closing dialog's
+// button (the dialog's owner ends the loop with it) or at once. A runner stops on the code.
+const int EXIT_CODE_AFTER_LOSS = 44;
+
+// A lost picture's details for a person to pass on: the place, the result's number, the card and the driver. AT
+// MOST FOUR lines, each ONE plain line of at most 120 characters: the card's and the driver's names are outside
+// text, so what is not a printable character becomes a space, and what is too long is cut. Never a world's text, an
+// address or a person's file path (the place is a fixed string of the app's own code).
+QStringList lossDetails(const QString& place, int result, const QString& card, const QString& driver);
+
 // What the person should be told about the last start, if anything. A value: settled before the Application exists
 // and the same for the whole run. The kind picks the words (the words are not rendering's); the details are plain
 // text lines (the step, the card, the driver, the time), a few at most.
@@ -60,9 +78,8 @@ struct BackendStartNotice {
 // Until the Vulkan backend arrives: always None, with no details.
 BackendStartNotice backendStartNotice();
 
-// The two things that can happen DURING a run with Vulkan. Signals only. Until the Vulkan backend arrives nothing in
-// the app makes one of these or connects to one; a listener is written against the class and tested with its own
-// object.
+// The things that can happen DURING a run with Vulkan. Signals only. The app's one object is vulkanNotices()
+// (below); a listener is written against the class and tested with its own object.
 //
 // A limit to know: a main thread stuck inside a graphics call when the GPU is lost cannot receive gpuLost. Whether
 // that happens is not proven either way until the lost-device rehearsal.
@@ -75,19 +92,38 @@ public:
     int shadersDrawnPlainCount() const { return _shadersDrawnPlain; }
 
     // The backend's side, main thread. noteShadersDrawnPlain keeps the count and sends shadersDrewPlain when the
-    // count leaves zero (once per arrival: a count of zero arms it again). noteGpuLost sends gpuLost at most once
-    // in a run.
+    // count leaves zero (once per arrival: a count of zero arms it again). noteGpuLost sends gpuLost and
+    // notePictureLost sends pictureLost: AT MOST ONE OF THE TWO, ONCE, in a run (after either, both do nothing).
     void noteShadersDrawnPlain(int count);
     void noteGpuLost(const QStringList& details);
+    void notePictureLost(const QStringList& details);
+
+    // Whether anything is connected to that kind's signal now: with no receiver the app closes at once instead.
+    bool gpuLostHasReceiver() const;
+    bool pictureLostHasReceiver() const;
+
+    // A FACT FOR THE CLOSING DIALOG'S MICROPHONE LINE: true once the app's loss path has asked the audio client to
+    // silence the microphone for the rest of this run and that request was accepted. Set by that path only, BEFORE
+    // the loss's signal is sent, and never cleared; false until then and in every run without a loss. A plain bool
+    // of the main thread: no Settings key, never saved, nothing a script, a QML page or a web page can write or
+    // read. The saved mute setting is not touched by any of this.
+    bool microphoneMutedForThisRun() const { return _microphoneMutedForThisRun; }
+    void noteMicrophoneMutedForThisRun() { _microphoneMutedForThisRun = true; }
 
 signals:
     void shadersDrewPlain(int count);
     void gpuLost(const QStringList& details);
+    void pictureLost(const QStringList& details);
 
 private:
     int _shadersDrawnPlain { 0 };
-    bool _gpuLostSent { false };
+    bool _lossSent { false };
+    bool _microphoneMutedForThisRun { false };
 };
+
+// The app's one notices object: made at the first call (main thread, once the Application exists) and kept for the
+// life of the process. Plain C++: never handed to a script engine or a QML context.
+VulkanNotices* vulkanNotices();
 
 }   // namespace graphics
 

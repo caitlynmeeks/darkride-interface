@@ -12,12 +12,17 @@
 //
 #include "VulkanSetting.h"
 
+#include <QtCore/QMetaMethod>
+
 #if DARKRIDE_VULKAN_SETTING
 #include <QtCore/QDebug>
 #include <QtCore/QString>
+#include <QtCore/QThread>
 
 #include <BuildInfo.h>
+#include <DependencyManager.h>
 #include <SettingHandle.h>
+#include <SettingManager.h>
 #endif
 
 // The build option, written into the program file in BOTH states, so the package step reads a positive answer either
@@ -83,6 +88,22 @@ void graphics::setVulkanSettingTicked(bool ticked) {
     }
 }
 
+void graphics::untickVulkanSettingAndSave() {
+    Setting::Handle<QString> tick(QString::fromLatin1(TICK_KEY), QString());
+    tick.set(QString());   // an empty value, as setVulkanSettingTicked(false) stores (see there)
+    // SAVED NOW: the settings' writer keeps changes for up to five seconds before it writes the file. Its own
+    // "write what is waiting" step is run now, on its own thread, and waited for (a slot run by name: nothing in the
+    // settings library changes). Where the writer lives on this thread (a test), it runs in line.
+    auto manager = DependencyManager::get<Setting::Manager>();
+    if (manager) {
+        const Qt::ConnectionType how = manager->thread() == QThread::currentThread() ? Qt::DirectConnection
+                                                                                       : Qt::BlockingQueuedConnection;
+        if (!QMetaObject::invokeMethod(manager.data(), "saveAll", how)) {
+            qWarning() << "Use Vulkan (experimental): the untick could not be saved at once; it is saved with the settings' next write";
+        }
+    }
+}
+
 #else   // the setting is not in this build: nothing is named, read or stored
 
 bool graphics::vulkanSettingOffered() {
@@ -96,7 +117,31 @@ bool graphics::vulkanSettingTicked() {
 void graphics::setVulkanSettingTicked(bool) {
 }
 
+void graphics::untickVulkanSettingAndSave() {
+}
+
 #endif
+
+QStringList graphics::lossDetails(const QString& place, int result, const QString& card, const QString& driver) {
+    static const int MAX_CHARACTERS = 120;
+    const auto plainLine = [](const QString& label, const QString& text) {
+        QString line = label;
+        for (const QChar character : text) {
+            line += character.isPrint() ? character : QLatin1Char(' ');
+        }
+        return line.simplified().left(MAX_CHARACTERS);
+    };
+    QStringList details;
+    details << plainLine(QStringLiteral("Where: "), place);
+    details << plainLine(QStringLiteral("Result: "), QString::number(result));
+    if (!card.trimmed().isEmpty()) {
+        details << plainLine(QStringLiteral("Graphics card: "), card);
+    }
+    if (!driver.trimmed().isEmpty()) {
+        details << plainLine(QStringLiteral("Driver: "), driver);
+    }
+    return details;   // four lines at most, by construction
+}
 
 graphics::BackendStartNotice graphics::backendStartNotice() {
     return BackendStartNotice();
@@ -114,9 +159,30 @@ void graphics::VulkanNotices::noteShadersDrawnPlain(int count) {
 }
 
 void graphics::VulkanNotices::noteGpuLost(const QStringList& details) {
-    if (_gpuLostSent) {
+    if (_lossSent) {
         return;
     }
-    _gpuLostSent = true;
+    _lossSent = true;
     emit gpuLost(details);
+}
+
+void graphics::VulkanNotices::notePictureLost(const QStringList& details) {
+    if (_lossSent) {
+        return;
+    }
+    _lossSent = true;
+    emit pictureLost(details);
+}
+
+bool graphics::VulkanNotices::gpuLostHasReceiver() const {
+    return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::gpuLost));
+}
+
+bool graphics::VulkanNotices::pictureLostHasReceiver() const {
+    return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::pictureLost));
+}
+
+graphics::VulkanNotices* graphics::vulkanNotices() {
+    static VulkanNotices* const notices = new VulkanNotices();   // made at the first call, never at launch
+    return notices;
 }

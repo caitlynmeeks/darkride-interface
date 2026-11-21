@@ -278,6 +278,10 @@ public:
     qint64 getCurrentSessionRuntime() const { return _sessionRunTimer.elapsed(); }
 
     bool isAboutToQuit() const { return _aboutToQuit; }
+    // What a focus loss does for held input, callable without one: every active input plug-in is told the focus went
+    // and every key still held gets its release (focusOutEvent's own two steps; it never read its argument). For the
+    // moment the view stops taking input for good (graphics/GraphicsBackendChoice.cpp, a lost picture). Main thread.
+    void releaseHeldInput();
     bool isPhysicsEnabled() const { return _domainSession.isPhysicsEnabled(); }
     bool settingsLoaded() const { return _settingsLoaded; }
     Setting::Handle<bool>& firstRun() { return _firstRun; }   // the first run's setting, read and cleared where the client goes first

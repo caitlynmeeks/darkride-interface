@@ -21,6 +21,11 @@ using namespace gpu;
 using namespace gpu::vk;
 
 static std::atomic<bool> liveClient { false };
+// the lost flag (VKLive.h), alone on its cache line: the counters below are written every frame
+struct alignas(64) LostFlag {
+    std::atomic<bool> lost { false };
+};
+static LostFlag lostFlag;
 static std::mutex trashMutex;                         // covers 'trash' alone
 struct TrashEntry {
     uint64_t frame;   // frameNumber() when the object died: a frame up to this one may name it
@@ -47,6 +52,15 @@ bool gpu::vk::isLive() {
     return liveClient.load(std::memory_order_relaxed);
 }
 
+bool gpu::vk::noteDeviceLost() {
+    bool expected = false;
+    return lostFlag.lost.compare_exchange_strong(expected, true, std::memory_order_relaxed);
+}
+
+bool gpu::vk::deviceIsLost() {
+    return lostFlag.lost.load(std::memory_order_relaxed);
+}
+
 void gpu::vk::destroyLater(std::function<void()> destroy) {
     if (!isLive()) {
         destroy();
@@ -70,6 +84,9 @@ uint64_t gpu::vk::lastFinishedFrame() {
 // The one body of both emptyings: entries at or under `upTo` AND at or under the last finished frame go. The
 // second test is what makes a wrong argument harmless: no caller can free an entry of an unfinished frame.
 static void destroyUpTo(uint64_t upTo) {
+    if (deviceIsLost()) {
+        return;   // the device was seen lost: nothing more is asked of it, not even a destroy (VKLive.h)
+    }
     const uint64_t finishedFrame = std::min(upTo, lastFinishedFrame());
     // The entries of frames up to finishedFrame are taken out under the lock, the later ones stay (in their order,
     // moved down in place); what dies while these run goes into the list, for the next time. A round that finds

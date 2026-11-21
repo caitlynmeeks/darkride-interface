@@ -28,6 +28,21 @@ namespace gpu { namespace vk {
 void setLive(bool live);
 bool isLive();
 
+// THE LOST FLAG: the process's one record that its live device was SEEN lost (a call answered "device lost", or a
+// wait for the whole device failed). One device is live in a process, so the flag is the process's. Set at ONE
+// place, the display path's deviceLost (VulkanDisplayPlugin.cpp), and never cleared: the run ends on its usual
+// graphics at the next launch. From the moment it is set NOTHING more is asked of that device in this run, not
+// even a destroy: every entry that could reach a Vulkan call tests it first and returns (destroyUpTo here, so the
+// trash is never emptied again; the backend's end; the pipeline cache's destroyRetired and its end; a pipeline
+// job's end; and the display path's own entries, which begin and execute no frame after it: VKBackend::render is
+// per batch and carries no test). What the device held goes with the process.
+// noteDeviceLost: any thread; true for the ONE caller that set it (a compare-exchange: two threads that see the
+// loss get one true between them), so what is said and sent at a loss is said and sent once in a process.
+// deviceIsLost: any thread, one relaxed load. Tested at entries only, never inside a loop over batches, draws or
+// objects. The flag has a cache line of its own (nothing the present thread writes every frame sits beside it).
+bool noteDeviceLost();
+bool deviceIsLost();
+
 // Runs destroy at once when not live; live, at a later recycleFinished or emptyTrash. ANY THREAD (a gpu object dies
 // on the thread that lets go of it last): the list is under a lock, and the emptying takes the entries out under
 // that lock before it runs anything.

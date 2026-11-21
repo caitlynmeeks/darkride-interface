@@ -412,12 +412,15 @@ void VKPipelineCache::destroyRetired() {
     if ((_retiredPipelines.empty() && _retiredLayouts.empty()) || !isLive()) {
         return;   // not live (the tools): kept until the cache's end
     }
+    if (deviceIsLost()) {
+        return;   // (d) below: a device seen lost is asked nothing more
+    }
     // WHERE THIS SAFETY TEXT STANDS (11-21): (a)-(f) and the five rules below were read against the LAB's display
     // path (VulkanLabDisplayPlugin.cpp; the line numbers are its). The product's display path is a later commit: it
     // re-anchors each letter at its own file:line, and writes (d) anew, because the product does NOT end the process
-    // on a lost device (this function, the cache's end and every destructor then run on a lost device; the
-    // specification allows it: handles stay valid and are still to be destroyed). Until that commit is reviewed the
-    // build's switch that lets the setting be on stays off, so nothing live reaches this function.
+    // on a lost device. THAT COMMIT HAS WRITTEN (d) (below); the other letters still carry the lab file's line
+    // numbers and are re-anchored when the product's path is reviewed whole. Until then the build's switch that
+    // lets the setting be on stays off, so nothing live reaches this function.
     // FRAME STAMPS (security's MUST, 11-21; they replace the trash-run number the texts below were first written
     // for). A pipeline retired while frameNumber() read N left every table then, so nothing recorded after frame N
     // names it; frames up to N may. It is destroyed only once lastFinishedFrame() has reached N (retiredReady):
@@ -439,16 +442,21 @@ void VKPipelineCache::destroyRetired() {
     //     only adopted pipelines are ever retired; a job that is let go destroys its own, never-drawn pipeline.
     // (c) No frame finished (a minimised window, a resize, a lost device, a wait that timed out): the pipeline waits
     //     here, and the cache's end destroys what waits, as before.
-    // (d) A lost device (security, 11-19; read at 16a706a396 in VulkanLabDisplayPlugin.cpp, vk/Context.cpp and here).
-    //     Every place the display path can be told of the loss ends the process at once, std::_Exit(44) in
-    //     deviceLost (:228-233; called for the wait before a swapchain change :404, the wait for the last frame
-    //     :543, the swapchain's next image :567, the frame's hand-over :655, the picture's hand-over :672): no
-    //     destructor runs, so after a loss that was SEEN neither this function nor the cache's end is reached, and
-    //     nothing is destroyed. A loss not seen yet: this function may still call vkDestroyPipeline once more. That
-    //     stays valid: by the specification's "Lost Device" a loss destroys no child object, its handles stay valid
-    //     and are still to be destroyed, and a command that reports no error must still work. A worker's create
-    //     call that fails on a lost device leaves a job with no pipeline: nothing to retire. An ordinary quit:
-    //     Context::destroy waits for the device (:530, the result not read) and the cache's end destroys what waits.
+    // (d) A LOST DEVICE, IN THE PRODUCT (written anew 11-21 with the "picture lost" commit; it replaces the lab's
+    //     text, in which every seen loss ended the process). A loss that is SEEN no longer ends the process: the
+    //     display path's pictureLost (VulkanDisplayPlugin.cpp:118, its ONE caller of gpu::vk::noteDeviceLost) sets
+    //     the process's lost flag (VKLive.cpp:55) at any of its eight device places, and from then on NOTHING is
+    //     asked of that device, not even a destroy (stricter than security's rule, which lets destroys and frees
+    //     run): this function returns at its top (the test above), the cache's end and the backend's end return
+    //     before their first destroy, the trash is never emptied again (destroyUpTo, VKLive.cpp:87), and the
+    //     display path begins and executes no frame, so frameStart is not reached again either. What waits here
+    //     then goes with the process. A loss NOT seen yet: this function may still call vkDestroyPipeline once
+    //     more. That stays valid: by the specification's "Lost Device" a loss destroys no child object, its handles
+    //     stay valid and are still to be destroyed, and a command that reports no error must still work. A create
+    //     call that fails on a lost device leaves a job with no pipeline: nothing to retire. A failed wait for the
+    //     device is never made again (the display path's dropSwapchain returns at its top once the flag is set). An
+    //     ordinary quit of the client destroys no device: Context::destroy's one client caller is a failed start's
+    //     take-down (VulkanView::takeDownFailedStart), which skips it when that start's device stopped answering.
     // Performance's budget (11-19), BY TIME since the fourth lab commit: a run stops once DESTROY_BUDGET_MS is spent
     // or MAX_DESTROYED_A_FRAME are destroyed, whichever comes first; the rest keep their stamps and go at the next
     // frames' starts (a world left at once retires every hook pipeline together).
@@ -633,6 +641,9 @@ VKPipelineCache::~VKPipelineCache() {
         std::lock_guard<std::mutex> guard(cachesMutex());
         std::vector<VKPipelineCache*>& caches = livingCaches();
         caches.erase(std::remove(caches.begin(), caches.end(), this), caches.end());
+    }
+    if (deviceIsLost()) {
+        return;   // a device seen lost is asked nothing, not even a destroy: what waits goes with the process
     }
     // every job ran in line and is gone: nothing names a pipeline, a layout or a module of this cache from another thread
     for (const auto& entry : _pipelines) {
@@ -1054,8 +1065,8 @@ VkPipeline PipelineJob::take() {
 }
 
 PipelineJob::~PipelineJob() {
-    // made and never taken
-    if (pipeline != VK_NULL_HANDLE) {
+    // made and never taken (left to the process when the device was seen lost: VKLive.h)
+    if (pipeline != VK_NULL_HANDLE && !deviceIsLost()) {
         vkDestroyPipeline(device, pipeline, nullptr);
     }
 }

@@ -43,6 +43,20 @@ struct PresentProgress {
     bool loopIdle { false };
 };
 
+// The view has no picture any more and cannot get one back in this run (the record's viewLost function). Plain
+// values only: the place is a fixed string of the backend's own code, never a driver's or a world's text.
+struct ViewLoss {
+    enum class Kind {
+        GpuLost,       // the graphics device was lost or stopped answering, or the backend could not be used at all
+        PictureLost    // the device still answers, but the view's window can no longer be drawn to
+    };
+    Kind kind { Kind::GpuLost };
+    const char* place { "" };
+    int result { 0 };
+    // the process's exit code after such a loss, whichever way it closes (a runner stops on the code)
+    static const int EXIT_CODE = 44;
+};
+
 struct BackendChoice {
     // Start the backend for this view: its device, its surface on the view's window, and the gpu::Context's backend
     // type. Called once from Application::initializeGL, before the view would get its OpenGL context. false = it
@@ -60,6 +74,13 @@ struct BackendChoice {
     // loading screen has gone, false = one is up again. Called on the main thread at that moment only (never per
     // frame); with OpenGL the slot is empty.
     std::function<void(bool worldPresented)> noteWorldPresented;
+
+    // The backend's display path lost the view's picture for the rest of this run (ViewLoss). A PLAIN FUNCTION
+    // POINTER, filled with the other slots, before the view starts, and never changed while a view runs. Called at
+    // most ONCE in a process, from whichever thread saw the loss (the present thread, or the main thread inside a
+    // window change), possibly under the display path's own lock: the function must only hand the value to the
+    // main thread (a queued call) and return. With OpenGL the slot is null and nothing calls it.
+    void (*viewLost)(const ViewLoss& loss) { nullptr };
 
     // Whether this backend builds shaders made from text at run time (a shader material's own code). OpenGL does;
     // a backend that can't sets it false once, on the main thread, after startBackend has succeeded and before the

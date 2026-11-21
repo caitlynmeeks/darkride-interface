@@ -18,8 +18,11 @@
 //  until the panels step), headsets, a display texture. The second camera's picture cannot be read back: such a
 //  snapshot is answered with a null picture.
 //
-//  A lost device ends the process at once with exit code 44 and one line through the critical category: nothing
-//  more is asked of the GPU. (The commit that gives the "picture lost" dialogs a sender replaces the exit.)
+//  A LOST PICTURE (the device lost or not answering, the backend not this run's, a new window with no surface): one
+//  fixed line through the critical category and to stderr, the process's lost flag set once (gpu-vk's VKLive.h),
+//  and the app told once through the record's viewLost function. Nothing more is asked of the GPU in that run, not
+//  even a destroy; the present loop goes on in fixed rounds that draw nothing, feed the pacer nothing and keep the
+//  game loop alive, until the app closes (its dialog, or at once: interface/src/graphics/GraphicsBackendChoice.cpp).
 //
 #pragma once
 
@@ -56,6 +59,13 @@ namespace vkdisplay {
     // swapchain. The caller empties the record and the view starts on OpenGL.
     // Fills the hooks the view's widget calls when Qt takes the view's window away or gives it another.
     bool startView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks, std::string& error);
+
+    // After a startView that returned false, main thread: true when the device made by that start stopped answering
+    // (a wait for it failed). Then, and only then, the start has NOT taken down what it made: nothing was destroyed
+    // and nothing waited for again, and THIS LAUNCH MUST END (the caller says so in fixed words and ends the
+    // process; it must not go on to OpenGL on a window that still carries the Vulkan surface). The device was never
+    // named to the backend, and neither of startView's last two steps ran.
+    bool startDeviceStoppedAnswering();
 
     // For the record's noteWorldPresented function: the app's arrival gate (true = the loading screen has gone and
     // the world is presented; false = a loading screen is up again). One atomic store; any thread. The present
@@ -119,7 +129,9 @@ private:
     // present thread only
     void customize();
     void uncustomize();
-    void present(RefreshRateController* pacer);
+    // false: the picture is lost (seen before this present, or in it): the loop must not call the pacer again
+    bool present(RefreshRateController* pacer);
+    void presentAfterLoss();
     void updateFrameData();
     void updateCompositeFramebuffer();
     void compositeLayers();
@@ -190,6 +202,7 @@ private:
         float longestSubmitMs { 0.0f };
         uint64_t frameMemoryFull { 0 }, constantsNotWritten { 0 }, instanceListsNotWritten { 0 };
         uint64_t secondCameraSnapshots { 0 }, snapshotsOfNothing { 0 };
+        uint64_t roundsAfterLoss { 0 };
     };
     Counts _counts;
     bool _refusalSaid { false };

@@ -144,6 +144,9 @@ VKBackend::~VKBackend() {
     if (!_context) {
         return;
     }
+    if (deviceIsLost()) {
+        return;   // a device seen lost is asked nothing, not even a destroy: what it held goes with the process
+    }
     resetState();
     _seenTargets.clear();
     const VkDevice device = _context->device;

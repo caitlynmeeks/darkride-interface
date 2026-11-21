@@ -20,9 +20,23 @@
 #include <QtCore/QStringList>
 
 #if DARKRIDE_VULKAN_BACKEND
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QEvent>
+#include <QtWidgets/QWidget>
+
+#include <AudioClient.h>
+#include <DependencyManager.h>
+#include <gl/GLWidget.h>
+
+#include "Application.h"
+#include "ClientOptions.h"
+#include "VulkanSetting.h"
 
 #include <gpu/BackendChoice.h>
 #include <plugins/Forward.h>
@@ -78,11 +92,175 @@ QString& startError() {
 
 bool viewStarted = false;
 
+// ---- A LOST PICTURE (gpu/BackendChoice.h, viewLost; VulkanDisplayPlugin.h) ----
+
+static_assert(graphics::EXIT_CODE_AFTER_LOSS == gpu::ViewLoss::EXIT_CODE, "one exit code after a loss, on both sides of the record");
+
+// The card and the driver as the start's probe named them (chooseBackend), for a loss's details. Main thread.
+QString& probedCard() {
+    static QString card;
+    return card;
+}
+QString& probedDriver() {
+    static QString driver;
+    return driver;
+}
+
+// NO PERSON AT THIS START: the start had --testScript (the parsed record's testScript, ClientOptions.cpp, read ONCE,
+// in chooseBackend, where the record's slots are filled; argv is never looked at again). Written there, before the
+// Application exists and before any thread that reads it; nothing changes it afterwards. Such a client closes at
+// once after a loss: nobody is there to press a dialog's button, and a kit must end by itself.
+bool unattendedStart = false;
+
+// THE CUT. From a loss on, the view shows a picture that no longer changes: nothing a person does to it may reach the
+// world (a click on a button they cannot see, a key that drives a vehicle). An event filter on THE VIEW'S WIDGET
+// ONLY, installed by the loss's handler below (installed last, so asked first), for the rest of the run. It takes
+// that widget's pointer, wheel, touch, gesture, key, shortcut, text-input, context-menu and drag-and-drop events;
+// everything else passes (resize, focus, close, paint, the window's own changes). The closing dialog and the
+// "Saving your terrain" notice are other objects, so they get their events as always. No signal, no slot, nothing
+// a script can find.
+class ViewInputCut : public QObject {
+public:
+    explicit ViewInputCut(QObject* parent) : QObject(parent) {}
+
+    bool eventFilter(QObject*, QEvent* event) override {
+        switch (event->type()) {
+            case QEvent::MouseButtonPress:
+            case QEvent::MouseButtonRelease:
+            case QEvent::MouseButtonDblClick:
+            case QEvent::MouseMove:
+            case QEvent::Wheel:
+            case QEvent::TouchBegin:
+            case QEvent::TouchUpdate:
+            case QEvent::TouchEnd:
+            case QEvent::TouchCancel:
+            case QEvent::TabletPress:
+            case QEvent::TabletMove:
+            case QEvent::TabletRelease:
+            case QEvent::NativeGesture:
+            case QEvent::Gesture:
+            case QEvent::GestureOverride:
+            case QEvent::KeyPress:
+            case QEvent::KeyRelease:
+            case QEvent::ShortcutOverride:
+            case QEvent::InputMethod:
+            case QEvent::ContextMenu:
+            case QEvent::DragEnter:
+            case QEvent::DragMove:
+            case QEvent::DragLeave:
+            case QEvent::Drop:
+                event->accept();   // taken: it goes no further (a drag is thereby refused)
+                return true;
+            default:
+                return false;
+        }
+    }
+};
+
+// The app closes by itself after a loss, with ONE fixed line saying why (to the log and, flushed, to the terminal):
+// the usual shutdown through the event loop's end, with the loss's exit code. The usual shutdown asks nothing of
+// Vulkan (VulkanDisplayPlugin.h, "A LOST PICTURE"). `why` is one of this file's fixed strings.
+const char* const CLOSE_AT_ONCE_LINE_PREFIX = "Graphics backend: the picture was lost with Vulkan; Darkride closes now";
+
+void closeAtOnce(const char* why) {
+    qCritical().noquote().nospace() << CLOSE_AT_ONCE_LINE_PREFIX << " (" << why << "; exit code "
+                                    << graphics::EXIT_CODE_AFTER_LOSS << ")";
+    fprintf(stderr, "%s (%s; exit code %d)\n", CLOSE_AT_ONCE_LINE_PREFIX, why, graphics::EXIT_CODE_AFTER_LOSS);
+    fflush(stderr);
+    QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS);
+}
+
+// THE LOSS, ON THE MAIN THREAD (the one queued call of viewLost below; at most once in a process). In this order:
+//  1. the setting is unticked and SAVED (a build with the setting), before anything a person sees and before any exit;
+//  2. the ways the app closes at once: it is closing already; a build with no closing dialog (the setting is not in
+//     it: no setting was read, so none is unticked, and nobody outside the team has such a build); no person at this
+//     start; nothing connected to the loss's signal;
+//  3. the cut on the view's widget, THEN whatever is held is let go by the calls a focus loss makes (a held key
+//     would otherwise drive on: its release can no longer arrive);
+//  4. the microphone is silenced for the rest of this run (the audio client's own mute, asked on its thread; NOT the
+//     saved mute setting, which the next start reads unchanged), and the fact noted for the dialog's line;
+//  5. the kind's signal, to the closing dialog (ui/VulkanMenuItem), whose button saves the terrain and ends the app
+//     with graphics::EXIT_CODE_AFTER_LOSS.
+// Nothing here waits for the GPU, and nothing here is asked of it.
+void viewLostOnMain(const gpu::ViewLoss& loss) {
+#if DARKRIDE_VULKAN_SETTING
+    graphics::untickVulkanSettingAndSave();
+#endif
+    if (qApp->isAboutToQuit()) {
+        qCritical().noquote() << "Graphics backend: the picture was lost with Vulkan while Darkride was closing already; it goes on closing";
+        return;
+    }
+#if !DARKRIDE_VULKAN_SETTING
+    Q_UNUSED(loss);
+    closeAtOnce("this build has no closing dialog");
+#else
+    if (unattendedStart) {
+        closeAtOnce("no person at this start");
+        return;
+    }
+    graphics::VulkanNotices* notices = graphics::vulkanNotices();
+    const bool gpuKind = loss.kind == gpu::ViewLoss::Kind::GpuLost;
+    if (!(gpuKind ? notices->gpuLostHasReceiver() : notices->pictureLostHasReceiver())) {
+        closeAtOnce("nothing is there to show the closing dialog");
+        return;
+    }
+    if (QWidget* view = qApp->getPrimaryWidget()) {
+        view->installEventFilter(new ViewInputCut(view));
+    }
+    qApp->releaseHeldInput();
+    // THE MICROPHONE, for this run only: the call the mute button's path ends in, with its second argument FALSE
+    // (true would send muteToggled, which stores the person's saved mute). AudioClient lives on the audio thread:
+    // the call is queued there and this thread does not wait. The fact is noted only if the call was accepted.
+    if (auto audioClient = DependencyManager::get<AudioClient>()) {
+        if (QMetaObject::invokeMethod(audioClient.data(), "setMuted", Q_ARG(bool, true), Q_ARG(bool, false))) {
+            notices->noteMicrophoneMutedForThisRun();
+        }
+    }
+    const QStringList details = graphics::lossDetails(QString::fromLatin1(loss.place), loss.result, probedCard(), probedDriver());
+    if (gpuKind) {
+        notices->noteGpuLost(details);
+    } else {
+        notices->notePictureLost(details);
+    }
+#endif
+}
+
+// The record's viewLost function: ANY THREAD, possibly under the display path's lock. It only hands the value to the
+// main thread. The place is a fixed string of the display path's code, so the copy stays valid.
+void viewLost(const gpu::ViewLoss& loss) {
+    QCoreApplication* app = QCoreApplication::instance();
+    if (!app) {
+        return;   // the process is ending: nobody is left to tell
+    }
+    const gpu::ViewLoss copy = loss;
+    QMetaObject::invokeMethod(app, [copy] { viewLostOnMain(copy); }, Qt::QueuedConnection);
+}
+
+// A START WHOSE DEVICE STOPPED ANSWERING (vkdisplay::startDeviceStoppedAnswering): the start has taken nothing down,
+// so the launch cannot go on to OpenGL on the same window. THIS LAUNCH ENDS HERE, as a start that met a lost device
+// always did, now with the setting unticked and saved first (a build with the setting), so the next launch uses its
+// usual graphics. One fixed line, to the log and, flushed, to the terminal.
+[[noreturn]] void endLaunchAfterFailedStart() {
+#if DARKRIDE_VULKAN_SETTING
+    graphics::untickVulkanSettingAndSave();
+#endif
+    static const char* const LINE = "Graphics backend: Vulkan could not start and its graphics device stopped answering; "
+                                    "this launch ends here, and the next one uses the usual graphics (OpenGL)";
+    qCritical().noquote().nospace() << LINE << " (exit code " << graphics::EXIT_CODE_AFTER_LOSS << ")";
+    fprintf(stderr, "%s (exit code %d)\n", LINE, graphics::EXIT_CODE_AFTER_LOSS);
+    fflush(stdout);
+    fflush(stderr);
+    std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);
+}
+
 // startBackend: the Vulkan view's start and nothing else (VulkanDisplayPlugin.h, "THE START"). On success, and only
 // then, the record's answers that differ from OpenGL's are set: once, before the graphics engine starts.
 bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {
     std::string error;
     if (!vkdisplay::startView(viewWindow, hooks, error)) {
+        if (vkdisplay::startDeviceStoppedAnswering()) {
+            endLaunchAfterFailedStart();
+        }
         startError() = QString::fromStdString(error);
         return false;   // nothing left behind; the caller empties the record and calls backendCouldNotStart
     }
@@ -184,6 +362,10 @@ void graphics::chooseBackend(const QString& asked) {
             choice.makeDisplayPlugins = &makeVulkanDisplayPlugins;
             choice.presentProgress = &vkdisplay::presentProgress;
             choice.noteWorldPresented = &vkdisplay::noteWorldPresented;
+            choice.viewLost = &viewLost;
+            probedCard() = QString::fromStdString(found.gpuName);
+            probedDriver() = QString::fromStdString(found.driverVersion);
+            unattendedStart = !ClientOptions::get().testScript.isEmpty();
         }
     }
     choiceLine() = line;

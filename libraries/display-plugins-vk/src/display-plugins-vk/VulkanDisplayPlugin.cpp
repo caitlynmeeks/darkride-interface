@@ -101,18 +101,43 @@ const char* presentModeWords(VkPresentModeKHR mode) {
     }
 }
 
-// The GPU was reset under this process, or the device no longer answers: nothing more may be asked of it. The
-// process ends here with its own exit code, so a runner stops on the code and not on a line it has to match.
-[[noreturn]] void deviceLost(const char* where, VkResult result) {
-    qCCritical(displayPlugins) << "Vulkan view: DEVICE LOST at" << where << "(result" << (int)result
-                               << "): the client ends here (exit 44). Run nothing further; send this log.";
-    // std::_Exit flushes nothing, and the log FILE is written by a thread of its own (FileLogger's queue): the line
-    // above may not reach it. So the same words go to the terminal, flushed, where a runner's capture reads them.
-    // (The commit that gives the "picture lost" dialogs a sender replaces this exit.)
-    fprintf(stderr, "Vulkan view: DEVICE LOST at %s (result %d): the client ends here (exit 44).\n", where, (int)result);
-    fflush(stdout);
+// THE LOSS. The GPU was reset under this process or the device no longer answers (eight places below), the gpu
+// context's backend is not this run's (customize), or the view's new window takes no surface (windowCame): the view
+// has no picture any more and nothing more may be asked of the GPU. THE ONE PLACE the process's lost flag is set
+// (gpu::vk::noteDeviceLost, VKLive.h); its compare-exchange decides, so whichever threads see a loss, ONE line is
+// written and ONE call is made in a process. The process lives on: the app's side (the record's viewLost function,
+// which only queues a call to the main thread) unticks the setting, cuts the view's input and tells the person, or
+// closes at once (interface/src/graphics/GraphicsBackendChoice.cpp). The caller may hold the view's mutex.
+// THE LINE'S FIRST WORDS ARE FIXED (a runner and a timing kit match them: a leg with this line is void for time).
+// The place and the cause are words of this file; the only outside value is the result's number.
+const char* const LOSS_LINE_PREFIX = "Vulkan view: PICTURE LOST at";
+// a START whose device stopped answering (VulkanView::lost while _inStart): its own fixed first words, once
+const char* const FAILED_START_LINE_PREFIX = "Vulkan view: THE START'S DEVICE STOPPED ANSWERING at";
+const char* const CAUSE_DEVICE = "DEVICE LOST";
+
+void pictureLost(gpu::ViewLoss::Kind kind, const char* place, const char* cause, int result) {
+    if (!gpu::vk::noteDeviceLost()) {
+        return;   // seen before, by this thread or another: said and sent already
+    }
+    qCCritical(displayPlugins).nospace() << LOSS_LINE_PREFIX << " " << place << " (" << cause << ", result " << result
+        << "): nothing more is asked of the GPU in this run. Send this log.";
+    // the same words to the terminal, flushed: a runner's capture reads them whatever becomes of the log file's queue
+    fprintf(stderr, "%s %s (%s, result %d): nothing more is asked of the GPU in this run.\n", LOSS_LINE_PREFIX, place, cause, result);
     fflush(stderr);
-    std::_Exit(44);
+    const auto listener = gpu::backendChoice().viewLost;
+    if (!listener) {
+        // never expected (the record's slot is filled with the others, before the view starts): a view that is lost
+        // with nobody to tell must not run on blank, so the process ends as it did before there was a listener
+        fprintf(stderr, "Vulkan view: nobody listens for the loss: the client ends here (exit %d).\n", gpu::ViewLoss::EXIT_CODE);
+        fflush(stdout);
+        fflush(stderr);
+        std::_Exit(gpu::ViewLoss::EXIT_CODE);
+    }
+    gpu::ViewLoss loss;
+    loss.kind = kind;
+    loss.place = place;
+    loss.result = result;
+    listener(loss);
 }
 
 // The view's size in pixels: ONE expression, asked by the start for the first swapchain and by the present thread
@@ -139,6 +164,9 @@ public:
     bool start(QWindow* window, gpu::ViewWindowHooks& hooks, std::string& error);
     const vkutil::Context& context() const { return _context; }
     bool started() const { return _started; }
+    // a START's device wait failed (item 7): start() returned false and NOTHING it made was destroyed or waited for
+    // again; the launch must end (vkdisplay::startDeviceStoppedAnswering). Main thread, start-up.
+    bool startDeviceFailed() const { return _startDeviceFailed; }
     bool frameInFlight() {
         std::lock_guard<std::mutex> lock(_mutex);
         return _frameInFlight;
@@ -181,6 +209,9 @@ public:
 
     // this frame's three calls that could hold a wait, each clocked (microseconds)
     uint32_t lastAcquireUs { 0 }, lastSubmitUs { 0 }, lastPresentCallUs { 0 };
+    // present thread: the last endFrame was answered "device lost" (at the submit or at the present call), so the
+    // present that called it reads the loss from here and not from the flag
+    bool lastHandOverLost { false };
 
     // The whole frame's GPU time: one timestamp at the head of the set-up buffer, one at the tail of the frame's
     // own, both inside the ONE submit (no gap for the CPU's feed, no swapchain wait inside), read at the next
@@ -204,6 +235,10 @@ public:
     uint64_t acquireSemaphoresNotMade { 0 };
 
 private:
+    // a call answered "device lost", or a wait for the whole device or a fence's reset failed. In a run: the loss
+    // (pictureLost). Inside start(): the start's own outcome, which sets no flag of the run and tells no listener.
+    // Either way the caller RETURNS at once and asks the device nothing more.
+    void lost(const char* place, VkResult result);
     float waitForLastFrameLocked();
     void windowGoing();
     void windowCame(QWindow* window);
@@ -221,7 +256,8 @@ private:
     std::mutex _mutex;
     vkutil::Context _context;
     bool _started { false };
-    bool _inStart { false };   // true while start() makes the first swapchain (main thread, before any other thread)
+    bool _inStart { false };   // true while start() runs, its take-down included (main thread, before any other thread)
+    bool _startDeviceFailed { false };
     bool _firstFrameSaid { false };
     VkSurfaceKHR _surface { VK_NULL_HANDLE };
     vkutil::Swapchain _swapchain;
@@ -289,6 +325,22 @@ bool VulkanView::makeAcquireSemaphore() {
     return true;
 }
 
+void VulkanView::lost(const char* place, VkResult result) {
+    if (_inStart) {
+        // ITEM 7: the view never started, so this is not a loss of the run: no flag, no listener. Said once, with
+        // its own fixed first words; start() fails, destroys nothing more and waits for nothing again.
+        if (!_startDeviceFailed) {
+            _startDeviceFailed = true;
+            qCCritical(displayPlugins).nospace() << FAILED_START_LINE_PREFIX << " " << place << " (result " << (int)result
+                << "): what the start made is left as it is, not destroyed and not waited for again. Send this log.";
+            fprintf(stderr, "%s %s (result %d): what the start made is left as it is.\n", FAILED_START_LINE_PREFIX, place, (int)result);
+            fflush(stderr);
+        }
+        return;
+    }
+    pictureLost(gpu::ViewLoss::Kind::GpuLost, place, CAUSE_DEVICE, (int)result);
+}
+
 bool VulkanView::start(QWindow* window, gpu::ViewWindowHooks& hooks, std::string& error) {
 #if defined(Q_OS_MACOS)
     const auto surfaceExtensions = vkutil::metalSurfaceExtensions();
@@ -302,9 +354,15 @@ bool VulkanView::start(QWindow* window, gpu::ViewWindowHooks& hooks, std::string
     // failure at any of them takes down what was made and returns false with the stage named in the error.
     const char* stage = "instance";
     const auto failed = [&](std::string& why) {
-        _inStart = false;
         const int64_t failedAtNs = steadyNs();
-        takeDownFailedStart();
+        takeDownFailedStart();   // still inside the start: a device wait that fails in it is the start's (lost())
+        _inStart = false;
+        if (_startDeviceFailed) {
+            qCWarning(displayPlugins).nospace() << "Vulkan view: the start failed at " << stage
+                << " and its device stopped answering: nothing it made was taken down";
+            why = std::string("at ") + stage + ": the device stopped answering";
+            return false;
+        }
         qCWarning(displayPlugins).nospace() << "Vulkan view: the start failed at " << stage << "; everything it made was taken down in "
             << (double)(steadyNs() - failedAtNs) / 1.0e6 << " ms";
         why = std::string("at ") + stage + ": " + why;
@@ -375,7 +433,15 @@ bool VulkanView::start(QWindow* window, gpu::ViewWindowHooks& hooks, std::string
 }
 
 void VulkanView::takeDownFailedStart() {
-    dropSwapchain();   // nothing when there is no device
+    dropSwapchain();   // nothing when there is no device, or when the start's device wait failed before
+    if (_startDeviceFailed) {
+        // ITEM 7: the device did not answer its wait (here, or at the first swapchain). Nothing is destroyed and the
+        // wait is not made again (Context::destroy would make it): the swapchain, the frame's objects, the surface,
+        // the device and the instance are left as they are and go with the process, which ends this launch
+        // (vkdisplay::startDeviceStoppedAnswering; the app's startVulkanView). The device was never named to the
+        // backend (setStartedDevice is start()'s last step but one), so nothing made on it is reachable.
+        return;
+    }
     if (_context.device != VK_NULL_HANDLE) {
         if (_frameTimer != VK_NULL_HANDLE) {
             vkDestroyQueryPool(_context.device, _frameTimer, nullptr);
@@ -407,6 +473,9 @@ void VulkanView::dropSwapchain() {
     if (_context.device == VK_NULL_HANDLE) {
         return;
     }
+    if (_startDeviceFailed || gpu::vk::deviceIsLost()) {
+        return;   // a failed device wait is never made again, and a lost device is asked nothing
+    }
     // Unbounded by Vulkan's own rule: a GPU that never answers holds this thread here (the main thread at a window
     // change, the present thread at a resize), under the view's mutex. Counted, with the longest, for the end line.
     const int64_t waitStart = steadyNs();
@@ -415,7 +484,8 @@ void VulkanView::dropSwapchain() {
     longestDeviceWaitMs = std::max(longestDeviceWaitMs, (float)(steadyNs() - waitStart) / 1.0e6f);
     if (idle != VK_SUCCESS) {
         // lost, or the device could not answer: either way no frame is known finished and nothing may be destroyed
-        deviceLost("the wait before a swapchain change", idle);
+        lost("the wait before a swapchain change", idle);
+        return;   // nothing destroyed, no frame noted finished, the swapchain's flags as they were
     }
     // The whole device has finished everything handed to it: EVERY frame handed over before this wait is finished
     // (gpu::vk::noteFrameFinished, site 2 of 2). A frame that was begun and never handed over ran nothing on the
@@ -428,7 +498,8 @@ void VulkanView::dropSwapchain() {
         const VkResult reset = vkResetFences(_context.device, 1, &_done);
         if (reset != VK_SUCCESS) {
             // a fence left signalled would pass the next frame as finished before it ran: as a failed device wait
-            deviceLost("the fence's reset before a swapchain change", reset);
+            lost("the fence's reset before a swapchain change", reset);
+            return;   // the frame stays "in flight"; nothing destroyed
         }
         _frameInFlight = false;
     }
@@ -453,6 +524,9 @@ void VulkanView::dropSwapchain() {
 void VulkanView::windowGoing() {
     std::lock_guard<std::mutex> lock(_mutex);
     dropSwapchain();
+    if (gpu::vk::deviceIsLost()) {
+        return;   // lost before, or in the wait just made: a surface with its swapchain still on it is not destroyed
+    }
     if (_surface != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(_context.instance, _surface, nullptr);
         _surface = VK_NULL_HANDLE;
@@ -462,13 +536,20 @@ void VulkanView::windowGoing() {
 void VulkanView::windowCame(QWindow* window) {
     std::lock_guard<std::mutex> lock(_mutex);
     dropSwapchain();
+    if (gpu::vk::deviceIsLost()) {
+        return;   // as in windowGoing: nothing destroyed, no surface made
+    }
     if (_surface != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(_context.instance, _surface, nullptr);
         _surface = VK_NULL_HANDLE;
     }
     std::string error;
     if (!makeSurface(window, error)) {
+        // The view could never draw again (ensureSwapchain answers false for ever) with nobody told: a loss of
+        // the picture, of its own kind (the GPU still answers; the app's words differ). The reason is a driver's
+        // or the system's text: to the log here, never into the loss's details.
         qCWarning(displayPlugins) << "Vulkan view: the view's new window has no surface:" << error.c_str();
+        pictureLost(gpu::ViewLoss::Kind::PictureLost, "the view's new window", "no surface could be made on it", 0);
     }
     _retryAfterNs = 0;
 }
@@ -486,6 +567,9 @@ bool VulkanView::ensureSwapchain(const glm::uvec2& wantedPixels) {
         return _swapchain.swapchain != VK_NULL_HANDLE && !_acquiredSpent;   // keep drawing to the one there is, when there is one
     }
     dropSwapchain();
+    if (_startDeviceFailed || gpu::vk::deviceIsLost()) {
+        return false;   // the wait inside dropSwapchain failed (or the device was lost before): no swapchain is made
+    }
     if (_acquired == VK_NULL_HANDLE) {
         _retryAfterNs = now + 500 * 1000000LL;
         return false;
@@ -600,6 +684,12 @@ float VulkanView::waitForLastFrame() {
 float VulkanView::waitForLastFrameLocked() {
     lastStatusMs = 0.0f;
     lastWaitMs = 0.0f;
+    if (gpu::vk::deviceIsLost()) {
+        // nothing is asked of a lost device: no status, no wait. Whatever frame was in flight stays so and is
+        // never noted finished; "found done" only says that no wait was made.
+        lastWaitFoundDone = true;
+        return 0.0f;
+    }
     if (!_frameInFlight) {
         lastWaitFoundDone = true;
         return 0.0f;
@@ -609,7 +699,8 @@ float VulkanView::waitForLastFrameLocked() {
     const int64_t start = steadyNs();
     const VkResult status = vkGetFenceStatus(_context.device, _done);
     if (status == VK_ERROR_DEVICE_LOST) {
-        deviceLost("the last frame's status", status);
+        lost("the last frame's status", status);
+        return lastStatusMs;   // the frame stays in flight and is NOT noted finished
     }
     lastWaitFoundDone = status == VK_SUCCESS;
     const int64_t afterStatus = steadyNs();
@@ -619,7 +710,8 @@ float VulkanView::waitForLastFrameLocked() {
         const VkResult waited = vkWaitForFences(_context.device, 1, &_done, VK_TRUE, TWO_SECONDS_NS);
         lastWaitMs = (float)(steadyNs() - afterStatus) / 1.0e6f;
         if (waited == VK_ERROR_DEVICE_LOST) {
-            deviceLost("the wait for the last frame", waited);
+            lost("the wait for the last frame", waited);
+            return lastStatusMs + lastWaitMs;   // as above
         }
         if (waited != VK_SUCCESS) {
             // not finished (or the wait failed): the frame stays in flight, is NOT noted finished, and is asked
@@ -638,7 +730,8 @@ float VulkanView::waitForLastFrameLocked() {
     finishFresh = true;
     const VkResult reset = vkResetFences(_context.device, 1, &_done);
     if (reset != VK_SUCCESS) {
-        deviceLost("the last frame's fence's reset", reset);   // as in dropSwapchain
+        lost("the last frame's fence's reset", reset);   // as in dropSwapchain
+        return lastStatusMs + lastWaitMs;   // BEFORE the flag below: a fence left signalled never passes a later frame
     }
     _frameInFlight = false;
     return lastStatusMs + lastWaitMs;
@@ -647,6 +740,12 @@ float VulkanView::waitForLastFrameLocked() {
 bool VulkanView::beginFrame(const glm::uvec2& wantedPixels) {
     _mutex.lock();
     lastAcquireUs = 0;   // this present's, or none asked
+    if (gpu::vk::deviceIsLost()) {
+        // seen lost by the MAIN thread (a window change's wait) since this present's first test: under the lock the
+        // flag cannot change again before this frame's end, so no image is asked for and nothing is recorded
+        _mutex.unlock();
+        return false;
+    }
     // once: the size the present thread's first frame asks for beside the swapchain it finds, BEFORE
     // ensureSwapchain looks: equal = the start's swapchain is the one the first frame draws to
     if (!_firstFrameSaid && wantedPixels.x != 0 && wantedPixels.y != 0) {
@@ -665,7 +764,9 @@ bool VulkanView::beginFrame(const glm::uvec2& wantedPixels) {
     const VkResult got = vkAcquireNextImageKHR(_context.device, _swapchain.swapchain, ACQUIRE_WAIT_NS, _acquired, VK_NULL_HANDLE, &_imageIndex);
     lastAcquireUs = (uint32_t)((steadyNs() - acquireStart) / 1000);
     if (got == VK_ERROR_DEVICE_LOST) {
-        deviceLost("the swapchain's next image", got);
+        lost("the swapchain's next image", got);
+        _mutex.unlock();   // locked by hand above: the main thread's window change must never find it held
+        return false;
     }
     if (got == VK_ERROR_OUT_OF_DATE_KHR) {
         _swapchainStale = true;
@@ -709,6 +810,7 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
     const VkImage windowImage = _swapchain.images[_imageIndex];
     vkutil::changeLayout(_commands, windowImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     _readbackTaken = false;
+    lastHandOverLost = false;
     if (picture && picture->samples == VK_SAMPLE_COUNT_1_BIT && picture->layout != VK_IMAGE_LAYOUT_UNDEFINED) {
         // the composite to the window, turned over (rows are kept as OpenGL keeps them). The composite is sRGB and
         // an sRGB window format is taken where the surface offers one, so the texels arrive as they are stored.
@@ -768,7 +870,14 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
     lastSubmitUs = (uint32_t)((afterSubmit - submitStart) / 1000);
     lastPresentCallUs = 0;
     if (submitted == VK_ERROR_DEVICE_LOST) {
-        deviceLost("the frame's hand-over to the GPU", submitted);
+        // not "a frame could not be handed to the GPU" (the else below: its line, its count and a new swapchain are
+        // for a device that still answers): the loss is said by lost(), nothing more is asked, the lock is let go
+        lost("the frame's hand-over to the GPU", submitted);
+        lastHandOverLost = true;
+        _readbackTaken = false;
+        _readbackWanted = false;
+        _mutex.unlock();
+        return lastSubmitUs;
     }
     if (submitted == VK_SUCCESS) {
         _frameInFlight = true;
@@ -787,9 +896,11 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
         const VkResult presented = vkQueuePresentKHR(_context.queue, &present);
         lastPresentCallUs = (uint32_t)((steadyNs() - afterSubmit) / 1000);
         if (presented == VK_ERROR_DEVICE_LOST) {
-            deviceLost("the picture's hand-over to the display", presented);
-        }
-        if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
+            // the frame WAS handed to the GPU (in flight, above): said by lost(); neither the stale branch nor the
+            // "hand-over to the display failed" count below is for a lost device
+            lost("the picture's hand-over to the display", presented);
+            lastHandOverLost = true;
+        } else if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
             _swapchainStale = true;
             _retryAfterNs = 0;
         } else if (presented != VK_SUCCESS) {
@@ -820,8 +931,8 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
 
 QImage VulkanView::takeReadback() {
     std::lock_guard<std::mutex> lock(_mutex);   // as waitForLastFrame: the flag and the fence are the main thread's too
-    if (!_readbackTaken) {
-        return QImage();
+    if (!_readbackTaken || gpu::vk::deviceIsLost()) {
+        return QImage();   // nothing copied, or the device was lost with the copy on it: no picture, no wait
     }
     _readbackTaken = false;
     waitForLastFrameLocked();
@@ -864,6 +975,10 @@ struct SampleSet {
 
 bool vkdisplay::startView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks, std::string& error) {
     return VulkanView::instance().start(viewWindow, hooks, error);
+}
+
+bool vkdisplay::startDeviceStoppedAnswering() {
+    return VulkanView::instance().startDeviceFailed();
 }
 
 void vkdisplay::noteWorldPresented(bool presented) {
@@ -922,6 +1037,8 @@ public:
     }
 
 protected:
+    static const unsigned long LOST_ROUND_MS = 25;
+
     void run() override {
         setPriority(QThread::HighPriority);
         VulkanDisplayPlugin* current = nullptr;
@@ -961,8 +1078,8 @@ protected:
                 continue;
             }
             loopIdle.store(false, std::memory_order_relaxed);
-            current->present(_pacer.get());
-            presentsDone.fetch_add(1, std::memory_order_relaxed);
+            const bool paced = current->present(_pacer.get());
+            presentsDone.fetch_add(1, std::memory_order_relaxed);   // a round after a loss counts too: the loop is alive
             gl::globalRelease(false);
             {
                 // the lock is not fair: a waiter gets a moment to take it (the OpenGL loop's hand-off)
@@ -974,7 +1091,15 @@ protected:
             }
             // the frame's one pacing wait, every lock let go (the contract's item 5). The Vsync setting is not
             // read on this path: the third argument is false on both platforms at this step.
-            _pacer->sleepThreadIfNeeded(this, false, false);
+            if (paced) {
+                _pacer->sleepThreadIfNeeded(this, false, false);
+            } else {
+                // AFTER A LOSS (present() said so): the pacer is not called again in this run (its sleep counts a
+                // present for the governor's cadence). A fixed sleep of this loop's own: about 40 rounds a second,
+                // never a spin. Each round's presented() signal is what posts the game loop's next update, so the
+                // simulation and the render thread run at this rate until the app closes.
+                QThread::msleep(LOST_ROUND_MS);
+            }
         }
         loopIdle.store(true, std::memory_order_relaxed);
         // THE LAST ACT of this thread, and the backend's emptyTrash's ONE call: the frame handed over last is
@@ -982,7 +1107,7 @@ protected:
         // frame. After a wait that timed out the GPU is asked nothing more (a lost device has ended the process
         // already): what is left goes with the device at the process's end.
         auto& view = VulkanView::instance();
-        if (view.started()) {
+        if (view.started() && !gpu::vk::deviceIsLost()) {
             view.waitForLastFrame();
             if (!view.frameInFlight()) {
                 gpu::vk::emptyTrash(gpu::vk::lastFinishedFrame());
@@ -1183,8 +1308,10 @@ void VulkanDisplayPlugin::customize() {
         _backendReady = static_cast<gpu::vk::VKBackend*>(_gpuContext->getBackend().get())->hasDevice();
     }
     if (!_backendReady) {
-        qCCritical(displayPlugins) << "Vulkan view: the graphics context's backend is not the Vulkan backend on the started device:"
-                                      " nothing is drawn in this run. Send this log.";
+        // nothing can be drawn in this run: a loss of the picture like a lost device's (the same words for the
+        // person), said and sent through the one place. The present loop goes to its lost rounds.
+        pictureLost(gpu::ViewLoss::Kind::GpuLost, "the display plugin's first meeting with its backend",
+                    "the graphics context's backend is not the Vulkan backend on the started device", 0);
         return;
     }
     for (auto& cursorValue : _cursorsData) {
@@ -1278,7 +1405,8 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", snapshots of a present that drew nothing " << _counts.snapshotsOfNothing
         << ", shader materials drawn plain " << textShaders.builderText << ", other text shaders drawn plain " << textShaders.otherText
         << ". (\"pipelines made after loading\" counts those made while a world is presented: from the arrival gate"
-           " opening to the next loading screen.)";
+           " opening to the next loading screen.) Rounds after a loss of the picture: "
+        << _counts.roundsAfterLoss << (gpu::vk::deviceIsLost() ? " (THE PICTURE WAS LOST IN THIS RUN)" : "");
     if (_diag && backend->getPipelineCache()) {
         backend->getPipelineCache()->sayKept();
     }
@@ -1449,7 +1577,43 @@ float VulkanDisplayPlugin::governorGpuMs(int64_t nowNs) {
 }
 
 // The pacer's contract (PresentPacing.h), item by item, in the OpenGL present's order.
-void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
+// A ROUND AFTER THE LOSS (the present thread, every LOST_ROUND_MS). No Vulkan call, no pacer call, nothing for the
+// governor, the frame trace or the present trace. What it still does, so the app stays alive behind its dialog:
+//  - the new frames are taken from the queue and LET GO here, on the thread that lets frames go in every run (a
+//    frame's end frees memory and retires gpu objects into the backend's trash, which is never emptied again:
+//    VKLive.h). Each gets its CPU-side buffer updates applied first, in order, as every dropped frame does
+//    (gpu::Context::consumeFrameUpdates is gpu::Frame::preRender: no backend call). Nothing piles up: the queue is
+//    emptied every round;
+//  - every snapshot waiting on the newest frame is answered with a null picture, so nobody waits for one;
+//  - the present is counted and presented() is sent, which posts the game loop's next update (Application::
+//    onPresent): the simulation, the network and the app's own closing dialog keep running, at this loop's rate.
+// The paced clock is reported unpaced from here on (getPresentPeriod 0), so the simulation steps by its own clock.
+void VulkanDisplayPlugin::presentAfterLoss() {
+    if (_pacing) {
+        _pacing = false;
+    }
+    {
+        Lock lock(_presentMutex);
+        while (!_newFrameQueue.empty()) {
+            _currentFrame = _newFrameQueue.front();
+            _newFrameQueue.pop();
+            _gpuContext->consumeFrameUpdates(_currentFrame);
+        }
+    }
+    if (_currentFrame) {
+        answerSnapshots(QImage());
+    }
+    incrementPresentCount();
+    ++_counts.presents;
+    ++_counts.roundsAfterLoss;
+}
+
+bool VulkanDisplayPlugin::present(RefreshRateController* pacer) {
+    // ONE relaxed load a present: the picture was lost (VKLive.h). Before the wait, the pacer and everything else.
+    if (gpu::vk::deviceIsLost()) {
+        presentAfterLoss();
+        return false;
+    }
     auto& view = VulkanView::instance();
     // BEFORE THE CLOCK, the one wait: the frame handed over at the last present is finished first (its command
     // buffers and the backend's per-frame memory are used again below). The order is: the pacing sleep to the
@@ -1473,6 +1637,7 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
     uint32_t handOverUs = 0;
     int64_t handedOverNs = 0;   // when the hand-over returned: the slack's time (below)
     bool drawn = false;
+    bool lostInThisPresent = false;
     float recordedMs = 0.0f;    // the diagnostics' only
     if (_currentFrame) {
         {
@@ -1546,6 +1711,7 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
             handOverUs = view.endFrame(picture, frameNumber, _presentedNewFrame, _currentFrame->traceFrame);
             handedOverNs = steadyNs();
             drawn = true;
+            lostInThisPresent = view.lastHandOverLost;   // a plain bool of this thread's: no load of the flag here
             if (view.lastSubmitUs > 3000) {
                 ++_counts.submitsOverThreeMs;
             }
@@ -1561,9 +1727,18 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
             handedOverNs = steadyNs();
             answerSnapshots(QImage());
             pacer->clockEndTime();
+            // nothing was begun: because the loss was seen in THIS present (its wait for the last frame, a
+            // swapchain change, the next image)? Asked here only, on the path that drew nothing.
+            lostInThisPresent = gpu::vk::deviceIsLost();
         }
     } else {
         pacer->clockEndTime();
+    }
+    if (lostInThisPresent) {
+        // THE LOSS WAS SEEN IN THIS PRESENT: it ends here. The governor is handed no cost, no GPU figure and no
+        // slack from it (a present that waited on a dying device would read as a miss), nothing is recycled, no
+        // trace cell is written; the loop is told, and every later round is presentAfterLoss.
+        return false;
     }
     if (handedOverNs == 0) {
         handedOverNs = steadyNs();
@@ -1650,6 +1825,7 @@ void VulkanDisplayPlugin::present(RefreshRateController* pacer) {
         readerLines(nowNs);
     }
     view.frameGpuFresh = false;
+    return true;
 }
 
 // The diagnostics' lines (TIVOLI_VULKAN_DIAG only): once a second for the first 10 s the commands handled of

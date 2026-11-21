@@ -522,6 +522,10 @@ void Application::forceLoginWithTokens(const QString& tokens) {
 // The Android lifecycle (beforeEnterBackground, enterBackground, enterForeground, toggleAwayMode) is in ApplicationEvents.cpp.
 
 // The PluginContainer's window and context, and the display plug-ins' tools dialog.
+void Application::releaseHeldInput() {
+    focusOutEvent(nullptr);
+}
+
 GLWidget* Application::getPrimaryWidget() {
     return _glWidget;
 }
