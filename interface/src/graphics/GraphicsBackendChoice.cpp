@@ -11,6 +11,10 @@
 //
 #include "GraphicsBackendChoice.h"
 
+#ifndef DARKRIDE_VULKAN_BACKEND
+#error "DARKRIDE_VULKAN_BACKEND is defined as 0 or 1 by interface/CMakeLists.txt"
+#endif
+
 #include <QtCore/QDebug>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QStringList>
