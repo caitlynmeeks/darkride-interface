@@ -54,6 +54,8 @@ public:
     static void setStartedDevice(const vkutil::Context* context);
     static void init() {}
     static BackendPointer createBackend();
+    // whether this backend was made on a device (false: the walk-and-count backend of the default constructor)
+    bool hasDevice() const { return _context != nullptr; }
 
     const std::string& getVersion() const override;
     void render(const Batch& batch) override;

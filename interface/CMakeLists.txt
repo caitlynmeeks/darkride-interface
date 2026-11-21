@@ -279,7 +279,8 @@ target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_SETTING=$<BOOL
 # (cmake/macros/TargetVulkan.cmake).
 target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_BACKEND=$<BOOL:${DARKRIDE_VULKAN_BACKEND}>)
 if (DARKRIDE_VULKAN_BACKEND)
-    link_hifi_libraries(vk gpu-vk)
+    # display-plugins-vk: the Vulkan view's display path (its present thread and display plugin); configured only here
+    link_hifi_libraries(vk gpu-vk display-plugins-vk)
     target_vulkan()
 endif()
 
