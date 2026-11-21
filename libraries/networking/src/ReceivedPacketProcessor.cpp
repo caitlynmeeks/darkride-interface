@@ -26,8 +26,9 @@ void ReceivedPacketProcessor::terminating() {
 }
 
 void ReceivedPacketProcessor::queueReceivedPacket(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode) {
+    quint64 stamp = stampOnReceipt();
     lock();
-    _packets.push_back({ sendingNode, message });
+    _packets.push_back({ sendingNode, message, stamp });
     _nodePacketCounts[sendingNode->getUUID()]++;
     _lastWindowIncomingPackets++;
     unlock();
@@ -67,19 +68,23 @@ bool ReceivedPacketProcessor::process() {
     }
 
     lock();
-    std::list<NodeSharedReceivedMessagePair> currentPackets;
+    std::list<QueuedPacket> currentPackets;
     currentPackets.swap(_packets);
     unlock();
 
-    for(auto& packetPair : currentPackets) {
-        processPacket(packetPair.second, packetPair.first);
+    for(auto& queued : currentPackets) {
+        processStampedPacket(queued.message, queued.node, queued.stamp);
         _lastWindowProcessedPackets++;
         midProcess();
     }
 
     lock();
-    for(auto& packetPair : currentPackets) {
-        _nodePacketCounts[packetPair.first->getUUID()]--;
+    for(auto& queued : currentPackets) {
+        // a node killed while its packets were being processed has no count left: it is not given one back
+        auto count = _nodePacketCounts.find(queued.node->getUUID());
+        if (count != _nodePacketCounts.end()) {
+            count.value()--;
+        }
     }
     unlock();
 
@@ -88,7 +93,11 @@ bool ReceivedPacketProcessor::process() {
 }
 
 void ReceivedPacketProcessor::nodeKilled(SharedNodePointer node) {
+    const QUuid nodeUUID = node->getUUID();
     lock();
-    _nodePacketCounts.remove(node->getUUID());
+    _nodePacketCounts.remove(nodeUUID);
+    if (_dropsGoneNodesPackets) {
+        _packets.remove_if([&nodeUUID](const QueuedPacket& queued) { return queued.node->getUUID() == nodeUUID; });
+    }
     unlock();
 }

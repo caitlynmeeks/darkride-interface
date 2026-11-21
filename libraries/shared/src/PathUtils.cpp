@@ -182,8 +182,23 @@ QString PathUtils::getAppDataPath() {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/";
 }
 
+static QString& appLocalDataPathOverride() {
+    static QString path;
+    return path;
+}
+
+void PathUtils::setAppLocalDataPathOverride(const QString& path) {
+    appLocalDataPathOverride() = path;
+}
+
 QString PathUtils::getAppLocalDataPath() {
-    QString overriddenPath = qApp->property(hifi::properties::APP_LOCAL_DATA_PATH).toString();
+    // the override named at start (setAppLocalDataPathOverride), else the application's property (the same --cache
+    // value, set later in the start-up); there may be no application object yet (main() writes the running marker
+    // before it makes one)
+    QString overriddenPath = appLocalDataPathOverride();
+    if (overriddenPath.isEmpty() && qApp) {
+        overriddenPath = qApp->property(hifi::properties::APP_LOCAL_DATA_PATH).toString();
+    }
     // return overridden path if set (--cache <dir>), ending in "/" like the default paths below: callers append file and
     // folder names straight on, which without it landed in folders beside the cache ("<dir>avatar-pictures")
     if (!overriddenPath.isEmpty()) {

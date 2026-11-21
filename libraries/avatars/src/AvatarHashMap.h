@@ -233,7 +233,8 @@ protected slots:
 protected:
     AvatarHashMap();
 
-    virtual AvatarSharedPointer parseAvatarData(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode);
+    virtual AvatarSharedPointer parseAvatarData(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode,
+                                                const QUuid& ownSessionID);
     virtual AvatarSharedPointer newSharedAvatar(const QUuid& sessionUUID);
     virtual AvatarSharedPointer addAvatar(const QUuid& sessionUUID, const QWeakPointer<Node>& mixerWeakPointer);
     AvatarSharedPointer newOrExistingAvatar(const QUuid& sessionUUID, const QWeakPointer<Node>& mixerWeakPointer,
@@ -247,6 +248,9 @@ protected:
     AvatarHash _avatarHash;
 
     std::unordered_map<QUuid, AvatarTraits::TraitVersions> _processedTraitVersions;
+
+    bool isOtherAvatarID(const QUuid& id) const;  // the id of another avatar, which the avatar mixer's data may come under
+    bool isOtherAvatarID(const QUuid& id, const QUuid& ownSessionID) const;  // the same, with the session id already read
     AvatarReplicas _replicas;
 
 private:

@@ -49,8 +49,14 @@ namespace Setting {
         const auto& key = handle->getKey();
         withWriteLock([&] {
             QVariant loadedValue;
-            if (_pendingChanges.contains(key) && _pendingChanges[key] != UNSET_VALUE) {
-                loadedValue = _pendingChanges[key];
+            auto pending = _pendingChanges.constFind(key);
+            if (pending != _pendingChanges.constEnd()) {
+                // A change not yet saved wins over the file, a removal too: a removed setting reads as not set until
+                // saveAll() takes it out of the file. (Reading the file here brought the old value back, and the
+                // handle that read it then saved it again, so the removal was lost; #221.)
+                if (*pending != UNSET_VALUE) {
+                    loadedValue = *pending;
+                }
             } else {
                 loadedValue = _qSettings.value(key);
             }

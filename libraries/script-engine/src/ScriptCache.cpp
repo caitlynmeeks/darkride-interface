@@ -10,6 +10,7 @@
 //
 
 #include "ScriptCache.h"
+#include "ScriptEngine.h"
 
 #include <QCoreApplication>
 #include <QEventLoop>
@@ -175,7 +176,7 @@ void ScriptCache::request(const QUrl& url, contentAvailableCallback contentAvail
                 _fetchRules.remove(url);
             }
             qCDebug(scriptengine) << QString("Already downloading script at: %1 (retry: %2; scriptusers: %3)")
-                .arg(url.toString()).arg(scriptRequest.numRetries).arg(scriptRequest.scriptUsers.size());
+                .arg(ScriptEngine::addressForLog(url.toString())).arg(scriptRequest.numRetries).arg(scriptRequest.scriptUsers.size());
         } else {
             scriptRequest.maxRetries = maxRetries;
             #ifdef THREAD_DEBUGGING
@@ -186,7 +187,8 @@ void ScriptCache::request(const QUrl& url, contentAvailableCallback contentAvail
             applyRule(request, url);
 
             if (!request) {
-                qCWarning(scriptengine) << "Error loading script from URL (createResourceRequest failed)" << url;
+                qCWarning(scriptengine) << "Error loading script from URL (createResourceRequest failed)"
+                                        << ScriptEngine::addressForLog(url.toString());
                 lock.lock();
                 auto allCallbacks = scriptRequest.scriptUsers;
                 auto allByteCallbacks = scriptRequest.byteUsers;
@@ -264,7 +266,8 @@ void ScriptCache::scriptContentAvailable(int maxRetries) {
                     int timeout = exp(scriptRequest.numRetries) * ScriptRequest::START_DELAY_BETWEEN_RETRIES;
                     int attempt = scriptRequest.numRetries;
                     qCDebug(scriptengine) << QString("Script request failed [%1]: (will retry %2 more times; attempt #%3 in %4ms...) %5")
-                        .arg(status).arg(maxRetries - attempt + 1).arg(attempt).arg(timeout).arg(url.toString());
+                        .arg(status).arg(maxRetries - attempt + 1).arg(attempt).arg(timeout)
+                        .arg(ScriptEngine::addressForLog(url.toString()));
 
                     QTimer::singleShot(timeout, this, [this, url, attempt, maxRetries]() {
                         qCDebug(scriptengine) << QString("Retrying script request [%1 / %2]")
@@ -302,7 +305,8 @@ void ScriptCache::scriptContentAvailable(int maxRetries) {
                         scriptBytes = _scriptCache[url]["bytes"].toByteArray();
                     }
                     _activeScriptRequests.remove(url);
-                    qCWarning(scriptengine) << "Error loading script from URL (" << status <<")" << url;
+                    qCWarning(scriptengine) << "Error loading script from URL (" << status <<")"
+                                            << ScriptEngine::addressForLog(url.toString());
 
                 }
             }

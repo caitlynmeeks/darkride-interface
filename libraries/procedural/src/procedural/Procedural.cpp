@@ -174,6 +174,9 @@ void Procedural::setProceduralData(const ProceduralData& proceduralData) {
         _networkFragmentShader.reset();
         _fragmentShaderPath.clear();
         _fragmentShaderSource.clear();
+        // the time of the last read was the old file's: another file is read whatever its own time is (it need not
+        // be newer than the one before it)
+        _fragmentShaderModified = 0;
 
         if (!_data.fragmentShaderUrl.isValid()) {
             qCWarning(proceduralLog) << "Invalid fragment shader URL: " << _data.fragmentShaderUrl;
@@ -200,6 +203,7 @@ void Procedural::setProceduralData(const ProceduralData& proceduralData) {
         _networkVertexShader.reset();
         _vertexShaderPath.clear();
         _vertexShaderSource.clear();
+        _vertexShaderModified = 0;  // as the fragment shader's above
 
         if (!_data.vertexShaderUrl.isValid()) {
             qCWarning(proceduralLog) << "Invalid vertex shader URL: " << _data.vertexShaderUrl;
@@ -315,18 +319,36 @@ void Procedural::prepare(gpu::Batch& batch,
     auto pipeline = _proceduralPipelines.find(key);
     bool recompiledShader = false;
     if (pipeline == _proceduralPipelines.end()) {
+        // The templates stay in the app's table of shader sources and are only read here (const): this program's
+        // vertex and fragment sources are copies of their own, made before any replacement, so a builder's text never
+        // reaches the table, another material or another key of this one
         gpu::Shader::Source vertexSource;
         if (key.isSkinnedDQ()) {
-            vertexSource = _vertexSourceSkinnedDQ;
+            vertexSource = gpu::Shader::getVertexShaderSource(_vertexSourceSkinnedDQId);
         } else if (key.isSkinned()) {
-            vertexSource = _vertexSourceSkinned;
+            vertexSource = gpu::Shader::getVertexShaderSource(_vertexSourceSkinnedId);
         } else {
-            vertexSource = _vertexSource;
+            vertexSource = gpu::Shader::getVertexShaderSource(_vertexSourceId);
         }
 
-        gpu::Shader::Source& fragmentSource =
-            (key.isTransparent() && _transparentFragmentSource.valid()) ? _transparentFragmentSource
-            : ((key.isForward() && _opaqueForwardFragmentSource.valid()) ? _opaqueForwardFragmentSource : _opaqueFragmentSource);
+        const gpu::Shader::Source* fragmentTemplate = nullptr;
+        if (key.isTransparent()) {
+            const gpu::Shader::Source& transparentTemplate = gpu::Shader::getFragmentShaderSource(_transparentFragmentSourceId);
+            if (transparentTemplate.valid()) {
+                fragmentTemplate = &transparentTemplate;
+            }
+        }
+        if (!fragmentTemplate && key.isForward()) {
+            const gpu::Shader::Source& forwardTemplate = gpu::Shader::getFragmentShaderSource(_opaqueForwardFragmentSourceId);
+            if (forwardTemplate.valid()) {
+                fragmentTemplate = &forwardTemplate;
+            }
+        }
+        if (!fragmentTemplate) {
+            fragmentTemplate = &gpu::Shader::getFragmentShaderSource(_opaqueFragmentSourceId);
+        }
+        gpu::Shader::Source fragmentSource;
+        fragmentSource = *fragmentTemplate;
 
         // Build the fragment and vertex shaders
         auto versionDefine = "#define PROCEDURAL_V" + std::to_string(_data.version);
@@ -557,18 +579,15 @@ bool Procedural::hasVertexShader() const {
 }
 
 void graphics::ProceduralMaterial::initializeProcedural() {
-    _procedural._vertexSource = gpu::Shader::getVertexShaderSource(shader::render_utils::vertex::simple_procedural);
-    _procedural._vertexSourceSkinned =
-        gpu::Shader::getVertexShaderSource(shader::render_utils::vertex::simple_procedural_deformed);
-    _procedural._vertexSourceSkinnedDQ =
-        gpu::Shader::getVertexShaderSource(shader::render_utils::vertex::simple_procedural_deformeddq);
+    // ids only: the sources themselves are read where a program is built (Procedural::prepare)
+    _procedural._vertexSourceId = shader::render_utils::vertex::simple_procedural;
+    _procedural._vertexSourceSkinnedId = shader::render_utils::vertex::simple_procedural_deformed;
+    _procedural._vertexSourceSkinnedDQId = shader::render_utils::vertex::simple_procedural_deformeddq;
 
     // the opaque one writes the deferred path's buffers; in the forward path, which has only the colour, the forward one
     // lights the fragment itself (before 2026-10-21 the forward path drew the deferred one: its albedo unlit, its emissive
     // lost, so an emissive-only procedural such as Tivoli Town's ocean drew black)
-    _procedural._opaqueFragmentSource = gpu::Shader::getFragmentShaderSource(shader::render_utils::fragment::simple_procedural);
-    _procedural._opaqueForwardFragmentSource =
-        gpu::Shader::getFragmentShaderSource(shader::render_utils::fragment::simple_procedural_forward);
-    _procedural._transparentFragmentSource =
-        gpu::Shader::getFragmentShaderSource(shader::render_utils::fragment::simple_procedural_translucent);
+    _procedural._opaqueFragmentSourceId = shader::render_utils::fragment::simple_procedural;
+    _procedural._opaqueForwardFragmentSourceId = shader::render_utils::fragment::simple_procedural_forward;
+    _procedural._transparentFragmentSourceId = shader::render_utils::fragment::simple_procedural_translucent;
 }

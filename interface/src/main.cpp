@@ -25,6 +25,7 @@
 #include <SharedUtil.h>
 #include <StartupProfiler.h>
 #include <NetworkAccessManager.h>
+#include <PathUtils.h>
 #include <gl/GLHelpers.h>
 
 #include "AddressManager.h"
@@ -183,6 +184,9 @@ int main(int argc, const char* argv[]) {
     int exitCode;
     {
         StartupProfiler::phase("main: running marker, arguments");
+        // --cache <dir> before the first local data file: the marker is written here and removed at shutdown, and
+        // both must name the same folder
+        PathUtils::setAppLocalDataPathOverride(options.cacheDirectory);
         RunningMarker runningMarker(RUNNING_MARKER_FILENAME);
         bool runningMarkerExisted = runningMarker.fileExists();
         runningMarker.writeRunningMarkerFile();

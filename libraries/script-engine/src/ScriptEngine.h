@@ -161,6 +161,15 @@ public:
     /// local world, whatever world the wearer is in (runsWornScripts); any other engine goes by the world the client
     /// is in now.
     bool worldIsLocal() const;
+    /// Why this engine's own script didn't load, as one fixed word (the reason ScriptEngines::scriptLoadError gives):
+    /// "signed-out", "not-found", "refused", "no-answer", "not-a-script" or "other". Set just before
+    /// errorLoadingScript is emitted; empty until then.
+    QString loadFailureReason() const { return _loadFailureReason; }
+    /// The word for a fetch of `url` that failed with `status` (the script cache's status text).
+    static QString loadFailureReason(const QUrl& url, const QString& status);
+    /// A script's address as the log shows it: a My Files script by its name ("https://<files host>/f/…/name.js"),
+    /// any other address whole.
+    static QString addressForLog(const QString& address);
     /// The app's say, before the engine runs: its scripts are judged as in a world served from elsewhere, whatever world
     /// the client is in (no file:, no address of this machine or its network). For an engine of the app's own that does
     /// what a request steers (Make's building tools; security). Never a script's to call.
@@ -523,6 +532,11 @@ public:
     void clearDebugLogWindow();
     int getNumRunningEntityScripts() const;
     bool getEntityScriptDetails(const EntityItemID& entityID, EntityScriptDetails &details) const;
+
+    /// The longest error text an entity script's details keep, in characters; a longer one is cut and ends in "…"
+    static const int MAX_ENTITY_SCRIPT_ERROR_INFO;
+    /// An error text as the details keep it: whole when it fits, else its beginning (never half a character) and "…"
+    static QString entityScriptErrorInfo(const QString& errorInfo);
     bool hasEntityScriptDetails(const EntityItemID& entityID) const;
 
     void setScriptEngines(QSharedPointer<ScriptEngines>& scriptEngines) { _scriptEngines = scriptEngines; }
@@ -758,6 +772,7 @@ protected:
     bool _worldEpochRead { false };
     quint64 _worldEpoch { 0 };
     std::atomic<bool> _heldToNetworkWorld { false };   // holdToNetworkWorldRules
+    QString _loadFailureReason;   // loadFailureReason
 
     bool _isThreaded { false };
     qint64 _lastUpdate;

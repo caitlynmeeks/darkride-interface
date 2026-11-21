@@ -18,8 +18,8 @@
 
 ProceduralSkybox::ProceduralSkybox(uint64_t created) : graphics::Skybox(), _created(created) {
     // FIXME: support forward rendering for procedural skyboxes (needs haze calculation)
-    _procedural._vertexSource = shader::Source::get(shader::graphics::vertex::skybox);
-    _procedural._opaqueFragmentSource = shader::Source::get(shader::procedural::fragment::proceduralSkybox);
+    _procedural._vertexSourceId = shader::graphics::vertex::skybox;
+    _procedural._opaqueFragmentSourceId = shader::procedural::fragment::proceduralSkybox;
 
     _procedural.setDoesFade(false);
 

@@ -36,7 +36,11 @@ public:
     QVariantMap dumped;
     QString dumpPath;
 
-    Q_INVOKABLE QVariantMap scriptSource() const {
+    bool sourceRefused { false };               // the host's answer for a script whose world was left: nothing
+    Q_INVOKABLE QVariant scriptSource() const {
+        if (sourceRefused) {
+            return QVariant();
+        }
         QVariantMap program;
         program["fileName"] = fileName();
         program["source"] = source;
@@ -118,6 +122,15 @@ private:
     }
 };
 
+/// A stand-in for the engine's HMD object, under its class name: the guest gives it QtScript's names for two of its
+/// methods (its "twins").
+class HMDScriptingInterface : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE QVariant getHUDLookAtPosition2DValue() const { return 2; }
+    Q_INVOKABLE QVariant getHUDLookAtPosition3DValue() const { return 3; }
+};
+
 /// A stand-in for the engine's HTTP requests (HttpRequestObject), for the guest's XMLHttpRequest: open and send are
 /// recorded, and finish() is the reply coming.
 class FakeRequest : public QObject {
@@ -179,6 +192,8 @@ private slots:
     void testObjectsAreReleased();
     void testRequestsAreReleased();
     void testScopedCallbacks();
+    void testHandAddedMembersFollowTheDescription();
+    void testARefusedSourceIsAQuietStart();
     void testRunawayLoopIsInterrupted();
     void testRunawayEntityScriptIsNamed();
     void testErrorsAndPrintedNamesAsOnQtScript();

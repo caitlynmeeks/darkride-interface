@@ -63,6 +63,7 @@
 #include <OffscreenUi.h>
 #include <ui/OffscreenQmlSurfaceCache.h>
 #include <PathUtils.h>
+#include <PrivateFileCache.h>
 #include <PhysicsEngine.h>
 #include <plugins/PluginManager.h>
 #include <RecordingScriptingInterface.h>
@@ -560,6 +561,10 @@ void Application::startServices() {
 
     // set the account manager's root URL and trigger a login request if we don't have the access token
     int authStep = StartupProfiler::begin("account manager: auth URL, saved account, profile request");
+    // the player's private files are kept for each account in a folder of its own, used only on the files host's "not
+    // modified". Before the profile request below, whose answer names the account; nothing is read or
+    // made on disk here
+    PrivateFileCache::enable(PathUtils::getAppLocalDataPath() + "private-files");
     accountManager->setIsAgent(true);
     // a saved sign-in the metaverse refuses (signed out everywhere, a password change) brings back the sign-in screen
     accountManager->setEndsRefusedSignIn(true);

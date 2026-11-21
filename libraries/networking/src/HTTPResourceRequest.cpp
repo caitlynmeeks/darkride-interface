@@ -25,6 +25,7 @@
 #include "AccountManager.h"
 #include "NetworkAccessManager.h"
 #include "NetworkingConstants.h"
+#include "PrivateFileCache.h"
 #include "RedirectCache.h"
 #include "ResourceCache.h"
 #include "ResourceSizeLimit.h"
@@ -70,6 +71,65 @@ static QByteArray accessTokenHeaderValue() {
     return token.authorizationHeaderValue();
 }
 
+// the answer says it may not be kept at all ("Cache-Control: no-store")
+static bool forbidsKeeping(const QNetworkReply* reply) {
+    const QList<QByteArray> directives = reply->rawHeader("Cache-Control").split(',');
+    for (const QByteArray& directive : directives) {
+        if (directive.trimmed().toLower() == "no-store") {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool HTTPResourceRequest::mayUsePrivateCopies() const {
+    return _cacheEnabled && !_byteRange.isSet() && !_ruled && PrivateFileCache::isEnabled();
+}
+
+bool HTTPResourceRequest::sameSignIn() const {
+    const QByteArray authorization = accessTokenHeaderValue();
+    if (!_privateKey.isEmpty()) {
+        return PrivateFileCache::accountKeyFor(authorization) == _privateKey;
+    }
+    return authorization == _sentAuthorization;
+}
+
+void HTTPResourceRequest::forgetLogin() {
+    _withAccessToken = false;
+    _accessTokenUrl = QUrl();
+    _usedLogin = false;
+    _loginFirst = false;
+    _privateKey.clear();
+    _sentAuthorization.clear();
+    _sentConditional = false;
+    _sentEtag.clear();
+    _sentLastModified.clear();
+}
+
+QString HTTPResourceRequest::loggedUrl(const QUrl& url) const {
+    return (_withAccessToken || _usedLogin) ? url.toString(QUrl::RemoveQuery | QUrl::RemoveUserInfo) : url.toString();
+}
+
+void HTTPResourceRequest::finishReply() {
+    _reply->disconnect(this);
+    _reply->deleteLater();
+    _reply = nullptr;
+
+    _state = Finished;
+    emit finished();
+
+    auto statTracker = DependencyManager::get<StatTracker>();
+    if (_result == Success) {
+        statTracker->incrementStat(STAT_HTTP_REQUEST_SUCCESS);
+
+        if (loadedFromCache()) {
+            statTracker->incrementStat(STAT_HTTP_REQUEST_CACHE);
+        }
+    } else {
+        statTracker->incrementStat(STAT_HTTP_REQUEST_FAILED);
+    }
+}
+
 void HTTPResourceRequest::doSend() {
     DependencyManager::get<StatTracker>()->incrementStat(STAT_HTTP_REQUEST_STARTED);
 
@@ -92,7 +152,20 @@ void HTTPResourceRequest::doSend() {
         _hops = 0;
         judgeAndSend();
         return;
-    } else if (!_triedOriginal) {
+    } else if (!_loginFirstTried && mayUsePrivateCopies() && isMetaverseFilesHost(_url)) {
+        // this account keeps a copy of the address: it was private last time, so it is asked with the login at once
+        // (one "not modified" a session instead of a refusal and a whole download). Only our files host, by the same
+        // test that gives the login (sendNow), made on the address now: a kept copy is never proof the address is ours
+        _loginFirstTried = true;
+        const QString key = PrivateFileCache::accountKeyFor(accessTokenHeaderValue());
+        if (!key.isEmpty() && PrivateFileCache::has(key, _url)) {
+            _loginFirst = true;
+            _withAccessToken = true;
+            _accessTokenUrl = _url;
+            _requestUrl = _url;
+        }
+    }
+    if (!_withAccessToken && !_ruled && !_triedOriginal) {
         QUrl remembered = RedirectCache::target(_url);
         if (!remembered.isEmpty()) {
             _requestUrl = remembered;
@@ -187,16 +260,44 @@ void HTTPResourceRequest::sendNow() {
     // when overriding Accept-Encoding, qt disables auto decompress
     networkRequest.setRawHeader("Accept-Encoding", "gzip, br");
 
-    // a private file: the player's login, to our own files host only, only after it refused the file without it. Its
-    // answer is for this player alone, so the disk cache neither answers it nor keeps it
+    // a private file: the player's login, to our own files host only, after it refused the file without it (or when
+    // this account keeps a copy of it: doSend). Its answer is for this player alone, so the shared disk cache neither
+    // answers it nor keeps it; the account's own private copies may (PrivateFileCache), only on the files host's "not
+    // modified" to this login
+    bool privateManager = false;
     if (_withAccessToken && isMetaverseFilesHost(_requestUrl)) {
-        networkRequest.setRawHeader(ACCESS_TOKEN_AUTHORIZATION_HEADER, accessTokenHeaderValue());
+        const QByteArray authorization = accessTokenHeaderValue();
+        networkRequest.setRawHeader(ACCESS_TOKEN_AUTHORIZATION_HEADER, authorization);
         networkRequest.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
         networkRequest.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
         _usedLogin = true;
+        _sentAuthorization = authorization;
+        _privateKey = mayUsePrivateCopies() ? PrivateFileCache::accountKeyFor(authorization) : QString();
+        _sentConditional = false;
+        _sentEtag.clear();
+        _sentLastModified.clear();
+        if (PrivateFileCache::isEnabled()) {
+            // a manager with no disk cache at all: nothing Qt does on its own can answer a login request from a copy
+            privateManager = true;
+        }
+        if (!_privateKey.isEmpty()) {
+            networkRequest.setRawHeader(PrivateFileCache::HINT_HEADER, "1");
+            // our own "if modified": the copy is handed out only with the files host's 304 to this request in hand
+            if (!_askedWithoutCache &&
+                PrivateFileCache::validators(_privateKey, _requestUrl, _sentEtag, _sentLastModified)) {
+                if (!_sentEtag.isEmpty()) {
+                    networkRequest.setRawHeader("If-None-Match", _sentEtag);
+                }
+                if (!_sentLastModified.isEmpty()) {
+                    networkRequest.setRawHeader("If-Modified-Since", _sentLastModified);
+                }
+                _sentConditional = true;
+            }
+        }
     }
 
-    _reply = NetworkAccessManager::getInstance().get(networkRequest);
+    _reply = privateManager ? PrivateFileCache::networkManager().get(networkRequest)
+                            : NetworkAccessManager::getInstance().get(networkRequest);
     
     connect(_reply, &QNetworkReply::finished, this, &HTTPResourceRequest::onRequestFinished);
     // the first headers of a reply, a redirect's included, say the host is there (ResourceCache::hasHostAnswered)
@@ -257,12 +358,73 @@ void HTTPResourceRequest::onRequestFinished() {
         followRedirect();
         return;
     }
+    // a login download (sendNow) whose sign-in is no longer the one in use (a sign-out, another sign-in): nothing of
+    // its answer is kept or handed out. Started over once with the sign-in in use now, which gets the file only if it
+    // may
+    if (_usedLogin && !sameSignIn()) {
+        qCDebug(networking) << "The sign-in changed during a download made with the login;"
+                            << (_restartedForSignIn ? "not handed out:" : "asking again:") << loggedUrl(_url);
+        if (!_restartedForSignIn) {
+            _reply->disconnect(this);
+            _reply->deleteLater();
+            _reply = nullptr;
+            _restartedForSignIn = true;
+            forgetLogin();
+            _loginFirstTried = false;
+            DependencyManager::get<StatTracker>()->incrementStat(STAT_HTTP_REQUEST_FAILED);
+            doSend();
+            return;
+        }
+        _result = Error;
+        finishReply();
+        return;
+    }
+    // the files host's "not modified" to our own "if modified" with this account's login: the account's copy, if it is
+    // still the one asked about. Never on any other answer: a failure, a timeout or a server error hands out nothing
+    if (_usedLogin && _sentConditional && _reply->error() == QNetworkReply::NoError && statusCode == 304) {
+        PrivateFileCache::Copy copy;
+        if (PrivateFileCache::read(_privateKey, _requestUrl, copy) && copy.etag == _sentEtag &&
+            copy.lastModified == _sentLastModified && copy.body.size() <= ResourceSizeLimit::forPath(_url.path())) {
+            _data = copy.body;
+            bool typed;
+            QString mediaType;
+            std::tie(typed, mediaType) = parseMediaType(QString::fromLatin1(copy.contentType));
+            if (typed && !copy.contentType.isEmpty()) {
+                _webMediaType = mediaType;
+            }
+            _loadedFromCache = true;
+            _result = Success;
+            finishReply();
+            return;
+        }
+        // the copy went, or changed, since the ask: asked once more with the login, without "if modified"
+        qCDebug(networking) << "Not modified, but the private copy went meanwhile; asking again:" << loggedUrl(_url);
+        _reply->disconnect(this);
+        _reply->deleteLater();
+        _reply = nullptr;
+        _askedWithoutCache = true;
+        DependencyManager::get<StatTracker>()->incrementStat(STAT_HTTP_REQUEST_FAILED);
+        doSend();
+        return;
+    }
+    // asked with the login because this account kept a copy, and the files host sends it elsewhere: the file went
+    // public. The copy goes, and the address is asked as anyone would ask it
+    if (_loginFirst && _reply->error() == QNetworkReply::NoError && statusCode >= 300 && statusCode < 400) {
+        PrivateFileCache::remove(_privateKey, _requestUrl);
+        _reply->disconnect(this);
+        _reply->deleteLater();
+        _reply = nullptr;
+        forgetLogin();
+        DependencyManager::get<StatTracker>()->incrementStat(STAT_HTTP_REQUEST_FAILED);
+        doSend();
+        return;
+    }
     // "not modified" still on a finished reply: Qt had no stored copy to give (when it has one, the copy's own status
     // replaces the 304), because the copy went, or another load is writing this address right now. Asked once more
     // without the cache, which sends no "if modified" question; a 304 to that is a failure, never an empty success
     if (_reply->error() == QNetworkReply::NoError && statusCode == 304 && _cacheEnabled && !_askedWithoutCache) {
         qCDebug(networking) << "Not modified, but no stored copy to give; asking again without the cache:"
-                            << _url.toString();
+                            << loggedUrl(_url);
         _reply->disconnect(this);
         _reply->deleteLater();
         _reply = nullptr;
@@ -288,7 +450,7 @@ void HTTPResourceRequest::onRequestFinished() {
             if (_reply->bytesAvailable() > ResourceSizeLimit::forPath(_url.path())) {
                 // a body past the limit for its kind (one the progress check didn't see, e.g. from the disk cache)
                 // isn't read at all
-                qWarning(networking) << "Refused a download over the size limit for its kind:" << _url.toString()
+                qWarning(networking) << "Refused a download over the size limit for its kind:" << loggedUrl(_url)
                                      << _reply->bytesAvailable() << "bytes";
                 _result = Error;
                 _stoppedForSize = true;
@@ -340,14 +502,14 @@ void HTTPResourceRequest::onRequestFinished() {
                             // not gzip after all: a cached copy that a request with Qt's own decompression saved
                             // unpacked under the gzip label, or a host that labels plain text gzip; use it as it is
                         } else {
-                            qWarning(networking) << "Failed to decompress gzip for: " << _url;
+                            qWarning(networking) << "Failed to decompress gzip for: " << loggedUrl(_url);
                             _result = Error;
                         }
                     } else if (contentEncoding.compare("br", Qt::CaseInsensitive) == 0) {
                         if (brotliDecompress(_data, decompressedData, maxSize)) {
                             _data = decompressedData;
                         } else {
-                            qWarning(networking) << "Failed to decompress brotli for: " << _url;
+                            qWarning(networking) << "Failed to decompress brotli for: " << loggedUrl(_url);
                             _result = Error;
                         }
                     } else {
@@ -397,6 +559,24 @@ void HTTPResourceRequest::onRequestFinished() {
             break;
     }
 
+    // this account's copy of a login download: kept from a whole 200 that came with the login straight from our files
+    // host (no hop), unless the answer forbids keeping it; gone when the files host no longer gives the account the
+    // file
+    if (_usedLogin && !_privateKey.isEmpty()) {
+        const QUrl answeredUrl = _reply->url();
+        if (statusCode == 401 || statusCode == 403 || statusCode == 404 || statusCode == 410) {
+            PrivateFileCache::remove(_privateKey, _requestUrl);
+        } else if (_result == Success && statusCode == 200 && !_loadedFromCache && answeredUrl == _accessTokenUrl &&
+                   isMetaverseFilesHost(answeredUrl) && !forbidsKeeping(_reply)) {
+            PrivateFileCache::Copy copy;
+            copy.etag = _reply->rawHeader("ETag");
+            copy.lastModified = _reply->rawHeader("Last-Modified");
+            copy.contentType = _reply->rawHeader("Content-Type");
+            copy.body = _data;
+            PrivateFileCache::write(_privateKey, _requestUrl, copy);
+        }
+    }
+
     // our files host refuses a private file (403) to a request without the player's login: the URL that refused it
     // (where the request ended, after a remembered target or Qt's redirects) is asked once more with it, in this same
     // request, so the login goes only to our files host, and only for private files. Never for a script's own download
@@ -442,23 +622,7 @@ void HTTPResourceRequest::onRequestFinished() {
         return;
     }
 
-    _reply->disconnect(this);
-    _reply->deleteLater();
-    _reply = nullptr;
-    
-    _state = Finished;
-    emit finished();
-
-    auto statTracker = DependencyManager::get<StatTracker>();
-    if (_result == Success) {
-        statTracker->incrementStat(STAT_HTTP_REQUEST_SUCCESS);
-
-        if (loadedFromCache()) {
-            statTracker->incrementStat(STAT_HTTP_REQUEST_CACHE);
-        }
-    } else {
-        statTracker->incrementStat(STAT_HTTP_REQUEST_FAILED);
-    }
+    finishReply();
 }
 
 void HTTPResourceRequest::onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal) {
@@ -468,7 +632,7 @@ void HTTPResourceRequest::onDownloadProgress(qint64 bytesReceived, qint64 bytesT
     // timeout does: nothing more is received or held
     const qint64 maxSize = ResourceSizeLimit::forPath(_url.path());
     if (bytesReceived > maxSize || bytesTotal > maxSize) {
-        qWarning(networking) << "Stopped a download over the size limit for its kind:" << _url.toString()
+        qWarning(networking) << "Stopped a download over the size limit for its kind:" << loggedUrl(_url)
                              << qMax(bytesReceived, bytesTotal) << "bytes, limit" << maxSize;
         _reply->disconnect(this);
         _reply->abort();
@@ -495,7 +659,7 @@ void HTTPResourceRequest::onDownloadProgress(qint64 bytesReceived, qint64 bytesT
 }
 
 void HTTPResourceRequest::onTimeout() {
-    qCDebug(networking) << "Timeout, no data for 10 s:" << _requestUrl.toString();
+    qCDebug(networking) << "Timeout, no data for 10 s:" << loggedUrl(_requestUrl);
     Q_ASSERT(_state == InProgress);
     // A download that stops short of its size and never finishes can be a cut-short copy in the disk cache: with
     // PreferNetwork the server's "not modified" sends Qt back to its own copy, which ends at the same byte on every

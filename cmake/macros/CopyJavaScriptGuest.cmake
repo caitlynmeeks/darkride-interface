@@ -32,8 +32,8 @@
 #  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
 #
 macro(COPY_JAVASCRIPT_GUEST DESTINATION_DIR)
-    set(JAVASCRIPT_GUEST_VERSION "0.17.0-7")
-    set(JAVASCRIPT_GUEST_SHA256 "5fae8ba4ea7e1b3b0bccc0734ab9d4ab0af97c5a2fc23eae8a6d566c758103ea")
+    set(JAVASCRIPT_GUEST_VERSION "0.17.0-8")
+    set(JAVASCRIPT_GUEST_SHA256 "85f1f6ef29c82ee3260528fe86a75181af47b73873f28e90ccf480f122b08e22")
     set(JAVASCRIPT_GUEST_URL "https://cdn.darkride.ai/deps/darkride-js-${JAVASCRIPT_GUEST_VERSION}.wasm")
     set(JAVASCRIPT_GUEST_NAME "darkride-js-${JAVASCRIPT_GUEST_VERSION}.wasm")
     set(JAVASCRIPT_GUEST "")
