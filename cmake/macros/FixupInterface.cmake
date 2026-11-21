@@ -24,6 +24,17 @@ macro(fixup_interface)
             ")
         endif ()
 
+        # Changed by release (Darkride) on 2026-11-21: macdeployqt copies a library into Contents/Frameworks only when
+        # it isn't there yet, and the program it fixes up loads from there, so in an incremental build an older copy of
+        # one of ours would stay and be loaded. Ours go first, every build of the app (a library dropped from the build
+        # goes with them); macdeployqt then copies each one still used fresh from the build. Our names only
+        # (libtivoli-*.dylib), this app's own Frameworks folder only, nothing recursive.
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND /bin/sh -c "rm -f \"$1\"/libtivoli-*.dylib" remove-our-libraries
+                "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Frameworks"
+            VERBATIM
+        )
+
         if (RELEASE_TYPE STREQUAL "DEV")
             install(CODE "
                 execute_process(COMMAND ${MACDEPLOYQT_COMMAND}\
