@@ -39,6 +39,20 @@ struct VehicleInput {
         return throttle == other.throttle && steering == other.steering && brake == other.brake && handBrake == other.handBrake
             && pitch == other.pitch && lift == other.lift && trim == other.trim;
     }
+    // The driver has let go: no throttle, the controls centred, and (not for an airship, which drifts) the brake held
+    // at least half on. The same values the authority applies for a driver who has gone quiet; the hand brake and the
+    // sequence stay as they are.
+    static constexpr float LET_GO_BRAKE = 0.5f;
+    void letGo(bool airship) {
+        throttle = 0.0f;
+        steering = 0.0f;
+        pitch = 0.0f;
+        lift = 0.0f;
+        trim = 0.0f;
+        if (!airship && !(brake >= LET_GO_BRAKE)) {   // (a brake that is not a number is replaced too)
+            brake = LET_GO_BRAKE;
+        }
+    }
 };
 
 namespace VehicleInputPacket {

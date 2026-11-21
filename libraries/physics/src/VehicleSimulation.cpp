@@ -21,6 +21,7 @@
 #include "VehicleSimulation.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -48,6 +49,20 @@
 #include "PhysicsLogging.h"
 #include "PhysicsWorld.h"
 #include "TrackSimulation.h"
+
+// The local driver has let go (VehicleSimulation::localDriverLetGo): written once at most in a run, never cleared,
+// read by localControls only for a vehicle that has local controls. Constant-initialised; on a cache line of its own.
+alignas(64) static std::atomic<bool> localDriverHasLetGo { false };
+
+void VehicleSimulation::localDriverLetGo() {
+    if (!localDriverHasLetGo.exchange(true, std::memory_order_relaxed)) {
+        qCInfo(physics) << "vehicles: the local driver has let go for the rest of this run (no throttle, the brake held)";
+    }
+}
+
+bool VehicleSimulation::hasLocalDriverLetGo() {
+    return localDriverHasLetGo.load(std::memory_order_relaxed);
+}
 
 namespace {
     const glm::vec3 UP(0.0f, 1.0f, 0.0f);
@@ -427,6 +442,9 @@ bool VehicleSimulation::localControls(const Vehicle& vehicle, VehicleInput& inpu
     input.pitch = controls.pitch;
     input.lift = controls.lift;
     input.trim = controls.trim;
+    if (localDriverHasLetGo.load(std::memory_order_relaxed)) {
+        input.letGo(vehicle.airship);
+    }
     return true;
 }
 
