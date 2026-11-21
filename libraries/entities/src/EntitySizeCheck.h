@@ -57,7 +57,8 @@ namespace EntitySizeCheck {
 
     /// Whether a new worn item (an entity the visitor's own avatar carries) of `type` with `properties` fits what an
     /// avatar can carry (AvatarTraits::MAXIMUM_TRAIT_SIZE): a stand-in of the type is packed once, as the sender packs
-    /// the item itself. True when no stand-in can be made: the sender's own pack still decides.
+    /// the item itself. True when no stand-in can be made: the sender's own pack still decides. The item's data is
+    /// appended without a list for a next pass, as the sender appends it.
     bool wornItemFits(EntityTypes::EntityType type, const EntityItemProperties& properties);
 
     /// The same for a change to a worn item: a stand-in holding what `entity` holds now, with `change` applied.

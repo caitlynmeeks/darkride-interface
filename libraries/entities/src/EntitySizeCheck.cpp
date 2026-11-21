@@ -23,6 +23,7 @@
 #include <OctreePacketData.h>
 #include <ScriptCaller.h>
 #include <SharedUtil.h>
+#include <UUID.h>
 
 #include "EntitiesLogging.h"
 #include "EntityItem.h"
@@ -160,9 +161,10 @@ std::mutex reportedMutex;
 std::set<std::pair<QUuid, int>> reported;
 const size_t MAX_REPORTED = 1000;
 
-// A worn item's stand-in, packed as EntityEditPacketSender packs the item for the avatar.
-bool packsAsWornItem(const EntityItemPointer& standIn) {
-    OctreePacketData packetData(false, AvatarTraits::MAXIMUM_TRAIT_SIZE);
+// A worn item's stand-in, packed as EntityEditPacketSender packs the item for the avatar. The stand-in has no parent;
+// `hasParent` says the item has one, and its id is that many more bytes in the item's own pack.
+bool packsAsWornItem(const EntityItemPointer& standIn, bool hasParent) {
+    OctreePacketData packetData(false, AvatarTraits::MAXIMUM_TRAIT_SIZE - (hasParent ? NUM_BYTES_RFC4122_UUID : 0));
     EncodeBitstreamParams params;
     EntityTreeElementExtraEncodeDataPointer none { nullptr };
     return standIn->appendEntityData(&packetData, params, none) == OctreeElement::COMPLETED;
@@ -255,7 +257,7 @@ bool EntitySizeCheck::wornItemFits(EntityTypes::EntityType type, const EntityIte
     EntityItemProperties alone = properties;
     alone.setParentID(QUuid());
     EntityItemPointer standIn = EntityTypes::constructBaseEntityItem(type, QUuid::createUuid(), alone);
-    return !standIn || packsAsWornItem(standIn);
+    return !standIn || packsAsWornItem(standIn, !properties.getParentID().isNull());
 }
 
 bool EntitySizeCheck::wornItemFitsWith(const EntityItemPointer& entity, const EntityItemProperties& change) {
@@ -265,14 +267,17 @@ bool EntitySizeCheck::wornItemFitsWith(const EntityItemPointer& entity, const En
     if (!standIn) {
         return true;
     }
+    bool hasParent;
     if (change.parentIDChanged()) {
+        hasParent = !change.getParentID().isNull();
         EntityItemProperties alone = change;
         alone.setParentID(QUuid());
         standIn->setProperties(alone);
     } else {
+        hasParent = !entity->getParentID().isNull();
         standIn->setProperties(change);
     }
-    return packsAsWornItem(standIn);
+    return packsAsWornItem(standIn, hasParent);
 }
 
 QString EntitySizeCheck::wornItemSentence(bool isAdd) {
@@ -291,7 +296,11 @@ void EntitySizeCheck::reportWornItemRefusal(const QUuid& entityID) {
             lastWornAddReported.compare_exchange_strong(last, now);
     } else {
         std::lock_guard<std::mutex> lock(reportedMutex);
-        log = reportedWornItems.size() < MAX_REPORTED && reportedWornItems.insert(entityID).second;
+        if (reportedWornItems.size() >= MAX_REPORTED && !reportedWornItems.count(entityID)) {
+            // full: start over, so an item refused later still gets its line
+            reportedWornItems.clear();
+        }
+        log = reportedWornItems.insert(entityID).second;
     }
     if (log) {
         if (isAdd) {
