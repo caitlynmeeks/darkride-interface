@@ -119,10 +119,26 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
     // validationMessage, so a run can count them and stop on one
     bool debugUtils = false;
     {
+        static const char VALIDATION_LAYER[] = "VK_LAYER_KHRONOS_validation";
+        // A layer's extensions are asked for by the layer's name ONLY when the library lists that layer. A loader
+        // answers a name it does not know with an error; a driver opened with no loader in between (the Mac product:
+        // MoltenVK itself, Loader.h) is not made to be asked for a name it does not list, and MoltenVK reads through
+        // a null layer there (the first product start on the Mac, 11-21, ended by that read).
+        bool layerListed = false;
+        uint32_t layerCount = 0;
+        if (vkEnumerateInstanceLayerProperties && vkEnumerateInstanceLayerProperties(&layerCount, nullptr) == VK_SUCCESS && layerCount > 0) {
+            std::vector<VkLayerProperties> listed(layerCount);
+            const VkResult listResult = vkEnumerateInstanceLayerProperties(&layerCount, listed.data());
+            if (listResult == VK_SUCCESS || listResult == VK_INCOMPLETE) {
+                for (uint32_t i = 0; i < layerCount && i < (uint32_t)listed.size(); ++i) {
+                    layerListed = layerListed || strcmp(listed[i].layerName, VALIDATION_LAYER) == 0;
+                }
+            }
+        }
         uint32_t layerExtensions = 0;
-        if (vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &layerExtensions, nullptr) == VK_SUCCESS && layerExtensions > 0) {
+        if (layerListed && vkEnumerateInstanceExtensionProperties(VALIDATION_LAYER, &layerExtensions, nullptr) == VK_SUCCESS && layerExtensions > 0) {
             std::vector<VkExtensionProperties> ofLayer(layerExtensions);
-            vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &layerExtensions, ofLayer.data());
+            vkEnumerateInstanceExtensionProperties(VALIDATION_LAYER, &layerExtensions, ofLayer.data());
             for (const auto& e : ofLayer) {
                 debugUtils = debugUtils || strcmp(e.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
             }
@@ -130,7 +146,7 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
         // not a switch of ours: the Vulkan loader's own variable, which the loader itself reads to turn the layer on;
         // read here only to know whether to listen for its errors
         const char* layers = getenv("VK_INSTANCE_LAYERS");
-        debugUtils = debugUtils && layers && strstr(layers, "VK_LAYER_KHRONOS_validation");
+        debugUtils = debugUtils && layers && strstr(layers, VALIDATION_LAYER);
         if (debugUtils) {
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
