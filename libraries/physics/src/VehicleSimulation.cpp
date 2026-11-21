@@ -51,8 +51,9 @@
 #include "TrackSimulation.h"
 
 // The local driver has let go (VehicleSimulation::localDriverLetGo): written once at most in a run, never cleared,
-// read by localControls only for a vehicle that has local controls. Constant-initialised; on a cache line of its own.
-alignas(64) static std::atomic<bool> localDriverHasLetGo { false };
+// read by localControls only for a vehicle that has local controls. Constant-initialised; on a cache line of its own
+// (128 bytes on Apple silicon).
+alignas(128) static std::atomic<bool> localDriverHasLetGo { false };
 
 void VehicleSimulation::localDriverLetGo() {
     if (!localDriverHasLetGo.exchange(true, std::memory_order_relaxed)) {
