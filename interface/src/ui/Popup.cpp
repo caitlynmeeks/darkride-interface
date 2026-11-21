@@ -201,7 +201,9 @@ QLabel* label(const char* name, const QString& text) {
 // A title too long for one line is broken at the space nearest its middle, so no word is left alone on a line of
 // its own. Only where two lines hold it: a title that fits stays whole, and a longer one wraps as the label wraps.
 QString balanced(const QString& title, const QFontMetrics& metrics, int width) {
-    if (title.contains('\n') || metrics.horizontalAdvance(title) <= width) {
+    // a very long title is left to the label (each space below is one measurement)
+    static const int MAX_BALANCED_LENGTH = 200;
+    if (title.size() > MAX_BALANCED_LENGTH || title.contains('\n') || metrics.horizontalAdvance(title) <= width) {
         return title;
     }
     int best = -1;
@@ -229,13 +231,19 @@ void addTitle(QBoxLayout* layout, QLabel* title, int width) {
 // A popup's text under its title. An empty line in it parts two paragraphs, drawn about half a line apart.
 void addText(QBoxLayout* layout, const QString& text) {
     static const int PARAGRAPH_GAP = 7;
-    bool first = true;
-    for (const QString& paragraph : text.split(QStringLiteral("\n\n"), Qt::SkipEmptyParts)) {
-        if (!first) {
+    static const int MAX_PARAGRAPHS = 8;   // a text with more keeps the rest in its last label, empty lines and all
+    const QString paragraphBreak = QStringLiteral("\n\n");
+    QStringList paragraphs = text.split(paragraphBreak, Qt::SkipEmptyParts);
+    if (paragraphs.size() > MAX_PARAGRAPHS) {
+        const QString rest = QStringList(paragraphs.mid(MAX_PARAGRAPHS - 1)).join(paragraphBreak);
+        paragraphs = paragraphs.mid(0, MAX_PARAGRAPHS - 1);
+        paragraphs.append(rest);
+    }
+    for (int i = 0; i < paragraphs.size(); i++) {
+        if (i > 0) {
             layout->addSpacing(PARAGRAPH_GAP);
         }
-        layout->addWidget(label("text", paragraph));
-        first = false;
+        layout->addWidget(label("text", paragraphs[i]));
     }
 }
 
