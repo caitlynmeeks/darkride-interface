@@ -1244,6 +1244,12 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         pipelines = backend->getPipelineCache()->counts();
     }
     const gpu::vk::TextShaderCounts textShaders = gpu::vk::textShaderCounts();
+    // for a ride's report: its pass line "none made after the warm-up lap" = the newest is older than the measured
+    // lap's start (the same steady clock as the cache's stamp)
+    const QString newestMade = pipelines.newestAfterLoadingNs == 0 ? QStringLiteral("none")
+        : QStringLiteral("the newest %1 s before this line, the slowest %2 ms")
+              .arg((double)(steadyNs() - pipelines.newestAfterLoadingNs) / 1.0e9, 0, 'f', 1)
+              .arg(pipelines.slowestAfterLoadingMs, 0, 'f', 1);
     qCDebug(displayPlugins).nospace() << "Vulkan view at its end: presents " << _counts.presents << " (new frames " << _counts.newFrames
         << "). NEVER EXPECTED, each 0 in a good run: frame memory full " << _counts.frameMemoryFull
         << ", constants not written " << _counts.constantsNotWritten
@@ -1251,7 +1257,7 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", pipelines refused by vertex format " << pipelines.refusedByVertexFormat
         << ", formats past the table " << pipelines.formatsPastTable
         << ", draws with a key not known " << pipelines.keysNotKnown
-        << ", pipelines made after loading " << pipelines.madeAfterLoading
+        << ", pipelines made after loading " << pipelines.madeAfterLoading << " (" << newestMade << ")"
         << ", validation errors " << vkutil::validationErrors()
         << ", presents not drawn " << _counts.notDrawn
         << ", black frames " << view.blackFrames

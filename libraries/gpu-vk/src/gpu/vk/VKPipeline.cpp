@@ -720,6 +720,8 @@ const VKPipelineObject& VKPipelineCache::kept(const PipelineKey& key) {
         // performance's counter: a pipeline made in a frame after the loading screen has gone
         ++_counts.madeAfterLoading;
         _counts.slowestAfterLoadingMs = std::max(_counts.slowestAfterLoadingMs, ms);
+        _counts.newestAfterLoadingNs =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
     ++(pipeline.pipeline != VK_NULL_HANDLE ? _counts.made : _counts.failed);
     countKept(pipeline, +1);

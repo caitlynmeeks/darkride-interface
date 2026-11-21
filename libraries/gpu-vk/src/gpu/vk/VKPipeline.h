@@ -287,6 +287,9 @@ public:
         double slowestMs { 0.0 };
         uint32_t madeAfterLoading { 0 };
         double slowestAfterLoadingMs { 0.0 };
+        // when the NEWEST of those was made (std::chrono::steady_clock, nanoseconds; 0: none yet). Written only
+        // where such a pipeline is made. A ride's report reads "none since the measured lap began" from it.
+        int64_t newestAfterLoadingNs { 0 };
         uint32_t formatWalks { 0 };
         uint32_t formatContentsKnown { 0 };
         uint32_t formatLookupsLastFrame { 0 };
