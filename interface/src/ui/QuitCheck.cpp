@@ -28,7 +28,6 @@
 #include "CodeEditor.h"
 #include "InterfaceLogging.h"
 #include "Popup.h"
-#include "ShownName.h"
 #include "editor/Editor.h"
 
 namespace quitcheck {
@@ -120,9 +119,10 @@ QString saveTerrain() {
 // mary's words (11-08 16:41): one file named, several counted, as macOS does
 bool ask(const QStringList& scripts, const QString& terrainReason) {
     const int count = scripts.size();
-    // one name in quotes, as one plain short line (it can come from a world: ui/ShownName.h)
-    const QString name = count == 1 ? shownname::quoted(scripts.first()) : QString();
-    const QString scriptsText = !name.isEmpty() ? name : QString::number(count) + " scripts";
+    // one script as the Code panel words it: its name in quotes, as one plain short line (ui/ShownName.h)
+    const QString name = count == 1 ? scripts.first() : QString();
+    const QString scriptsText = !name.isEmpty() ? name : count == 1 ? QString("1 script")
+                                                                    : QString::number(count) + " scripts";
     QString title;
     QString text;
     if (terrainReason.isEmpty()) {

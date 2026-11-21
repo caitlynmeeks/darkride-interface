@@ -10,8 +10,6 @@
 
 #include "VulkanNoticeText.h"
 
-#include "ui/ShownName.h"
-
 #if DARKRIDE_VULKAN_SETTING
 
 namespace vulkannotice {
@@ -70,10 +68,11 @@ QString unsavedScriptsLine(const QStringList& names) {
     if (names.isEmpty()) {
         return QString();
     }
-    // one script by its name, in quotes and as one plain short line (it can come from a world); several counted
-    const QString name = names.size() == 1 ? shownname::quoted(names.first()) : QString();
+    // one script as the Code panel words it (its name already one plain short line in quotes); several counted
+    const QString name = names.size() == 1 ? names.first() : QString();
     return QStringLiteral("Your changes to %1 since you last saved will be lost.")
-        .arg(!name.isEmpty() ? name : QStringLiteral("%1 scripts").arg(names.size()));
+        .arg(!name.isEmpty() ? name : names.size() == 1 ? QStringLiteral("1 script")
+                                                         : QStringLiteral("%1 scripts").arg(names.size()));
 }
 
 Dialog withUnsavedScripts(const Dialog& dialog, const QStringList& names) {

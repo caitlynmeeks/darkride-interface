@@ -47,7 +47,9 @@ QString plain(const QString& name) {
             case QChar::Other_NotAssigned:
                 break;
             default:
-                append(line, point);
+                // the name's own double quotes become single ones: it can't close the quotes it stands in and
+                // read on as the app's words
+                append(line, point == '"' || point == 0x201C || point == 0x201D ? uint('\'') : uint(point));
         }
     }
     line = line.simplified();
@@ -72,6 +74,12 @@ QString plain(const QString& name) {
 QString quoted(const QString& name) {
     const QString line = plain(name);
     return line.isEmpty() ? QString() : QChar(0x201C) + line + QChar(0x201D);
+}
+
+QString scriptIn(const QString& thingName, bool serverScript) {
+    const QString script = serverScript ? QStringLiteral("server script") : QStringLiteral("script");
+    const QString thing = quoted(thingName);
+    return thing.isEmpty() ? "a " + script : "the " + script + " in " + thing;
 }
 
 }

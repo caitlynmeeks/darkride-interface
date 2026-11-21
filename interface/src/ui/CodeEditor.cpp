@@ -46,6 +46,7 @@
 #include "InterfaceLogging.h"
 #include "NewScriptTemplates.h"
 #include "Panels.h"
+#include "ShownName.h"
 #include "editor/Editor.h"
 #include "editor/EditorCreate.h"   // EditorUpload: My Files
 #include "editor/EditorSelection.h"
@@ -459,12 +460,12 @@ void CodeEditor::setDraft(const QString& text, bool has) {
 }
 
 QString CodeEditor::unsavedName() const {
+    // as a sentence shows it (ui/ShownName.h): both names can come from a world
     if (_place != Place::WrittenIn) {
-        return _fileName;
+        return shownname::quoted(_fileName);
     }
     // written into the field: the thing's script, never the thing's bare name (mary 11-08)
-    const QString script = _which == SERVER_SCRIPTS ? QStringLiteral("server script") : QStringLiteral("script");
-    return _entityName.isEmpty() ? "a " + script : _entityName + "'s " + script;
+    return shownname::scriptIn(_entityName, _which == SERVER_SCRIPTS);
 }
 
 QStringList CodeEditor::unsavedNames() const {

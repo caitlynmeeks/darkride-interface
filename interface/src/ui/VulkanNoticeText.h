@@ -53,7 +53,7 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog);
 Dialog gpuLostDialog();
 
 // A dialog whose one button closes Darkride says, last in its body, what that loses: the Code panel's scripts with
-// typing that isn't saved (their names as the quit check gives them: one is named, several are counted). "" and the
+// typing that isn't saved (worded as the quit check gives them: one is named, several are counted). "" and the
 // dialog as it was when there are none. The terrain isn't named: it is saved before the app closes.
 QString unsavedScriptsLine(const QStringList& names);
 Dialog withUnsavedScripts(const Dialog& dialog, const QStringList& names);

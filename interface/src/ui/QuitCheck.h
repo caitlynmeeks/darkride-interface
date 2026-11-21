@@ -37,7 +37,8 @@ bool mayQuit();
 // File > Quit and Cmd+Q: the check, then the quit.
 void askThenQuit();
 
-// What a quit would lose of the Code panel: the names of the scripts with typing that isn't saved, read now.
+// What a quit would lose of the Code panel: the scripts with typing that isn't saved, read now, each worded for a
+// sentence (CodeEditor::unsavedName: a name in quotes as one plain short line).
 QStringList unsavedScriptNames();
 
 // A close the app can't avoid (its graphics are gone), from the person's click on that dialog's one button: the

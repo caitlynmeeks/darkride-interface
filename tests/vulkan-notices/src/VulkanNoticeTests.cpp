@@ -153,23 +153,38 @@ void VulkanNoticeTests::testShownName() {
     const QString cutFaces = shownname::plain(faces);
     QCOMPARE(int(cutFaces.toUcs4().size()), shownname::MAX_LENGTH);
     QCOMPARE(cutFaces.count(face), shownname::MAX_LENGTH - 1);
+
+    // a name's own double quotes can't close the quotes it stands in
+    QCOMPARE(shownname::quoted(QString("a") + close + " was saved. " + open + "b\"c"),
+             open + QString("a' was saved. 'b'c") + close);
+
+    // a script in a thing's own field: only the thing's name is inside the quotes
+    QCOMPARE(shownname::scriptIn("Cube", false), QString("the script in ") + open + "Cube" + close);
+    QCOMPARE(shownname::scriptIn("Cube", true), QString("the server script in ") + open + "Cube" + close);
+    QCOMPARE(shownname::scriptIn(QString(QChar(0x202E)), false), QString("a script"));
+    const QString inLong = shownname::scriptIn(longName, true);
+    QVERIFY(inLong.startsWith(QString("the server script in ") + open));
+    QCOMPARE(inLong.size(), int(QString("the server script in ").size()) + shownname::MAX_LENGTH + 2);
 }
 
 // the closing dialogs' last sentence: one script named, several counted, none = the dialog as it was
 void VulkanNoticeTests::testUnsavedScriptsLine() {
     const QChar open(0x201C), close(0x201D);
     QCOMPARE(vulkannotice::unsavedScriptsLine({}), QString());
-    QCOMPARE(vulkannotice::unsavedScriptsLine({ "seat.js" }),
+    // the names come worded by the Code panel (shownname::quoted or scriptIn)
+    QCOMPARE(vulkannotice::unsavedScriptsLine({ shownname::quoted("seat.js") }),
              QString("Your changes to ") + open + "seat.js" + close + " since you last saved will be lost.");
+    QCOMPARE(vulkannotice::unsavedScriptsLine({ shownname::scriptIn("Cube", false) }),
+             QString("Your changes to the script in ") + open + "Cube" + close + " since you last saved will be lost.");
     QCOMPARE(vulkannotice::unsavedScriptsLine({ "seat.js", "door.js", "" }),
              QString("Your changes to 3 scripts since you last saved will be lost."));
     QCOMPARE(vulkannotice::unsavedScriptsLine({ "" }),
-             QString("Your changes to 1 scripts since you last saved will be lost."));   // as the quit question counts it
+             QString("Your changes to 1 script since you last saved will be lost."));   // a name with nothing to show
 
     const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
     const vulkannotice::Dialog same = vulkannotice::withUnsavedScripts(lost, {});
     QCOMPARE(same.body, lost.body);
-    const vulkannotice::Dialog told = vulkannotice::withUnsavedScripts(lost, { "a\nb" });
+    const vulkannotice::Dialog told = vulkannotice::withUnsavedScripts(lost, { shownname::quoted("a\nb") });
     QCOMPARE(told.title, lost.title);
     QCOMPARE(told.button, lost.button);
     QVERIFY(told.body.startsWith(lost.body + " Your changes to "));   // last, never first
