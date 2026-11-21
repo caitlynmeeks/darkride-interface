@@ -24,6 +24,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QHash>
+#include <QtCore/QLocale>
 #include <QtCore/QMimeData>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
@@ -234,9 +235,29 @@ Editor::Editor() : _selection(this), _undo(this), _terrain(&_undo, this) {
     // an add or edit refused for a value too big to save, made elsewhere than the Inspector (the person's own script,
     // a paste, an import): said on the status line; a world's own script's refusals stay in the log (servers, #75)
     connect(EntitySizeNotices::instance(), &EntitySizeNotices::refused, this,
-            [this](const QUuid&, const QString&, int, int, const QString& sentence, bool byWorldScript) {
-                if (!byWorldScript) {
+            [this](const QUuid& entityID, const QString& property, int, int limit, const QString& sentence,
+                   bool byWorldScript) {
+                if (byWorldScript) {
+                    return;
+                }
+                if (!property.isEmpty()) {
                     setStatus(sentence, STATUS_CLEAR_MS * 2);
+                    return;
+                }
+                // a worn item that would hold more than an avatar can carry (no property named; a null id = a new
+                // item): one sentence on the bar, the why and what to do in its tooltip (mary 11-21)
+                const bool isNew = entityID.isNull();
+                const QString most = QLocale(QLocale::English).toString(limit);
+                setStatus(isNew ? QString("Too big to wear: this item holds more than the %1 bytes an avatar can "
+                                          "carry.").arg(most)
+                                : QString("Too big to save: this change would make the item hold more than the %1 "
+                                          "bytes an avatar can carry.").arg(most),
+                          STATUS_CLEAR_MS * 2);
+                if (_statusLabel) {
+                    _statusLabel->setToolTip(QString("Everything in a worn item travels with the avatar.\n"
+                                                     "Shorten its User Data, Script or Description, or move a long "
+                                                     "script into a file.\n") +
+                                             (isNew ? "Nothing was added." : "Nothing changed."));
                 }
             });
     _undo.setSelectionApplier([this](const QList<QUuid>& ids) {
