@@ -327,6 +327,10 @@ private:
     uint32_t _drawsNotPrepared { 0 };
     struct PipelineState {
         PipelinePointer pipeline;
+        // the pipeline's own number and its program's (VKPipelineCache::pipelineNumber, programNumber), taken where
+        // the pipeline is set; a draw copies them into its key. 0 = not known: no draw goes out.
+        uint64_t serial { 0 };
+        uint64_t programSerial { 0 };
         VkPipeline bound { VK_NULL_HANDLE };
         Vec4i scissor { 0, 0, 1, 1 };
         bool scissorEnable { false };   // from the pipeline's state, when pipelines exist

@@ -177,6 +177,8 @@ VKBackend::~VKBackend() {
 void VKBackend::resetState() {
     _output.framebuffer.reset();
     _pipeline.pipeline.reset();
+    _pipeline.serial = 0;
+    _pipeline.programSerial = 0;
     _pipeline.scissorEnable = false;
     {
         // the colour for unfed inputs lives on from frame to frame, as OpenGL's state does
@@ -381,6 +383,8 @@ bool VKBackend::do_resetStages(const Batch& batch, size_t paramOffset) {
     }
     // as OpenGL's: the input, pipeline, uniform and resource stages forget what was set; the target and transforms stay
     _pipeline.pipeline.reset();
+    _pipeline.serial = 0;
+    _pipeline.programSerial = 0;
     _pipeline.scissorEnable = false;
     const Vec4 colour = _input.colour;
     const VkDeviceSize defaults = _input.defaultsOffset;
@@ -966,7 +970,7 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
         return false;
     }
     StageClock layoutClock(*this, STAGE_PIPELINE_LOOKUP);
-    const ProgramLayout* layout = _pipelines->layoutFor(*pipeline->getProgram());
+    const ProgramLayout* layout = _pipelines->layoutFor(*pipeline->getProgram(), _pipeline.programSerial);
     layoutClock.stop();
     if (layout->layout == VK_NULL_HANDLE) {
         ++_drawsNotPrepared;
@@ -1014,20 +1018,30 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
     PipelineKey key;
     key.pipeline = pipeline.get();
     key.format = _input.format.get();
+    // the format's content number is asked HERE from the format itself (it keeps its number and its setters mark it
+    // changed: Stream.h), so it is this draw's format's content whatever happened since the format was set
+    key.formatId = key.format ? _pipelines->formatContentId(*key.format) : 0;
+    key.pipelineSerial = _pipeline.serial;
+    key.programSerial = _pipeline.programSerial;
     key.primitive = draw.primitive;
     memcpy(key.colours, _output.colours, sizeof(key.colours));
     key.colourCount = _output.colourCount;
     key.depth = _output.depth;
     key.samples = _output.samples;
     if (key.format) {
-        for (const auto& attribute : key.format->getAttributes()) {
-            const uint32_t channel = attribute.second._channel;
-            if (channel < MAX_CHANNELS) {
+        // the channels the format feeds, kept with its number: no walk of the format's map at a draw
+        uint32_t channels = _pipelines->formatChannels(key.formatId, *key.format);
+        for (uint32_t channel = 0; channels != 0 && channel < MAX_CHANNELS; ++channel, channels >>= 1) {
+            if (channels & 1u) {
                 key.strides[channel] = (uint16_t)_input.channels[channel].stride;
             }
         }
     }
     const VKPipelineObject& object = _pipelines->get(key);
+    // A key refused at make (its format's content was no longer the one the key named when make read it) is not
+    // kept, and this draw is left out (its pipeline is null). The flag is taken so it is this draw's alone; the next
+    // draw asks the format again by itself.
+    (void)_pipelines->takeFormatRefusal();
     pipelineClock.stop();
     if (object.pipeline == VK_NULL_HANDLE) {
         ++_drawsNotPrepared;

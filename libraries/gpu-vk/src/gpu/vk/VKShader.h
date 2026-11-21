@@ -53,16 +53,36 @@ struct ShaderBindings {
     std::vector<uint32_t> uniformBuffers;
     std::vector<uint32_t> storageBuffers;
     std::vector<uint32_t> unsupported;   // bound variables of a kind the backend feeds nothing to (a storage image, a bare sampler)
+    // (set, binding) pairs that two or more variables of the module name. One descriptor cannot feed two variables:
+    // a pipeline from a module with any is never made (layoutCovers, VKPipeline.h)
+    struct Shared { uint32_t set; uint32_t binding; };
+    std::vector<Shared> shared;
 };
 ShaderBindings readBindings(const std::vector<uint32_t>& words);
 
 // the shader dialect whose SPIR-V the backend takes (see VKShader.cpp)
 shader::Dialect dialectInUse();
 
+// A shader module on the device, counted. Its shader holds one count; a pipeline creation job that names the module
+// holds another for as long as its create call may run (Vulkan: a module must outlive the call that names it, and may
+// go right after). The module is destroyed when the last count goes. Counts are taken and dropped on the drawing
+// thread only.
+struct ModuleHold {
+    ModuleHold(VkDevice device, VkShaderModule module) : device(device), module(module) {}
+    ~ModuleHold() { destroyNow(); }
+    ModuleHold(const ModuleHold&) = delete;
+    ModuleHold& operator=(const ModuleHold&) = delete;
+    // before the device goes (VKShader::releaseAll): the module is destroyed whoever still counts on it
+    void destroyNow();
+    const VkDevice device;
+    VkShaderModule module;
+};
+
 class VKShader : public GPUObject {
 public:
     // The shader's module, made on first ask. A shader that can't have one is remembered as failed (and logged) so
-    // it is tried once; madeNow says this call did the try.
+    // it is tried once; madeNow says this call did the try. A PROGRAM is refused (null): its gpuObject place holds the
+    // program's number for the pipeline cache, never a VKShader; callers hand in a program's stage shaders.
     static const VKShader* sync(const vkutil::Context& context, const Shader& shader, bool& madeNow);
     ~VKShader() override;
     // Programs are kept by the gpu library for the life of the process, longer than a device: before a device goes,
@@ -71,11 +91,17 @@ public:
 
     const vkutil::Context& context;
     VkShaderModule module { VK_NULL_HANDLE };
+    // the same module, counted: what a pipeline creation job takes a count on (null when there is no module)
+    std::shared_ptr<ModuleHold> hold;
     std::array<NumberKind, MAX_INPUT_LOCATIONS> inputKinds {};
     ShaderBindings bindings;
+    // never the same for two objects in a process (a new shader can sit at a dead one's address)
+    const uint64_t serial;
+    // the serial of the shader's object, 0 when it has none yet
+    static uint64_t serialOf(const Shader& shader);
 
 private:
-    explicit VKShader(const vkutil::Context& context) : context(context) {}
+    explicit VKShader(const vkutil::Context& context);
 };
 
 } }

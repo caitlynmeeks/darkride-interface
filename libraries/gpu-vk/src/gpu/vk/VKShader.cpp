@@ -13,6 +13,7 @@
 #include <QtCore/QDebug>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -251,6 +252,7 @@ ShaderBindings gpu::vk::readBindings(const std::vector<uint32_t>& words) {
         at += count;
     }
     const std::unordered_set<uint32_t> oldFormStorage = oldFormStorageBuffers(words);
+    std::vector<ShaderBindings::Shared> seen;   // every bound variable's (set, binding); 3 = a class with no set of ours
     for (Variable& variable : variables) {
         if (oldFormStorage.find(variable.id) != oldFormStorage.end()) {
             variable.storage = spv::STORAGE_STORAGE_BUFFER;
@@ -258,6 +260,20 @@ ShaderBindings gpu::vk::readBindings(const std::vector<uint32_t>& words) {
         const auto binding = bindingOf.find(variable.id);
         if (binding == bindingOf.end()) {
             continue;
+        }
+        {
+            // the set assignDescriptorSets gives the variable's class
+            const uint32_t set = variable.storage == spv::STORAGE_UNIFORM ? (uint32_t)SET_UNIFORM_BUFFERS
+                : variable.storage == spv::STORAGE_UNIFORM_CONSTANT ? (uint32_t)SET_TEXTURES
+                : variable.storage == spv::STORAGE_STORAGE_BUFFER ? (uint32_t)SET_RESOURCE_BUFFERS : 3u;
+            const auto same = [set, &binding](const ShaderBindings::Shared& other) {
+                return other.set == set && other.binding == binding->second;
+            };
+            if (std::find_if(seen.begin(), seen.end(), same) == seen.end()) {
+                seen.push_back({ set, binding->second });
+            } else if (std::find_if(bindings.shared.begin(), bindings.shared.end(), same) == bindings.shared.end()) {
+                bindings.shared.push_back({ set, binding->second });
+            }
         }
         if (variable.storage == spv::STORAGE_UNIFORM) {
             bindings.uniformBuffers.push_back(binding->second);
@@ -309,19 +325,48 @@ static LiveShaders& live() {
     return shaders;
 }
 
+static std::atomic<uint64_t> nextSerial { 1 };
+
+VKShader::VKShader(const vkutil::Context& context) : context(context), serial(nextSerial++) {}
+
+uint64_t VKShader::serialOf(const Shader& shader) {
+    const VKShader* made = Backend::getGPUObject<VKShader>(shader);
+    return made ? made->serial : 0;
+}
+
+void ModuleHold::destroyNow() {
+    if (module != VK_NULL_HANDLE) {
+        vkDestroyShaderModule(device, module, nullptr);
+        module = VK_NULL_HANDLE;
+    }
+}
+
 void VKShader::releaseAll() {
+    // Every pipeline is made in line on the drawing thread (no worker pool), so no create call is reading a module
+    // while this runs: a job's count, if one were left, then holds a holder with no module.
     std::lock_guard<std::mutex> guard(live().mutex);
     for (VKShader* shader : live().list) {
-        if (shader->module != VK_NULL_HANDLE) {
-            vkDestroyShaderModule(shader->context.device, shader->module, nullptr);
-            shader->module = VK_NULL_HANDLE;
+        if (shader->hold) {
+            shader->hold->destroyNow();
+            shader->hold.reset();
         }
+        shader->module = VK_NULL_HANDLE;
     }
     live().list.clear();
 }
 
 const VKShader* VKShader::sync(const vkutil::Context& context, const Shader& shader, bool& madeNow) {
     madeNow = false;
+    if (shader.isProgram()) {
+        // A program is never given a module. Its gpuObject place holds the program's number for the pipeline cache
+        // (VKPipeline.cpp, ObjectSerial), which read here as a VKShader would be another object's bytes. Callers hand
+        // in a program's stage shaders; this line makes that a rule.
+        static uint32_t said = 0;
+        if (++said <= 8) {
+            qWarning() << "VK shader refused: a program was handed to the stage shaders' sync:" << shader.getSource().name.c_str();
+        }
+        return nullptr;
+    }
     if (VKShader* made = Backend::getGPUObject<VKShader>(shader)) {
         return made->module != VK_NULL_HANDLE ? made : nullptr;
     }
@@ -355,12 +400,15 @@ const VKShader* VKShader::sync(const vkutil::Context& context, const Shader& sha
     info.codeSize = words.size() * sizeof(uint32_t);
     info.pCode = words.data();
     vkutil::setValidationLabel("shader " + shader.getSource().name);
-    const VkResult result = vkCreateShaderModule(context.device, &info, nullptr, &made->module);
+    VkShaderModule module = VK_NULL_HANDLE;
+    const VkResult result = vkCreateShaderModule(context.device, &info, nullptr, &module);
     if (result != VK_SUCCESS) {
         made->module = VK_NULL_HANDLE;
         qWarning() << "VK shader not made: vkCreateShaderModule =" << (int)result << "for shader" << shader.getSource().name.c_str();
         return nullptr;
     }
+    made->hold = std::make_shared<ModuleHold>(context.device, module);
+    made->module = module;
     {
         std::lock_guard<std::mutex> guard(live().mutex);
         live().list.push_back(made);
@@ -373,8 +421,8 @@ VKShader::~VKShader() {
     const auto mine = std::find(live().list.begin(), live().list.end(), this);
     if (mine != live().list.end()) {
         live().list.erase(mine);
-        if (module != VK_NULL_HANDLE) {
-            vkDestroyShaderModule(context.device, module, nullptr);
-        }
     }
+    // the shader's count goes; the module is destroyed here unless a pipeline creation job still names it, and then
+    // when that job goes (after releaseAll there is no holder: the module went with the device's others)
+    hold.reset();
 }

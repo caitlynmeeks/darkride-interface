@@ -100,6 +100,11 @@ VKBackend::VKBackend() {
 
 void VKBackend::beginFrame(VkCommandBuffer commands) {
     noteFrameBegun();   // the frame count the textures' once-a-frame asks and the remake allowance go by (VKLive.h)
+    // The pipeline cache's frame start, BEFORE the per-frame state below is reset: dead gpu objects' entries go, and
+    // retired pipelines and layouts whose time has come are destroyed. Every destroy here and below rests on the
+    // caller's wait for the frame before's commands. (A present that only composites the last frame again must not
+    // come through here: the display path's commit gives this function its "new frame" answer.)
+    _pipelines->frameStart();
     _commands = commands;
     _output = Output();
     _pipeline.bound = VK_NULL_HANDLE;
@@ -380,6 +385,12 @@ bool VKBackend::do_setPipeline(const Batch& batch, size_t paramOffset) {
         return false;
     }
     const PipelinePointer pipeline = batch._pipelines.get(batch._params[paramOffset]._uint);
+    if (pipeline != _pipeline.pipeline || (pipeline && (_pipeline.serial == 0 || _pipeline.programSerial == 0))) {
+        // the two numbers are taken here, each with a checked cast, when another object is set (the one in use is
+        // held by _pipeline.pipeline, so its address is no other object's meanwhile); a draw copies them
+        _pipeline.serial = pipeline ? VKPipelineCache::pipelineNumber(*pipeline) : 0;
+        _pipeline.programSerial = (pipeline && pipeline->getProgram()) ? VKPipelineCache::programNumber(*pipeline->getProgram()) : 0;
+    }
     _pipeline.pipeline = pipeline;
     _pipeline.scissorEnable = pipeline && pipeline->getState() && pipeline->getState()->isScissorEnable();
     if (!pipeline || !pipeline->getProgram()) {

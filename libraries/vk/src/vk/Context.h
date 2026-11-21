@@ -66,6 +66,18 @@ struct Context {
     // GPU nothing: endOnce drops its commands. For checking, with the validation layer, everything a frame makes
     // before any of it is run on a driver that may not survive a fault (the laptop's lost device, 11-13).
     bool dry { false };
+    // What the device says each format can be used for, asked ONCE, in createDevice, for every format of Vulkan's
+    // core list (the 184 from R4G4_UNORM_PACK8 to ASTC_12x12_SRGB_BLOCK): after the start nothing asks the device
+    // about a format, so no frame holds such a query. An answer is FOUND by the format's value (a search of this
+    // list, which is in the formats' order); a format's number is never used as an index. A format that is not in
+    // the list (an extension's) reads as "nothing": no texture and no vertex input is made with it.
+    struct FormatAnswer {
+        VkFormat format { VK_FORMAT_UNDEFINED };
+        VkFormatFeatureFlags optimalTiling { 0 };   // as an image
+        VkFormatFeatureFlags buffer { 0 };          // as a buffer's contents (VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)
+    };
+    std::vector<FormatAnswer> formatAnswers;
+    const FormatAnswer& formatAnswer(VkFormat format) const;
 
     // loads the Vulkan library when that hasn't been done (Loader.h), then
     // the instance with the surface extensions the platform names; a layer over another API (the Mac's) is listed too

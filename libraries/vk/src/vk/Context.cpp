@@ -24,6 +24,7 @@
 #include <sys/resource.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -279,6 +280,19 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         return false;
     }
     volkLoadDevice(device);   // the device's functions straight from the device (one device in a process)
+    // the device's answers on formats, once (Context.h, formatAnswers): 184 queries of the physical device, here and
+    // nowhere later
+    formatAnswers.clear();
+    formatAnswers.reserve((size_t)VK_FORMAT_ASTC_12x12_SRGB_BLOCK);
+    for (int format = (int)VK_FORMAT_R4G4_UNORM_PACK8; format <= (int)VK_FORMAT_ASTC_12x12_SRGB_BLOCK; ++format) {
+        VkFormatProperties answer {};
+        vkGetPhysicalDeviceFormatProperties(physical, (VkFormat)format, &answer);
+        FormatAnswer kept;
+        kept.format = (VkFormat)format;
+        kept.optimalTiling = answer.optimalTilingFeatures;
+        kept.buffer = answer.bufferFeatures;
+        formatAnswers.push_back(kept);
+    }
     vkGetDeviceQueue(device, family, 0, &queue);
     beginRendering = (PFN_vkCmdBeginRenderingKHR)vkGetDeviceProcAddr(device, "vkCmdBeginRenderingKHR");
     endRendering = (PFN_vkCmdEndRenderingKHR)vkGetDeviceProcAddr(device, "vkCmdEndRenderingKHR");
@@ -493,6 +507,14 @@ std::string describeMemory(const MemoryReading& reading) {
     }
     snprintf(text, sizeof(text), "; read in %.3f ms", reading.readMs);
     return line + text;
+}
+
+const Context::FormatAnswer& Context::formatAnswer(VkFormat format) const {
+    static const FormatAnswer NOTHING;
+    // the list is in the formats' order (createDevice): a binary search by value
+    const auto found = std::lower_bound(formatAnswers.begin(), formatAnswers.end(), format,
+                                        [](const FormatAnswer& answer, VkFormat wanted) { return (int)answer.format < (int)wanted; });
+    return (found != formatAnswers.end() && found->format == format) ? *found : NOTHING;
 }
 
 void Context::destroy() {

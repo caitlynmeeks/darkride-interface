@@ -209,18 +209,11 @@ void VKTexture::fileNameCheck() {
                     results[2].c_str(), results[3].c_str(), results[4].size());
 }
 
-// What the device says a format can be used for with optimal tiling, asked once a format and kept (performance,
-// 11-21: no device query inside a frame after a format's first use). The present thread only, one live device.
+// What the device says a format can be used for with optimal tiling: the answer the context took at device creation
+// (vkutil::Context::formatAnswers; performance, 11-21: after the start no frame asks the device anything). A format
+// outside Vulkan's core list reads as 0: no texture is made with it.
 static VkFormatFeatureFlags formatFeatures(const vkutil::Context& context, VkFormat format) {
-    static std::map<VkFormat, VkFormatFeatureFlags> kept;
-    const auto found = kept.find(format);
-    if (found != kept.end()) {
-        return found->second;
-    }
-    VkFormatProperties properties {};
-    vkGetPhysicalDeviceFormatProperties(context.physical, format, &properties);
-    kept[format] = properties.optimalTilingFeatures;
-    return properties.optimalTilingFeatures;
+    return context.formatAnswer(format).optimalTiling;
 }
 
 static void complainOnce(const Texture& texture, const char* why) {
