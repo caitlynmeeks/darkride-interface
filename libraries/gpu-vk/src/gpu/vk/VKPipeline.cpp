@@ -752,17 +752,22 @@ void VKPipelineCache::sayLate(const PipelineKey& key, const VKPipelineObject& pi
     ++_lateLinesSaid;
     const bool named = pipeline.namesNumber != 0 && pipeline.namesNumber <= _names.size();
     const uint32_t ofPair = named ? _madeByNames[pipeline.namesNumber - 1] : 0;
-    char colours[Framebuffer::MAX_NUM_RENDER_BUFFERS * 8 + 8] = "none";
+    // 12 bytes a format: an extension's format number has ten digits (1000xxxxxx), and a space before it
+    char colours[Framebuffer::MAX_NUM_RENDER_BUFFERS * 12 + 12] = "none";
     size_t at = 0;
-    for (uint32_t i = 0; i < key.colourCount && i < Framebuffer::MAX_NUM_RENDER_BUFFERS && at + 8 < sizeof(colours); ++i) {
+    for (uint32_t i = 0; i < key.colourCount && i < Framebuffer::MAX_NUM_RENDER_BUFFERS && at + 12 < sizeof(colours); ++i) {
         at += (size_t)snprintf(colours + at, sizeof(colours) - at, i == 0 ? "%d" : " %d", (int)key.colours[i]);
     }
     const unsigned long long state = key.pipeline && key.pipeline->getState()
         ? (unsigned long long)(key.pipeline->getState()->getSignature().to_ullong()) : 0ull;
-    vkutil::logLine("pipeline made after loading, line %u of at most %u: %s; %s in %.1f ms; pipelines of this pair made so far %u; "
+    // the wall clock at the line (the make ended just before it): milliseconds since 1970, the clock a script's
+    // Date.now() and the lab's own "at wall clock" lines read, so a make can be set against a ride's marks
+    const long long wallMs = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    vkutil::logLine("pipeline made after loading, line %u of at most %u, at wall clock %lld ms: %s; %s in %.1f ms; pipelines of this pair made so far %u; "
                     "key: pipeline number %llu, program number %llu, format content %u, primitive %d, colour formats %s, depth format %d, "
                     "samples %d, state fields set 0x%llx",
-                    _lateLinesSaid, LATE_LINES, named ? _names[pipeline.namesNumber - 1].c_str() : "a pair with no name kept",
+                    _lateLinesSaid, LATE_LINES, wallMs, named ? _names[pipeline.namesNumber - 1].c_str() : "a pair with no name kept",
                     pipeline.pipeline != VK_NULL_HANDLE ? "made" : "FAILED", ms, ofPair, (unsigned long long)key.pipelineSerial,
                     (unsigned long long)key.programSerial, key.formatId, (int)key.primitive, colours, (int)key.depth, (int)key.samples, state);
 }
