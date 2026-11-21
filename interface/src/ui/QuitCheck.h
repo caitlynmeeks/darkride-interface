@@ -43,8 +43,9 @@ QStringList unsavedScriptNames();
 
 // A close the app can't avoid (its graphics are gone), from the person's click on that dialog's one button: the
 // terrain still waiting goes up as at any quit, then the app quits, saved or not. No question: there is no Cancel
-// to offer. What can't be saved (unsavedScriptNames) is said by the dialog before the click.
-void closeAfterSaving();
+// to offer. What can't be saved (unsavedScriptNames) is said by the dialog before the click. exitCode: what the
+// process returns (a loss of the graphics has its own code, which test runners read).
+void closeAfterSaving(int exitCode = 0);
 
 // The app's Quit event (Application::event): true when it is a person's request from outside the app (the Dock's
 // Quit, another app asking it to quit), which the check sees before Qt closes any window. False for the system ending

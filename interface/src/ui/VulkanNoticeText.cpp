@@ -125,8 +125,8 @@ QString detailsText(const QStringList& details) {
     return lines.join('\n');
 }
 
-Listener::Listener(ShowLine showLine, ShowGpuLost showGpuLost, QObject* parent) :
-    QObject(parent), _showLine(std::move(showLine)), _showGpuLost(std::move(showGpuLost)) {
+Listener::Listener(ShowLine showLine, ShowClosing showClosing, QObject* parent) :
+    QObject(parent), _showLine(std::move(showLine)), _showClosing(std::move(showClosing)) {
 }
 
 void Listener::listenTo(graphics::VulkanNotices* notices) {
@@ -141,9 +141,15 @@ void Listener::listenTo(graphics::VulkanNotices* notices) {
         }
     });
     connect(notices, &graphics::VulkanNotices::gpuLost, this, [this](const QStringList& details) {
-        if (!_gpuLostShown) {
-            _gpuLostShown = true;
-            _showGpuLost(gpuLostDialog(), detailsText(details));
+        if (!_closingShown) {
+            _closingShown = true;
+            _showClosing(gpuLostDialog(), detailsText(details));
+        }
+    });
+    connect(notices, &graphics::VulkanNotices::pictureLost, this, [this](const QStringList& details) {
+        if (!_closingShown) {
+            _closingShown = true;
+            _showClosing(pictureLostDialog(), detailsText(details));
         }
     });
 }

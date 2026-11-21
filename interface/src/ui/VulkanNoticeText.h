@@ -74,23 +74,24 @@ const int MAX_DETAIL_LINE_LENGTH = 160;
 QString detailsText(const QStringList& details);
 
 // Listens to a run's notices and decides what is shown: the plain-shader line once a session, whatever the signal
-// does (a world can cause that signal; it gets the fixed sentence and nothing of its own), and the lost-GPU dialog
-// once. The showing itself is the caller's (two functions), so the rule is tested without a window.
+// does (a world can cause that signal; it gets the fixed sentence and nothing of its own), and ONE closing dialog
+// in a run: the lost GPU's or the lost picture's, whichever comes first (the app is closing after either). The
+// showing itself is the caller's (two functions), so the rule is tested without a window.
 class Listener : public QObject {
 public:
     using ShowLine = std::function<void(const QString& line)>;
-    using ShowGpuLost = std::function<void(const Dialog& dialog, const QString& details)>;
+    using ShowClosing = std::function<void(const Dialog& dialog, const QString& details)>;
 
-    Listener(ShowLine showLine, ShowGpuLost showGpuLost, QObject* parent = nullptr);
+    Listener(ShowLine showLine, ShowClosing showClosing, QObject* parent = nullptr);
 
     // Called once per notices object, by the app's own start-up code.
     void listenTo(graphics::VulkanNotices* notices);
 
 private:
     ShowLine _showLine;
-    ShowGpuLost _showGpuLost;
+    ShowClosing _showClosing;
     bool _shadersLineShown { false };
-    bool _gpuLostShown { false };
+    bool _closingShown { false };
 };
 
 }   // namespace vulkannotice

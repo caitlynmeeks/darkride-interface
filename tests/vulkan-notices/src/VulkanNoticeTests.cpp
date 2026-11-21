@@ -130,7 +130,35 @@ void VulkanNoticeTests::testGpuLostOnce() {
     // sent by hand a second time (the class itself sends it once): still one dialog
     emit notices.gpuLost({ "again" });
     QCOMPARE(lost.size(), 1);
+    // ... and the other closing signal after it shows nothing either: one closing dialog in a run
+    emit notices.pictureLost({ "later" });
+    QCOMPARE(lost.size(), 1);
     QCOMPARE(lines, 0);
+}
+
+void VulkanNoticeTests::testPictureLostOnce() {
+    QList<QPair<vulkannotice::Dialog, QString>> closing;
+    vulkannotice::Listener listener([](const QString&) {},
+                                    [&](const vulkannotice::Dialog& dialog, const QString& details) {
+                                        closing.append({ dialog, details });
+                                    });
+    graphics::VulkanNotices notices;
+    QVERIFY(!notices.pictureLostHasReceiver());       // nothing listening: the app would close with no dialog
+    QVERIFY(!notices.microphoneMutedForThisRun());    // false until the loss's handler says so
+    listener.listenTo(&notices);
+    QVERIFY(notices.pictureLostHasReceiver());
+    QVERIFY(notices.gpuLostHasReceiver());
+
+    notices.notePictureLost({ "step: new window", "card: Example GPU\tname" });
+    QCOMPARE(closing.size(), 1);
+    QCOMPARE(closing[0].first.title, vulkannotice::pictureLostDialog().title);
+    QCOMPARE(closing[0].first.body, vulkannotice::pictureLostDialog().body);
+    QCOMPARE(closing[0].second, QString("step: new window\ncard: Example GPU name"));
+
+    notices.noteGpuLost({ "after" });                 // the class sends one of the two, once
+    emit notices.gpuLost({ "by hand" });              // ... and by hand the listener still shows one
+    emit notices.pictureLost({ "again" });
+    QCOMPARE(closing.size(), 1);
 }
 
 void VulkanNoticeTests::testNothingWithoutASignal() {

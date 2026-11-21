@@ -20,6 +20,7 @@ private slots:
     void testDetailsAreCappedPlainLines();
     void testShadersLineOnceASession();
     void testGpuLostOnce();
+    void testPictureLostOnce();
     void testClosingDialogSaysTheMicrophone();
     void testNothingWithoutASignal();
     void testShownName();

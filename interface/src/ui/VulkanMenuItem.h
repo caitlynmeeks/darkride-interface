@@ -40,8 +40,8 @@ void addItem(QAction* action);
 // after the window is up.
 void install();
 
-// A run's notices (the plain-shader line, the lost GPU). For the start-up code that makes rendering's notices
-// object, when the Vulkan backend arrives; nothing calls it before.
+// A run's notices (the plain-shader line, the lost GPU, the lost picture). install() connects the app's one
+// notices object (graphics::vulkanNotices()), so nothing else needs to call it.
 void listenTo(graphics::VulkanNotices* notices);
 
 }   // namespace vulkanmenu

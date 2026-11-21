@@ -75,6 +75,9 @@ void addItem(QAction* action) {
 }
 
 void install() {
+    // the run's notices, from the start: a loss with nothing listening closes the app with no dialog
+    listenTo(graphics::vulkanNotices());
+
     const graphics::BackendStartNotice notice = graphics::backendStartNotice();
     if (notice.kind == graphics::BackendStartNotice::Kind::None) {
         return;
@@ -94,10 +97,12 @@ void listenTo(graphics::VulkanNotices* notices) {
             // the one button closes Darkride; so does closing the dialog any other way. The microphone's state and
             // the unsaved scripts are read now, as the dialog is made; the terrain still waiting is saved first, as
             // at any quit
-            const bool muted = DependencyManager::get<scripting::Audio>()->isMuted();
+            // muted by the person's own choice, or for this run by the loss's handler (which leaves that choice alone)
+            const bool muted = DependencyManager::get<scripting::Audio>()->isMuted()
+                || graphics::vulkanNotices()->microphoneMutedForThisRun();
             showDialog(vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(dialog, muted),
                                                         quitcheck::unsavedScriptNames()), details,
-                       []() { quitcheck::closeAfterSaving(); });
+                       []() { quitcheck::closeAfterSaving(graphics::EXIT_CODE_AFTER_LOSS); });
         },
         qApp);
     listener->listenTo(notices);
