@@ -169,6 +169,8 @@ public:
 
     // before startThread(): no input device is ever opened, the dummy input stands in (test clients: no permission prompt)
     void setNoAudioInput(bool noAudioInput) { _noAudioInput = noAudioInput; }
+    // before startThread(): the output device the person saved (its name in the settings), opened at start when present
+    void setStartOutputDeviceName(const QString& name) { _startOutputDeviceName = name; }
 
     Q_INVOKABLE void setAvatarBoundingBoxParameters(glm::vec3 corner, glm::vec3 scale);
 
@@ -416,6 +418,7 @@ private:
 
     bool _muted{ false };
     bool _noAudioInput { false };
+    QString _startOutputDeviceName;
     bool _shouldEchoLocally{ false };
     bool _shouldEchoToServer{ false };
     bool _isNoiseGateEnabled{ true };

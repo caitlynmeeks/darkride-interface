@@ -49,6 +49,7 @@
 #include <Transform.h>
 
 #include "AudioClientLogging.h"
+#include "AudioDeviceChoice.h"
 #include "AudioLogging.h"
 #include "AudioHelpers.h"
 
@@ -660,6 +661,32 @@ QString defaultAudioDeviceName(QAudio::Mode mode) {
    return deviceName;
 }
 
+// The device to open for a device saved by name: the saved one when present; a missing output falls back to the
+// headset's or the computer's default output, a missing input to none (AudioDeviceChoice.h). Called on a device switch
+// only (start, the first device list, a context change), never per frame.
+static HifiAudioDeviceInfo savedAudioDeviceForMode(QAudio::Mode mode, const QString& savedName, const QString& hmdName, bool isHmd) {
+    QList<HifiAudioDeviceInfo> devices = getAvailableDevices(mode, hmdName);
+    QList<hifi::audio::NamedDevice> named;
+    for (const HifiAudioDeviceInfo& device : devices) {
+        named.push_back({ device.deviceName(), device.isDefault(), device.getDeviceType() });
+    }
+    // the saved device first; the default name (a system query: COM on Windows) only when it is missing, for an output
+    // (indexForSavedDevice gives the same answer as this first step whenever the saved device is present)
+    int index = hifi::audio::indexOfNamedDevice(named, savedName, isHmd);
+    if (index < 0 && mode == QAudio::AudioOutput) {
+        index = hifi::audio::indexForSavedDevice(mode, named, savedName, defaultAudioDeviceName(mode), isHmd);
+    }
+    if (index < 0) {
+        return HifiAudioDeviceInfo();
+    }
+    if (mode == QAudio::AudioOutput && !savedName.trimmed().isEmpty() &&
+        named.at(index).name.trimmed() != savedName.trimmed()) {
+        qCDebug(audioclient) << "The saved audio output device" << savedName << "is not present; opening"
+                             << named.at(index).name << ":" << hifi::audio::deviceName(devices.at(index).getDevice()) << "instead.";
+    }
+    return devices.at(index);
+}
+
 bool AudioClient::getNamedAudioDeviceForModeExists(QAudio::Mode mode, const QString& deviceName) {
     QReadLocker readLock(&_hmdNameLock);
     QString hmdName = mode == QAudio::AudioInput ? _hmdInputName : _hmdOutputName;
@@ -830,7 +857,10 @@ void AudioClient::start() {
     
     //initialize input to the dummy device to prevent starves
     switchInputToAudioDevice(HifiAudioDeviceInfo());
-    switchOutputToAudioDevice(defaultAudioDeviceForMode(QAudio::AudioOutput, QString())); 
+    // the person's saved output from the first sound (#246): the saved devices are applied again when the first device
+    // list arrives, which can be half a minute into start-up's loading; opening the computer's default output here
+    // played a headset wearer's world and voices out loud until then
+    switchOutputToAudioDevice(savedAudioDeviceForMode(QAudio::AudioOutput, _startOutputDeviceName, QString(), false));
 
 #if defined(Q_OS_ANDROID)
     connect(&_checkInputTimer, &QTimer::timeout, this, &AudioClient::checkInputTimeout);
@@ -1059,7 +1089,7 @@ bool AudioClient::switchAudioDevice(QAudio::Mode mode, const QString& deviceName
         QReadLocker readLock(&_hmdNameLock);
         hmdName = mode == QAudio::AudioInput ? _hmdInputName : _hmdOutputName;
     }
-    return switchAudioDevice(mode, getNamedAudioDeviceForMode(mode, deviceName, hmdName, isHmd));
+    return switchAudioDevice(mode, savedAudioDeviceForMode(mode, deviceName, hmdName, isHmd));
 }
 
 void AudioClient::configureReverb() {

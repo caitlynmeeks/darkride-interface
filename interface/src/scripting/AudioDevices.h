@@ -23,6 +23,9 @@
 
 namespace scripting {
 
+// The device the person saved for a context and mode (its name in the settings), or "default " when none is saved.
+QString savedAudioDeviceName(bool contextIsHMD, QAudio::Mode mode);
+
 class AudioDevice {
 public:
     HifiAudioDeviceInfo info;
