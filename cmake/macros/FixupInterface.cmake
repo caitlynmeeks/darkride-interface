@@ -4,6 +4,7 @@
 #
 #  Copyright 2016 High Fidelity, Inc.
 #  Created by Stephen Birarda on January 6th, 2016
+#  Changed by release (Darkride) on 2026-11-21: MoltenVK goes into the app first (TargetMoltenVK.cmake)
 #
 #  Distributed under the Apache License, Version 2.0.
 #  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
@@ -14,6 +15,10 @@ macro(fixup_interface)
         string(REPLACE " " "\\ " ESCAPED_BUNDLE_NAME ${INTERFACE_BUNDLE_NAME})
         string(REPLACE " " "\\ " ESCAPED_INSTALL_PATH ${INTERFACE_INSTALL_DIR})
         set(_INTERFACE_INSTALL_PATH "${ESCAPED_INSTALL_PATH}/${ESCAPED_BUNDLE_NAME}.app")
+
+        # the Vulkan driver into Frameworks (a build that can run Vulkan only), BEFORE macdeployqt below: post-build
+        # steps run in the order they are added, and a file added after the app is signed breaks its signature
+        target_moltenvk()
 
         find_program(MACDEPLOYQT_COMMAND macdeployqt PATHS "${QT_DIR}/bin" NO_DEFAULT_PATH)
 
