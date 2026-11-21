@@ -40,6 +40,11 @@ QString backendChoiceLine();
 // start-up.
 void backendCouldNotStart();
 
+// The app's exit after a lost picture, with graphics::EXIT_CODE_AFTER_LOSS: asks the event loop to end and asks
+// again four times a second until the shutdown has begun (Application::isShutdownBegun), because an exit asked while
+// a start-up dialog's own loop runs ends only that loop. Every exit after a loss goes through here. Main thread only.
+void exitAfterLoss();
+
 }
 
 #endif // hifi_GraphicsBackendChoice_h

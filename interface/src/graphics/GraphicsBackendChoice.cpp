@@ -50,6 +50,7 @@
 extern DisplayPluginList getDisplayPlugins();
 #else
 #include <cstdio>
+#include <QtCore/QCoreApplication>
 #endif
 
 // The build option "this build can run Vulkan", written into the program file in BOTH states (as VulkanSetting.cpp
@@ -169,22 +170,7 @@ void closeAtOnce(const char* why) {
                                     << graphics::EXIT_CODE_AFTER_LOSS << ")";
     fprintf(stderr, "%s (%s; exit code %d)\n", CLOSE_AT_ONCE_LINE_PREFIX, why, graphics::EXIT_CODE_AFTER_LOSS);
     fflush(stderr);
-    QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS);
-    // THE EXIT IS ASKED AGAIN until the app is really closing. An exit ends the event loops that run NOW: if the one
-    // running is a start-up dialog's own loop, entered before the app's main loop (QThread::loopLevel counts it
-    // too), only that one ends, start-up carries on, and the main loop, which begins afterwards, never hears of
-    // it. So a main-thread timer asks again four times a second and stops at the first tick that finds the app
-    // closing (Application::onAboutToQuit has begun): it never ends a loop the shutdown itself waits in.
-    auto again = new QTimer(qApp);
-    again->setInterval(250);
-    QObject::connect(again, &QTimer::timeout, again, [again] {
-        if (qApp->isAboutToQuit()) {
-            again->stop();
-            return;
-        }
-        QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS);
-    });
-    again->start();
+    graphics::exitAfterLoss();
 }
 
 // THE LOSS, ON THE MAIN THREAD (the one queued call of viewLost below; at most once in a process). In this order:
@@ -222,7 +208,7 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
         QTimer::singleShot(ASK_AGAIN_MS, qApp, [copy] { afterTheUntick(copy); });
         return;
     }
-    if (qApp->isAboutToQuit()) {
+    if (qApp->isShutdownBegun()) {   // from the shutdown's first line: no dialog and no exit request inside its early steps
         qCritical().noquote() << "Graphics backend: the picture was lost with Vulkan while Darkride was closing already; it goes on closing";
         return;
     }
@@ -333,6 +319,40 @@ DisplayPluginList makeVulkanDisplayPlugins() {
 #endif
 
 }   // namespace
+
+// THE ONE WAY THE APP IS ASKED TO END AFTER A LOSS (close-at-once above, and the closing dialog's button after its
+// save: the dialog's own code hands this function to its save-then-close step). Main thread only.
+void graphics::exitAfterLoss() {
+#if !DARKRIDE_VULKAN_BACKEND
+    // a build with no Vulkan never loses a picture: the plain request is all it holds. 44 = graphics::EXIT_CODE_AFTER_LOSS
+    // (VulkanSetting.h is not read in this shape: this file's unit test builds it without the setting's switch)
+    QCoreApplication::exit(44);
+#else
+    QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS);
+    static bool asking = false;   // main thread only; one timer however many callers
+    if (asking) {
+        return;
+    }
+    asking = true;
+    // THE EXIT IS ASKED AGAIN until the app is really closing. An exit ends the event loops that run NOW: if the one
+    // running is a start-up dialog's own loop, entered before the app's main loop (QThread::loopLevel counts it
+    // too), only that one ends, start-up carries on, and the main loop, which begins afterwards, never hears of
+    // it. So a main-thread timer asks again four times a second and stops at the first tick that finds the
+    // shutdown begun (Application::isShutdownBegun, set on onAboutToQuit's FIRST line; isAboutToQuit turns true only
+    // after the closing notice's processEvents, the avatar save and the beforeAboutToQuit handlers): it never ends a
+    // loop the shutdown itself waits in.
+    auto again = new QTimer(qApp);
+    again->setInterval(250);
+    QObject::connect(again, &QTimer::timeout, again, [again] {
+        if (qApp->isShutdownBegun()) {
+            again->stop();
+            return;
+        }
+        QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS);
+    });
+    again->start();
+#endif
+}
 
 QString graphics::backendChoiceLine() {
     return choiceLine();
