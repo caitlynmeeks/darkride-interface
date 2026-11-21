@@ -21,6 +21,7 @@
 #include "Application.h"
 #include "MainWindow.h"
 #include "scripting/Audio.h"
+#include "graphics/GraphicsBackendChoice.h"
 #include "graphics/VulkanSetting.h"
 #include "ui/Popup.h"
 #include "ui/QuitCheck.h"
@@ -102,9 +103,7 @@ void listenTo(graphics::VulkanNotices* notices) {
                 || graphics::vulkanNotices()->microphoneMutedForThisRun();
             showDialog(vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(dialog, muted),
                                                         quitcheck::unsavedScriptNames()), details,
-                       []() {
-                           quitcheck::closeAfterSaving([]() { QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS); });
-                       });
+                       []() { quitcheck::closeAfterSaving(graphics::exitAfterLoss); });
         },
         qApp);
     listener->listenTo(notices);
