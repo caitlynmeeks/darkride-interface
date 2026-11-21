@@ -28,7 +28,12 @@ MessagesClient::MessagesClient() {
     });
     auto nodeList = DependencyManager::get<NodeList>();
     auto& packetReceiver = nodeList->getPacketReceiver();
-    packetReceiver.registerListener(PacketType::MessagesData, this, "handleMessagesPacket");
+    // from the messages mixer (scripts' messages, in an app, an agent or a script server), or the entity server (the
+    // native editor's entity list)
+    packetReceiver.registerListener(PacketType::MessagesData, this, "handleMessagesPacket", false,
+                                    MessageLimit::fromNodeTypes({ { NodeType::MessagesMixer, message_limits::MESSAGES_DATA_BYTES },
+                                                                  { NodeType::EntityServer, message_limits::ENTITY_LIST_BYTES } },
+                                                                message_limits::MESSAGES_FROM_MIXER_SENDER_BYTES));
     connect(nodeList.data(), &LimitedNodeList::nodeActivated, this, &MessagesClient::handleNodeActivated);
 }
 

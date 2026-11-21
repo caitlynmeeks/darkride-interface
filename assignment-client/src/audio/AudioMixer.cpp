@@ -94,7 +94,6 @@ AudioMixer::AudioMixer(ReceivedMessage& message) :
             PacketType::SilentAudioFrame,
             PacketType::NegotiateAudioFormat,
             PacketType::MuteEnvironment,
-            PacketType::NodeIgnoreRequest,
             PacketType::RadiusIgnoreRequest,
             PacketType::RequestsDomainListData,
             PacketType::PerAvatarGainSet,
@@ -102,6 +101,9 @@ AudioMixer::AudioMixer(ReceivedMessage& message) :
             PacketType::AudioSoloRequest,
             PacketType::StopInjector },
             this, "queueAudioPacket");
+    // an ignore list can be several packets: a flag byte, then 16 bytes a person (64 KiB is about 4,090 people)
+    packetReceiver.registerListener(PacketType::NodeIgnoreRequest, this, "queueAudioPacket", false,
+                                    MessageLimit::upTo(message_limits::SMALL_MESSAGE_BYTES));
 
     // packets whose consequences are global should be processed on the main thread
     packetReceiver.registerListener(PacketType::MuteEnvironment, this, "handleMuteEnvironmentPacket");

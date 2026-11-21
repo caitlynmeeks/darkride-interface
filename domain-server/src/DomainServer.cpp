@@ -67,6 +67,9 @@
 #include <OctreeDataUtils.h>
 #include <shared/WireStream.h>
 
+// the world's own entity server, by the address it sends from (defined with the world file handlers)
+static bool isFromEntityServer(const HifiSockAddr& sender);
+
 using namespace std::chrono;
 
 Q_LOGGING_CATEGORY(domain_server, "hifi.domain_server")
@@ -785,7 +788,10 @@ void DomainServer::setupNodeListAndAssignments() {
     packetReceiver.registerListener(PacketType::RequestAssignment, this, "processRequestAssignmentPacket");
     packetReceiver.registerListener(PacketType::DomainListRequest, this, "processListRequestPacket");
     packetReceiver.registerListener(PacketType::DomainServerPathQuery, this, "processPathQueryPacket");
-    packetReceiver.registerListener(PacketType::NodeJsonStats, this, "processNodeJSONStatsPacket");
+    // stats come from the world's assignment clients only; the source id is claimed, not verified, so the sending
+    // address must be that node's own
+    packetReceiver.registerListener(PacketType::NodeJsonStats, this, "processNodeJSONStatsPacket", false,
+                                    MessageLimit::fromAssignmentClient(message_limits::NODE_JSON_STATS_BYTES));
     packetReceiver.registerListener(PacketType::DomainDisconnectRequest, this, "processNodeDisconnectRequestPacket");
     packetReceiver.registerListener(PacketType::AvatarZonePresence, this, "processAvatarZonePresencePacket");
 
@@ -804,7 +810,11 @@ void DomainServer::setupNodeListAndAssignments() {
     packetReceiver.registerListener(PacketType::ICEServerHeartbeatACK, this, "processICEServerHeartbeatACK");
 
     packetReceiver.registerListener(PacketType::OctreeDataFileRequest, this, "processOctreeDataRequestMessage");
-    packetReceiver.registerListener(PacketType::OctreeDataPersist, this, "processOctreeDataPersistMessage");
+    // a world file save, only from the world's own entity server: judged at its first part, and again whole
+    packetReceiver.registerListener(PacketType::OctreeDataPersist, this, "processOctreeDataPersistMessage", false,
+                                    MessageLimit::bySender([](const HifiSockAddr& senderAddress, const Node*) -> qint64 {
+        return isFromEntityServer(senderAddress) ? message_limits::WORLD_FILE_BYTES : 0;
+    }));
 
     packetReceiver.registerListener(PacketType::OctreeFileReplacement, this, "handleOctreeFileReplacementRequest");
     packetReceiver.registerListener(PacketType::DomainContentReplacementFromUrl, this, "handleDomainContentReplacementFromURLRequest");

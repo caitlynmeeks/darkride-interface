@@ -66,7 +66,12 @@ void OctreePersistThread::start() {
     cleanupOldReplacementBackups();
 
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
-    packetReceiver.registerListener(PacketType::OctreeDataFileReply, this, "handleOctreeDataFileReply");
+    // the world file comes from the domain server's own address only, judged at its first part; the handler
+    // checks it again whole
+    packetReceiver.registerListener(PacketType::OctreeDataFileReply, this, "handleOctreeDataFileReply", false,
+                                    MessageLimit::fromAddress([] {
+        return DependencyManager::get<NodeList>()->getDomainHandler().getSockAddr();
+    }, message_limits::WORLD_FILE_BYTES));
 
     auto nodeList = DependencyManager::get<NodeList>();
     const DomainHandler& domainHandler = nodeList->getDomainHandler();

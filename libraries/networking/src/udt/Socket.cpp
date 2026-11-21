@@ -11,6 +11,8 @@
 
 #include "Socket.h"
 
+#include <limits>
+
 #include <QtCore/QTimer>
 
 #include <glm/glm.hpp>
@@ -394,16 +396,22 @@ void Socket::cleanupConnection(HifiSockAddr sockAddr) {
     }
 }
 
-void Socket::messageReceived(std::unique_ptr<Packet> packet) {
-    if (_messageHandler) {
-        _messageHandler(std::move(packet));
+bool Socket::messageReceived(std::unique_ptr<Packet> packet) {
+    return !_messageHandler || _messageHandler(std::move(packet));
+}
+
+void Socket::messageFailed(Connection* connection, Packet::MessageNumber messageNumber, const char* refusal) {
+    if (_messageFailureHandler) {
+        _messageFailureHandler(connection->getDestination(), messageNumber, refusal);
     }
 }
 
-void Socket::messageFailed(Connection* connection, Packet::MessageNumber messageNumber) {
-    if (_messageFailureHandler) {
-        _messageFailureHandler(connection->getDestination(), messageNumber);
-    }
+qint64 Socket::messageAllowance(const HifiSockAddr& from) {
+    return _messageAllowanceOperator ? _messageAllowanceOperator(from) : std::numeric_limits<qint64>::max();
+}
+
+bool Socket::holdMessageBytes(qint64 bytes) {
+    return !_messageHoldOperator || _messageHoldOperator(bytes);
 }
 
 void Socket::checkForReadyReadBackup() {

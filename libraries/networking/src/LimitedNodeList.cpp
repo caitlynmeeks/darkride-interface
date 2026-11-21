@@ -102,11 +102,16 @@ LimitedNodeList::LimitedNodeList(int socketListenPort, int dtlsListenPort) :
             _packetReceiver->handleVerifiedPacket(std::move(packet));
     });
     _nodeSocket.setMessageHandler([this](std::unique_ptr<udt::Packet> packet) {
-            _packetReceiver->handleVerifiedMessagePacket(std::move(packet));
+            return _packetReceiver->handleVerifiedMessagePacket(std::move(packet));
     });
-    _nodeSocket.setMessageFailureHandler([this](HifiSockAddr from,
-                                                udt::Packet::MessageNumber messageNumber) {
-            _packetReceiver->handleMessageFailure(from, messageNumber);
+    _nodeSocket.setMessageFailureHandler([this](HifiSockAddr from, udt::Packet::MessageNumber messageNumber,
+                                                const char* refusal) {
+            _packetReceiver->handleMessageFailure(from, messageNumber, refusal);
+    });
+    _nodeSocket.setMessageHoldOperators([this](const HifiSockAddr& from) {
+            return _packetReceiver->messageAllowance(from);
+    }, [this](qint64 bytes) {
+            return _packetReceiver->holdMessageBytes(bytes);
     });
 
     // set our isPacketVerified method as the verify operator for the udt::Socket

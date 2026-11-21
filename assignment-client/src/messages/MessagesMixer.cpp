@@ -25,9 +25,13 @@ MessagesMixer::MessagesMixer(ReceivedMessage& message) : ThreadedAssignment(mess
 {
     connect(DependencyManager::get<NodeList>().data(), &NodeList::nodeKilled, this, &MessagesMixer::nodeKilled);
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
-    packetReceiver.registerListener(PacketType::MessagesData, this, "handleMessages");
-    packetReceiver.registerListener(PacketType::MessagesSubscribe, this, "handleMessagesSubscribe");
-    packetReceiver.registerListener(PacketType::MessagesUnsubscribe, this, "handleMessagesUnsubscribe");
+    packetReceiver.registerListener(PacketType::MessagesData, this, "handleMessages", false,
+                                    MessageLimit::upTo(message_limits::MESSAGES_DATA_BYTES,
+                                                       message_limits::MESSAGES_DATA_SENDER_BYTES));
+    packetReceiver.registerListener(PacketType::MessagesSubscribe, this, "handleMessagesSubscribe", false,
+                                    MessageLimit::upTo(message_limits::SMALL_MESSAGE_BYTES));
+    packetReceiver.registerListener(PacketType::MessagesUnsubscribe, this, "handleMessagesUnsubscribe", false,
+                                    MessageLimit::upTo(message_limits::SMALL_MESSAGE_BYTES));
 }
 
 void MessagesMixer::nodeKilled(SharedNodePointer killedNode) {

@@ -12,6 +12,8 @@
 #ifndef hifi_AssetServer_h
 #define hifi_AssetServer_h
 
+#include <atomic>
+#include <memory>
 #include <QtCore/QDir>
 #include <QtCore/QThreadPool>
 #include <QRunnable>
@@ -19,6 +21,7 @@
 #include <ThreadedAssignment.h>
 
 #include "AssetUtils.h"
+#include "MessageLimits.h"
 #include "ReceivedMessage.h"
 
 #include "RegisteredMetaTypes.h"
@@ -45,6 +48,7 @@ private slots:
     void sendStatsPacket() override;
 
 private:
+    MessageLimit uploadLimit();
     void replayRequests();
 
     void handleGetMappingOperation(ReceivedMessage& message, NLPacketList& replyPacket);
@@ -100,6 +104,8 @@ private:
     RequestQueue _queuedRequests;
 
     uint64_t _filesizeLimit;
+    // the same limit for the upload listener, read on the node list's thread
+    std::shared_ptr<std::atomic<qint64>> _uploadLimitBytes { std::make_shared<std::atomic<qint64>>(0) };
 };
 
 #endif

@@ -124,8 +124,10 @@ AvatarHashMap::AvatarHashMap() {
     auto& packetReceiver = nodeList->getPacketReceiver();
     packetReceiver.registerListener(PacketType::BulkAvatarData, this, "processAvatarDataPacket");
     packetReceiver.registerListener(PacketType::KillAvatar, this, "processKillAvatar");
-    packetReceiver.registerListener(PacketType::AvatarIdentity, this, "processAvatarIdentityPacket");
-    packetReceiver.registerListener(PacketType::BulkAvatarTraits, this, "processBulkAvatarTraits");
+    packetReceiver.registerListener(PacketType::AvatarIdentity, this, "processAvatarIdentityPacket", false,
+                                    MessageLimit::fromNodeType(NodeType::AvatarMixer, AvatarTraits::AVATAR_IDENTITY_BYTES));
+    packetReceiver.registerListener(PacketType::BulkAvatarTraits, this, "processBulkAvatarTraits", false,
+                                    MessageLimit::fromNodeType(NodeType::AvatarMixer, AvatarTraits::BULK_AVATAR_TRAITS_BYTES));
 
     connect(nodeList.data(), &NodeList::uuidChanged, this, &AvatarHashMap::sessionUUIDChanged);
 
