@@ -95,6 +95,10 @@ public:
     bool refused { false };
     uint64_t askedAtFrame { 0 };
     bool hasImage() const { return image != VK_NULL_HANDLE; }
+    // A texture's object only when it HAS an image, else null: for every place that takes a texture's object as a
+    // framebuffer's picture (a target to make readable, clear, resolve or copy from). A stored texture set as an
+    // attachment before its texels arrive has an object with no image; those places then see "not made".
+    static VKTexture* imageOf(const Texture& texture);
     // For the draw's bind, which finds this object in the texture's GPU-object place: true when the bind must go
     // through VKTexture::sync again and use what it hands back: texels not arrived and not yet asked for in this
     // frame, or an image made from a smaller mip (sync then looks for a larger one every 30 frames). One or two

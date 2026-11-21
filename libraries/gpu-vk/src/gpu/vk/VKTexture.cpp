@@ -382,6 +382,11 @@ static void refuseStored(const Texture& texture, const char* why) {
 // A texture with stored texels: an image of every stored mip from the first whole one down, filled by one copy.
 // (Its lines name the file by fileNameOnly, above.)
 
+VKTexture* VKTexture::imageOf(const Texture& texture) {
+    VKTexture* const made = Backend::getGPUObject<VKTexture>(texture);
+    return (made && made->hasImage()) ? made : nullptr;
+}
+
 VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& texture) {
     // A texture with no image yet keeps an object with no image (VKTexture::hasImage false) in its GPU-object place:
     //  - 'refused': a refusal is for good (the same texture is bound again at every draw that names it). The mark is

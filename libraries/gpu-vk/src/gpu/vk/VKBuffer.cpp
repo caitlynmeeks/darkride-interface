@@ -39,9 +39,11 @@ VKBuffer* VKBuffer::sync(const vkutil::Context& context, const Buffer& buffer) {
                 Size offset = 0, size = 0, currentPage = 0;
                 const Byte* data = bytes.readData();
                 while (pages.getNextTransferBlock(offset, size, currentPage)) {
-                    if (offset < made->buffer.size) {
+                    // whole pages come back, so the last block can reach past the buffer's own bytes: the copy
+                    // stops at made->size (the bytes the source holds), not at the rounded-up Vulkan size
+                    if (offset < made->size) {
                         memcpy(static_cast<uint8_t*>(made->buffer.mapped) + offset, data + offset,
-                               std::min<VkDeviceSize>(size, made->buffer.size - offset));
+                               std::min<VkDeviceSize>(size, made->size - offset));
                     }
                 }
                 pages._flags &= ~PageManager::DIRTY;

@@ -726,7 +726,7 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                          : !texture ? "unset" : !image ? "file" : image->layout == VK_IMAGE_LAYOUT_UNDEFINED ? "never-drawn" : "mismatch");
                 logLine += note;
                 if (texture && info.imageView == VK_NULL_HANDLE) {
-                    logLine += "(" + texture->source().substr(0, 40) + ")";
+                    logLine += "(" + fileNameOnly(texture->source()) + ")";
                 }
             }
             if (info.imageView != VK_NULL_HANDLE) {
@@ -742,7 +742,7 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                 if (texture && !image && _noImageSeen.insert(texture.get()).second) {
                     static const char* const USAGES[] { "a target", "a file's or made in memory", "the same, strict", "another context's picture" };
                     const int usage = (int)texture->getUsageType();
-                    _noImageNames.push_back("\"" + texture->source().substr(0, 60) + "\" (" + (usage >= 0 && usage < 4 ? USAGES[usage] : "?")
+                    _noImageNames.push_back("\"" + fileNameOnly(texture->source()) + "\" (" + (usage >= 0 && usage < 4 ? USAGES[usage] : "?")
                                             + ", type " + std::to_string((int)texture->getType()) + ")");
                 }
                 if (info.imageView == VK_NULL_HANDLE) {
@@ -1207,7 +1207,7 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     const bool depthResolve = false;
     if (depthResolve && source && destination && !source->isSwapchain() && !destination->isSwapchain() && !source->getRenderBuffer(0)
         && !destination->getRenderBuffer(0) && source->getDepthStencilBuffer() && destination->getDepthStencilBuffer()) {
-        VKTexture* from = Backend::getGPUObject<VKTexture>(*source->getDepthStencilBuffer());
+        VKTexture* from = VKTexture::imageOf(*source->getDepthStencilBuffer());
         VKTexture* into = VKTexture::sync(*_context, *destination->getDepthStencilBuffer());
         if (!from || !into || from == into || from->layout == VK_IMAGE_LAYOUT_UNDEFINED || from->samples == VK_SAMPLE_COUNT_1_BIT
             || into->samples != VK_SAMPLE_COUNT_1_BIT || from->format != into->format || from->extent.width != into->extent.width
@@ -1249,7 +1249,7 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
             << (destination ? destination->getName().c_str() : "(none)") << ": a window's own image, or no colour on one side";
         return false;
     }
-    VKTexture* sourceImage = Backend::getGPUObject<VKTexture>(*source->getRenderBuffer(0));
+    VKTexture* sourceImage = VKTexture::imageOf(*source->getRenderBuffer(0));
     VKTexture* destinationImage = VKTexture::sync(*_context, *destination->getRenderBuffer(0));
     if (!sourceImage || !destinationImage || sourceImage == destinationImage || sourceImage->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
         qWarning() << "VK blit not done: from" << source->getName().c_str() << "to" << destination->getName().c_str()

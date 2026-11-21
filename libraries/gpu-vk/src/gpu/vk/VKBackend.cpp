@@ -174,7 +174,7 @@ void VKBackend::endRendering() {
         // KosmicKrisp. One-sample images only: a many-sample one is read through a resolve.
         if (_output.framebuffer && !_output.framebuffer->isSwapchain()) {
             const auto makeReadable = [&](const TexturePointer& texture) {
-                VKTexture* target = texture ? Backend::getGPUObject<VKTexture>(*texture) : nullptr;
+                VKTexture* target = texture ? VKTexture::imageOf(*texture) : nullptr;
                 if (target && target->samples == VK_SAMPLE_COUNT_1_BIT && target->layout != VK_IMAGE_LAYOUT_UNDEFINED) {
                     target->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
@@ -261,8 +261,8 @@ bool VKBackend::beginRendering(const Clear& clear) {
     if (_logTargets) {
         const TexturePointer& first = framebuffer->getRenderBuffer(0);
         const TexturePointer& depthTexture = framebuffer->getDepthStencilBuffer();
-        const VKTexture* firstTarget = first ? Backend::getGPUObject<VKTexture>(*first) : nullptr;
-        const VKTexture* depthTarget = depthTexture ? Backend::getGPUObject<VKTexture>(*depthTexture) : nullptr;
+        const VKTexture* firstTarget = first ? VKTexture::imageOf(*first) : nullptr;
+        const VKTexture* depthTarget = depthTexture ? VKTexture::imageOf(*depthTexture) : nullptr;
         printf("VKTARGET %u \"%s\" %u x %u, %u colour (format %d, %d samples, texture %p), depth format %d, clear mask 0x%08x "
                "colour %.3f %.3f %.3f %.3f depth %.3f\n", _output.starts, framebuffer->getName().c_str(), extent.width, extent.height,
                colourCount, firstTarget ? (int)firstTarget->format : 0, firstTarget ? (int)firstTarget->samples : 0, (void*)first.get(),
@@ -326,7 +326,7 @@ bool VKBackend::do_clearFramebuffer(const Batch& batch, size_t paramOffset) {
         }
     }
     if ((clear.masks & Framebuffer::BUFFER_DEPTHSTENCIL) && framebuffer->getDepthStencilBuffer()) {
-        const VKTexture* target = Backend::getGPUObject<VKTexture>(*framebuffer->getDepthStencilBuffer());
+        const VKTexture* target = VKTexture::imageOf(*framebuffer->getDepthStencilBuffer());
         VkImageAspectFlags aspect = 0;
         if (clear.masks & Framebuffer::BUFFER_DEPTH) {
             aspect |= VK_IMAGE_ASPECT_DEPTH_BIT;
