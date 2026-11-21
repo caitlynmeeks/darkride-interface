@@ -50,6 +50,7 @@
 #include <plugins/Forward.h>
 #include <display-plugins-vk/VulkanDisplayPlugin.h>
 #include <vk/Environment.h>
+#include <vk/CardChoice.h>
 #include <vk/Loader.h>
 #include <gpu/vk/VKCompiledIn.h>
 
@@ -442,6 +443,14 @@ QString graphics::lines::chosen(const QString& gpu, const QString& driver, const
         .arg(gpu, driver, layers, probeMs, backend);
 }
 
+QString graphics::lines::cardTextRefused() {
+    return QStringLiteral("Graphics backend: Vulkan asked, the graphics card text asked for is not 1 to 64 plain characters; OpenGL");
+}
+
+QString graphics::lines::cardAskedFor(const QString& text) {
+    return QStringLiteral("; card asked for by name: \"%1\"").arg(text);
+}
+
 QString graphics::lines::choice(const QString& chosen) {
     return QStringLiteral("Graphics choice: ") + chosen;
 }
@@ -494,6 +503,15 @@ void graphics::chooseBackend(const QString& asked) {
     // touched here; the instance is destroyed again inside the probe. Found, the record is filled (the one place),
     // and the view's start (Application::initializeGL) tries Vulkan first; that start failing, or the backstop
     // above, puts the launch back on OpenGL.
+    // A card asked for by name (--graphics-card or DARKRIDE_GRAPHICS_CARD): handed to the Vulkan library before the
+    // probe, so the probe and the view's device read the same text. A text that is not 1 to 64 plain characters is
+    // not guessed at: no Vulkan in this run.
+    const QString cardAsked = ClientOptions::get().graphicsCard;
+    if (!cardAsked.isEmpty() && !vkutil::setAskedCard(cardAsked.toUtf8().toStdString())) {
+        choiceLine() = graphics::lines::cardTextRefused();
+        qInfo().noquote() << choiceLine();
+        return;
+    }
     QElapsedTimer timer;
     timer.start();
     const vkutil::ProbeResult found = vkutil::probeVulkan("Darkride");
@@ -521,6 +539,9 @@ void graphics::chooseBackend(const QString& asked) {
             chosenText() = graphics::lines::chosen(gpuName, driver, layerNames, took, backendName);
             startedLine() = graphics::lines::started(gpuName, driver, layerNames, took, backendName);
             line = graphics::lines::choice(chosenText());
+            if (!cardAsked.isEmpty()) {
+                line += graphics::lines::cardAskedFor(cardAsked);   // the asked text is plain characters here
+            }
             gpu::BackendChoice& choice = gpu::backendChoice();
             choice.startBackend = &startVulkanView;
             choice.makeDisplayPlugins = &makeVulkanDisplayPlugins;

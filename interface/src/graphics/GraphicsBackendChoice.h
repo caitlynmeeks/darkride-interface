@@ -74,6 +74,10 @@ QString testShape();
 QString environmentCleared(int removed, int threads);
 // "Graphics environment: the VK_ and MVK_ variables could not all be removed ...; Vulkan is not used in this run"
 QString environmentNotCleared();
+// "Graphics backend: Vulkan asked, the graphics card text asked for is not 1 to 64 plain characters; OpenGL"
+QString cardTextRefused();
+// "; card asked for by name: "<text>"": the end of the "Graphics choice:" line of a start that asked for a card
+QString cardAskedFor(const QString& text);
 }
 
 // A backend chosen in place of OpenGL could not start for the view (Application::initializeViewWithoutOpenGL): the

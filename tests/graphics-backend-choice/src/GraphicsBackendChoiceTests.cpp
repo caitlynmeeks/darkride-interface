@@ -110,6 +110,12 @@ void GraphicsBackendChoiceTests::testTheStartUpNotes() {
         QVERIFY(!line.contains(QStringLiteral("Graphics backend:")));
     }
 
+    // a card asked for by name: a refused text ends on OpenGL in a "Graphics backend:" line; an accepted one is said
+    // at the end of the "Graphics choice:" line
+    QCOMPARE(graphics::lines::cardTextRefused(),
+             QStringLiteral("Graphics backend: Vulkan asked, the graphics card text asked for is not 1 to 64 plain characters; OpenGL"));
+    QCOMPARE(graphics::lines::cardAskedFor(QStringLiteral("RTX")), QStringLiteral("; card asked for by name: \"RTX\""));
+
     QVERIFY(graphics::startUpNotes().isEmpty());
     qputenv("VK_DARKRIDE_TEST_NAME", "kept");
     graphics::clearVulkanEnvironment();

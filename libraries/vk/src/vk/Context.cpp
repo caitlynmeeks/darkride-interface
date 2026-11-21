@@ -9,6 +9,7 @@
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
 #include "Context.h"
 #include "Loader.h"
+#include "CardChoice.h"
 
 #include <vulkan/vulkan_beta.h>   // the portability subset's structures
 
@@ -172,29 +173,36 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
     vkEnumeratePhysicalDevices(instance, &devicesSeen, nullptr);
     std::vector<VkPhysicalDevice> devices(devicesSeen);
     vkEnumeratePhysicalDevices(instance, &devicesSeen, devices.data());
-    int best = -1;
-    for (VkPhysicalDevice candidate : devices) {
+    // each card's name, kind and the first of its queue families that draws and can present to the window; then
+    // the one rule (CardChoice.h), which also reads a card asked for by name
+    std::vector<CardCandidate> cards(devices.size());
+    std::vector<uint32_t> cardFamily(devices.size(), 0);
+    for (size_t at = 0; at < devices.size(); ++at) {
         VkPhysicalDeviceProperties candidateProperties;
-        vkGetPhysicalDeviceProperties(candidate, &candidateProperties);
-        const int score = candidateProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+        vkGetPhysicalDeviceProperties(devices[at], &candidateProperties);
+        cards[at].name = candidateProperties.deviceName;
+        cards[at].discrete = candidateProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+        cards[at].usable = false;
         uint32_t families = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, nullptr);
+        vkGetPhysicalDeviceQueueFamilyProperties(devices[at], &families, nullptr);
         std::vector<VkQueueFamilyProperties> queues(families);
-        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, queues.data());
-        for (uint32_t i = 0; i < families; ++i) {
+        vkGetPhysicalDeviceQueueFamilyProperties(devices[at], &families, queues.data());
+        for (uint32_t i = 0; i < families && !cards[at].usable; ++i) {
             VkBool32 presents = VK_FALSE;
-            vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface, &presents);
-            if ((queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presents == VK_TRUE && score > best) {
-                physical = candidate;
-                family = i;
-                best = score;
+            vkGetPhysicalDeviceSurfaceSupportKHR(devices[at], i, surface, &presents);
+            if ((queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presents == VK_TRUE) {
+                cards[at].usable = true;
+                cardFamily[at] = i;
             }
         }
     }
-    if (physical == VK_NULL_HANDLE) {
-        error = "no device can present to the window";
+    const int picked = pickCard(cards, askedCard());
+    if (picked < 0) {
+        error = askedCard().empty() ? std::string("no device can present to the window") : cardNotFound(cards, askedCard());
         return false;
     }
+    physical = devices[picked];
+    family = cardFamily[picked];
     vkGetPhysicalDeviceProperties(physical, &properties);
 
     uint32_t extensionCount = 0;

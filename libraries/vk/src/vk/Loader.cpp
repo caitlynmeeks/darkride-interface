@@ -27,6 +27,7 @@
 #include "Loader.h"
 #include "Context.h"
 #include "Environment.h"
+#include "CardChoice.h"
 
 #ifndef DARKRIDE_VULKAN_SDK_LOADER
 #error "DARKRIDE_VULKAN_SDK_LOADER is defined as 0 or 1 by libraries/vk/CMakeLists.txt"
@@ -150,21 +151,25 @@ ProbeResult probeVulkan(const char* applicationName) {
     vkEnumeratePhysicalDevices(context.instance, &result.gpusSeen, nullptr);
     std::vector<VkPhysicalDevice> devices(result.gpusSeen);
     vkEnumeratePhysicalDevices(context.instance, &result.gpusSeen, devices.data());
-    int best = -1;
+    // every card's name and kind, then the one rule (CardChoice.h), which also reads a card asked for by name
+    std::vector<VkPhysicalDeviceProperties> seen(result.gpusSeen);
+    std::vector<CardCandidate> cards(result.gpusSeen);
     for (uint32_t i = 0; i < result.gpusSeen; ++i) {
-        VkPhysicalDeviceProperties properties;
-        vkGetPhysicalDeviceProperties(devices[i], &properties);
-        const int score = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
-        if (score > best) {
-            best = score;
-            result.gpuName = properties.deviceName;
-            result.driverVersion = std::to_string(properties.driverVersion) + ", Vulkan "
-                + std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(properties.apiVersion))
-                + "." + std::to_string(VK_VERSION_PATCH(properties.apiVersion));
-        }
+        vkGetPhysicalDeviceProperties(devices[i], &seen[i]);
+        cards[i].name = seen[i].deviceName;
+        cards[i].discrete = seen[i].deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
     }
-    if (best < 0) {
+    const int picked = pickCard(cards, askedCard());
+    if (picked >= 0) {
+        const VkPhysicalDeviceProperties& properties = seen[picked];
+        result.gpuName = properties.deviceName;
+        result.driverVersion = std::to_string(properties.driverVersion) + ", Vulkan "
+            + std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(properties.apiVersion))
+            + "." + std::to_string(VK_VERSION_PATCH(properties.apiVersion));
+    } else if (cards.empty()) {
         result.error = "the Vulkan library lists no GPU";
+    } else {
+        result.error = cardNotFound(cards, askedCard());   // only a card asked for by name can leave a list unpicked
     }
     context.destroy();
     return result;

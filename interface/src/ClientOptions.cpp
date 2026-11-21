@@ -91,6 +91,7 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     QCommandLineOption disableDisplaysOption("disable-displays", "display plug-ins to leave out", "a,b");
     QCommandLineOption disableInputsOption("disable-inputs", "input plug-ins to leave out", "a,b");
     QCommandLineOption graphicsBackendOption("graphics-backend", "opengl (the default) or vulkan: for support and testing; in a build that can run Vulkan, vulkan draws the 3D view with Vulkan (panels and menus are not drawn yet) and falls back to opengl when it cannot start; other builds stay on opengl", "name");
+    QCommandLineOption graphicsCardOption("graphics-card", "with --graphics-backend vulkan, for support and testing on a computer with two graphics cards: use the card whose name holds this text (for example \"RTX\" or \"Radeon\"); when no such card can be used, Darkride says so in its log and draws with opengl", "text");
     QCommandLineOption noAudioInputOption("noAudioInput", "open no microphone (no permission prompt): silence is sent");
 
     for (const auto& option : { urlOption, allowMultipleInstancesOption, cacheOption, scriptsOption, tokensOption,
@@ -98,7 +99,7 @@ void ClientOptions::parse(int argc, const char* argv[]) {
                                 traceFileOption, protocolVersionOption, listenPortOption, standaloneOption,
                                 testScriptOption, testResultsLocationOption, disableWatchdogOption,
                                 concurrentDownloadsOption, avatarUrlOption, replaceAvatarUrlOption, systemCursorOption,
-                                displayOption, disableDisplaysOption, disableInputsOption, graphicsBackendOption,
+                                displayOption, disableDisplaysOption, disableInputsOption, graphicsBackendOption, graphicsCardOption,
                                 noAudioInputOption }) {
         parser.addOption(option);
     }
@@ -162,6 +163,8 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     options.disabledInputs = commaSeparated(parser.value(disableInputsOption));
     options.graphicsBackend = parser.isSet(graphicsBackendOption) ? parser.value(graphicsBackendOption)
                                                                   : qEnvironmentVariable("DARKRIDE_GRAPHICS_BACKEND");
+    options.graphicsCard = parser.isSet(graphicsCardOption) ? parser.value(graphicsCardOption)
+                                                            : qEnvironmentVariable("DARKRIDE_GRAPHICS_CARD");
     options.noAudioInput = parser.isSet(noAudioInputOption);
 
     // the two-word forms: the word after the option's value, where it has always stood
