@@ -16,6 +16,7 @@
 #include <graphics/GpuHelpers.h>
 #include <graphics/Geometry.h>
 #include <RegisteredMetaTypes.h>
+#include <ModelScriptingInterface.h>
 
 #include "Forward.h"
 #include "ScriptableMeshPart.h"
@@ -110,43 +111,15 @@ QVariantMap scriptable::ScriptableMesh::getVertexAttributes(glm::uint32 vertexIn
 }
 
 bool scriptable::ScriptableMesh::partInRange(glm::uint32 firstIndex, glm::uint32 numIndices, glm::uint32 baseVertex) const {
-    auto mesh = getMeshPointer();
-    if (!mesh) {
-        return false;
-    }
-    const auto& indexBuffer = mesh->getIndexBuffer();
-    const quint64 indexCount = indexBuffer.getNumElements();
-    const quint64 vertexCount = mesh->getNumVertices();
-    if ((quint64)firstIndex + numIndices > indexCount) {
-        return false;
-    }
-    for (glm::uint32 i = 0; i < numIndices; i++) {
-        const glm::uint32 index = buffer_helpers::getValue<glm::uint32>(indexBuffer, firstIndex + i);
-        if (index == (glm::uint32)graphics::Mesh::PRIMITIVE_RESTART_INDEX) {
-            continue;   // names no vertex; the bounds skip it too
-        }
-        const quint64 vertex = (quint64)baseVertex + index;
-        if (vertex >= vertexCount) {
-            return false;
-        }
-    }
-    return true;
+    return ModelScriptingInterface::meshPartInRange(getMeshPointer(), firstIndex, numIndices, baseVertex);
 }
 
 bool scriptable::ScriptableMesh::partsInRange() const {
-    auto mesh = getMeshPointer();
-    if (!mesh) {
-        return false;
-    }
-    const auto& partBuffer = mesh->getPartBuffer();
-    const glm::uint32 numParts = (glm::uint32)mesh->getNumParts();
-    for (glm::uint32 i = 0; i < numParts; i++) {
-        const auto& part = partBuffer.get<graphics::Mesh::Part>(i);
-        if (!partInRange(part._startIndex, part._numIndices, part._baseVertex)) {
-            return false;
-        }
-    }
-    return true;
+    return ModelScriptingInterface::meshPartsInRange(getMeshPointer());
+}
+
+bool scriptable::ScriptableMesh::boundsReadable() const {
+    return partsInRange() && ModelScriptingInterface::meshIndicesAre32Bit(getMeshPointer());
 }
 
 bool scriptable::ScriptableMesh::setVertexAttributes(glm::uint32 vertexIndex, const QVariantMap& attributes) {
@@ -252,7 +225,7 @@ glm::uint32 scriptable::ScriptableMesh::fillAttribute(const QString& attributeNa
 QVariantMap scriptable::ScriptableMesh::getMeshExtents() const {
     auto mesh = getMeshPointer();
     // the bounds are read through the parts' indices: only for parts that stay inside the mesh's buffers
-    auto box = (mesh && partsInRange()) ? mesh->evalPartsBound(0, (int)mesh->getNumParts()) : AABox();
+    auto box = (mesh && boundsReadable()) ? mesh->evalPartsBound(0, (int)mesh->getNumParts()) : AABox();
     return scriptable::toVariant(box).toMap();
 }
 

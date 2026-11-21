@@ -26,6 +26,9 @@ QString scriptable::ScriptableMeshPart::toOBJ() {
         scriptable::reportError("null mesh");
         return QString();
     }
+    if (!parentMesh->partsInRange()) {
+        return QString();   // written out through its parts' indices: only a mesh whose parts stay inside its buffers
+    }
     return writeOBJToString({ getMeshPointer() });
 }
 
@@ -265,7 +268,7 @@ scriptable::ScriptableMeshPartPointer scriptable::ScriptableMeshPart::cloneMeshP
 
 QVariantMap scriptable::ScriptableMeshPart::scaleToFit(float unitScale) {
     if (auto mesh = getMeshPointer()) {
-        if (!parentMesh->partsInRange()) {
+        if (!parentMesh->boundsReadable()) {
             return {};
         }
         auto box = mesh->evalPartsBound(0, (int)mesh->getNumParts());
@@ -280,7 +283,7 @@ QVariantMap scriptable::ScriptableMeshPart::translate(const glm::vec3& translati
 }
 QVariantMap scriptable::ScriptableMeshPart::scale(const glm::vec3& scale, const glm::vec3& origin) {
     if (auto mesh = getMeshPointer()) {
-        if (!parentMesh->partsInRange()) {
+        if (!parentMesh->boundsReadable()) {
             return {};
         }
         auto box = mesh->evalPartsBound(0, (int)mesh->getNumParts());
@@ -294,7 +297,7 @@ QVariantMap scriptable::ScriptableMeshPart::rotateDegrees(const glm::vec3& euler
 }
 QVariantMap scriptable::ScriptableMeshPart::rotate(const glm::quat& rotation, const glm::vec3& origin) {
     if (auto mesh = getMeshPointer()) {
-        if (!parentMesh->partsInRange()) {
+        if (!parentMesh->boundsReadable()) {
             return {};
         }
         auto box = mesh->evalPartsBound(0, (int)mesh->getNumParts());
@@ -453,7 +456,7 @@ QVector<glm::uint32> scriptable::ScriptableMeshPart::getFace(glm::uint32 faceInd
 QVariantMap scriptable::ScriptableMeshPart::getPartExtents() const {
     graphics::Box box;
     auto mesh = getMeshPointer();
-    if (mesh && isValid() && parentMesh->partInRange(getFirstVertexIndex(), getNumIndices(), getBaseVertexIndex())) {
+    if (mesh && isValid() && parentMesh->boundsReadable()) {
         box = mesh->evalPartBound(partIndex);
     }
     return scriptable::toVariant(box).toMap();
