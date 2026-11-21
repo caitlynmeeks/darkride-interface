@@ -35,6 +35,7 @@
 #include <AudioClient.h>
 #include <DependencyManager.h>
 #include <gl/GLWidget.h>
+#include <VehicleSimulation.h>
 
 #include "Application.h"
 #include "ClientOptions.h"
@@ -189,6 +190,7 @@ void closeAtOnce(const char* why) {
 
 // THE LOSS, ON THE MAIN THREAD (the one queued call of viewLost below; at most once in a process). In this order:
 //  1. the setting is unticked and SAVED (a build with the setting), before anything a person sees and before any exit;
+//  1a. a vehicle this client drives is told its driver has let go (entry 54): it brakes, whatever follows;
 //  2. the ways the app closes at once: it is closing already; a build with no closing dialog (the setting is not in
 //     it: no setting was read, so none is unticked, and nobody outside the team has such a build); no person at this
 //     start; nothing connected to the loss's signal;
@@ -226,6 +228,11 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
         qCritical().noquote() << "Graphics backend: the picture was lost with Vulkan while Darkride was closing already; it goes on closing";
         return;
     }
+    // THE DRIVER LETS GO (vehicle master plan entry 54, team/physics/ENTRY-54-BRAKE-AT-A-LOST-PICTURE.md). From here
+    // every path ends the app (close at once, or the closing dialog), and nobody can see the road any more: a
+    // vehicle this client drives eases off and brakes from its next physics step, as the server already does for a
+    // driver gone silent. The latch is never cleared, so this call belongs only where the app does not survive.
+    VehicleSimulation::localDriverLetGo();
 #if !DARKRIDE_VULKAN_SETTING
     Q_UNUSED(loss);
     closeAtOnce("this build has no closing dialog");
