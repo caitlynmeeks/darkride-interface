@@ -95,8 +95,8 @@ bool scriptable::ScriptableMeshPart::replaceMeshPartData(scriptable::ScriptableM
     if (attributeNames.isEmpty()) {
         auto attributeViews = buffer_helpers::mesh::getAllBufferViews(target);
         for (const auto& a : attributeViews) {
-            auto slot = buffer_helpers::ATTRIBUTES[a.first];
-            if (!attributes.contains(a.first)) {
+            auto slot = buffer_helpers::ATTRIBUTES.value(a.first, -1);
+            if (slot >= 0 && !attributes.contains(a.first)) {
 #ifdef SCRIPTABLE_MESH_DEBUG
                 qCInfo(graphics_scripting) << "ScriptableMesh::replaceMeshData -- pruning target attribute" << a.first << slot;
 #endif
@@ -110,8 +110,9 @@ bool scriptable::ScriptableMeshPart::replaceMeshPartData(scriptable::ScriptableM
     target->setPartBuffer(buffer_helpers::clone(source->getPartBuffer()));
 
     for (const auto& a : attributes) {
-        auto slot = buffer_helpers::ATTRIBUTES[a];
-        if (slot == gpu::Stream::POSITION) {
+        // a name that is no attribute's is passed over (the names are read from the table, never added to it)
+        auto slot = buffer_helpers::ATTRIBUTES.value(a, -1);
+        if (slot < 0 || slot == gpu::Stream::POSITION) {
             continue;
         }
 #ifdef SCRIPTABLE_MESH_DEBUG
@@ -196,8 +197,8 @@ bool scriptable::ScriptableMeshPart::dedupeVertices(float epsilon) {
     glm::uint32 numUniqueVerts = uniqueVerts.size();
     for (const auto& a : attributeViews) {
         auto& view = a.second;
-        auto slot = buffer_helpers::ATTRIBUTES[a.first];
-        if (slot == gpu::Stream::POSITION) {
+        auto slot = buffer_helpers::ATTRIBUTES.value(a.first, -1);
+        if (slot < 0 || slot == gpu::Stream::POSITION) {
             continue;
         }
         auto newView = buffer_helpers::resized(view, numUniqueVerts);
