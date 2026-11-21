@@ -1,5 +1,6 @@
 #include "EntityScriptClient.h"
 #include "NodeList.h"
+#include "MessageSendCheck.h"
 #include "NetworkLogging.h"
 #include "EntityScriptUtils.h"
 
@@ -77,6 +78,12 @@ void EntityScriptClient::callEntityServerMethod(QUuid entityID, const QString& m
     SharedNodePointer entityScriptServer = nodeList->soloNodeOfType(NodeType::EntityScriptServer);
 
     if (entityScriptServer) {
+        // more than the script server takes: said here, not lost on the way
+        const QString problem = message_limits::entityScriptCallProblem("Entities.callEntityServerMethod", method, params);
+        if (!problem.isEmpty()) {
+            qCWarning(networking).noquote() << problem;
+            return;
+        }
         auto packetList = NLPacketList::create(PacketType::EntityScriptCallMethod, QByteArray(), true, true);
 
         packetList->write(entityID.toRfc4122());
@@ -100,6 +107,12 @@ void EntityScriptServerServices::callEntityClientMethod(QUuid clientSessionID, Q
     SharedNodePointer targetClient = nodeList->nodeWithUUID(clientSessionID);
 
     if (nodeList->getOwnerType() == NodeType::EntityScriptServer && targetClient) {
+        // more than the app takes: said in the server script's log, not lost on the way
+        const QString problem = message_limits::entityScriptCallProblem("Entities.callEntityClientMethod", method, params);
+        if (!problem.isEmpty()) {
+            qCWarning(networking).noquote() << problem;
+            return;
+        }
         auto packetList = NLPacketList::create(PacketType::EntityScriptCallMethod, QByteArray(), true, true);
 
         packetList->write(entityID.toRfc4122());

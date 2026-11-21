@@ -81,6 +81,9 @@ constexpr qint64 ENTITY_SCRIPT_CALL_SENDER_BYTES = MESSAGES_SENT_AT_ONCE * (ENTI
 constexpr qint64 ENTITY_SCRIPT_STATUS_REPLY_BYTES = 256 * KIB;
 // EntityServerScriptLog to the app (server scripts' log lines).
 constexpr qint64 SCRIPT_LOG_BYTES = 1 * MIB;
+// The script server to an app is one sender; it pushes every 100 ms, so on a slow link as many as a sender sends at
+// once, each at the limit.
+constexpr qint64 SCRIPT_LOG_SENDER_BYTES = MESSAGES_SENT_AT_ONCE * (SCRIPT_LOG_BYTES + MESSAGE_OVERHEAD_BYTES);
 // AssetMappingOperation (to the asset server) and its reply (a big world's whole mapping list). An honest operation is
 // a few paths, so the default budget holds as many as a sender sends at once.
 constexpr qint64 ASSET_MAPPING_OPERATION_BYTES = 4 * MIB;

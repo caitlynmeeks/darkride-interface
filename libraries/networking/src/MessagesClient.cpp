@@ -18,6 +18,7 @@
 
 #include <ThreadHelpers.h>
 
+#include "MessageSendCheck.h"
 #include "NetworkLogging.h"
 #include "NodeList.h"
 #include "PacketReceiver.h"
@@ -64,45 +65,49 @@ void MessagesClient::decodeMessagesPacket(QSharedPointer<ReceivedMessage> receiv
     }
 }
 
-std::unique_ptr<NLPacketList> MessagesClient::encodeMessagesPacket(QString channel, QString message, QUuid senderID) {
+namespace {
+
+// a MessagesData message from its bytes: the channel's UTF-8, the text mark, the text's UTF-8 or the data, the sender
+std::unique_ptr<NLPacketList> encodeMessagesBytes(const QByteArray& channelUtf8, bool isTextMessage,
+                                                  const QByteArray& bytes, const QUuid& senderID) {
     auto packetList = NLPacketList::create(PacketType::MessagesData, QByteArray(), true, true);
 
-    auto channelUtf8 = channel.toUtf8();
     quint16 channelLength = channelUtf8.length();
     packetList->writePrimitive(channelLength);
     packetList->write(channelUtf8);
 
-    bool isTextMessage = true;
     packetList->writePrimitive(isTextMessage);
 
-    auto messageUtf8 = message.toUtf8();
-    quint32 messageLength = messageUtf8.length();
-    packetList->writePrimitive(messageLength);
-    packetList->write(messageUtf8);
+    quint32 length = bytes.length();
+    packetList->writePrimitive(length);
+    packetList->write(bytes);
 
     packetList->write(senderID.toRfc4122());
 
     return packetList;
 }
 
+// The message for the messages mixer, or none when it is more than the mixer takes: said here, not lost on the way.
+// The text is turned into bytes once, for the check and the message.
+std::unique_ptr<NLPacketList> checkedMessage(const char* call, const QString& channel, bool isTextMessage,
+                                             const QByteArray& bytes, const QUuid& senderID) {
+    const QByteArray channelUtf8 = channel.toUtf8();
+    const QString problem = message_limits::messagesDataProblem(call, channel, channelUtf8.size(), bytes.size());
+    if (!problem.isEmpty()) {
+        qCWarning(messages_client).noquote() << problem;
+        return nullptr;
+    }
+    return encodeMessagesBytes(channelUtf8, isTextMessage, bytes, senderID);
+}
+
+}
+
+std::unique_ptr<NLPacketList> MessagesClient::encodeMessagesPacket(QString channel, QString message, QUuid senderID) {
+    return encodeMessagesBytes(channel.toUtf8(), true, message.toUtf8(), senderID);
+}
+
 std::unique_ptr<NLPacketList> MessagesClient::encodeMessagesDataPacket(QString channel, QByteArray data, QUuid senderID) {
-    auto packetList = NLPacketList::create(PacketType::MessagesData, QByteArray(), true, true);
-
-    auto channelUtf8 = channel.toUtf8();
-    quint16 channelLength = channelUtf8.length();
-    packetList->writePrimitive(channelLength);
-    packetList->write(channelUtf8);
-
-    bool isTextMessage = false;
-    packetList->writePrimitive(isTextMessage);
-
-    quint32 dataLength = data.length();
-    packetList->writePrimitive(dataLength);
-    packetList->write(data);
-
-    packetList->write(senderID.toRfc4122());
-
-    return packetList;
+    return encodeMessagesBytes(channel.toUtf8(), false, data, senderID);
 }
 
 
@@ -135,8 +140,9 @@ void MessagesClient::send(const QString& channel, const QString& message, bool l
     } else {
         SharedNodePointer messagesMixer = nodeList->soloNodeOfType(NodeType::MessagesMixer);
         if (messagesMixer) {
-            auto packetList = encodeMessagesPacket(channel, message, senderID);
-            nodeList->sendPacketList(std::move(packetList), *messagesMixer);
+            if (auto packetList = checkedMessage("Messages.sendMessage", channel, true, message.toUtf8(), senderID)) {
+                nodeList->sendPacketList(std::move(packetList), *messagesMixer);
+            }
         } else {
             emit messageReceived(channel, message, senderID, true, fromOwnScripts);
         }
@@ -159,8 +165,9 @@ void MessagesClient::sendBytes(const QString& channel, const QByteArray& data, b
     } else {
         SharedNodePointer messagesMixer = nodeList->soloNodeOfType(NodeType::MessagesMixer);
         if (messagesMixer) {
-            auto packetList = encodeMessagesDataPacket(channel, data, senderID);
-            nodeList->sendPacketList(std::move(packetList), *messagesMixer);
+            if (auto packetList = checkedMessage("Messages.sendData", channel, false, data, senderID)) {
+                nodeList->sendPacketList(std::move(packetList), *messagesMixer);
+            }
         } else {
             emit dataReceived(channel, data, senderID, true, fromOwnScripts);
         }

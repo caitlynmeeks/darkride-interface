@@ -33,6 +33,7 @@
 #include <UUID.h>
 
 #include <EntityScriptClient.h> // for EntityScriptServerServices
+#include <MessageSendCheck.h>
 
 #include "../AssignmentDynamicFactory.h"
 #include "EntityScriptServerLogging.h"
@@ -43,6 +44,7 @@ using Lock = std::lock_guard<Mutex>;
 
 static std::mutex logBufferMutex;
 static std::string logBuffer;
+static size_t logLinesLeftOut = 0;     // dropped from logBuffer since the last push (under logBufferMutex)
 
 void messageHandler(QtMsgType type, const QMessageLogContext& context, const QString& message) {
     auto logMessage = LogHandler::getInstance().printMessage((LogMsgType) type, context, message);
@@ -50,6 +52,11 @@ void messageHandler(QtMsgType type, const QMessageLogContext& context, const QSt
     if (!logMessage.isEmpty()) {
         Lock lock(logBufferMutex);
         logBuffer.append(logMessage.toStdString() + '\n');
+        // a push carries one message's worth: past twice that, only the newest is kept (cut then, not at every line)
+        static const size_t KEPT_LOG_BYTES = size_t(message_limits::SCRIPT_LOG_BYTES);
+        if (logBuffer.size() > 2 * KEPT_LOG_BYTES) {
+            logBuffer = message_limits::newestLog(logBuffer, KEPT_LOG_BYTES, logLinesLeftOut);
+        }
     }
 }
 
@@ -135,7 +142,8 @@ void EntityScriptServer::handleEntityScriptGetStatusPacket(QSharedPointer<Receiv
         if (_entitiesScriptEngine->getEntityScriptDetails(entityID, details)) {
             replyPacketList->writePrimitive(true);
             replyPacketList->writePrimitive(details.status);
-            replyPacketList->writeString(details.errorInfo);
+            // a long error text is cut to what a status reply holds, and says so
+            replyPacketList->writeString(message_limits::fitScriptStatusText(details.errorInfo));
         } else {
             replyPacketList->writePrimitive(false);
         }
@@ -213,9 +221,11 @@ void EntityScriptServer::handleEntityServerScriptLogPacket(QSharedPointer<Receiv
 
 void EntityScriptServer::pushLogs() {
     std::string buffer;
+    size_t linesLeftOut = 0;
     {
         Lock lock(logBufferMutex);
         std::swap(logBuffer, buffer);
+        std::swap(logLinesLeftOut, linesLeftOut);
     }
 
     if (buffer.empty()) {
@@ -225,6 +235,9 @@ void EntityScriptServer::pushLogs() {
         return;
     }
 
+    // one push is one message, within what the app takes: the newest lines, and a first line that says how many
+    // earlier ones were left out
+    buffer = message_limits::logPush(buffer, linesLeftOut);
     auto nodeList = DependencyManager::get<NodeList>();
     for (auto uuid : _logListeners) {
         auto node = nodeList->nodeWithUUID(uuid);
