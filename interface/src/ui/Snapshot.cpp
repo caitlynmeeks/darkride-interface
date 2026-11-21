@@ -23,6 +23,7 @@
 #include <QtCore/QJsonObject>
 #include <QtCore/QMimeDatabase>
 #include <QtCore/QRandomGenerator>
+#include <QtCore/QStorageInfo>
 #include <QtCore/QThread>
 #include <QtNetwork/QHttpMultiPart>
 #include <QtNetwork/QNetworkReply>
@@ -51,6 +52,7 @@
 #include "Snapshot.h"
 #include "SnapshotAnimated.h"
 #include "SnapshotUploader.h"
+#include "ui/Popup.h"
 
 // filename format: snap-%date%_%time%-%random%.jpg
 // %1 <= date and time, %2 <= six random letters and digits. A snapshot in the user's files can be read by anyone who has
@@ -118,11 +120,32 @@ SnapshotMetaData* Snapshot::parseSnapshotData(QString snapshotPath) {
     return data;
 }
 
-QString Snapshot::saveSnapshot(QImage image, const QString& filename, const QString& pathname) {
+void Snapshot::sayFailed(snapshotwords::Failure failure) {
+    const QString line = snapshotwords::sentence(failure);
+    if (line.isEmpty()) {
+        return;
+    }
+    qCDebug(interfaceapp) << "Snapshot failed:" << line;
+    // the sentence alone, no title; made on the main thread (a GIF and a 360 snapshot finish on other threads)
+    QMetaObject::invokeMethod(qApp, [line] {
+        new popup::Banner(popup::appIcon(), QString(), line, qApp->getWindow());
+    });
+}
+
+bool Snapshot::secondCameraHasPictures() {
+    // every display plugin there is today gives the second camera its picture; one that doesn't answers here
+    return true;
+}
+
+QString Snapshot::saveSnapshot(QImage image, const QString& filename, const QString& pathname,
+                               snapshotwords::Failure* why) {
+    if (why) {
+        *why = snapshotwords::Failure::None;
+    }
     // a snapshot with the default name and place (a Snap) goes to the user's files when someone is signed in
     bool hasDefaultName = filename.isEmpty() && pathname.isEmpty();
     bool forUserFiles = hasDefaultName && DependencyManager::get<AccountManager>()->isLoggedIn();
-    QFile* snapshotFile = savedFileForSnapshot(image, false, filename, pathname, forUserFiles);
+    QFile* snapshotFile = savedFileForSnapshot(image, false, filename, pathname, forUserFiles, why);
 
     if (snapshotFile) {
         // we don't need the snapshot file, so close it, grab its filename and delete it
@@ -269,6 +292,7 @@ void Snapshot::save360Snapshot(const glm::vec3& cameraPosition,
     secondaryCameraRenderConfig->setOrientation(CAMERA_ORIENTATION_DOWN);
 
     _snapshotIndex = 0;
+    _sidesWithoutPicture = 0;
     _taking360Snapshot = true;
 
     _snapshotTimer.start(SNAPSHOT_360_TIMER_INTERVAL);
@@ -295,6 +319,7 @@ void Snapshot::takeNextSnapshot() {
                         QImage blank(side, side, QImage::Format_RGB32);
                         blank.fill(Qt::black);
                         _imageArray[_snapshotIndex] = blank;
+                        ++_sidesWithoutPicture;
                     } else {
                         _imageArray[_snapshotIndex] = snapshot;
                     }
@@ -348,6 +373,21 @@ void Snapshot::takeNextSnapshot() {
     }
 }
 
+void Snapshot::finish360(QImage outputImage) {
+    // no side had a picture: no file (a black picture would be saved otherwise), and the person is told. Where the
+    // graphics in use give the second camera none, that is "not available"; else it was a passing miss
+    snapshotwords::Failure why = snapshotwords::Failure::None;
+    QString path;
+    if (_sidesWithoutPicture >= 6) {
+        why = secondCameraHasPictures() ? snapshotwords::Failure::NoPicture360
+                                        : snapshotwords::Failure::NoSecondCamera360;
+    } else {
+        path = saveSnapshot(outputImage, _snapshotFilename, QString(), &why);
+    }
+    sayFailed(why);
+    emit DependencyManager::get<WindowScriptingInterface>()->snapshot360Taken(path, _notify360);
+}
+
 void Snapshot::convertToCubemap() {
     float outputImageHeight = CUBEMAP_SIDE_PIXEL_DIMENSION * 3.0f;
     float outputImageWidth = CUBEMAP_SIDE_PIXEL_DIMENSION * 4.0f;
@@ -383,8 +423,7 @@ void Snapshot::convertToCubemap() {
 
     painter.end();
 
-    emit DependencyManager::get<WindowScriptingInterface>()->snapshot360Taken(saveSnapshot(outputImage, _snapshotFilename),
-                                                                              _notify360);
+    finish360(outputImage);
 }
 
 void Snapshot::convertToEquirectangular() {
@@ -464,8 +503,7 @@ void Snapshot::convertToEquirectangular() {
         }
     }
 
-    emit DependencyManager::get<WindowScriptingInterface>()->snapshot360Taken(saveSnapshot(outputImage, _snapshotFilename),
-                                                                              _notify360);
+    finish360(outputImage);
 }
 
 QTemporaryFile* Snapshot::saveTempSnapshot(QImage image) {
@@ -477,10 +515,34 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
                                       bool isTemporary,
                                       const QString& userSelectedFilename,
                                       const QString& userSelectedPathname,
-                                      bool forUserFiles) {
+                                      bool forUserFiles,
+                                      snapshotwords::Failure* why) {
+    snapshotwords::Failure unused;
+    snapshotwords::Failure& failure = why ? *why : unused;
+    failure = snapshotwords::Failure::None;
+    // a picture that couldn't be written leaves no file behind, and says why
+    auto written = [&shot, &failure, forUserFiles](QFile* file, int quality) {
+        const bool saved = shot.save(file, 0, quality);
+        const bool flushed = file->flush();
+        file->close();
+        if (saved && flushed && file->size() > 0) {
+            return true;
+        }
+        const QString folder = QFileInfo(*file).absolutePath();
+        file->remove();
+        QStorageInfo storage(folder);
+        failure = snapshotwords::whyNotSaved(storage.isValid() ? storage.bytesAvailable() : -1, shot.sizeInBytes(),
+                                             QFileInfo(folder).isWritable());
+        if (forUserFiles && failure != snapshotwords::Failure::DiskFull) {
+            failure = snapshotwords::Failure::NotSavedHere;   // Darkride's own folder, not one the person chose
+        }
+        qCDebug(interfaceapp) << "Snapshot: the picture couldn't be written";
+        return false;
+    };
     // nothing to save: no file is made (and none is named or uploaded)
     if (shot.isNull()) {
         qCDebug(interfaceapp) << "Snapshot: there is no picture to save";
+        failure = snapshotwords::Failure::NoPicture;
         return nullptr;
     }
     // A snapshot for the user's files, which anyone with its link can read, doesn't carry the address it was taken at
@@ -536,7 +598,7 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
 
         if (snapshotFullPath.isEmpty()) {
             snapshotFullPath =
-                OffscreenUi::getExistingDirectory(nullptr, "Choose Snapshots Directory",
+                OffscreenUi::getExistingDirectory(nullptr, "Choose a Folder for Snapshots",
                                                   QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
             _snapshotsLocation.set(snapshotFullPath);
         }
@@ -559,11 +621,14 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
                 qApp->getApplicationCompositor().getReticleInterface()->setAllowMouseCapture(true);
 
                 snapshotFullPath =
-                    OffscreenUi::getExistingDirectory(nullptr, "Write Error - Choose New Snapshots Directory",
+                    OffscreenUi::getExistingDirectory(nullptr, "Choose a Folder for Snapshots",
                                                       QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
                 if (snapshotFullPath.isEmpty()) {
+                    delete imageFile;
+                    failure = snapshotwords::Failure::FolderNotWritable;   // no other folder chosen
                     return NULL;
                 }
+                delete imageFile;
                 _snapshotsLocation.set(snapshotFullPath);
 
                 if (!snapshotFullPath.endsWith(QDir::separator())) {
@@ -574,9 +639,10 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
                 imageFile = new QFile(snapshotFullPath);
             }
 
-            shot.save(imageFile, 0, imageQuality);
-            imageFile->close();
-
+            if (!written(imageFile, imageQuality)) {
+                delete imageFile;
+                return NULL;
+            }
             return imageFile;
         }
     }
@@ -585,13 +651,17 @@ QFile* Snapshot::savedFileForSnapshot(QImage& shot,
 
     if (!imageTempFile->open()) {
         qDebug() << "Unable to open QTemporaryFile for temp snapshot. Will not save.";
+        delete imageTempFile;
+        failure = snapshotwords::Failure::NotSaved;
         return NULL;
     }
     imageTempFile->setAutoRemove(isTemporary);
 
-    shot.save(imageTempFile, 0, imageQuality);
-    imageTempFile->close();
-
+    if (!written(imageTempFile, imageQuality)) {
+        delete imageTempFile;
+        return NULL;
+    }
+    failure = snapshotwords::Failure::None;
     return imageTempFile;
 }
 

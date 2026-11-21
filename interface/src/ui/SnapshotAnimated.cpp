@@ -128,6 +128,9 @@ void SnapshotAnimated::processFrames() {
     if (frames.isEmpty()) {
         SnapshotAnimated::clearTempVariables();
         qDebug() << "Animated snapshot has no frame with a picture - no GIF written.";
+        // the wait for the GIF ends: said, and processingGifCompleted with no path
+        Snapshot::sayFailed(snapshotwords::Failure::NoGifFrames);
+        emit SnapshotAnimated::snapshotAnimatedDM->processingGifCompleted(QString());
         return;
     }
     if (frames.size() != SnapshotAnimated::snapshotAnimatedFrameVector.size()) {
@@ -150,6 +153,8 @@ void SnapshotAnimated::processFrames() {
 
         SnapshotAnimated::clearTempVariables();
         qDebug() << "Animated snapshot header failed to write - aborting GIF processing.";
+        Snapshot::sayFailed(snapshotwords::Failure::NotSaved);
+        emit SnapshotAnimated::snapshotAnimatedDM->processingGifCompleted(QString());
         return;
     }
     for (const int itr : frames) {
