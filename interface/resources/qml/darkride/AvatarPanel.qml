@@ -371,6 +371,10 @@ Page {
         readonly property string wornPath: list.worn && list.worn.inMyFiles ? list.worn.filesPath || "" : ""
         readonly property var place: AccountServices.loggedIn ? AvatarThumbnails.myFilesPlace(avatar.url, wornPath) : ({})
         readonly property bool possible: place.folder !== undefined
+        // whether a picture can be taken at all with the graphics in use (it needs the second camera); the same for
+        // the whole launch. A build without the answer can.
+        readonly property bool canTake: AvatarThumbnails.canTake !== false
+        readonly property string cantTakeLine: canTake ? "" : "Not available with Vulkan yet"
 
         function take() {
             busy = true;
@@ -378,7 +382,8 @@ Page {
             AvatarThumbnails.take(function (error, url) {
                 busy = false;
                 if (error) {
-                    status = "Couldn't take a picture: " + error + ".";
+                    // a passing failure; where no picture can be taken at all the row is off
+                    status = "Couldn't take a picture just then. Try again, or choose one from this computer.";
                     return;
                 }
                 pending = url;
@@ -596,7 +601,8 @@ Page {
                 visible: thumb.possible && thumb.pending === ""
                 action: true
                 label: "Take Its Picture"
-                enabled: !thumb.busy
+                detail: thumb.cantTakeLine
+                enabled: !thumb.busy && thumb.canTake
                 onClicked: thumb.take()
             }
             ListRow {
@@ -631,7 +637,8 @@ Page {
             ListRow {
                 action: true
                 label: "Take Another"
-                enabled: !thumb.busy
+                detail: thumb.cantTakeLine
+                enabled: !thumb.busy && thumb.canTake
                 onClicked: thumb.take()
             }
             ListRow {
