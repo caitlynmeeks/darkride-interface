@@ -35,6 +35,26 @@ void chooseBackend(const QString& asked);
 // The one line every start-up log carries: "Graphics backend: OpenGL", or what a Vulkan probe found.
 QString backendChoiceLine();
 
+// THE START-UP LINES' WORDS (pure text; in every build shape, so the unit test pins them). A log holds exactly ONE
+// distinct "Graphics backend:" start-up line, and kits read it by its beginning (team/performance's backend-check.sh;
+// the signed paper VULKAN-PRODUCT-STEP-1.md):
+//   "Graphics backend: OpenGL"                       nothing asked
+//   "Graphics backend: Vulkan, <GPU>, ..."           the view REALLY started on Vulkan; written only after that start;
+//                                                    never ends in "OpenGL"
+//   "Graphics backend: Vulkan asked, ... OpenGL"     every fall-back: asked, and the launch draws with OpenGL
+// What the probe found and chose is NOT a "Graphics backend:" line: it is said once as "Graphics choice: ...", before
+// the view's start, and the line above that follows it tells how the start went.
+namespace lines {
+// "Vulkan asked, <GPU>, driver <driver>, layers <layers>, probe <ms> ms; backend "<name>" chosen for the view"
+QString chosen(const QString& gpu, const QString& driver, const QString& layers, const QString& probeMs, const QString& backend);
+// "Graphics choice: <chosen>"
+QString choice(const QString& chosen);
+// "Graphics backend: Vulkan, <GPU>, driver <driver>, layers <layers>, probe <ms> ms; backend "<name>" started for the view"
+QString started(const QString& gpu, const QString& driver, const QString& layers, const QString& probeMs, const QString& backend);
+// "Graphics backend: <chosen>; <what happened>: OpenGL"
+QString fellBack(const QString& chosen, const QString& whatHappened);
+}
+
 // A backend chosen in place of OpenGL could not start for the view (Application::initializeViewWithoutOpenGL): the
 // launch carries on with OpenGL, and the line says so, with the stage and reason the backend gave. Main thread,
 // start-up.

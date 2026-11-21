@@ -64,3 +64,32 @@ void GraphicsBackendChoiceTests::testAnUnknownNameIsOpenGL() {
     QCOMPARE(said.size(), 1);
     QVERIFY(said.at(0).startsWith(QStringLiteral("Graphics backend: OpenGL (the backend asked for is not one this client knows")));
 }
+
+// The words kits read by their beginning (team/performance's backend-check.sh): a start that really draws with Vulkan
+// begins "Graphics backend: Vulkan, " and never ends in "OpenGL"; every fall-back begins "Graphics backend: Vulkan
+// asked, " and ends in "OpenGL"; what was chosen before the start is not a "Graphics backend:" line at all.
+void GraphicsBackendChoiceTests::testTheStartUpLinesWords() {
+    const QString gpu = QStringLiteral("Some GPU"), driver = QStringLiteral("123, Vulkan 1.2.3"), layers = QStringLiteral("none"),
+                  probe = QStringLiteral("4.5"), backend = QStringLiteral("a backend");
+    const QString chosen = graphics::lines::chosen(gpu, driver, layers, probe, backend);
+    QCOMPARE(chosen, QStringLiteral("Vulkan asked, Some GPU, driver 123, Vulkan 1.2.3, layers none, probe 4.5 ms; backend \"a backend\" chosen for the view"));
+
+    const QString choice = graphics::lines::choice(chosen);
+    QVERIFY(choice.startsWith(QStringLiteral("Graphics choice: Vulkan asked, ")));
+    QVERIFY(!choice.contains(QStringLiteral("Graphics backend:")));
+
+    const QString started = graphics::lines::started(gpu, driver, layers, probe, backend);
+    QCOMPARE(started, QStringLiteral("Graphics backend: Vulkan, Some GPU, driver 123, Vulkan 1.2.3, layers none, probe 4.5 ms; backend \"a backend\" started for the view"));
+    QVERIFY(started.startsWith(QStringLiteral("Graphics backend: Vulkan, ")));
+    QVERIFY(!started.endsWith(QStringLiteral("OpenGL")));
+    QVERIFY(!started.contains(QStringLiteral("Vulkan asked")));
+
+    for (const QString& what : { QStringLiteral("it could not start for the view (at the swapchain: no surface)"),
+                                 QStringLiteral("it could not start for the view"),
+                                 QStringLiteral("its display plug-ins were asked for before the view's start") }) {
+        const QString fellBack = graphics::lines::fellBack(chosen, what);
+        QVERIFY(fellBack.startsWith(QStringLiteral("Graphics backend: Vulkan asked, ")));
+        QVERIFY(fellBack.endsWith(QStringLiteral(": OpenGL")));
+        QVERIFY(fellBack != started);
+    }
+}

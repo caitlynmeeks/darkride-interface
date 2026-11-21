@@ -23,6 +23,7 @@ private slots:
     void testVulkanAskedIsRefused_data();
     void testVulkanAskedIsRefused();
     void testAnUnknownNameIsOpenGL();
+    void testTheStartUpLinesWords();
 };
 
 #endif // hifi_GraphicsBackendChoiceTests_h

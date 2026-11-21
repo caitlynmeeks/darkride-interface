@@ -82,6 +82,20 @@ QString& choiceLine() {
     return line;
 }
 
+#if DARKRIDE_VULKAN_BACKEND
+// the line a good start writes (lines::started), made at the choice from what the probe found
+QString& startedLine() {
+    static QString line;
+    return line;
+}
+#endif
+
+// what the probe found and chose (lines::chosen), kept for the line the view's start writes; empty until a choice
+QString& chosenText() {
+    static QString text;
+    return text;
+}
+
 // where and why a chosen backend's start for the view failed ("at <stage>: <reason>"); empty when none has
 QString& startError() {
     static QString error;
@@ -290,7 +304,8 @@ bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {
     gpu::BackendChoice& choice = gpu::backendChoice();
     choice.buildsTextShaders = false;      // no shader is built from text at run time on Vulkan at this step
     choice.secondCameraPictures = false;   // its display path cannot read the second camera's picture back
-    choiceLine() = choiceLine() + QStringLiteral("; started for the view");
+    // the ONE "Graphics backend:" start-up line of a Vulkan run, written only here, after the view really started
+    choiceLine() = startedLine();
     qInfo().noquote() << choiceLine();
     return true;
 }
@@ -305,7 +320,7 @@ DisplayPluginList makeVulkanDisplayPlugins() {
         gpu::BackendChoice& choice = gpu::backendChoice();
         const gpu::BackendChoice given = std::move(choice);   // holds this call's own slot until the return
         choice = gpu::BackendChoice();
-        choiceLine() = choiceLine() + QStringLiteral("; its display plug-ins were asked for before the view's start: OpenGL");
+        choiceLine() = graphics::lines::fellBack(chosenText(), QStringLiteral("its display plug-ins were asked for before the view's start"));
         qWarning().noquote() << choiceLine();
         return getDisplayPlugins();
     }
@@ -358,9 +373,29 @@ QString graphics::backendChoiceLine() {
     return choiceLine();
 }
 
+QString graphics::lines::chosen(const QString& gpu, const QString& driver, const QString& layers, const QString& probeMs,
+                                const QString& backend) {
+    return QStringLiteral("Vulkan asked, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" chosen for the view")
+        .arg(gpu, driver, layers, probeMs, backend);
+}
+
+QString graphics::lines::choice(const QString& chosen) {
+    return QStringLiteral("Graphics choice: ") + chosen;
+}
+
+QString graphics::lines::started(const QString& gpu, const QString& driver, const QString& layers, const QString& probeMs,
+                                 const QString& backend) {
+    return QStringLiteral("Graphics backend: Vulkan, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" started for the view")
+        .arg(gpu, driver, layers, probeMs, backend);
+}
+
+QString graphics::lines::fellBack(const QString& chosen, const QString& whatHappened) {
+    return QStringLiteral("Graphics backend: %1; %2: OpenGL").arg(chosen, whatHappened);
+}
+
 void graphics::backendCouldNotStart() {
     const QString why = startError().isEmpty() ? QString() : QStringLiteral(" (%1)").arg(startError());
-    choiceLine() = choiceLine() + QStringLiteral("; it could not start for the view%1: OpenGL").arg(why);
+    choiceLine() = graphics::lines::fellBack(chosenText(), QStringLiteral("it could not start for the view%1").arg(why));
     qWarning().noquote() << choiceLine();
 }
 
@@ -410,9 +445,14 @@ void graphics::chooseBackend(const QString& asked) {
                 .arg(QString::fromStdString(found.error), layerNames, took);
         } else {
             // naming the backend here is also what keeps it in the app where our libraries are static (VKCompiledIn.h)
-            line = QStringLiteral("Graphics backend: Vulkan asked, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" chosen for the view")
-                .arg(QString::fromStdString(found.gpuName), QString::fromStdString(found.driverVersion), layerNames, took,
-                     QLatin1String(gpu::vk::compiledInName()));
+            // NOT a "Graphics backend:" line (GraphicsBackendChoice.h): the choice, said once; the view's start writes
+            // the "Graphics backend:" line (startVulkanView, backendCouldNotStart, the plug-in backstop)
+            const QString gpuName = QString::fromStdString(found.gpuName);
+            const QString driver = QString::fromStdString(found.driverVersion);
+            const QString backendName = QLatin1String(gpu::vk::compiledInName());
+            chosenText() = graphics::lines::chosen(gpuName, driver, layerNames, took, backendName);
+            startedLine() = graphics::lines::started(gpuName, driver, layerNames, took, backendName);
+            line = graphics::lines::choice(chosenText());
             gpu::BackendChoice& choice = gpu::backendChoice();
             choice.startBackend = &startVulkanView;
             choice.makeDisplayPlugins = &makeVulkanDisplayPlugins;
