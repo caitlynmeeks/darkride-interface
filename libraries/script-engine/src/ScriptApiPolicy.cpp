@@ -131,7 +131,11 @@ const QHash<QByteArray, QSet<QByteArray>> DENIED_METHODS {
         "setSkeletonModelURL", "setSkeletonModelURLFromScript", "useFullAvatarURL", "setAnimGraphUrl",
         "setAnimGraphOverrideUrl", "setCollisionSoundURL", "attach", "detachOne", "detachAll", "setAttachmentData",
         "setAttachmentsVariant", "setAvatarEntityData", "updateAvatarEntity", "clearAvatarEntity", "saveData",
-        "loadData", "setDisplayName", "setAvatarParameter" } },
+        "loadData", "setDisplayName", "setAvatarParameter",
+        // a world's script does not change who the visitor is or what they wear
+        "storeAvatarEntityDataPayload", "setSessionUUID", "sendIdentityPacket", "sendAvatarDataPacket", "resetLastSent",
+        // the app's own steps while an avatar loads
+        "setModelURLFinished", "rigReady", "rigReset", "animGraphLoaded" } },
     { "controller::ScriptingInterface", {
         "startInputRecording", "stopInputRecording", "startInputPlayback", "stopInputPlayback", "saveInputRecording",
         "loadInputRecording", "getInputRecorderSaveDirectory", "captureMouseEvents", "releaseMouseEvents",
@@ -212,7 +216,7 @@ const QHash<QByteArray, QSet<QByteArray>> KEPT_DELIVERIES_AFTER_WORLD_LEFT {
 
 // Properties a world's script may not write on a deny-listed class.
 const QHash<QByteArray, QSet<QByteArray>> DENIED_PROPERTY_WRITES {
-    { "MyAvatar", { "skeletonModelURL", "attachmentData", "collisionSoundURL", "displayName" } }
+    { "MyAvatar", { "skeletonModelURL", "attachmentData", "collisionSoundURL", "displayName", "sessionDisplayName" } }
 };
 
 // Properties a world's script may not read.
