@@ -354,6 +354,21 @@ EOF
     return 1
 }
 
+# Names that look like keys, tokens or passwords, and AI tools' session variables: never handed to a test client
+# (security's finding, 2026-11-21: clients and their web helpers inherited the launching shell's whole environment;
+# macOS open hands the app the caller's exports as well as its --env pairs). Matched against the NAME only, case
+# blind. The client reads none of them (no getenv of such a name in interface/ or libraries/). Set here, not by the
+# caller.
+HARNESS_SECRET_NAMES='^(GH|AWS|HF)_|CLAUDE|ANTHROPIC|OPENAI|OPENROUTER|DEEPINFRA|HCLOUD|GITHUB|AZURE|GEMINI|HUGGING|KEY|TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|COOKIE|AUTH|PRIVATE'
+
+# secret_env_names: the names in this shell's environment that match HARNESS_SECRET_NAMES, one a line. A value with a
+# line break can add a line that only reads as a name: unsetting that does nothing, and client_start then refuses
+# (closed when unsure). Called through $(...) so zsh splits the result as sh does.
+secret_env_names() {
+    env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -i -E "$HARNESS_SECRET_NAMES" | sort -u
+    return 0
+}
+
 # A caller's set -e (sh's errexit, zsh's ERR_EXIT) is switched off for the call and put back after it: in a client
 # started in the background by such a runner, a grep that found nothing in the end path (status 1) ended it before the
 # end lines, the helper stop and the walled-off check, and left <log>.started behind (scripting's run-client.sh, 11-18)
@@ -398,6 +413,15 @@ _client_start_run() {
             return 1
         }
     fi
+    # no key-like name reaches the client (HARNESS_SECRET_NAMES): each launch below removes them all in its own
+    # subshell first; here, before anything starts, the same removal is tried and the client refused if a name is left.
+    # The last line must be the end word: zsh ends the whole subshell at an unset it can't do (a read-only variable),
+    # which would otherwise look like "nothing left"
+    _left=$( (for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done; secret_env_names; echo "names-removed") )
+    if [ "$_left" != names-removed ]; then
+        echo "client_start: REFUSED: names that look like keys or tokens can't be taken out of the environment, so no client starts: $(echo "$_left" | grep -v -x names-removed | tr '\n' ' ')(the removal itself stops at a read-only one)" >&2
+        return 1
+    fi
     # --noAudioInput: the client opens no microphone, so a rebuilt (ad-hoc signed) build raises no macOS microphone
     # prompt in front of the test; CLIENT_MIC=1 for a test that needs the microphone. Older builds list the option as
     # unknown and go on
@@ -419,7 +443,7 @@ _client_start_run() {
     fi
     [ -z "$_wallhome${CFFIXED_USER_HOME:-}" ] || : > "$_log.started"
     if [ -z "$_app" ] || [ "$(uname)" != Darwin ]; then
-        "$BIN" "$@" > "$_log" 2>&1 &
+        ( for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done; exec "$BIN" "$@" ) > "$_log" 2>&1 &
         _cpid=$!
         wait $_cpid
         _status=$?
@@ -439,7 +463,7 @@ _client_start_run() {
     # the bundle claims the scheme
     [ -z "${CLIENT_OPEN_URL:-}" ] || set -- "$CLIENT_OPEN_URL" "$@"
     set -- -a "$_app" "$@"
-    for _var in $(env | grep -E '^(TIVOLI|HIFI|DARKRIDE|QT|QSG|XDG|DYLD|CFFIXED)_[A-Za-z0-9_]*=' | cut -d= -f1); do
+    for _var in $(env | grep -E '^(TIVOLI|HIFI|DARKRIDE|QT|QSG|XDG|DYLD|CFFIXED)_[A-Za-z0-9_]*=' | cut -d= -f1 | grep -v -i -E "$HARNESS_SECRET_NAMES"); do
         eval "_value=\${$_var}"
         set -- --env "$_var=$_value" "$@"
     done
@@ -485,11 +509,14 @@ _client_start_run() {
     : > "$_log"
     if [ -n "${CLIENT_FOREGROUND:-}" ]; then
         # in front, for a client someone plays: macOS and Qt activate it as a normal launch would
-        open -n -W --stdout "$_log" --stderr "$_log" "$@" &
+        ( for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done
+          exec open -n -W --stdout "$_log" --stderr "$_log" "$@" ) &
     else
-        QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 QT_MAC_SET_RAISE_PROCESS=0 \
-            open -g -n -W --env QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 --env QT_MAC_SET_RAISE_PROCESS=0 \
-                --stdout "$_log" --stderr "$_log" "$@" &
+        ( for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done
+          QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1; QT_MAC_SET_RAISE_PROCESS=0
+          export QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM QT_MAC_SET_RAISE_PROCESS
+          exec open -g -n -W --env QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 --env QT_MAC_SET_RAISE_PROCESS=0 \
+              --stdout "$_log" --stderr "$_log" "$@" ) &
     fi
     _opener=$!
     _cpid=""; _i=0
