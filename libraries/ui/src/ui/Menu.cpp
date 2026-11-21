@@ -12,6 +12,7 @@
 #include <QtCore/QDebug>
 #include <QShortcut>   // QtWidgets in Qt 5, QtGui in Qt 6
 
+#include <SavedNames.h>
 #include <SettingHandle.h>
 #include <SettingKey.h>
 #include <shared/QtHelpers.h>
@@ -24,6 +25,12 @@ using namespace ui;
 
 static QList<QString> groups;
 
+// The menus' own record of the ticks they saved, under "private/" (which no script writes): a start loads only the
+// ticks the record names. The first start after an update has no record yet and loads every tick once, as before.
+static const QString SAVED_TICKS_KEY { "private/menuTicksSaved" };
+static Setting::SavedNames ticksToLoad;     // read at the start of a load
+static QStringList ticksSaved;              // the names one save wrote, in order
+
 Menu::Menu() {}
 
 void Menu::toggleAdvancedMenus() {
@@ -35,6 +42,11 @@ void Menu::toggleDeveloperMenus() {
 }
 
 void Menu::loadSettings() {
+    ticksToLoad = Setting::SavedNames::read(Settings().value(SAVED_TICKS_KEY));
+    if (ticksToLoad.state() == Setting::SavedNames::State::Malformed) {
+        qCWarning(uiLogging) << "The record of the menus' saved ticks can't be read: no tick is loaded this start; "
+                                "the menus keep their defaults, and the next save writes a new record";
+    }
     scanMenuBar(&Menu::loadAction);
 }
 
@@ -50,6 +62,9 @@ void Menu::loadAction(Settings& settings, QAction& action) {
     }
     // a tick is the person's own choice, kept by the app: the name it is kept under is the app's from here on
     Setting::protectAppKey(prefix + action.text());
+    if (!ticksToLoad.loads(prefix + action.text())) {
+        return;     // not a tick the menus saved: the item keeps its default
+    }
     if (action.isChecked() != settings.value(prefix + action.text(), action.isChecked()).toBool()) {
         action.trigger();
     }
@@ -63,13 +78,23 @@ void Menu::saveAction(Settings& settings, QAction& action) {
     }
     Setting::protectAppKey(prefix + action.text());
     settings.setValue(prefix + action.text(), action.isChecked());
+    ticksSaved.append(prefix + action.text());
 }
 
 void Menu::scanMenuBar(settingsAction modifySetting) {
     Settings settings;
+    const bool saving = modifySetting == &Menu::saveAction;
+    if (saving) {
+        ticksSaved.clear();
+    }
     const QList<QMenu*> menus = findChildren<QMenu*>();
     for (QMenu* menu : menus) {
         scanMenu(*menu, modifySetting, settings);
+    }
+    if (saving) {
+        // with the ticks, in the same pass: exactly the names this save wrote (an item under two menus has two)
+        settings.setValue(SAVED_TICKS_KEY, Setting::SavedNames::stored(ticksSaved));
+        ticksSaved.clear();
     }
 }
 

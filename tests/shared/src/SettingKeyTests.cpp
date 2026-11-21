@@ -12,7 +12,7 @@
 
 #include <SettingKey.h>
 
-QTEST_MAIN(SettingKeyTests)
+QTEST_GUILESS_MAIN(SettingKeyTests)   // no window: it runs where there is no display
 
 void SettingKeyTests::normalizedKey_data() {
     // a key as QSettings stores it: what a check of the key must look at
