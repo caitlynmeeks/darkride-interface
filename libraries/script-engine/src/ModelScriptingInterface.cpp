@@ -15,12 +15,61 @@
 #include "ScriptEngineLogging.h"
 #include "OBJWriter.h"
 
+#include <graphics/BufferViewHelpers.h>
+#include <graphics/Geometry.h>
+
 ModelScriptingInterface::ModelScriptingInterface(QObject* parent) : QObject(parent) {
+}
+
+bool ModelScriptingInterface::meshPartInRange(const MeshPointer& mesh, quint32 firstIndex, quint32 numIndices,
+                                              quint32 baseVertex) {
+    if (!mesh) {
+        return false;
+    }
+    const auto& indexBuffer = mesh->getIndexBuffer();
+    const quint64 indexCount = indexBuffer.getNumElements();
+    const quint64 vertexCount = mesh->getNumVertices();
+    if ((quint64)firstIndex + numIndices > indexCount) {
+        return false;
+    }
+    for (quint32 i = 0; i < numIndices; i++) {
+        const quint32 index = buffer_helpers::getValue<glm::uint32>(indexBuffer, firstIndex + i);
+        if (index == (quint32)graphics::Mesh::PRIMITIVE_RESTART_INDEX) {
+            continue;   // names no vertex; the bounds skip it too
+        }
+        if ((quint64)baseVertex + index >= vertexCount) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ModelScriptingInterface::meshPartsInRange(const MeshPointer& mesh) {
+    if (!mesh) {
+        return false;
+    }
+    const auto& partBuffer = mesh->getPartBuffer();
+    const quint32 numParts = (quint32)mesh->getNumParts();
+    for (quint32 i = 0; i < numParts; i++) {
+        const auto& part = partBuffer.get<graphics::Mesh::Part>(i);
+        if (!meshPartInRange(mesh, part._startIndex, part._numIndices, part._baseVertex)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ModelScriptingInterface::meshIndicesAre32Bit(const MeshPointer& mesh) {
+    return mesh && mesh->getIndexBuffer()._element.getSize() == sizeof(quint32);
 }
 
 QString ModelScriptingInterface::meshToOBJ(MeshProxyList in) {
     QList<MeshPointer> meshes;
     foreach (const MeshProxy* meshProxy, in) {
+        // a mesh is written out through its parts' indices: only a mesh whose parts stay inside its buffers
+        if (!meshProxy || !meshPartsInRange(meshProxy->getMeshPointer())) {
+            return QString();
+        }
         meshes.append(meshProxy->getMeshPointer());
     }
 
@@ -191,6 +240,19 @@ QVariant ModelScriptingInterface::getVertex(MeshProxy* meshProxy, int vertexInde
 QVariant ModelScriptingInterface::newMesh(const QVector<glm::vec3>& vertices,
                                           const QVector<glm::vec3>& normals,
                                           const QVector<MeshFace>& faces) {
+    // a face is three indices, each of a vertex given here
+    for (const MeshFace& meshFace : faces) {
+        if (meshFace.vertexIndices.size() != 3) {
+            qCDebug(scriptengine) << "ModelScriptingInterface::newMesh each face must have three vertex indices";
+            return QVariant(false);
+        }
+        for (uint32_t index : meshFace.vertexIndices) {
+            if (index >= (uint32_t)vertices.size()) {
+                qCDebug(scriptengine) << "ModelScriptingInterface::newMesh a face names a vertex that is not in the list";
+                return QVariant(false);
+            }
+        }
+    }
     graphics::MeshPointer mesh(new graphics::Mesh());
 
     // vertices

@@ -26,6 +26,9 @@ QString scriptable::ScriptableMeshPart::toOBJ() {
         scriptable::reportError("null mesh");
         return QString();
     }
+    if (!parentMesh->partsInRange()) {
+        return QString();   // written out through its parts' indices: only a mesh whose parts stay inside its buffers
+    }
     return writeOBJToString({ getMeshPointer() });
 }
 
@@ -38,7 +41,8 @@ bool scriptable::ScriptableMeshPart::setVertexAttributes(glm::uint32 vertexIndex
     if (!isValidIndex(vertexIndex)) {
         return false;
     }
-    return buffer_helpers::mesh::setVertexAttributes(getMeshPointer(), vertexIndex, attributes);
+    // the mesh tests each named attribute by its own length
+    return parentMesh->setVertexAttributes(vertexIndex, attributes);
 }
 
 QVariantMap scriptable::ScriptableMeshPart::getVertexAttributes(glm::uint32 vertexIndex) const {
@@ -232,13 +236,17 @@ QVector<glm::uint32> scriptable::ScriptableMeshPart::findNearbyPartVertexIndices
     auto mesh = getMeshPointer();
     auto offset = getFirstVertexIndex();
     auto numIndices = getNumIndices();
+    if (!parentMesh->partInRange(offset, numIndices, 0)) {
+        return QVector<glm::uint32>();
+    }
     auto vertexBuffer = mesh->getVertexBuffer();
     auto indexBuffer = mesh->getIndexBuffer();
+    const glm::uint32 numVertices = getNumVertices();
     const auto epsilon2 = epsilon*epsilon;
 
     for (glm::uint32 i = 0; i < numIndices; i++) {
         auto vertexIndex = buffer_helpers::getValue<glm::uint32>(indexBuffer, offset + i);
-        if (result.contains(vertexIndex)) {
+        if (result.contains(vertexIndex) || vertexIndex >= numVertices) {
             continue;
         }
         const auto& position = buffer_helpers::getValue<glm::vec3>(vertexBuffer, vertexIndex);
@@ -260,6 +268,9 @@ scriptable::ScriptableMeshPartPointer scriptable::ScriptableMeshPart::cloneMeshP
 
 QVariantMap scriptable::ScriptableMeshPart::scaleToFit(float unitScale) {
     if (auto mesh = getMeshPointer()) {
+        if (!parentMesh->boundsReadable()) {
+            return {};
+        }
         auto box = mesh->evalPartsBound(0, (int)mesh->getNumParts());
         auto center = box.calcCenter();
         float maxDimension = glm::distance(box.getMaximumPoint(), box.getMinimumPoint());
@@ -272,6 +283,9 @@ QVariantMap scriptable::ScriptableMeshPart::translate(const glm::vec3& translati
 }
 QVariantMap scriptable::ScriptableMeshPart::scale(const glm::vec3& scale, const glm::vec3& origin) {
     if (auto mesh = getMeshPointer()) {
+        if (!parentMesh->boundsReadable()) {
+            return {};
+        }
         auto box = mesh->evalPartsBound(0, (int)mesh->getNumParts());
         glm::vec3 center = glm::isnan(origin.x) ? box.calcCenter() : origin;
         return transform(glm::translate(center) * glm::scale(scale));
@@ -283,6 +297,9 @@ QVariantMap scriptable::ScriptableMeshPart::rotateDegrees(const glm::vec3& euler
 }
 QVariantMap scriptable::ScriptableMeshPart::rotate(const glm::quat& rotation, const glm::vec3& origin) {
     if (auto mesh = getMeshPointer()) {
+        if (!parentMesh->boundsReadable()) {
+            return {};
+        }
         auto box = mesh->evalPartsBound(0, (int)mesh->getNumParts());
         glm::vec3 center = glm::isnan(origin.x) ? box.calcCenter() : origin;
         return transform(glm::translate(center) * glm::toMat4(rotation));
@@ -318,8 +335,10 @@ QVector<glm::uint32> scriptable::ScriptableMeshPart::getIndices() const {
     return QVector<glm::uint32>();
 }
 
+// firstVertexIndex, lastVertexIndex and numIndices place the part in the mesh's INDEX buffer, and baseVertexIndex is
+// added to each of its indices: a value is taken only when the part then stays inside the mesh's buffers.
 bool scriptable::ScriptableMeshPart::setFirstVertexIndex( glm::uint32 vertexIndex) {
-    if (!isValidIndex(vertexIndex)) {
+    if (!isValid() || !parentMesh->partInRange(vertexIndex, getNumIndices(), getBaseVertexIndex())) {
         return false;
     }
     auto& part = getMeshPointer()->getPartBuffer().edit<graphics::Mesh::Part>(partIndex);
@@ -328,7 +347,7 @@ bool scriptable::ScriptableMeshPart::setFirstVertexIndex( glm::uint32 vertexInde
 }
 
 bool scriptable::ScriptableMeshPart::setBaseVertexIndex( glm::uint32 vertexIndex) {
-    if (!isValidIndex(vertexIndex)) {
+    if (!isValid() || !parentMesh->partInRange(getFirstVertexIndex(), getNumIndices(), vertexIndex)) {
         return false;
     }
     auto& part = getMeshPointer()->getPartBuffer().edit<graphics::Mesh::Part>(partIndex);
@@ -337,7 +356,8 @@ bool scriptable::ScriptableMeshPart::setBaseVertexIndex( glm::uint32 vertexIndex
 }
 
 bool scriptable::ScriptableMeshPart::setLastVertexIndex( glm::uint32 vertexIndex) {
-    if (!isValidIndex(vertexIndex) || vertexIndex <= getFirstVertexIndex()) {
+    if (!isValid() || vertexIndex <= getFirstVertexIndex() ||
+        !parentMesh->partInRange(getFirstVertexIndex(), vertexIndex - getFirstVertexIndex(), getBaseVertexIndex())) {
         return false;
     }
     auto& part = getMeshPointer()->getPartBuffer().edit<graphics::Mesh::Part>(partIndex);
@@ -358,13 +378,19 @@ bool scriptable::ScriptableMeshPart::setIndices(const QVector<glm::uint32>& indi
     auto mesh = getMeshPointer();
     auto indexBuffer = mesh->getIndexBuffer();
 
-    // first loop to validate all indices are valid
+    // first loop to validate all indices are valid: each names a vertex of the mesh (with the part's base added),
+    // and the part's place is inside the index buffer
+    const auto first = getFirstVertexIndex();
+    const quint64 numVertices = getNumVertices();
+    const quint64 base = getBaseVertexIndex();
+    if ((quint64)first + len > (quint64)indexBuffer.getNumElements()) {
+        return false;
+    }
     for (glm::uint32 i = 0; i < len; i++) {
-        if (!isValidIndex(indices.at(i))) {
+        if (base + indices.at(i) >= numVertices) {
             return false;
         }
     }
-    const auto first = getFirstVertexIndex();
     // now actually apply them
     for (glm::uint32 i = 0; i < len; i++) {
         buffer_helpers::setValue(indexBuffer, first + i, indices.at(i));
@@ -429,7 +455,8 @@ QVector<glm::uint32> scriptable::ScriptableMeshPart::getFace(glm::uint32 faceInd
 
 QVariantMap scriptable::ScriptableMeshPart::getPartExtents() const {
     graphics::Box box;
-    if (auto mesh = getMeshPointer()) {
+    auto mesh = getMeshPointer();
+    if (mesh && isValid() && parentMesh->boundsReadable()) {
         box = mesh->evalPartBound(partIndex);
     }
     return scriptable::toVariant(box).toMap();
