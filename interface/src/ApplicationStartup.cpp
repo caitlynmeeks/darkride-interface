@@ -1880,7 +1880,9 @@ static void setWebViewSwitches() {
 
     // Disable signed distance field font rendering on ATI/AMD GPUs, due to
     // a High Fidelity bug report: text drawn white in the web views on those GPUs
-    std::string vendor{ (const char*)glGetString(GL_VENDOR) };
+    // (no OpenGL functions loaded, or no context current: the vendor is unknown and the switch is left out)
+    const char* vendorText = glGetString ? (const char*)glGetString(GL_VENDOR) : nullptr;
+    std::string vendor{ vendorText ? vendorText : "" };
     if ((vendor.find("AMD") != std::string::npos) || (vendor.find("ATI") != std::string::npos)) {
         chromiumFlags << "--disable-distance-field-text";
     }
@@ -2031,6 +2033,11 @@ bool Application::initializeViewWithoutOpenGL() {
         _qmlShareContext->create(globalShareContext);
         if (!_qmlShareContext->makeCurrent()) {
             qCWarning(interfaceapp, "Unable to make QML shared context current");
+        } else {
+            // The process's OpenGL functions, loaded here once: with OpenGL the view's own context loads them the
+            // first time it is made current (gl::Context), and this view has none. The UI's contexts, the lines
+            // below and every later OpenGL call of the UI need them.
+            gl::initModuleGl();
         }
         // what initializeGL reads with the view's context current, read with this one
         gl::ContextInfo::get(true);
