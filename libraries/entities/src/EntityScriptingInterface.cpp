@@ -61,7 +61,10 @@ EntityScriptingInterface::EntityScriptingInterface(bool bidOnSimulationOwnership
             &EntityScriptingInterface::canGetAndSetPrivateUserDataChanged);
 
     auto& packetReceiver = nodeList->getPacketReceiver();
-    packetReceiver.registerListener(PacketType::EntityScriptCallMethod, this, "handleEntityScriptCallMethodPacket");
+    packetReceiver.registerListener(PacketType::EntityScriptCallMethod, this, "handleEntityScriptCallMethodPacket", false,
+                                    MessageLimit::fromNodeType(NodeType::EntityScriptServer,
+                                                               message_limits::ENTITY_SCRIPT_CALL_BYTES,
+                                                               message_limits::ENTITY_SCRIPT_CALL_SENDER_BYTES));
 }
 
 void EntityScriptingInterface::queueEntityMessage(PacketType packetType,

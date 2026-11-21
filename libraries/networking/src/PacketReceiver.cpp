@@ -19,13 +19,20 @@
 #include "NodeList.h"
 #include "SharedUtil.h"
 
+// what an open message counts against its sender's budget and the process's: its bytes and its overhead. Charged in
+// openMessage, let go in closeMessage, which every way a message ends goes through.
+static qint64 heldBy(const ReceivedMessage& message) {
+    return message.getSize() + message_limits::MESSAGE_OVERHEAD_BYTES;
+}
+
 PacketReceiver::PacketReceiver(QObject* parent) : QObject(parent) {
     qRegisterMetaType<QSharedPointer<NLPacket>>();
     qRegisterMetaType<QSharedPointer<NLPacketList>>();
     qRegisterMetaType<QSharedPointer<ReceivedMessage>>();
 }
 
-bool PacketReceiver::registerListenerForTypes(PacketTypeList types, QObject* listener, const char* slot) {
+bool PacketReceiver::registerListenerForTypes(PacketTypeList types, QObject* listener, const char* slot,
+                                              MessageLimit limit) {
     Q_ASSERT_X(!types.empty(), "PacketReceiver::registerListenerForTypes", "No types to register");
     Q_ASSERT_X(listener, "PacketReceiver::registerListenerForTypes", "No object to register");
     Q_ASSERT_X(slot, "PacketReceiver::registerListenerForTypes", "No slot to register");
@@ -54,13 +61,13 @@ bool PacketReceiver::registerListenerForTypes(PacketTypeList types, QObject* lis
     }
     
     // Register non sourced types
-    std::for_each(std::begin(types), middle, [this, &listener, &nonSourcedMethod](PacketType type) {
-        registerVerifiedListener(type, listener, nonSourcedMethod);
+    std::for_each(std::begin(types), middle, [this, &listener, &nonSourcedMethod, &limit](PacketType type) {
+        registerVerifiedListener(type, listener, nonSourcedMethod, false, limit);
     });
     
     // Register sourced types
-    std::for_each(middle, std::end(types), [this, &listener, &sourcedMethod](PacketType type) {
-        registerVerifiedListener(type, listener, sourcedMethod);
+    std::for_each(middle, std::end(types), [this, &listener, &sourcedMethod, &limit](PacketType type) {
+        registerVerifiedListener(type, listener, sourcedMethod, false, limit);
     });
     
     return true;
@@ -95,7 +102,7 @@ void PacketReceiver::registerDirectListenerForTypes(PacketTypeList types,
 }
 
 bool PacketReceiver::registerListener(PacketType type, QObject* listener, const char* slot,
-                                             bool deliverPending) {
+                                             bool deliverPending, MessageLimit limit) {
     Q_ASSERT_X(listener, "PacketReceiver::registerListener", "No object to register");
     Q_ASSERT_X(slot, "PacketReceiver::registerListener", "No slot to register");
 
@@ -103,7 +110,7 @@ bool PacketReceiver::registerListener(PacketType type, QObject* listener, const 
 
     if (matchingMethod.isValid()) {
         qCDebug(networking) << "Registering a packet listener for packet list type" << type;
-        registerVerifiedListener(type, listener, matchingMethod, deliverPending);
+        registerVerifiedListener(type, listener, matchingMethod, deliverPending, std::move(limit));
         return true;
     } else {
         qCWarning(networking) << "FAILED to Register a packet listener for packet list type" << type;
@@ -165,7 +172,8 @@ QMetaMethod PacketReceiver::matchingMethodForListener(PacketType type, QObject* 
     }
 }
 
-void PacketReceiver::registerVerifiedListener(PacketType type, QObject* object, const QMetaMethod& slot, bool deliverPending) {
+void PacketReceiver::registerVerifiedListener(PacketType type, QObject* object, const QMetaMethod& slot, bool deliverPending,
+                                              MessageLimit limit) {
     Q_ASSERT_X(object, "PacketReceiver::registerVerifiedListener", "No object to register");
     QMutexLocker locker(&_packetListenerLock);
 
@@ -175,7 +183,7 @@ void PacketReceiver::registerVerifiedListener(PacketType type, QObject* object, 
     }
     
     // add the mapping
-    _messageListenerMap[type] = { QPointer<QObject>(object), slot, deliverPending };
+    _messageListenerMap[type] = { QPointer<QObject>(object), slot, deliverPending, std::move(limit) };
 }
 
 void PacketReceiver::unregisterListener(QObject* listener) {
@@ -215,55 +223,312 @@ void PacketReceiver::handleVerifiedPacket(std::unique_ptr<udt::Packet> packet) {
     handleVerifiedMessage(receivedMessage, true);
 }
 
-void PacketReceiver::handleVerifiedMessagePacket(std::unique_ptr<udt::Packet> packet) {
+bool PacketReceiver::handleVerifiedMessagePacket(std::unique_ptr<udt::Packet> packet) {
     auto nlPacket = NLPacket::fromBase(std::move(packet));
 
-    auto key = std::pair<HifiSockAddr, udt::Packet::MessageNumber>(nlPacket->getSenderSockAddr(), nlPacket->getMessageNumber());
+    PendingKey key(nlPacket->getSenderSockAddr(), nlPacket->getMessageNumber());
     auto it = _pendingMessages.find(key);
-    QSharedPointer<ReceivedMessage> message;
 
     if (it == _pendingMessages.end()) {
-        // Create message
-        message = QSharedPointer<ReceivedMessage>::create(*nlPacket);
-        if (!message->isComplete()) {
-            _pendingMessages[key] = message;
+        auto position = nlPacket->getPacketPosition();
+        if (position == NLPacket::ONLY) {
+            // a message of one packet is taken as a single packet is
+            handleVerifiedMessage(QSharedPointer<ReceivedMessage>::create(*nlPacket), true);
+            return true;
+        } else if (position == NLPacket::FIRST) {
+            return openMessage(key, *nlPacket);
         }
-        handleVerifiedMessage(message, true);
-    } else {
-        message = it->second;
-        message->appendPacket(*nlPacket);
+        // else a later part with nothing pending: its message was refused or never started, so it is dropped
+        return false;
+    }
 
-        if (message->isComplete()) {
-            _pendingMessages.erase(it);
-            handleVerifiedMessage(message, false);
+    auto& pending = it->second;
+    qint64 size = nlPacket->getPayloadSize();
+    if (pending.received + size > pending.maxBytes) {
+        refuseMessage(it, "past its limit", "limit %1 bytes", pending.maxBytes);
+        return false;
+    }
+    auto& sender = _senders[pending.sender];
+    qint64 senderBudget = sender.budgets.empty() ? pending.senderBudget : *sender.budgets.rbegin();
+    if (sender.held + size > senderBudget) {
+        refuseMessage(it, "past its sender's budget", "budget %1 bytes", senderBudget);
+        return false;
+    }
+    if (_processPendingBytes + size > _processPendingBytesLimit) {
+        refuseMessage(it, "past this program's budget for messages", "budget %1 bytes", _processPendingBytesLimit);
+        return false;
+    }
+
+    auto message = pending.message;
+    message->appendPacket(*nlPacket);
+    pending.received += size;
+
+    // what the message keeps now (a listener that gave it up keeps nothing), and its overhead
+    qint64 held = heldBy(*message);
+    sender.held += held - pending.held;
+    _processPendingBytes += held - pending.held;
+    pending.held = held;
+
+    if (message->isComplete()) {
+        closeMessage(it);
+        handleVerifiedMessage(message, false);
+    }
+    return true;
+}
+
+bool PacketReceiver::isVerifiedSource(PacketType type) {
+    return !PacketTypeEnum::getNonSourcedPackets().contains(type) &&
+        !PacketTypeEnum::getNonVerifiedPackets().contains(type);
+}
+
+bool PacketReceiver::openMessage(const PendingKey& key, NLPacket& firstPart) {
+    auto type = firstPart.getType();
+    bool sourcedType = !PacketTypeEnum::getNonSourcedPackets().contains(type);
+    QSharedPointer<Node> node = sourcedType ? nodeWithLocalID(firstPart.getSourceID()) : QSharedPointer<Node>();
+
+    SenderKey senderKey;
+    if (node) {
+        senderKey.localID = firstPart.getSourceID();
+    } else {
+        senderKey.address = key.first;
+    }
+
+    bool listened = false;
+    qint64 maxBytes = 0;
+    qint64 limitSenderBudget = 0;
+    {
+        // the limit's functions read a node, an address or a size; none calls back into this class
+        QMutexLocker locker(&_packetListenerLock);
+        auto listener = _messageListenerMap.find(type);
+        if (listener != _messageListenerMap.end() && listener->method.isValid()) {
+            listened = true;
+            maxBytes = listener->limit.forSender(key.first, node.data(), isVerifiedSource(type));
+            limitSenderBudget = listener->limit.senderBudget(maxBytes);
         }
+    }
+
+    qint64 size = firstPart.getPayloadSize();
+    const char* reason = nullptr;
+    const char* boundName = "limit %1 bytes";
+    qint64 bound = maxBytes;
+    auto& sender = _senders[senderKey];
+    qint64 senderBudget = limitSenderBudget;
+    if (!sender.budgets.empty()) {
+        senderBudget = std::max(senderBudget, *sender.budgets.rbegin());
+    }
+
+    if (!listened) {
+        reason = "with no listener here";
+    } else if (maxBytes <= 0) {
+        reason = "in several packets, taken only in one from this sender";
+    } else if (size > maxBytes) {
+        reason = "past its limit";
+    } else if (sender.open >= message_limits::OPEN_MESSAGES_PER_SENDER) {
+        reason = "past its sender's messages open at once";
+        boundName = "%1 open at once";
+        bound = message_limits::OPEN_MESSAGES_PER_SENDER;
+    } else if (sender.held + size + message_limits::MESSAGE_OVERHEAD_BYTES > senderBudget) {
+        reason = "past its sender's budget";
+        boundName = "budget %1 bytes";
+        bound = senderBudget;
+    } else if (_processPendingBytes + size + message_limits::MESSAGE_OVERHEAD_BYTES > _processPendingBytesLimit) {
+        reason = "past this program's budget for messages";
+        boundName = "budget %1 bytes";
+        bound = _processPendingBytesLimit;
+    }
+
+    if (reason) {
+        if (sender.open == 0) {
+            _senders.erase(senderKey);
+        }
+        if (countRefusal(senderKey)) {
+            sayRefusal(node, type, reason, boundName, bound);
+        }
+        return false;
+    }
+
+    auto message = QSharedPointer<ReceivedMessage>::create(firstPart);
+    PendingMessage pending;
+    pending.message = message;
+    pending.sender = senderKey;
+    pending.maxBytes = maxBytes;
+    pending.senderBudget = limitSenderBudget;
+    pending.received = size;
+    pending.held = heldBy(*message);
+
+    sender.open++;
+    sender.budgets.insert(pending.senderBudget);
+    sender.held += pending.held;
+    _processPendingBytes += pending.held;
+    _pendingMessages.emplace(key, std::move(pending));
+
+    handleVerifiedMessage(message, true);
+    return true;
+}
+
+void PacketReceiver::closeMessage(std::unordered_map<PendingKey, PendingMessage>::iterator it) {
+    auto& pending = it->second;
+    auto sender = _senders.find(pending.sender);
+    if (sender != _senders.end()) {
+        sender->second.held -= pending.held;
+        auto budget = sender->second.budgets.find(pending.senderBudget);
+        if (budget != sender->second.budgets.end()) {
+            sender->second.budgets.erase(budget);
+        }
+        if (--sender->second.open <= 0) {
+            _senders.erase(sender);
+        }
+    }
+    _processPendingBytes -= pending.held;
+    _pendingMessages.erase(it);
+}
+
+void PacketReceiver::refuseMessage(std::unordered_map<PendingKey, PendingMessage>::iterator it, const char* reason,
+                                   const char* boundName, qint64 bound) {
+    auto message = it->second.message;
+    auto sender = it->second.sender;
+    closeMessage(it);
+    // its listener is never called (a listener given the first part hears it failed); what it held goes with it
+    message->discardFurtherData();
+    message->setFailed();
+    if (countRefusal(sender)) {
+        sayRefusal(sender.localID != 0 ? nodeWithLocalID(sender.localID) : QSharedPointer<Node>(), message->getType(),
+                   reason, boundName, bound);
     }
 }
 
-void PacketReceiver::handleMessageFailure(HifiSockAddr from, udt::Packet::MessageNumber messageNumber) {
-    auto key = std::pair<HifiSockAddr, udt::Packet::MessageNumber>(from, messageNumber);
-    auto it = _pendingMessages.find(key);
+bool PacketReceiver::countRefusal(const SenderKey& sender) {
+    ++_refusedMessages;
+    ++_refusalsUnsaid;
+
+    using namespace std::chrono;
+    static const auto MINUTE = minutes(1);
+    static const int LINES_A_MINUTE = 5;
+    auto now = steady_clock::now();
+    if (now - _refusalMinuteStart >= MINUTE) {
+        _refusalMinuteStart = now;
+        _refusalLinesThisMinute = 0;
+    }
+    auto last = _lastRefusalLine.find(sender);
+    if (_refusalLinesThisMinute >= LINES_A_MINUTE || (last != _lastRefusalLine.end() && now - last->second < MINUTE)) {
+        return false;
+    }
+    if (_lastRefusalLine.size() > 256) {
+        // forget senders not said for a minute, so the list stays small
+        for (auto line = _lastRefusalLine.begin(); line != _lastRefusalLine.end();) {
+            line = now - line->second >= MINUTE ? _lastRefusalLine.erase(line) : std::next(line);
+        }
+    }
+    _lastRefusalLine[sender] = now;
+    ++_refusalLinesThisMinute;
+    return true;
+}
+
+void PacketReceiver::sayRefusal(const QSharedPointer<Node>& node, PacketType type, const char* reason,
+                                const char* boundName, qint64 bound) {
+    // no address and no content: the sender's kind and its id on this server
+    QString from = node ? QString("%1 %2").arg(NodeType::getNodeTypeName(node->getType())).arg(node->getLocalID())
+                        : QString("a sender that is not a node here");
+    QString what = QString("a message");
+    if (type != PacketType::Unknown) {
+        QString typeText;
+        QDebug(&typeText).noquote() << type;
+        what = QString("a %1 message").arg(typeText.trimmed());
+    }
+    // the bound it was refused at: the message's limit, its sender's or this program's budget, or a count
+    QString limitText = boundName && bound >= 0 ? QString(" (%1)").arg(QString(boundName).arg(bound)) : QString();
+    qCWarning(networking).noquote() << QString("Refused %1 from %2: %3%4; %5 refused since the last line, %6 in all")
+                                           .arg(what, from, reason, limitText).arg(_refusalsUnsaid)
+                                           .arg((quint64)_refusedMessages);
+    _refusalsUnsaid = 0;
+}
+
+bool PacketReceiver::holdMessageBytes(qint64 bytes) {
+    if (bytes > 0 && _processPendingBytes + bytes > _processPendingBytesLimit) {
+        return false;
+    }
+    _processPendingBytes += bytes;
+    return true;
+}
+
+qint64 PacketReceiver::messageAllowance(const HifiSockAddr& from) {
+    // the most this sender may have pending: the largest budget of anything it may send here
+    auto node = nodeWithAddress(from);
+    qint64 allowance = message_limits::SENDER_EXTRA_BYTES;
+    QMutexLocker locker(&_packetListenerLock);
+    for (auto it = _messageListenerMap.cbegin(); it != _messageListenerMap.cend(); ++it) {
+        if (!it->method.isValid()) {
+            continue;
+        }
+        qint64 maxBytes = it->limit.forSender(from, node.data(), isVerifiedSource(it.key()));
+        if (maxBytes > 0) {
+            allowance = std::max(allowance, it->limit.senderBudget(maxBytes));
+        }
+    }
+    return allowance;
+}
+
+void PacketReceiver::setNodeLookups(NodeByLocalID byLocalID, NodeByAddress byAddress) {
+    _nodeByLocalID = std::move(byLocalID);
+    _nodeByAddress = std::move(byAddress);
+}
+
+QSharedPointer<Node> PacketReceiver::nodeWithLocalID(NLPacket::LocalID localID) const {
+    if (_nodeByLocalID) {
+        return _nodeByLocalID(localID);
+    }
+    auto nodeList = DependencyManager::get<LimitedNodeList>();
+    return nodeList && localID != Node::NULL_LOCAL_ID ? nodeList->nodeWithLocalID(localID) : SharedNodePointer();
+}
+
+QSharedPointer<Node> PacketReceiver::nodeWithAddress(const HifiSockAddr& address) const {
+    if (_nodeByAddress) {
+        return _nodeByAddress(address);
+    }
+    auto nodeList = DependencyManager::get<LimitedNodeList>();
+    return nodeList ? nodeList->findNodeWithAddr(address) : SharedNodePointer();
+}
+
+void PacketReceiver::handleMessageFailure(HifiSockAddr from, udt::Packet::MessageNumber messageNumber,
+                                          const char* refusal) {
+    PacketType type = PacketType::Unknown;
+    auto it = _pendingMessages.find(PendingKey(from, messageNumber));
     if (it != _pendingMessages.end()) {
-        auto message = it->second;
+        auto message = it->second.message;
+        type = message->getType();
+        closeMessage(it);
+        if (refusal) {
+            message->discardFurtherData();
+        }
         message->setFailed();
-        _pendingMessages.erase(it);
+    }
+    if (refusal) {
+        // the connection refused it: counted by the address it came from; the node is looked up only to say it
+        SenderKey sender;
+        sender.address = from;
+        if (countRefusal(sender)) {
+            sayRefusal(nodeWithAddress(from), type, refusal, nullptr, -1);
+        }
     }
 }
 
 void PacketReceiver::handleVerifiedMessage(QSharedPointer<ReceivedMessage> receivedMessage, bool justReceived) {
-    auto nodeList = DependencyManager::get<LimitedNodeList>();
-    
     SharedNodePointer matchingNode;
     
     if (receivedMessage->getSourceID() != Node::NULL_LOCAL_ID) {
-        matchingNode = nodeList->nodeWithLocalID(receivedMessage->getSourceID());
+        matchingNode = nodeWithLocalID(receivedMessage->getSourceID());
     }
     QMutexLocker packetListenerLocker(&_packetListenerLock);
     
     auto it = _messageListenerMap.find(receivedMessage->getType());
     if (it != _messageListenerMap.end() && it->method.isValid()) {
          
-        auto listener = it.value();
+        // not the limit: a copy of its function would cost every packet
+        struct {
+            QPointer<QObject> object;
+            QMetaMethod method;
+            bool deliverPending;
+        } listener { it->object, it->method, it->deliverPending };
 
         if ((listener.deliverPending && !justReceived) || (!listener.deliverPending && !receivedMessage->isComplete())) {
             return;
@@ -323,6 +588,6 @@ void PacketReceiver::handleVerifiedMessage(QSharedPointer<ReceivedMessage> recei
         qCWarning(networking) << "No listener found for packet type" << receivedMessage->getType();
         
         // insert a dummy listener so we don't print this again
-        _messageListenerMap.insert(receivedMessage->getType(), { nullptr, QMetaMethod(), false });
+        _messageListenerMap.insert(receivedMessage->getType(), { nullptr, QMetaMethod(), false, MessageLimit() });
     }
 }

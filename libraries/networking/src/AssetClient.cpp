@@ -43,9 +43,14 @@ AssetClient::AssetClient() {
     auto nodeList = DependencyManager::get<LimitedNodeList>();
     auto& packetReceiver = nodeList->getPacketReceiver();
 
-    packetReceiver.registerListener(PacketType::AssetMappingOperationReply, this, "handleAssetMappingOperationReply");
+    // from the asset server only, by its own address too (the domain server checks no hash on these)
+    packetReceiver.registerListener(PacketType::AssetMappingOperationReply, this, "handleAssetMappingOperationReply",
+                                    false, MessageLimit::fromNodeType(NodeType::AssetServer,
+                                                                      message_limits::ASSET_MAPPING_REPLY_BYTES));
     packetReceiver.registerListener(PacketType::AssetGetInfoReply, this, "handleAssetGetInfoReply");
-    packetReceiver.registerListener(PacketType::AssetGetReply, this, "handleAssetGetReply", true);
+    packetReceiver.registerListener(PacketType::AssetGetReply, this, "handleAssetGetReply", true,
+                                    MessageLimit::fromNodeType(NodeType::AssetServer, message_limits::ASSET_GET_REPLY_BYTES,
+                                                               message_limits::ASSET_GET_REPLY_SENDER_BYTES));
     packetReceiver.registerListener(PacketType::AssetUploadReply, this, "handleAssetUploadReply");
 
     connect(nodeList.data(), &LimitedNodeList::nodeKilled, this, &AssetClient::handleNodeKilled);

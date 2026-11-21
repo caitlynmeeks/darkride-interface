@@ -27,8 +27,6 @@ ClientTraitsHandler::ClientTraitsHandler(AvatarData* owningAvatar) :
             resetForNewMixer();
         }
     });
-
-    nodeList->getPacketReceiver().registerListener(PacketType::SetAvatarTraits, this, "processTraitOverride");
 }
 
 void ClientTraitsHandler::markTraitUpdated(AvatarTraits::TraitType updatedTrait) {
@@ -167,37 +165,4 @@ int ClientTraitsHandler::sendChangedTraitsToMixer() {
     }
 
     return bytesWritten;
-}
-
-void ClientTraitsHandler::processTraitOverride(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode) {
-    if (sendingNode->getType() == NodeType::AvatarMixer) {
-        Lock lock(_traitLock);
-
-        while (message->getBytesLeftToRead() > 0) {
-            // Trying to read more bytes than available, bail
-            if (message->getBytesLeftToRead() < qint64(sizeof(AvatarTraits::TraitType) +
-                                                       sizeof(AvatarTraits::TraitVersion) +
-                                                       sizeof(AvatarTraits::TraitWireSize))) {
-                qWarning() << "Malformed trait override packet, bailling";
-                return;
-            }
-
-            AvatarTraits::TraitType traitType;
-            message->readPrimitive(&traitType);
-
-            AvatarTraits::TraitVersion traitVersion;
-            message->readPrimitive(&traitVersion);
-
-            AvatarTraits::TraitWireSize traitBinarySize;
-            message->readPrimitive(&traitBinarySize);
-
-            // Trying to read more bytes than available, bail
-            if (traitBinarySize < -1 || message->getBytesLeftToRead() < traitBinarySize) {
-                qWarning() << "Malformed trait override packet, bailling";
-                return;
-            }
-
-            message->seek(message->getPosition() + traitBinarySize);
-        }
-    }
 }

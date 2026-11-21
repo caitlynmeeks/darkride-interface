@@ -78,20 +78,22 @@ AvatarMixer::AvatarMixer(ReceivedMessage& message) :
     packetReceiver.registerListener(PacketType::AvatarData, this, "queueIncomingPacket");
     packetReceiver.registerListener(PacketType::AdjustAvatarSorting, this, "handleAdjustAvatarSorting");
     packetReceiver.registerListener(PacketType::AvatarQuery, this, "handleAvatarQueryPacket");
-    packetReceiver.registerListener(PacketType::AvatarIdentity, this, "handleAvatarIdentityPacket");
+    packetReceiver.registerListener(PacketType::AvatarIdentity, this, "handleAvatarIdentityPacket", false,
+                                    MessageLimit::upTo(AvatarTraits::AVATAR_IDENTITY_BYTES));
     packetReceiver.registerListener(PacketType::KillAvatar, this, "handleKillAvatarPacket");
-    packetReceiver.registerListener(PacketType::NodeIgnoreRequest, this, "handleNodeIgnoreRequestPacket");
+    packetReceiver.registerListener(PacketType::NodeIgnoreRequest, this, "handleNodeIgnoreRequestPacket", false,
+                                    MessageLimit::upTo(message_limits::SMALL_MESSAGE_BYTES));
     packetReceiver.registerListener(PacketType::RadiusIgnoreRequest, this, "handleRadiusIgnoreRequestPacket");
     packetReceiver.registerListener(PacketType::RequestsDomainListData, this, "handleRequestsDomainListDataPacket");
-    packetReceiver.registerListener(PacketType::SetAvatarTraits, this, "queueIncomingPacket");
+    packetReceiver.registerListener(PacketType::SetAvatarTraits, this, "queueIncomingPacket", false,
+                                    MessageLimit::upTo(AvatarTraits::SET_AVATAR_TRAITS_BYTES,
+                                                       AvatarTraits::SET_AVATAR_TRAITS_SENDER_BYTES));
     packetReceiver.registerListener(PacketType::BulkAvatarTraitsAck, this, "queueIncomingPacket");
     packetReceiver.registerListenerForTypes({ PacketType::OctreeStats, PacketType::EntityData, PacketType::EntityErase },
         this, "handleOctreePacket");
 
-    packetReceiver.registerListenerForTypes({
-        PacketType::ReplicatedAvatarIdentity,
-        PacketType::ReplicatedKillAvatar
-    }, this, "handleReplicatedPacket");
+    // no ReplicatedAvatarIdentity listener: Darkride runs no replication, and no honest sender means no listener
+    packetReceiver.registerListener(PacketType::ReplicatedKillAvatar, this, "handleReplicatedPacket");
 
     packetReceiver.registerListener(PacketType::ReplicatedBulkAvatarData, this, "handleReplicatedBulkAvatarPacket");
 

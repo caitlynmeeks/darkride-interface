@@ -36,6 +36,7 @@
 
 #include <AvatarConstants.h>
 #include <JointData.h>
+#include <MessageLimits.h>
 #include <NLPacket.h>
 #include <Node.h>
 #include <NumericalConstants.h>
@@ -2091,5 +2092,19 @@ const int FARGRAB_MOUSE_INDEX = 65526; // -10
 const int LOWEST_PSEUDO_JOINT_INDEX = 65526;
 
 const int MAX_NUM_AVATAR_GRABS = 6;
+
+// An honest set of traits at full size fits under the receivers' limits (a trait's header is under 64 bytes)
+static_assert(AvatarTraits::SET_AVATAR_TRAITS_BYTES >=
+              (1 + MAX_NUM_AVATAR_ENTITIES + MAX_NUM_AVATAR_GRABS) * (AvatarTraits::MAXIMUM_TRAIT_SIZE + 64),
+              "SetAvatarTraits limit under one avatar's full traits");
+static_assert(AvatarTraits::BULK_AVATAR_TRAITS_BYTES >=
+              2 * (1 + MAX_NUM_AVATAR_ENTITIES + MAX_NUM_AVATAR_GRABS) * (AvatarTraits::MAXIMUM_TRAIT_SIZE + 64),
+              "BulkAvatarTraits limit under twice one avatar's full traits");
+// One sender's budget at the avatar mixer holds two full sets in progress at once (the first, and an outfit swap behind
+// it), each with a message's overhead
+static_assert(AvatarTraits::SET_AVATAR_TRAITS_SENDER_BYTES >=
+              2 * ((1 + MAX_NUM_AVATAR_ENTITIES + MAX_NUM_AVATAR_GRABS) * (AvatarTraits::MAXIMUM_TRAIT_SIZE + 64) +
+                   message_limits::MESSAGE_OVERHEAD_BYTES),
+              "SetAvatarTraits sender budget under two full sets");
 
 #endif // hifi_AvatarData_h

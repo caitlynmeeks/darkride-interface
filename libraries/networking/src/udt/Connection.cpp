@@ -19,6 +19,7 @@
 #include <SharedUtil.h>
 
 #include "../HifiSockAddr.h"
+#include "../MessageLimits.h"
 #include "../NetworkLogging.h"
 
 #include "CongestionControl.h"
@@ -30,6 +31,8 @@
 
 using namespace udt;
 using namespace std::chrono;
+
+static_assert(message_limits::MAX_PARTS_AHEAD == udt::MAX_PACKETS_IN_FLIGHT, "an honest sender is at most its window ahead");
 
 // The trace of PHYSICS.md round 10 (TIVOLI_UDT_TRACE=1): the first few hundred reliable packets received and ACKs
 // processed on each connection, stamped with usecTimestampNow() so two processes on one machine can be lined up.
@@ -73,6 +76,7 @@ Connection::~Connection() {
     for (auto& pendingMessage : _pendingReceivedMessages) {
         _parentSocket->messageFailed(this, pendingMessage.first);
     }
+    letGoOfHeldBytes(_heldMessageBytes);
 }
 
 void Connection::stopSendQueue() {
@@ -167,18 +171,66 @@ void Connection::queueReceivedMessagePacket(std::unique_ptr<Packet> packet) {
     Q_ASSERT(packet->isPartOfMessage());
 
     auto messageNumber = packet->getMessageNumber();
-    auto& pendingMessage = _pendingReceivedMessages[messageNumber];
+    if (!_failedMessageNumbers.empty() && _failedMessageNumbers.count(messageNumber) > 0) {
+        return;   // a part of a message given up
+    }
+    auto it = _pendingReceivedMessages.find(messageNumber);
+    if (it == _pendingReceivedMessages.end()) {
+        if (packet->getPacketPosition() == Packet::PacketPosition::ONLY) {
+            _parentSocket->messageReceived(std::move(packet));   // a message of one part needs no entry
+            return;
+        }
+        if (auto refusal = openEntry(messageNumber, it)) {
+            failReceivedMessage(messageNumber, refusal);
+            return;
+        }
+    }
+    auto& pendingMessage = it->second;
+
+    auto partNumber = packet->getMessagePartNumber();
+    auto nextPartNumber = pendingMessage.nextPartNumber();
+    if (partNumber < nextPartNumber) {
+        return;   // already passed on
+    }
+    if (partNumber != nextPartNumber) {
+        // held until the late part comes: no further ahead than an honest sender's window, and within what this sender
+        // may have pending here; else the message is given up and its held parts go
+        if (partNumber - nextPartNumber > (Packet::MessagePartNumber)message_limits::MAX_PARTS_AHEAD) {
+            failReceivedMessage(messageNumber, "held too far ahead of a late part");
+            return;
+        }
+        qint64 cost = PendingReceivedMessage::heldCost(*packet);
+        if (auto refusal = holdBytes(cost)) {
+            failReceivedMessage(messageNumber, refusal);
+            return;
+        }
+        if (!pendingMessage.enqueuePacket(std::move(packet))) {
+            letGoOfHeldBytes(cost);   // a duplicate, not kept
+        }
+        return;
+    }
 
     pendingMessage.enqueuePacket(std::move(packet));
 
     bool processedLastOrOnly = false;
+    bool refused = false;
+    bool wasHeld = false;   // the first one out is the part that just came; the rest were held
 
     while (pendingMessage.hasAvailablePackets()) {
         auto packet = pendingMessage.removeNextPacket();
+        if (wasHeld) {
+            letGoOfHeldBytes(PendingReceivedMessage::heldCost(*packet));
+        }
+        wasHeld = true;
 
         auto packetPosition = packet->getPacketPosition();
 
-        _parentSocket->messageReceived(std::move(packet));
+        if (!_parentSocket->messageReceived(std::move(packet))) {
+            // the receiver takes no more of this message (it refused it, or never started it): its entry goes now
+            // and its later parts are dropped here
+            refused = true;
+            break;
+        }
 
         // if this was the last or only packet, then we can remove the pending message from our hash
         if (packetPosition == Packet::PacketPosition::LAST ||
@@ -187,8 +239,10 @@ void Connection::queueReceivedMessagePacket(std::unique_ptr<Packet> packet) {
         }
     }
 
-    if (processedLastOrOnly) {
-        _pendingReceivedMessages.erase(messageNumber);
+    if (refused) {
+        dropReceivedMessage(messageNumber);
+    } else if (processedLastOrOnly) {
+        closeEntry(it);
     }
 }
 
@@ -446,6 +500,73 @@ void Connection::resetReceiveState() {
         _parentSocket->messageFailed(this, pendingMessage.first);
     }
     _pendingReceivedMessages.clear();
+    letGoOfHeldBytes(_heldMessageBytes);
+    _failedMessageNumbers.clear();
+    _failedMessageOrder.clear();
+    _holdAllowance = -1;
+}
+
+void Connection::dropReceivedMessage(MessageNumber messageNumber) {
+    auto it = _pendingReceivedMessages.find(messageNumber);
+    if (it != _pendingReceivedMessages.end()) {
+        closeEntry(it);
+    }
+    static const size_t FAILED_REMEMBERED = 64;
+    if (_failedMessageNumbers.insert(messageNumber).second) {
+        _failedMessageOrder.push_back(messageNumber);
+        if (_failedMessageOrder.size() > FAILED_REMEMBERED) {
+            _failedMessageNumbers.erase(_failedMessageOrder.front());
+            _failedMessageOrder.pop_front();
+        }
+    }
+}
+
+void Connection::failReceivedMessage(MessageNumber messageNumber, const char* refusal) {
+    dropReceivedMessage(messageNumber);
+    _parentSocket->messageFailed(this, messageNumber, refusal);
+}
+
+// A message in progress here: its entry counts MESSAGE_OVERHEAD_BYTES against its sender's allowance and the process's
+// budget from openEntry until closeEntry (its last part, or a drop), or until all go together at a reset or the end.
+const char* Connection::openEntry(MessageNumber messageNumber, ReceivedMessages::iterator& it) {
+    if (_pendingReceivedMessages.size() >= (size_t)message_limits::MESSAGES_IN_PROGRESS_PER_CONNECTION) {
+        return "past its sender's messages open at once";
+    }
+    if (auto refusal = holdBytes(message_limits::MESSAGE_OVERHEAD_BYTES)) {
+        return refusal;
+    }
+    it = _pendingReceivedMessages.emplace(messageNumber, PendingReceivedMessage()).first;
+    return nullptr;
+}
+
+void Connection::closeEntry(ReceivedMessages::iterator it) {
+    letGoOfHeldBytes(it->second.bytesHeld() + message_limits::MESSAGE_OVERHEAD_BYTES);
+    _pendingReceivedMessages.erase(it);
+}
+
+const char* Connection::holdBytes(qint64 bytes) {
+    // what this sender may have held here: asked when its first part is held, then again at most once a second (a
+    // node's rights or a listener may change), so a held part costs two compares and an add
+    static const auto ALLOWANCE_KEPT_FOR = seconds(1);
+    if (_holdAllowance < 0 || _lastReceiveTime - _holdAllowanceAskedAt >= ALLOWANCE_KEPT_FOR) {
+        _holdAllowance = _parentSocket->messageAllowance(_destination);
+        _holdAllowanceAskedAt = _lastReceiveTime;
+    }
+    if (_heldMessageBytes + bytes > _holdAllowance) {
+        return "past its sender's budget";
+    }
+    if (!_parentSocket->holdMessageBytes(bytes)) {
+        return "past this program's budget for messages";
+    }
+    _heldMessageBytes += bytes;
+    return nullptr;
+}
+
+void Connection::letGoOfHeldBytes(qint64 bytes) {
+    if (bytes > 0) {
+        _heldMessageBytes -= bytes;
+        _parentSocket->holdMessageBytes(-bytes);
+    }
 }
 
 void Connection::updateCongestionControlAndSendQueue(std::function<void ()> congestionCallback) {
@@ -467,7 +588,7 @@ void Connection::updateCongestionControlAndSendQueue(std::function<void ()> cong
     _stats.recordCongestionWindowSize(_congestionControl->_congestionWindowSize);
 }
 
-void PendingReceivedMessage::enqueuePacket(std::unique_ptr<Packet> packet) {
+bool PendingReceivedMessage::enqueuePacket(std::unique_ptr<Packet> packet) {
     Q_ASSERT_X(packet->isPartOfMessage(),
                "PendingReceivedMessage::enqueuePacket",
                "called with a packet that is not part of a message");
@@ -486,10 +607,23 @@ void PendingReceivedMessage::enqueuePacket(std::unique_ptr<Packet> packet) {
 
     if (it != _packets.rend() && ((*it)->getMessagePartNumber() == messagePartNumber)) {
         qCDebug(networking) << "PendingReceivedMessage::enqueuePacket: This is a duplicate packet";
-        return;
+        return false;
     }
     
     _packets.insert(it.base(), std::move(packet));
+    return true;
+}
+
+qint64 PendingReceivedMessage::heldCost(const Packet& packet) {
+    return packet.getDataSize() + message_limits::HELD_PART_OVERHEAD_BYTES;
+}
+
+qint64 PendingReceivedMessage::bytesHeld() const {
+    qint64 bytes = 0;
+    for (auto& packet : _packets) {
+        bytes += heldCost(*packet);
+    }
+    return bytes;
 }
 
 bool PendingReceivedMessage::hasAvailablePackets() const {
