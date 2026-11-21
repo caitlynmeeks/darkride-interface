@@ -471,13 +471,13 @@ void Audio::handlePushedToTalk(bool enabled) {
 
 void Audio::setInputDevice(const HifiAudioDeviceInfo& device, bool isHMD) {
     withWriteLock([&] {
-        _devices.chooseInputDevice(device, isHMD);
+        _devices.chooseInputDevice(device, isHMD, true);
     });
 }
 
 void Audio::setOutputDevice(const HifiAudioDeviceInfo& device, bool isHMD) {
     withWriteLock([&] {
-        _devices.chooseOutputDevice(device, isHMD);
+        _devices.chooseOutputDevice(device, isHMD, true);
     });
 }
 

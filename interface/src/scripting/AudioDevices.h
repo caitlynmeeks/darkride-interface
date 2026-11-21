@@ -130,8 +130,10 @@ signals:
     void nop();
 
 private slots:
-    void chooseInputDevice(const HifiAudioDeviceInfo& device, bool isHMD);
-    void chooseOutputDevice(const HifiAudioDeviceInfo& device, bool isHMD);
+    // personsChoice: the person picked it (Audio.setInputDevice / setOutputDevice), so it is saved once it opens;
+    // false for the app's own switch (a device unplugged, a later device list), which is never saved over their choice
+    void chooseInputDevice(const HifiAudioDeviceInfo& device, bool isHMD, bool personsChoice);
+    void chooseOutputDevice(const HifiAudioDeviceInfo& device, bool isHMD, bool personsChoice);
 
     void onContextChanged(const QString& context);
     void onDeviceSelected(QAudio::Mode mode, const HifiAudioDeviceInfo& device,

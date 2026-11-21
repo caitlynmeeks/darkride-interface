@@ -1089,7 +1089,25 @@ bool AudioClient::switchAudioDevice(QAudio::Mode mode, const QString& deviceName
         QReadLocker readLock(&_hmdNameLock);
         hmdName = mode == QAudio::AudioInput ? _hmdInputName : _hmdOutputName;
     }
-    return switchAudioDevice(mode, savedAudioDeviceForMode(mode, deviceName, hmdName, isHmd));
+    HifiAudioDeviceInfo device = savedAudioDeviceForMode(mode, deviceName, hmdName, isHmd);
+    if (mode == QAudio::AudioOutput && !device.getDevice().isNull()) {
+        // already playing on it (the first device list applies again the output start-up opened; a context change can
+        // name the same device): no close and reopen, which can click (qa, #247); the settings still hear which
+        // device is in use
+        HifiAudioDeviceInfo current;
+        bool open = false;
+        {
+            Lock lock(_deviceMutex);
+            current = _outputDeviceInfo;
+            open = _audioOutput != nullptr;
+        }
+        if (open && device == current) {
+            qCDebug(audioclient) << "The audio output device" << device.deviceName() << "is already open.";
+            emit deviceChanged(QAudio::AudioOutput, current);
+            return true;
+        }
+    }
+    return switchAudioDevice(mode, device);
 }
 
 void AudioClient::configureReverb() {
