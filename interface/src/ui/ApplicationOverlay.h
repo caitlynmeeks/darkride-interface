@@ -12,6 +12,8 @@
 #ifndef hifi_ApplicationOverlay_h
 #define hifi_ApplicationOverlay_h
 
+#include <cstdint>
+
 #include <gpu/Texture.h>
 #include <render/Args.h>
 
@@ -28,6 +30,12 @@ public:
     void renderOverlay(RenderArgs* renderArgs);
 
     gpu::TexturePointer getOverlayTexture(); 
+
+    // Once, by the start-up code, main thread, after a view that another graphics backend than OpenGL draws has
+    // started and before the first frame (Application::initializeViewWithoutOpenGL): that view cannot read the UI's
+    // picture (an OpenGL texture), so renderQmlUi issues nothing. Never set with OpenGL; never changed afterwards.
+    void setViewCannotReadUiPicture() { _viewCannotReadUiPicture = true; }
+    uint64_t uiDrawsSkipped() const { return _uiDrawsSkipped; }
 
 private:
     void renderStatsAndLogs(RenderArgs* renderArgs);
@@ -47,6 +55,9 @@ private:
     gpu::TexturePointer _overlayColorTexture;
     gpu::FramebufferPointer _overlayFramebuffer;
     int _qmlGeometryId { 0 };
+
+    bool _viewCannotReadUiPicture { false };
+    uint64_t _uiDrawsSkipped { 0 };
 };
 
 #endif // hifi_ApplicationOverlay_h

@@ -20,8 +20,18 @@
 #include <QtCore/QStringList>
 
 #if DARKRIDE_VULKAN_BACKEND
+#include <memory>
+#include <string>
+#include <utility>
+
+#include <gpu/BackendChoice.h>
+#include <plugins/Forward.h>
+#include <display-plugins-vk/VulkanDisplayPlugin.h>
 #include <vk/Loader.h>
 #include <gpu/vk/VKCompiledIn.h>
+
+// the OpenGL display plugins (libraries/display-plugins/src/display-plugins/DisplayPlugin.cpp)
+extern DisplayPluginList getDisplayPlugins();
 #else
 #include <cstdio>
 #endif
@@ -55,6 +65,59 @@ QString& choiceLine() {
     return line;
 }
 
+// where and why a chosen backend's start for the view failed ("at <stage>: <reason>"); empty when none has
+QString& startError() {
+    static QString error;
+    return error;
+}
+
+#if DARKRIDE_VULKAN_BACKEND
+
+// The three functions chooseBackend puts into the record (gpu/BackendChoice.h) when Vulkan was asked for and found.
+// Main thread, start-up, each once.
+
+bool viewStarted = false;
+
+// startBackend: the Vulkan view's start and nothing else (VulkanDisplayPlugin.h, "THE START"). On success, and only
+// then, the record's answers that differ from OpenGL's are set: once, before the graphics engine starts.
+bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {
+    std::string error;
+    if (!vkdisplay::startView(viewWindow, hooks, error)) {
+        startError() = QString::fromStdString(error);
+        return false;   // nothing left behind; the caller empties the record and calls backendCouldNotStart
+    }
+    viewStarted = true;
+    gpu::BackendChoice& choice = gpu::backendChoice();
+    choice.buildsTextShaders = false;      // no shader is built from text at run time on Vulkan at this step
+    choice.secondCameraPictures = false;   // its display path cannot read the second camera's picture back
+    choiceLine() = choiceLine() + QStringLiteral("; started for the view");
+    qInfo().noquote() << choiceLine();
+    return true;
+}
+
+// makeDisplayPlugins: the one Vulkan display plugin, initialized. THE BACKSTOP: the plugin manager makes its list
+// once and keeps it, so a list asked for before the view has started (Application::getUserAgent is guarded against
+// exactly that) is never answered with a guess: Vulkan is given up before any Vulkan object exists, in this process,
+// with one line, and the answer is the OpenGL list. Application::initializeGL then finds an empty record and starts
+// the view on OpenGL.
+DisplayPluginList makeVulkanDisplayPlugins() {
+    if (!viewStarted) {
+        gpu::BackendChoice& choice = gpu::backendChoice();
+        const gpu::BackendChoice given = std::move(choice);   // holds this call's own slot until the return
+        choice = gpu::BackendChoice();
+        choiceLine() = choiceLine() + QStringLiteral("; its display plug-ins were asked for before the view's start: OpenGL");
+        qWarning().noquote() << choiceLine();
+        return getDisplayPlugins();
+    }
+    DisplayPluginList plugins;
+    auto plugin = std::make_shared<VulkanDisplayPlugin>();
+    plugin->init();
+    plugins.push_back(plugin);
+    return plugins;
+}
+
+#endif
+
 }   // namespace
 
 QString graphics::backendChoiceLine() {
@@ -62,7 +125,8 @@ QString graphics::backendChoiceLine() {
 }
 
 void graphics::backendCouldNotStart() {
-    choiceLine() = choiceLine() + QStringLiteral("; it could not start for the view: OpenGL");
+    const QString why = startError().isEmpty() ? QString() : QStringLiteral(" (%1)").arg(startError());
+    choiceLine() = choiceLine() + QStringLiteral("; it could not start for the view%1: OpenGL").arg(why);
     qWarning().noquote() << choiceLine();
 }
 
@@ -89,8 +153,10 @@ void graphics::chooseBackend(const QString& asked) {
     qInfo().noquote() << REFUSAL;
     qInfo().noquote() << choiceLine();
 #else
-    // Vulkan asked. This step's whole answer: is there a Vulkan library, and which GPU would it be. No device is
-    // created and no window is touched; the instance is destroyed again inside the probe.
+    // Vulkan asked: is there a Vulkan library, and which GPU would it be. No device is created and no window is
+    // touched here; the instance is destroyed again inside the probe. Found, the record is filled (the one place),
+    // and the view's start (Application::initializeGL) tries Vulkan first; that start failing, or the backstop
+    // above, puts the launch back on OpenGL.
     QElapsedTimer timer;
     timer.start();
     const vkutil::ProbeResult found = vkutil::probeVulkan("Darkride");
@@ -110,9 +176,13 @@ void graphics::chooseBackend(const QString& asked) {
                 .arg(QString::fromStdString(found.error), layerNames, took);
         } else {
             // naming the backend here is also what keeps it in the app where our libraries are static (VKCompiledIn.h)
-            line = QStringLiteral("Graphics backend: Vulkan asked, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" in this build, not yet drawable, OpenGL")
+            line = QStringLiteral("Graphics backend: Vulkan asked, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" chosen for the view")
                 .arg(QString::fromStdString(found.gpuName), QString::fromStdString(found.driverVersion), layerNames, took,
                      QLatin1String(gpu::vk::compiledInName()));
+            gpu::BackendChoice& choice = gpu::backendChoice();
+            choice.startBackend = &startVulkanView;
+            choice.makeDisplayPlugins = &makeVulkanDisplayPlugins;
+            choice.presentProgress = &vkdisplay::presentProgress;
         }
     }
     choiceLine() = line;

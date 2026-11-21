@@ -2006,6 +2006,8 @@ bool Application::initializeViewWithoutOpenGL() {
             return false;
         }
         _glWidget->setViewWindowHooks(std::move(hooks.windowGoing), std::move(hooks.windowCame));
+        // such a view cannot read the UI's picture until its platform's panels step (ui/ApplicationOverlay.h)
+        _applicationOverlay.setViewCannotReadUiPicture();
     }
 
     auto globalShareContext = qt_gl_global_share_context();

@@ -29,6 +29,7 @@
 #include <BuildInfo.h>
 #include <MainWindow.h>
 #include <OffscreenUi.h>
+#include <gpu/BackendChoice.h>
 #include <plugins/CodecPlugin.h>
 #include <plugins/PluginManager.h>
 #include <display-plugins/CompositorHelper.h>
@@ -169,10 +170,15 @@ QString Application::getUserAgent() {
     auto formatPluginName = [](QString name) -> QString { return name.trimmed().replace(" ", "-");  };
 
     // For each plugin, add to userAgent
-    auto displayPlugins = PluginManager::getInstance()->getDisplayPlugins();
-    for (auto& dp : displayPlugins) {
-        if (dp->isActive() && dp->isHmd()) {
-            userAgent += " " + formatPluginName(dp->getName());
+    // (A graphics backend chosen in place of OpenGL makes the display plug-ins itself once its view has started, and
+    // the list is made once and kept (gpu/BackendChoice.h). A request sent before the view's start leaves them out:
+    // none is active that early, so the line reads the same. With OpenGL the record is empty: one test.)
+    if (!gpu::backendChoice().startBackend || _isGLInitialized) {
+        auto displayPlugins = PluginManager::getInstance()->getDisplayPlugins();
+        for (auto& dp : displayPlugins) {
+            if (dp->isActive() && dp->isHmd()) {
+                userAgent += " " + formatPluginName(dp->getName());
+            }
         }
     }
     auto inputPlugins= PluginManager::getInstance()->getInputPlugins();

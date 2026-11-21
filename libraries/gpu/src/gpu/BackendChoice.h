@@ -11,8 +11,9 @@
 //  OpenGL (every run unless another backend was asked for and found, interface/src/graphics/GraphicsBackendChoice)
 //  it stays empty, and the start-up code that tests it runs the lines it always ran. Another backend fills it once,
 //  in main(), before the Application exists and before any thread that reads it; nothing writes it afterwards except
-//  the start-up fallback, on the main thread, before the graphics engine starts. There is no test of it per frame or
-//  per draw anywhere: the choice is which backend object and which display plugins start-up made.
+//  the view's start, on the main thread, before the graphics engine starts: a start that fails empties it (the
+//  start-up fallback), a start that succeeds sets the answers at the record's end. There is no test of it per frame
+//  or per draw anywhere: the choice is which backend object and which display plugins start-up made.
 //
 //  The record names no backend's types, so the files that test it include no backend's headers.
 //
@@ -54,6 +55,17 @@ struct BackendChoice {
 
     // The presents' progress on that backend's display path. Reads atomics only; any thread.
     std::function<PresentProgress()> presentProgress;
+
+    // Whether this backend builds shaders made from text at run time (a shader material's own code). OpenGL does;
+    // a backend that can't sets it false once, on the main thread, after startBackend has succeeded and before the
+    // graphics engine starts (a failed start that falls back to OpenGL leaves it true). Read when a material loads,
+    // never per frame or per draw.
+    bool buildsTextShaders { true };
+
+    // Whether a snapshot of the second camera's picture can be read back on this backend's display path. OpenGL's
+    // can; the same rule as above for a backend whose path can't (such a snapshot is then answered with a null
+    // picture). Read when a snapshot is asked for, never per frame or per draw.
+    bool secondCameraPictures { true };
 };
 
 // The process's one record. Empty unless another backend than OpenGL was chosen at start-up.

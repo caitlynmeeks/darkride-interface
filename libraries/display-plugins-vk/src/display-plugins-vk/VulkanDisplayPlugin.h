@@ -67,6 +67,7 @@ class VulkanDisplayPlugin : public DisplayPlugin {
     using Lock = std::unique_lock<Mutex>;
 
 public:
+    VulkanDisplayPlugin();    // in the .cpp, as the destructor is: the diagnostics' reader is known only there
     ~VulkanDisplayPlugin() override;
 
     // "Desktop", the OpenGL desktop plugin's name: the saved display setting and the by-name lookups

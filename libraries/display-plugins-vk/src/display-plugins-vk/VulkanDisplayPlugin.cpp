@@ -940,6 +940,8 @@ private:
 
 const QString VulkanDisplayPlugin::NAME("Desktop");
 
+VulkanDisplayPlugin::VulkanDisplayPlugin() = default;
+
 VulkanDisplayPlugin::~VulkanDisplayPlugin() = default;
 
 bool VulkanDisplayPlugin::activate() {

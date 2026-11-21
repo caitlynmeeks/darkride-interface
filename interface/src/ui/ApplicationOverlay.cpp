@@ -88,6 +88,16 @@ void ApplicationOverlay::renderOverlay(RenderArgs* renderArgs) {
 }
 
 void ApplicationOverlay::renderQmlUi(RenderArgs* renderArgs) {
+    // A view drawn by another graphics backend than OpenGL (set once at start-up, see the header): the UI's picture
+    // is an OpenGL texture that view cannot read, and its quad would cover the world with the backend's stand-in.
+    // So nothing is fetched and nothing is drawn; counted, said once. The panels step removes this, per platform.
+    if (_viewCannotReadUiPicture) {
+        if (_uiDrawsSkipped++ == 0) {
+            qCWarning(interfaceapp) << "The 2D layer (panels and menus) is not drawn on this graphics backend at this step";
+        }
+        return;
+    }
+
     PROFILE_RANGE(render, __FUNCTION__);
 
     if (!_uiTexture) {
