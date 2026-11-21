@@ -13,7 +13,8 @@
 //  and what a start did: rendering's graphics/VulkanSetting.h; this file never names a Settings key.
 //
 //  The item is a plain action: it has no name in the menu's table of options, so a script can't tick, trigger or
-//  read it, and the tick is stored from its triggered(bool) only (a person's click).
+//  read it, and the tick is stored from its triggered(bool) only (a person's click). The menu's own saved ticks
+//  leave it out (Menu::TICK_NOT_SAVED), so no start triggers it from a settings file.
 //
 //  Empty unless the build has the setting (DARKRIDE_VULKAN_SETTING).
 //

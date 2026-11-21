@@ -16,6 +16,8 @@
 #include <QAction>   // Qt 6 keeps it in QtGui, Qt 5 in QtWidgets
 #include <QtWidgets/QMenu>
 
+#include <ui/Menu.h>
+
 #include "Application.h"
 #include "MainWindow.h"
 #include "graphics/VulkanSetting.h"
@@ -54,6 +56,10 @@ void addItem(QAction* action) {
     action->setText(vulkannotice::menuLabel());
     action->setCheckable(true);
     action->setChecked(graphics::vulkanSettingTicked());
+    // The menu keeps no tick of its own for this item: without this the menu would save the tick under the item's
+    // title at quit and, at the next start, trigger the item whenever that saved tick differed from the box, which
+    // would store the setting with no click (and undo a start that turned it off).
+    action->setProperty(ui::Menu::TICK_NOT_SAVED, true);
     // triggered(bool): a click or its keyboard equivalent in the menu, never setChecked from code. The only place
     // the tick is stored.
     QObject::connect(action, &QAction::triggered, action, [](bool checked) {
