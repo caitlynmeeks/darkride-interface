@@ -235,11 +235,21 @@ Editor::Editor() : _selection(this), _undo(this), _terrain(&_undo, this) {
     // an add or edit refused for a value too big to save, made elsewhere than the Inspector (the person's own script,
     // a paste, an import): said on the status line; a world's own script's refusals stay in the log (servers, #75)
     connect(EntitySizeNotices::instance(), &EntitySizeNotices::refused, this,
-            [this](const QUuid& entityID, const QString& property, int, int limit, const QString& sentence,
-                   bool byWorldScript) {
+            [this, lastShown = QString(), sinceShown = QElapsedTimer()](
+                const QUuid& entityID, const QString& property, int, int limit, const QString& sentence,
+                bool byWorldScript) mutable {
                 if (byWorldScript) {
                     return;
                 }
+                // a script that retries a refused edit over and over: the line it already shows is left alone, and
+                // set again once per STATUS_CLEAR_MS so it stays while the refusals go on (performance 11-21)
+                const QString shown = property.isEmpty()
+                    ? QString(entityID.isNull() ? "new %1" : "change %1").arg(limit) : sentence;
+                if (shown == lastShown && sinceShown.isValid() && sinceShown.elapsed() < STATUS_CLEAR_MS) {
+                    return;
+                }
+                lastShown = shown;
+                sinceShown.start();
                 if (!property.isEmpty()) {
                     setStatus(sentence, STATUS_CLEAR_MS * 2);
                     return;
