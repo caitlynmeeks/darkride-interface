@@ -41,6 +41,11 @@ void SavedNamesTests::aRecordLoadsItsNamesAndNoOther() {
     QVERIFY(record.loads("Developer/Render/Stats"));
     QVERIFY(!record.loads("Developer/Render/Another Item"));
     QVERIFY(!record.loads("Render/Stats"));     // the same item's name under another menu is another name
+    QStringList held = record.names();
+    held.sort();
+    QCOMPARE(held, QStringList({ "Developer/Render/Stats", "View/Mirror" }));
+    QVERIFY(SavedNames::read(QVariant()).names().isEmpty());                    // no record: no names
+    QVERIFY(SavedNames::read(QVariant(QString("not a record"))).names().isEmpty());
     QVERIFY(!record.loads(""));
 }
 

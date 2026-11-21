@@ -43,6 +43,8 @@ public:
 
     State state() const { return _state; }
     int size() const { return _names.size(); }
+    /// The names a valid record holds (none otherwise), in no order.
+    QStringList names() const { return _names.values(); }
 
     /// Whether the part loads the setting of this name: every name while there is no record, the recorded names
     /// (compared exactly) with a valid one, none with a malformed one.

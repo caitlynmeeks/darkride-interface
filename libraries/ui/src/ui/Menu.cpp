@@ -47,6 +47,10 @@ void Menu::loadSettings() {
         qCWarning(uiLogging) << "The record of the menus' saved ticks can't be read: no tick is loaded this start; "
                                 "the menus keep their defaults, and the next save writes a new record";
     }
+    // every name the menus saved is the app's from here on, whether its item is in the menus at this start or not
+    for (const QString& name : ticksToLoad.names()) {
+        Setting::protectAppKey(name);
+    }
     scanMenuBar(&Menu::loadAction);
 }
 
