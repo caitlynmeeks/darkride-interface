@@ -10,6 +10,23 @@
 
 namespace vkutil {
 
+VkPresentModeKHR choosePresentMode(const std::vector<VkPresentModeKHR>& offered, bool unthrottled, UnsyncedOrder order) {
+    if (!unthrottled) {
+        return VK_PRESENT_MODE_FIFO_KHR;
+    }
+    bool immediate = false;
+    bool mailbox = false;
+    for (VkPresentModeKHR mode : offered) {
+        immediate = immediate || mode == VK_PRESENT_MODE_IMMEDIATE_KHR;
+        mailbox = mailbox || mode == VK_PRESENT_MODE_MAILBOX_KHR;
+    }
+    const VkPresentModeKHR first = order == UnsyncedOrder::MailboxFirst ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR;
+    const VkPresentModeKHR second = order == UnsyncedOrder::MailboxFirst ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_MAILBOX_KHR;
+    const bool hasFirst = order == UnsyncedOrder::MailboxFirst ? mailbox : immediate;
+    const bool hasSecond = order == UnsyncedOrder::MailboxFirst ? immediate : mailbox;
+    return hasFirst ? first : (hasSecond ? second : VK_PRESENT_MODE_FIFO_KHR);
+}
+
 bool Swapchain::create(const Context& context, VkSurfaceKHR surface, VkExtent2D fallbackExtent, bool unthrottled, std::string& error) {
     VkSurfaceCapabilitiesKHR capabilities;
     VkResult result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context.physical, surface, &capabilities);
@@ -27,22 +44,20 @@ bool Swapchain::create(const Context& context, VkSurfaceKHR surface, VkExtent2D 
     }
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (unthrottled) {
-        vkGetPhysicalDeviceSurfacePresentModesKHR(context.physical, surface, &count, nullptr);
-        std::vector<VkPresentModeKHR> modes(count);
-        vkGetPhysicalDeviceSurfacePresentModesKHR(context.physical, surface, &count, modes.data());
-        for (VkPresentModeKHR offered : modes) {
-            if (offered == VK_PRESENT_MODE_IMMEDIATE_KHR) {
-                mode = offered;
-                break;
-            }
-            if (offered == VK_PRESENT_MODE_MAILBOX_KHR) {
-                mode = offered;
-            }
+        // a list that cannot be read is an empty list: FIFO, which every device has
+        std::vector<VkPresentModeKHR> modes;
+        uint32_t modeCount = 0;
+        if (vkGetPhysicalDeviceSurfacePresentModesKHR(context.physical, surface, &modeCount, nullptr) == VK_SUCCESS && modeCount > 0) {
+            modes.resize(modeCount);
+            const VkResult listed = vkGetPhysicalDeviceSurfacePresentModesKHR(context.physical, surface, &modeCount, modes.data());
+            modes.resize((listed == VK_SUCCESS || listed == VK_INCOMPLETE) ? modeCount : 0);
         }
+        mode = choosePresentMode(modes, true, unsyncedOrder);
     }
+    const uint32_t wanted = (mode == VK_PRESENT_MODE_MAILBOX_KHR && wantedImagesWithMailbox != 0) ? wantedImagesWithMailbox : wantedImages;
     VkSwapchainCreateInfoKHR info { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
     info.surface = surface;
-    info.minImageCount = std::max(capabilities.minImageCount, wantedImages);
+    info.minImageCount = std::max(capabilities.minImageCount, wanted);
     if (capabilities.maxImageCount != 0) {
         info.minImageCount = std::min(info.minImageCount, capabilities.maxImageCount);
     }
@@ -87,9 +102,13 @@ void Swapchain::destroy(const Context& context) {
     // what was asked of the swapchain outlives it: the next create (a resize) asks the same
     const bool keepPreference = preferSrgb;
     const uint32_t keepImages = wantedImages;
+    const uint32_t keepImagesWithMailbox = wantedImagesWithMailbox;
+    const UnsyncedOrder keepOrder = unsyncedOrder;
     *this = Swapchain();
     preferSrgb = keepPreference;
     wantedImages = keepImages;
+    wantedImagesWithMailbox = keepImagesWithMailbox;
+    unsyncedOrder = keepOrder;
 }
 
 }
