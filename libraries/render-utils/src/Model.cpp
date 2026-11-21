@@ -35,6 +35,7 @@
 #include <graphics-scripting/Forward.h>
 #include <graphics/BufferViewHelpers.h>
 #include <DualQuaternion.h>
+#include <gpu/BackendChoice.h>
 
 #include <glm/gtc/packing.hpp>
 
@@ -1928,12 +1929,15 @@ void Model::applyMaterialMapping() {
         }
 
         std::weak_ptr<Model> weakSelf = shared_from_this();
+        const std::string mappedName = mapping.first;
         auto materialLoaded = [networkMaterialResource, shapeIDs, priorityMapPerResource, renderItemsKey, primitiveMode, useDualQuaternionSkinning,
-                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf]() {
+                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf, mappedName]() {
             std::shared_ptr<Model> self = weakSelf.lock();
             if (!self || networkMaterialResource->isFailed() || networkMaterialResource->parsedMaterials.names.size() == 0) {
                 return;
             }
+            // read once per material load, never per frame or draw (BackendChoice.h)
+            const bool buildsTextShaders = gpu::backendChoice().buildsTextShaders;
             render::Transaction transaction;
             std::shared_ptr<NetworkMaterial> networkMaterial;
             {
@@ -1951,6 +1955,23 @@ void Model::applyMaterialMapping() {
                 if (!foundMaterialName) {
                     networkMaterial = networkMaterialResource->parsedMaterials.networkMaterials[networkMaterialResource->parsedMaterials.names[0]];
                 }
+            }
+            // Graphics that can't build a shader material's code would draw it as a blank template (white, lit). Left
+            // out, the model's own material for that part shows instead: the default avatar's own materials are made
+            // for this (the Lightling's dark skin and glowing lines without the shader's pulse). The .fst's materialMap
+            // only; a material entity keeps its own rule.
+            if (networkMaterial && networkMaterial->isProcedural() && !buildsTextShaders) {
+                static std::mutex loggedMutex;
+                static std::set<QString> logged;
+                const QString modelURL = self->getURL().toString();
+                std::lock_guard<std::mutex> lock(loggedMutex);
+                if (logged.insert(modelURL).second) {
+                    qCInfo(renderutils).noquote() << "Model" << modelURL << "- its shader materials (the first:"
+                        << QString::fromStdString(mappedName) + ")"
+                        << "are left out: these graphics (Vulkan) can't build shader materials yet, so the model's own"
+                           " materials show there. With Vulkan off, the shader materials draw.";
+                }
+                return;
             }
             for (auto shapeID : shapeIDs) {
                 if (shapeID < modelMeshRenderItemIDs.size()) {
