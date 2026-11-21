@@ -40,6 +40,8 @@ static void showLine(const QString& line) {
 }
 
 // A failure's dialog over the main window: it doesn't stop the app's loop (the view keeps drawing behind it).
+// Shown with show(), modal as the alert makes itself: QDialog::open() would make it a sheet on macOS, with the
+// system's frame in place of the popup's own.
 static void showDialog(const vulkannotice::Dialog& dialog, const QString& details, std::function<void()> then = {}) {
     auto alert = new popup::Alert(popup::appIcon(), dialog.title, dialog.body, details,
                                   { { dialog.button, popup::Role::Default } }, qApp->getWindow());
@@ -47,7 +49,7 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
     if (then) {
         QObject::connect(alert, &QDialog::finished, qApp, [then](int) { then(); });
     }
-    alert->open();
+    alert->show();
 }
 
 void addItem(QAction* action) {
