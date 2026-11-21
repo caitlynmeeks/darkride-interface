@@ -20,6 +20,8 @@ private slots:
     void testOtherSizesAndEmptyFramesLeftOut();
     void testNoPictureAtAll();
     void testFirstFrameEmpty();
+    void testEveryFailureHasItsSentence();
+    void testWhyNotSaved();
 };
 
 #endif // hifi_SnapshotFramesTests_h

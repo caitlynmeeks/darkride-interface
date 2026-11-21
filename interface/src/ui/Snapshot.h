@@ -25,6 +25,8 @@
 #include <SettingHandle.h>
 #include <DependencyManager.h>
 
+#include "SnapshotWords.h"
+
 class QFile;
 class QTemporaryFile;
 
@@ -58,7 +60,14 @@ class Snapshot : public QObject, public Dependency {
     SINGLETON_DEPENDENCY
 public:
     Snapshot();
-    QString saveSnapshot(QImage image, const QString& filename, const QString& pathname = QString());
+    // `why`, when given, says why no file was made (the returned path is then empty)
+    QString saveSnapshot(QImage image, const QString& filename, const QString& pathname = QString(),
+                         snapshotwords::Failure* why = nullptr);
+    // Says a failed snapshot's sentence in the corner of the window (nothing for None and Cancelled). From any thread.
+    static void sayFailed(snapshotwords::Failure failure);
+    // Whether the graphics in use give the second camera a picture (a 360 snapshot, a script's second-camera
+    // snapshot). Where they don't, such a snapshot is "not available", never "try again".
+    static bool secondCameraHasPictures();
     void save360Snapshot(const glm::vec3& cameraPosition,
                          const bool& cubemapOutputFormat,
                          const bool& notify,
@@ -165,7 +174,8 @@ private:
                                        bool isTemporary,
                                        const QString& userSelectedFilename = QString(),
                                        const QString& userSelectedPathname = QString(),
-                                       bool forUserFiles = false);
+                                       bool forUserFiles = false,
+                                       snapshotwords::Failure* why = nullptr);
     // the folder a picture waits in for its upload (in the application's local data); empty if it can't be made
     static QString uploadsFolder();
     void uploadToUserFiles(const QString& takenPath);
@@ -191,6 +201,9 @@ private:
     QVariant _oldNearClipPlaneDistance;
     QVariant _oldFarClipPlaneDistance;
     QImage _imageArray[6];
+    int _sidesWithoutPicture { 0 };   // of the 360 snapshot being taken
+    // the 360 snapshot's sides are in: its file is made and Window.snapshot360Taken sent (an empty path: no file)
+    void finish360(QImage outputImage);
     void convertToCubemap();
     void convertToEquirectangular();
 };
