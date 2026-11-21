@@ -1593,9 +1593,16 @@ void MakeLink::picture(const QJsonObject& inputs, const MakeLinkServer::Reply& r
         qApp->getSnapshotRequests().add(std::make_tuple([this, reply](const QImage& image) {
             const QImage picture = image.copy();
             QMetaObject::invokeMethod(this, [reply, picture] {
+                // a frame in which nothing was drawn gives no picture
+                const QByteArray bytes = picture.isNull() ? QByteArray() : jpeg(picture, PICTURE_SIZE);
+                if (bytes.isEmpty()) {
+                    reply(MakeLinkServer::Result::error(MakeError::TIMEOUT,
+                                                        "the app gave no picture of the view; try again in a while"));
+                    return;
+                }
                 MakeLinkServer::Result result;
                 result.value = QJsonObject { { "image", "the picture below: what the person sees" } };
-                result.images.append({ "image/jpeg", jpeg(picture, PICTURE_SIZE) });
+                result.images.append({ "image/jpeg", bytes });
                 reply(result);
             }, Qt::QueuedConnection);
         }, 0.0f, true));
@@ -1646,13 +1653,14 @@ void MakeLink::picture(const QJsonObject& inputs, const MakeLinkServer::Reply& r
                 camera->resetSizeSpectatorCamera(wasWidth, wasHeight);
                 camera->enableSecondaryCameraRenderConfigs(false);
                 QMetaObject::invokeMethod(this, [reply, picture] {
-                    if (picture.isNull()) {
+                    const QByteArray bytes = picture.isNull() ? QByteArray() : jpeg(picture, PICTURE_SIZE);
+                    if (bytes.isEmpty()) {
                         reply(MakeLinkServer::Result::error(MakeError::TIMEOUT, "the camera gave no picture"));
                         return;
                     }
                     MakeLinkServer::Result result;
                     result.value = QJsonObject { { "image", "the picture below" } };
-                    result.images.append({ "image/jpeg", jpeg(picture, PICTURE_SIZE) });
+                    result.images.append({ "image/jpeg", bytes });
                     reply(result);
                 }, Qt::QueuedConnection);
             });
