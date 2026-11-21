@@ -64,7 +64,7 @@ bool EntityTree::CopyOfWorldEntity::isActive() {
 }
 
 bool EntityTree::CopyOfWorldEntity::originIsWorlds(const EntityItemPointer& original) {
-    return !original || original->isMadeByWorld();
+    return !original || !original->isVisitorsOwn();
 }
 
 EntityTree::EntityTree(bool shouldReaverage) :

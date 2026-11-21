@@ -686,7 +686,7 @@ QUuid EntityScriptingInterface::cloneEntity(const QUuid& entityIDToCloneAsNamed)
     bool cloneAvatarEntity = properties.getCloneAvatarEntity();
     properties.convertToCloneProperties(entityIDToClone);
 
-    // a copy of a world's entity is the world's, whoever asks for it
+    // a copy is the visitor's own only when its original is; anything else is the world's, whoever asks for it
     bool originMadeByWorld = true;
     if (_entityTree) {
         _entityTree->withReadLock([&] {

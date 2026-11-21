@@ -127,14 +127,14 @@ public:
 
     EntityItemPointer addEntity(const EntityItemID& entityID, const EntityItemProperties& properties, bool isClone = false, const bool isImport = false);
 
-    // While one lives on a thread, the avatar and local entities that thread adds are copies of a world's entity, and
-    // the world's too, whoever asked for the copy (EntityScriptingInterface::cloneEntity).
+    // While one lives on a thread, the avatar and local entities that thread adds are copies of something that isn't
+    // the visitor's own, and the world's, whoever asked for the copy (EntityScriptingInterface::cloneEntity).
     class CopyOfWorldEntity {
     public:
         explicit CopyOfWorldEntity(bool isCopyOfWorldEntity);
         ~CopyOfWorldEntity();
         static bool isActive();
-        // whether a copy of this original is the world's: a world-made original, or none found (fail closed)
+        // whether a copy of this original is the world's: anything but the visitor's own, or none found (fail closed)
         static bool originIsWorlds(const EntityItemPointer& original);
     private:
         bool _previous;
