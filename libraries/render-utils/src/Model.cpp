@@ -17,6 +17,8 @@
 #include <QThread>
 #include <QThreadPool>
 
+#include <mutex>
+#include <set>
 #include <unordered_map>
 
 #include <glm/gtx/transform.hpp>
@@ -1966,7 +1968,8 @@ void Model::applyMaterialMapping() {
                 const QString modelURL = self->getURL().toString();
                 std::lock_guard<std::mutex> lock(loggedMutex);
                 if (logged.insert(modelURL).second) {
-                    qCInfo(renderutils).noquote() << "Model" << modelURL << "- its shader materials (the first:"
+                    // debug, not info: the app hides hifi.* info lines unless Verbose Logging is on
+                    qCDebug(renderutils).noquote() << "Model" << modelURL << "- its shader materials (the first:"
                         << QString::fromStdString(mappedName) + ")"
                         << "are left out: these graphics (Vulkan) can't build shader materials yet, so the model's own"
                            " materials show there. With Vulkan off, the shader materials draw.";
