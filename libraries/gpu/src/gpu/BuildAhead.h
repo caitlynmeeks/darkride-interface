@@ -176,6 +176,7 @@ struct Counts {
     uint32_t carriedOver { 0 };       // marked pairs carried into THIS visit, not built, from the visit before
     uint64_t carriedOverEver { 0 };   // and since the start
     uint64_t pastTheKeptCap { 0 };    // marked pairs let go at a world change: MAX_KEPT_OVER_A_VISIT were carried already
+    uint64_t twinsAsked { 0 };        // translucent twins of own content's opaque pairs that were added (since the start)
     uint32_t tokens { 0 };
     bool rideInView { true };
     bool presented { false };
@@ -222,6 +223,9 @@ public:
             _seen.fetch_or(bit, std::memory_order_relaxed);
         }
     }
+
+    // An own-content part's translucent twin was ADDED by its ask (the asker says so; a count only, no lock).
+    void noteTwinAsked() { _twinsAsked.fetch_add(1, std::memory_order_relaxed); }
 
     // ---- the drain (the render thread) ----
     // Anything waiting or handed? One atomic read: a frame with nothing takes no lock.
@@ -324,6 +328,7 @@ private:
     std::atomic<uint32_t> _open { 0 };          // waiting + handed
     std::atomic<uint64_t> _noRoom { 0 };
     std::atomic<uint64_t> _heldForARide { 0 };
+    std::atomic<uint64_t> _twinsAsked { 0 };
     std::atomic<bool> _rideInView { true };
     std::atomic<bool> _presented { false };
     std::atomic<bool> _drainSeen { false };

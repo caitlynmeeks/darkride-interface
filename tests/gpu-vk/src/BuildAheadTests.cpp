@@ -519,12 +519,34 @@ void BuildAheadTests::testAModelPartAsksOnceAKeyFromTheOnePlaceItsKeyIsSet() {
     const int counted = slowBody.indexOf("++_asksMade;");
     const int listRead = slowBody.indexOf("gpu::buildahead::list()");
     QVERIFY(full > last && slowBody.indexOf("return;", full) < counted && counted < listRead && listRead < room);
-    QCOMPARE(payload.count("_asksMade"), 2);
-    QVERIFY(header.contains("uint8_t _asksMade { 0 };") && header.contains("static const uint8_t MAX_ASKS { 8 };"));
+    QCOMPARE(payload.count("_asksMade"), 3);   // the two above and the constructor's "_asksMade = 0;"
+    QCOMPARE(payload.count("_asksMade = 0;"), 1);
+    QVERIFY(header.contains("uint8_t _asksMade : 7;") && header.contains("static const uint8_t MAX_ASKS { 8 };"));
     QCOMPARE(slowBody.count("list->ask(pair);"), 4);   // forward, its fade twin, shadow, its fade twin
-    QCOMPARE(payload.count("list->ask("), 4);
+    // OWN CONTENT (commit 10): the part's word is written once, in the constructor, from its own model; the mark on
+    // its pairs and the one translucent twin (a fifth ask, counted when added) come from that word alone
+    QVERIFY(header.contains("uint8_t _ownContent : 1;"));
+    QCOMPARE(payload.count("_ownContent ="), 1);
+    QCOMPARE(payload.count("_ownContent = model->isOwnContent() ? 1 : 0;"), 1);
+    QVERIFY(payload.indexOf("_ownContent = model->isOwnContent()") < payload.indexOf("void ModelMeshPartPayload::setShapeKey("));
+    QCOMPARE(slowBody.count("pair.keptOverVisits = _ownContent != 0;"), 1);
+    QCOMPARE(slowBody.count("keptOverVisits"), 1);
+    const int twin = slowBody.indexOf("if (_ownContent && !key.isTranslucent() && !key.isWireframe() && !_shapeKey.hasOwnPipeline()) {");
+    QVERIFY(twin > firstAsk);
+    QCOMPARE(slowBody.count("if (list->ask(pair) == gpu::buildahead::List::Asked::Added) {"), 1);
+    QCOMPARE(slowBody.count("list->noteTwinAsked();"), 1);
+    QVERIFY(slowBody.indexOf("list->noteTwinAsked();") > twin);
+    // the model's word: set only, one caller in the tree's own-avatar model, never read but by the part
+    const QByteArray modelHeader = sourceText("libraries/render-utils/src/Model.h");
+    QCOMPARE(modelHeader.count("void setOwnContent() { _ownContent = true; }"), 1);
+    QCOMPARE(modelHeader.count("_ownContent ="), 1);
+    QVERIFY(modelHeader.indexOf("void setOwnContent()") < modelHeader.indexOf("public slots:"));
+    QCOMPARE(model.count("OwnContent") + cauterized.count("OwnContent"), 0);
+    QCOMPARE(sourceText("interface/src/avatar/MySkeletonModel.cpp").count("setOwnContent();"), 1);
+    QCOMPARE(payload.count("list->ask("), 5);          // the four above and own content's translucent twin
     // every key given comes from the part's own key: no number from anywhere else is put into shapeKeyBits
-    QCOMPARE(slowBody.count("pair.shapeKeyBits = "), 4);
+    QCOMPARE(slowBody.count("pair.shapeKeyBits = "), 5);
+    QCOMPARE(slowBody.count("pair.shapeKeyBits = (uint32_t)ShapeKey::Builder(key).withTranslucent().build()._flags.to_ulong();"), 1);
     QVERIFY(slowBody.contains("const ShapeKey key = _shapeKey.hasOwnPipeline() ? _plainShapeKey : _shapeKey;"));
     QVERIFY(slowBody.contains("pair.shapeKeyBits = (uint32_t)key._flags.to_ulong();"));
     QVERIFY(slowBody.contains("pair.shapeKeyBits = (uint32_t)ShapeKey::Builder(key).withFade().build()._flags.to_ulong();"));

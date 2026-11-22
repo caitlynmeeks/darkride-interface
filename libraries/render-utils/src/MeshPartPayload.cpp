@@ -321,6 +321,8 @@ ModelMeshPartPayload::ModelMeshPartPayload(ModelPointer model,
     _shapeID(shapeIndex) {
     assert(model && model->isLoaded());
     _asksAhead = gpu::backendChoice().buildsPipelinesAhead;   // fixed for the part's life (askAheadIfKeyChanged)
+    _asksMade = 0;
+    _ownContent = model->isOwnContent() ? 1 : 0;              // the one place it is written (MeshPartPayload.h)
 
     auto shape = model->getHFMModel().shapes[shapeIndex];
     assert(shape.mesh == meshIndex);
@@ -643,6 +645,9 @@ void ModelMeshPartPayload::askAhead() {
     }
     pair.primitive = gpu::TRIANGLES;
     pair.byShapeKey = true;
+    // the client's own content lives on over a world change and asks only when its key changes: its pairs are
+    // kept over one world change if not built by then (gpu/BuildAhead.h, the top)
+    pair.keptOverVisits = _ownContent != 0;
 
     pair.target = gpu::buildahead::Target::Forward;
     pair.shapeKeyBits = (uint32_t)key._flags.to_ulong();
@@ -650,6 +655,18 @@ void ModelMeshPartPayload::askAhead() {
     if (_impostorSwitch) {
         pair.shapeKeyBits = (uint32_t)ShapeKey::Builder(key).withFade().build()._flags.to_ulong();
         list->ask(pair);
+    }
+    // THE TRANSLUCENT TWIN, own content only: a part's key turns translucent when a texture that decides its
+    // opacity arrives, often after the loading screen has gone, and that pipeline was then built at a draw. So an
+    // own part with an opaque key asks the forward pipeline of the same key made translucent too; no material is
+    // read for it. Forward only (the shadow passes' key does not change), not for a wireframe part, not for a part
+    // with a shader of its own. The list drops an equal pair at one compare, so it is one more pair for each kind
+    // of part, counted (the counts line says how many), inside the visit's room and the kept pairs' cap.
+    if (_ownContent && !key.isTranslucent() && !key.isWireframe() && !_shapeKey.hasOwnPipeline()) {
+        pair.shapeKeyBits = (uint32_t)ShapeKey::Builder(key).withTranslucent().build()._flags.to_ulong();
+        if (list->ask(pair) == gpu::buildahead::List::Asked::Added) {
+            list->noteTwinAsked();
+        }
     }
 
     if (_itemKey.isShadowCaster()) {

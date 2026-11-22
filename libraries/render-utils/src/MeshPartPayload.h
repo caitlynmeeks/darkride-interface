@@ -230,7 +230,11 @@ private:
     // part has one to three keys, while a script that flips a part's material every frame would otherwise take the
     // list's lock at every flip for pairs that are all known. Past it, a new key's pipeline is made at its first
     // draw, as without build-ahead.
-    uint8_t _asksMade { 0 };
+    // _ownContent: the part's model is the client's own (Model::setOwnContent), copied ONCE, in the constructor,
+    // and written nowhere else: its asks carry the keep-over-a-world-change mark and an opaque key's translucent
+    // twin. It shares _asksMade's byte (both are set in the constructor), so the part still does not grow.
+    uint8_t _asksMade : 7;
+    uint8_t _ownContent : 1;
     static const uint8_t MAX_ASKS { 8 };
     static const uint32_t NEVER_ASKED { 0xFFFFFFFFu };   // not a shape key's bits (a key has fewer than 32 flags)
     uint32_t _lastAskedKeyBits { NEVER_ASKED };
