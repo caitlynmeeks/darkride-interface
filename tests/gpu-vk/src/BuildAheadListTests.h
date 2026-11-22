@@ -44,6 +44,7 @@ private slots:
     void testAQueuedPairHoldsItsPipelineAndProgram();
     void testNewVisitLetsGoOfEverythingAndLeavesTheRideFlag();
     void testCloseLetsGoOfEverythingAndRefusesEveryLaterAsk();
+    void testAKindSeenIsKeptForTheVisitAndClearedWithIt();
     void testTheLockIsFreeBetweenATakeAndItsAnswer();
     void testTheFlagsStartOnTheSafeSide();
     void testTheProcessHasOneListAndEndClosesIt();

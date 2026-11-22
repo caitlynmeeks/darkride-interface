@@ -134,13 +134,23 @@ void BuildPipelinesAhead::run(const RenderContextPointer& renderContext, const I
     // pair has no format (the backend keys such a program without one) and it is one pipeline whatever was drawn
     // before it. Asked whether or not this world draws a sky: one pipeline a process at most (later visits find
     // it kept). A frame after the first of a visit pays one atomic read and one compare here.
-    if (const uint64_t visit = list->visit(); visit != _fixedAskedVisit) {
+    const uint64_t visit = list->visit();
+    if (visit != _fixedAskedVisit) {
         gpu::buildahead::Pair sky;
         sky.pipeline = graphics::Skybox::pipelineFor(true);
         sky.primitive = gpu::TRIANGLE_STRIP;
         sky.target = gpu::buildahead::Target::Forward;
         list->ask(sky);
         _fixedAskedVisit = visit;
+    }
+    // THE SIMPLE SHAPES' TWO PAIRS, asked at most once a world visit, in the first frame after a Shape entity was
+    // made in it (its renderer's constructor notes that to the list; the pipelines are GeometryCache's, looked up
+    // on this thread only). Once asked in this visit: the one compare below with the visit read above, and the
+    // note is not read again, so a world that makes and deletes shapes every frame causes no ask a frame. Before
+    // any Shape of the visit: the compare and one atomic read. No lock in either case.
+    if (visit != _shapesAskedVisit && list->seen(gpu::buildahead::Seen::SimpleShapes)) {
+        GeometryCache::askSimpleShapePipelinesAhead(*list);
+        _shapesAskedVisit = visit;
     }
     size_t max = 0;
     switch (gpu::buildahead::drainStep(*list, max)) {

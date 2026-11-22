@@ -26,6 +26,7 @@
 //    frameBegan(), mayBuild(), built()    the backend, on that same thread (the budget).
 //    setRideInView()     the main thread's timer only. setPresented(): the main thread, at the arrival gate.
 //    newVisit(), close() the main thread.
+//    noteSeen()          any thread (content being made). seen(): the drain job.
 //
 //  THE LOCK is one mutex, held for a few compares and moves. It is never held while a pipeline is built or while a
 //  batch is recorded, and nothing is freed under it or by an answer: a pair that is done keeps its objects until
@@ -90,6 +91,14 @@ struct Pair {
 
     // pointers by identity and plain values only: no lookup, no object is read
     bool sameAs(const Pair& other) const;
+};
+
+// Kinds of content whose pairs are the same for every object of the kind AND whose pipelines only the render
+// thread may look up, so the object cannot ask where it is made: making one only notes its kind (List::noteSeen),
+// and the drain job, on the render thread, asks the kind's fixed pairs once a world visit. A FIXED set named here
+// by the engine, one bit each in one word: never an index, a count or a name from a world.
+enum class Seen : uint32_t {
+    SimpleShapes = 1u << 0,   // a Shape entity (the simple pipeline's instanced solid draw)
 };
 
 struct Handed {
@@ -174,10 +183,23 @@ public:
     // writes one line, with the pair's shader file names only). Otherwise: the lock, a compare against the pairs of
     // this visit, an append. It takes no number from any object (the backend does that on its own thread).
     Asked ask(const Pair& pair);
+    // Content of this kind was made in this visit (see Seen). READ BEFORE WRITE: one relaxed read, and a store
+    // (fetch_or) only while the bit is not set yet, so thousands of objects made in a frame write the word once
+    // and after that only read it. No lock. Cleared with the visit (newVisit, close). An object made as a visit
+    // ends may note into the visit that is going: its kind is then asked when the next one is made, or its
+    // pipeline is made at its first draw, as without any ask.
+    void noteSeen(Seen kind) {
+        const uint32_t bit = (uint32_t)kind;
+        if ((_seen.load(std::memory_order_relaxed) & bit) == 0) {
+            _seen.fetch_or(bit, std::memory_order_relaxed);
+        }
+    }
 
     // ---- the drain (the render thread) ----
     // Anything waiting or handed? One atomic read: a frame with nothing takes no lock.
     bool anythingOpen() const { return _open.load(std::memory_order_relaxed) != 0; }
+    // Was content of this kind made in this visit? One atomic read.
+    bool seen(Seen kind) const { return (_seen.load(std::memory_order_relaxed) & (uint32_t)kind) != 0; }
     // Up to `max` waiting pairs become handed, each with a new ticket, and are appended to `out` (0 = only the
     // look below). First, handed pairs that got no answer go back to the FRONT of the waiting ones (counted
     // "handed again"): those of a drain frame earlier than the last one the backend is known to have run, and
@@ -260,6 +282,7 @@ private:
     Counts _counts;
     std::atomic<bool> _room { true };
     std::atomic<uint64_t> _visit { 1 };
+    std::atomic<uint32_t> _seen { 0 };          // Seen bits of this visit
     std::atomic<bool> _closed { false };
     std::atomic<bool> _saidNoRoom { false };
     std::atomic<uint32_t> _open { 0 };          // waiting + handed

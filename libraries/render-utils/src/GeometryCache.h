@@ -29,6 +29,8 @@
 
 #include <render/ShapePipeline.h>
 
+namespace gpu { namespace buildahead { class List; } }
+
 #include <graphics/Material.h>
 #include <graphics/Asset.h>
 
@@ -187,6 +189,10 @@ public:
     static bool takeWebBrowserWarmup();
 
     static void initializeShapePipelines();
+    // Pipeline build-ahead (entry 57). RENDER THREAD ONLY (the main view's drain job, once a world visit in which
+    // a Shape entity was made): asks the list for the two pipelines an opaque, lit, back-culled simple shape's
+    // instanced solid draw needs: the forward one for the view and the deferred one for the shadow maps.
+    static void askSimpleShapePipelinesAhead(gpu::buildahead::List& list);
     render::ShapePipelinePointer getShapePipelinePointer(bool transparent, bool unlit, bool forward,
         graphics::MaterialKey::CullFaceMode cullFaceMode = graphics::MaterialKey::CULL_BACK) { return _shapePipelines[std::make_tuple(transparent, unlit, forward, cullFaceMode)]; }
 

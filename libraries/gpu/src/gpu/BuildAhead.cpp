@@ -262,6 +262,7 @@ void List::letGo(bool closing) {
         done.swap(_done);
         _added = 0;
         _open.store(0, std::memory_order_relaxed);
+        _seen.store(0, std::memory_order_relaxed);
         if (closing) {
             _closed.store(true, std::memory_order_relaxed);
         } else if (!_closed.load(std::memory_order_relaxed)) {

@@ -689,6 +689,26 @@ void BuildAheadListTests::testNewVisitLetsGoOfEverythingAndLeavesTheRideFlag() {
     QVERIFY(next[0].ticket > lastTicket);
 }
 
+void BuildAheadListTests::testAKindSeenIsKeptForTheVisitAndClearedWithIt() {
+    using gpu::buildahead::Seen;
+    List list;
+    QVERIFY(!list.seen(Seen::SimpleShapes));               // nothing is seen at the start
+    list.noteSeen(Seen::SimpleShapes);
+    QVERIFY(list.seen(Seen::SimpleShapes));
+    list.noteSeen(Seen::SimpleShapes);                     // again: still seen, nothing else changes
+    QVERIFY(list.seen(Seen::SimpleShapes));
+    const Counts before = list.counts();
+    QCOMPARE(before.asks, uint64_t(0));                    // a note is not an ask
+    QCOMPARE(before.added, uint32_t(0));
+    QVERIFY(!list.anythingOpen());
+    list.newVisit();                                       // cleared with the visit
+    QVERIFY(!list.seen(Seen::SimpleShapes));
+    list.noteSeen(Seen::SimpleShapes);
+    QVERIFY(list.seen(Seen::SimpleShapes));
+    list.close();                                          // and with the end
+    QVERIFY(!list.seen(Seen::SimpleShapes));
+}
+
 void BuildAheadListTests::testCloseLetsGoOfEverythingAndRefusesEveryLaterAsk() {
     List list;
     std::vector<std::weak_ptr<Pipeline>> seen;
