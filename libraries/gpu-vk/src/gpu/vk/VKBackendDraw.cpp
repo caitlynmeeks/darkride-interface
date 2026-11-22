@@ -1039,6 +1039,10 @@ PipelineKey VKBackend::keyFor(const Pipeline* pipeline, uint32_t stateId, uint64
 // The Pipeline is held by the batch for the batch's life, so the key's raw pointer is good for this call, and the
 // cache keeps no key's pointer for reading (VKPipeline.h, PipelineKey). The two numbers are taken on this, the
 // drawing thread (security's MUST A).
+// THE ANSWER: a command with a ticket is answered ONCE to the build-ahead list (gpu/BuildAhead.h), on every path out
+// of this function that handled it: built, found kept, refused (nothing can be built for it: it is not asked again),
+// or held for the budget (it waits and comes again). This handler is the answer's only caller. The list's lock is
+// taken for the answer alone, after the build: never across it.
 bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {
     static_assert(MAX_CHANNELS == Batch::BUILD_AHEAD_CHANNELS, "the command carries a stride for each channel of the backend");
     if (!_commands) {
@@ -1047,11 +1051,20 @@ bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {
     const PipelinePointer pipeline = batch._pipelines.get(batch._params[paramOffset + 0]._uint);
     const Stream::FormatPointer format = batch._streamFormats.get(batch._params[paramOffset + 1]._uint);
     const Primitive primitive = (Primitive)batch._params[paramOffset + 2]._uint;
-    uint16_t strides[MAX_CHANNELS];
-    memcpy(strides, batch.readData(batch._params[paramOffset + 3]._uint), sizeof(strides));
+    Batch::BuildAheadData data;
+    memcpy(&data, batch.readData(batch._params[paramOffset + 3]._uint), sizeof(data));
+    const uint16_t* const strides = data.strides;
+    const auto answer = [&data](buildahead::Result result) {
+        if (data.ticket != 0) {
+            if (buildahead::List* const list = buildahead::list()) {
+                list->answer(data.ticket, result);
+            }
+        }
+    };
     if (!pipeline || !pipeline->getProgram() || !_output.framebuffer || _output.framebuffer->isSwapchain()
         || (!_output.formatsKnown && !targetFormats())) {
         ++_buildAheadNotAsked;
+        answer(buildahead::Result::Refused);
         return true;   // handled: there is nothing to build for it (counted)
     }
     Stamp stampSeen = 0;
@@ -1068,9 +1081,11 @@ bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {
         }
     }
     const PipelineKey key = keyFor(pipeline.get(), stateId, programSerial, format.get(), primitive,
-                                   [&strides](uint32_t channel) { return strides[channel]; });
-    (void)_pipelines->forBuildAhead(key);     // found, or made and kept; neither pointer is kept here
-    (void)_pipelines->takeFormatRefusal();    // (a refusal at make is this ask's alone, as a draw's is)
+                                   [strides](uint32_t channel) { return strides[channel]; });
+    buildahead::Result result = buildahead::Result::Refused;
+    (void)_pipelines->forBuildAhead(key, result);   // found, made and kept, refused or held; neither pointer is kept here
+    (void)_pipelines->takeFormatRefusal();          // (a refusal at make is this ask's alone, as a draw's is)
+    answer(result);
     return true;
 }
 

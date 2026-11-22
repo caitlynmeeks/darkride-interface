@@ -67,7 +67,7 @@ void BuildAheadTests::testABatchRecordsThePipelineTheFormatThePrimitiveAndTheStr
     for (uint32 i = 0; i < Batch::BUILD_AHEAD_CHANNELS; ++i) {
         strides[i] = (uint16)(100 + i);
     }
-    batch.buildPipelineAhead(PipelinePointer(), format, TRIANGLE_STRIP, strides);
+    batch.buildPipelineAhead(PipelinePointer(), format, TRIANGLE_STRIP, strides, 0x1122334455667788ULL);
     QCOMPARE(batch.getCommands().size(), size_t(1));
     QCOMPARE((int)batch.getCommands()[0], (int)Batch::COMMAND_buildPipelineAhead);
     QCOMPARE(batch.getCommandOffsets()[0], size_t(0));
@@ -85,6 +85,11 @@ void BuildAheadTests::testABatchRecordsThePipelineTheFormatThePrimitiveAndTheStr
     strides[0] = 9;
     memcpy(read, batch.readData(batch.getParams()[3]._uint), sizeof(read));
     QCOMPARE((int)read[0], 100);
+    // the ticket lies after the strides, whole (64 bits)
+    Batch::BuildAheadData data;
+    memcpy(&data, batch.readData(batch.getParams()[3]._uint), sizeof(data));
+    QCOMPARE(data.ticket, uint64_t(0x1122334455667788ULL));
+    QCOMPARE((int)data.strides[15], 115);
 }
 
 void BuildAheadTests::testNoStridesGivenIsAllZero() {
@@ -96,6 +101,9 @@ void BuildAheadTests::testNoStridesGivenIsAllZero() {
     for (uint32 i = 0; i < Batch::BUILD_AHEAD_CHANNELS; ++i) {
         QCOMPARE((int)read[i], 0);
     }
+    Batch::BuildAheadData data;
+    memcpy(&data, batch.readData(batch.getParams()[3]._uint), sizeof(data));
+    QCOMPARE(data.ticket, uint64_t(0));   // no ticket given: nobody is answered
     QVERIFY(batch._streamFormats.get(batch.getParams()[1]._uint) == Stream::FormatPointer());
 }
 
@@ -169,6 +177,34 @@ void BuildAheadTests::testTheVulkanKeyIsBuiltInOnePlace() {
     const int keyFor = draw.indexOf("PipelineKey VKBackend::keyFor(");
     QVERIFY(keyFor > 0 && draw.indexOf("PipelineKey key;") > keyFor);
     // the ask makes through the cache's build-ahead door, the draw through its own; neither through the other's
-    QCOMPARE(draw.count("_pipelines->forBuildAhead(key)"), 1);
+    QCOMPARE(draw.count("_pipelines->forBuildAhead(key, result)"), 1);
     QCOMPARE(draw.count("_pipelines->forDraw(key)"), 1);
+}
+
+void BuildAheadTests::testTheHandlerAnswersTheListOnceAndTheBudgetIsAskedInOnePlace() {
+    const QByteArray draw = sourceText("libraries/gpu-vk/src/gpu/vk/VKBackendDraw.cpp");
+    const QByteArray cache = sourceText("libraries/gpu-vk/src/gpu/vk/VKPipeline.cpp");
+    const QByteArray backend = sourceText("libraries/gpu-vk/src/gpu/vk/VKBackend.cpp");
+    if (draw.isEmpty() || cache.isEmpty() || backend.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // the list's answer is called in ONE place of the backend, with the command's own ticket, and only for a
+    // ticket that is not 0; the handler reaches it on each of its two ways out that handled the command
+    QCOMPARE(draw.count("->answer("), 1);
+    QCOMPARE(draw.count("list->answer(data.ticket, result);"), 1);
+    QCOMPARE(draw.count("if (data.ticket != 0) {"), 1);
+    QCOMPARE(draw.count("answer(buildahead::Result::Refused);"), 1);
+    QCOMPARE(draw.count("    answer(result);"), 1);   // the handler's last line before its return
+    QCOMPARE(cache.count("->answer(") + backend.count("->answer("), 0);
+    // the answer comes after the cache's work: the list's lock is never held across a build
+    QVERIFY(draw.indexOf("_pipelines->forBuildAhead(key, result)") < draw.lastIndexOf("answer(result);"));
+    // the budget is asked where a pipeline would be built and nowhere else in the backend
+    QCOMPARE(cache.count("->mayBuild()"), 1);
+    QCOMPARE(draw.count("mayBuild") + backend.count("mayBuild"), 0);
+    const int door = cache.indexOf("VKPipelineCache::forBuildAhead(const PipelineKey& key, buildahead::Result& result) {");
+    const int found = cache.indexOf("_pipelines.find(key)", door);
+    const int asked = cache.indexOf("->mayBuild()");
+    QVERIFY(door > 0 && found > door && asked > found);   // found kept first: that costs no budget
+    QCOMPARE(cache.count("list->built(ms);"), 1);
+    QCOMPARE(cache.count("list->frameBegan("), 1);
 }

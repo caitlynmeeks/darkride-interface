@@ -891,6 +891,11 @@ void VKPipelineCache::frameStart() {
     formatLookupsThisFrame = 0;
     stateNumbersThisFrame = 0;
     stateTableAsksThisFrame = 0;
+    // the build-ahead budget's frame (gpu/BuildAhead.h): this frame's spend starts at nothing, the bucket gets
+    // back what is due. One pointer read when the process has no list.
+    if (buildahead::List* const list = buildahead::list()) {
+        list->frameBegan(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
     // in this order: what the sweep retires now is stamped with this frame and waits for a later one
     sweepDead();
     destroyRetired();
@@ -937,20 +942,49 @@ VKPipelineCache::Drawn VKPipelineCache::forDraw(const PipelineKey& key) {
     return drawn;
 }
 
-VKPipelineCache::Drawn VKPipelineCache::forBuildAhead(const PipelineKey& key) {
+VKPipelineCache::Drawn VKPipelineCache::forBuildAhead(const PipelineKey& key, buildahead::Result& result) {
     static const ProgramLayout NO_LAYOUT;
     ++_counts.buildAheadAsks;
+    Drawn none;
+    none.layout = &NO_LAYOUT;
+    none.object = &NO_PIPELINE;
+    _formatRefusedNow = false;
     if (!keyHasItsNumbers(key)) {
         ++_counts.buildAheadRefused;
-        Drawn none;
-        none.layout = &NO_LAYOUT;
-        none.object = &NO_PIPELINE;
-        _formatRefusedNow = false;
+        result = buildahead::Result::Refused;
         return none;
     }
+    const auto found = _pipelines.find(key);
+    if (found != _pipelines.end()) {
+        // kept already (a failed one too: asked once, as at a draw): no budget, nothing made
+        ++_counts.buildAheadFound;
+        result = found->second.pipeline != VK_NULL_HANDLE ? buildahead::Result::Found : buildahead::Result::Refused;
+        Drawn kept;
+        kept.layout = key.pipeline->getProgram() ? layoutFor(*key.pipeline->getProgram(), key.programSerial) : &NO_LAYOUT;
+        kept.object = &found->second;
+        return kept;
+    }
+    // a pipeline would be built now: the one place the budget is asked (the process's list holds it)
+    buildahead::List* const list = buildahead::list();
+    if (list && !list->mayBuild()) {
+        ++_counts.buildAheadHeld;
+        result = buildahead::Result::HeldForBudget;
+        return none;
+    }
+    const uint32_t builtBefore = _counts.builtAhead;
+    const double msBefore = _counts.builtAheadMs;
     _buildingAhead = true;
     const Drawn built = forDraw(key);
     _buildingAhead = false;
+    if (_counts.builtAhead != builtBefore) {
+        // kept() made one for this ask (a failed make is kept and counted there too): its time goes to the budget
+        const double ms = _counts.builtAheadMs - msBefore;
+        _counts.slowestBuiltAheadMs = std::max(_counts.slowestBuiltAheadMs, ms);
+        if (list) {
+            list->built(ms);
+        }
+    }
+    result = (built.object && built.object->pipeline != VK_NULL_HANDLE) ? buildahead::Result::Built : buildahead::Result::Refused;
     return built;
 }
 

@@ -11,6 +11,7 @@
 //
 #pragma once
 
+#include <gpu/BuildAhead.h>
 #include <gpu/Framebuffer.h>
 #include <gpu/Pipeline.h>
 #include <gpu/State.h>
@@ -316,7 +317,12 @@ public:
     // one a draw of that combination builds (VKBackend::keyFor), so a later draw finds what this made. A pipeline
     // made here is counted apart ('built ahead') and never as 'made after loading'. The caller keeps neither
     // pointer: it asks and returns. A key with a number of 0 is refused here, counted, with no line.
-    Drawn forBuildAhead(const PipelineKey& key);
+    // `result` says what happened, for the build-ahead list's answer (gpu/BuildAhead.h): found kept (no budget is
+    // asked for that), built now, refused (a key not known, no layout, a failed or refused make: kept as failed
+    // where a draw's would be, never tried again), or HELD: the key is not kept and the list's budget for this
+    // frame is spent, so nothing was made. The budget is asked only here, where a pipeline would really be built,
+    // and only when the process has a list (it has one whenever a drain job can record the command).
+    Drawn forBuildAhead(const PipelineKey& key, buildahead::Result& result);
 
     // Drawing thread, once at each NEW frame's start, before the backend resets its per-frame state: the two checks
     // that run once a start, then the entries of gpu objects that died are taken out (sweepDead) and retired
@@ -387,6 +393,9 @@ public:
         // build-ahead asks (entry 57): all of them; those that made a pipeline (the others found it kept, or were
         // refused); of the made, those after the loading screen had gone; asks refused for a key number of 0
         uint32_t buildAheadAsks { 0 }, builtAhead { 0 }, builtAheadAfterLoading { 0 }, buildAheadRefused { 0 };
+        uint32_t buildAheadHeld { 0 };        // asks not built because the budget was spent (they wait and come again)
+        uint32_t buildAheadFound { 0 };       // asks whose pipeline was kept already
+        double slowestBuiltAheadMs { 0.0 };
         double builtAheadMs { 0.0 };
         double slowestAfterLoadingMs { 0.0 };
         // when the NEWEST of those was made (std::chrono::steady_clock, nanoseconds; 0: none yet). Written only
