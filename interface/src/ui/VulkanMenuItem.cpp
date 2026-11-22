@@ -19,6 +19,7 @@
 #include <ui/Menu.h>
 
 #include "Application.h"
+#include "InterfaceLogging.h"
 #include "MainWindow.h"
 #include "scripting/Audio.h"
 #include "graphics/GraphicsBackendChoice.h"
@@ -50,6 +51,9 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
         QObject::connect(alert, &QDialog::finished, qApp, [then](int) { then(); });
     }
     alert->show();
+    // one line a test can wait on (debug: the client's log keeps it). The title is one of VulkanNoticeText's own
+    // fixed titles; no detail and no name is written.
+    qCDebug(interfaceapp).noquote() << "Vulkan notice: dialog shown:" << dialog.title;
 }
 
 void addItem(QAction* action) {
