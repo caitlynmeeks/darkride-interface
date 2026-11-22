@@ -278,6 +278,9 @@ target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_SETTING=$<BOOL
 # when Vulkan is chosen at start-up) and see the Vulkan headers; no Vulkan library is linked either way
 # (cmake/macros/TargetVulkan.cmake).
 target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_BACKEND=$<BOOL:${DARKRIDE_VULKAN_BACKEND}>)
+# The Vulkan test shape (the top CMakeLists' DARKRIDE_VULKAN_SDK_LOADER option), always 0 or 1, for the app's own
+# switch string and its one start line (src/graphics/GraphicsBackendChoice); libraries/vk has its own copy
+target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_SDK_LOADER=$<BOOL:${DARKRIDE_VULKAN_SDK_LOADER}>)
 if (DARKRIDE_VULKAN_BACKEND)
     # display-plugins-vk: the Vulkan view's display path (its present thread and display plugin); configured only here
     link_hifi_libraries(vk gpu-vk display-plugins-vk)

@@ -11,7 +11,11 @@
 //  Where the library is looked for (security's rules, team/security/reviews/vulkan-step-c.md):
 //    Windows  vulkan-1.dll from the system directory only (never the app's folder, the current folder or PATH)
 //    Linux    libvulkan.so.1 by the system's search path; not bundled
-//    Mac      one absolute path inside the app bundle (Contents/Frameworks/libvulkan.1.dylib); nothing outside it
+//    Mac      one absolute path inside the app bundle, nothing outside it: Contents/Frameworks/libMoltenVK.dylib,
+//             the one driver itself, with no loader in between (so no driver file and no layer is searched for).
+//             The test shape (DARKRIDE_VULKAN_SDK_LOADER, team machines only) opens Contents/Frameworks/
+//             libvulkan.1.dylib, the Vulkan SDK's loader, in its place.
+//  On every platform the library is opened only after the VK_ and MVK_ variables were removed (Environment.h).
 //
 #pragma once
 
@@ -21,6 +25,10 @@
 #include <vector>
 
 namespace vkutil {
+
+// The Mac's library file inside the app's Frameworks folder: "libMoltenVK.dylib", or "libvulkan.1.dylib" in the test
+// shape. A fixed string either way (the same on every platform, so a test can read it anywhere).
+const char* macLibraryName();
 
 // Opens the library and fills the loader-level functions. The first call does the work; later calls give its answer.
 // False with a reason when there is no library (or it is not a Vulkan loader).

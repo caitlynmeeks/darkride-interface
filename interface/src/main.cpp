@@ -69,6 +69,9 @@ const int TLS_WARMUP_JOIN_TIMEOUT_MS = 15000;
 }
 
 int main(int argc, const char* argv[]) {
+    // FIRST, before any thread, child process or Qt object: a build that can run Vulkan removes the VK_ and MVK_
+    // environment variables (graphics/GraphicsBackendChoice.h); nothing in a build that cannot
+    graphics::clearVulkanEnvironment();
     StartupProfiler::start();
     // Windows and Linux: the interface follows the display's scale (at 150 % on a 4K screen everything was a third of
     // its size), at the exact factor rather than rounded to a whole one; before the QApplication. macOS scales on its

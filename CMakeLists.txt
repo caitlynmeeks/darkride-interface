@@ -93,6 +93,17 @@ if (DARKRIDE_VULKAN_SETTING AND NOT DARKRIDE_VULKAN_BACKEND)
                         "for a build that can run Vulkan. Turn both on, or the setting off.")
 endif()
 
+# THE TEST SHAPE of a build that can run Vulkan, for team machines only; never in a package (the package step reads
+# the program file's switch string and refuses =1). Off by default = the product: the app removes every VK_ and MVK_
+# environment variable at start, and on the Mac opens its own MoltenVK with no loader. On: nothing is removed and the
+# Mac opens the Vulkan SDK's loader, so a test leg can turn the validation layer on and name its one driver. Not for
+# timing. (libraries/vk Environment.h, Loader.h; interface/src/graphics/GraphicsBackendChoice)
+option(DARKRIDE_VULKAN_SDK_LOADER "TEST SHAPE: keep the VK_ variables and open the Vulkan SDK's loader" OFF)
+if (DARKRIDE_VULKAN_SDK_LOADER AND NOT DARKRIDE_VULKAN_BACKEND)
+    message(FATAL_ERROR "DARKRIDE_VULKAN_SDK_LOADER=ON needs DARKRIDE_VULKAN_BACKEND=ON: it is the test shape of a "
+                        "build that can run Vulkan. Turn the backend on, or this off.")
+endif()
+
 # ensure prebuild.py doesnt download qt if it's unneccesary
 if (DEFINED QT_CMAKE_PREFIX_PATH)
     set(ENV{QT_CMAKE_PREFIX_PATH} ${QT_CMAKE_PREFIX_PATH})

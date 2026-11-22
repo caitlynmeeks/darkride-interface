@@ -14,7 +14,7 @@ macro (setup_testcase_dependencies)
     "${CMAKE_SOURCE_DIR}/interface/src/graphics/GraphicsBackendChoice.cpp"
     "${CMAKE_SOURCE_DIR}/interface/src/graphics/GraphicsBackendChoice.h")
   target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/interface/src")
-  target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_BACKEND=0)
+  target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_BACKEND=0 DARKRIDE_VULKAN_SDK_LOADER=0)
   link_hifi_libraries(shared)
   package_libraries_for_deployment()
 endmacro ()

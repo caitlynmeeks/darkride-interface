@@ -26,15 +26,34 @@
 
 #include "Loader.h"
 #include "Context.h"
+#include "Environment.h"
+#include "CardChoice.h"
+
+#ifndef DARKRIDE_VULKAN_SDK_LOADER
+#error "DARKRIDE_VULKAN_SDK_LOADER is defined as 0 or 1 by libraries/vk/CMakeLists.txt"
+#endif
 
 #include <mutex>
 
 namespace vkutil {
 
+const char* macLibraryName() {
+#if DARKRIDE_VULKAN_SDK_LOADER
+    return "libvulkan.1.dylib";   // the test shape: the Vulkan SDK's loader, which reads the VK_ variables
+#else
+    return "libMoltenVK.dylib";   // the product: the one driver itself; no loader, so no driver file and no layer
+#endif
+}
+
 namespace {
 
 // the loader's entry point from the library our own call opened; null with a reason when there is none
 PFN_vkGetInstanceProcAddr openVulkanLibrary(std::string& error) {
+    // FAIL CLOSED (Environment.h): no library is opened by a process that still holds a VK_ or MVK_ variable
+    if (!vulkanEnvironmentCleared()) {
+        error = "no Vulkan library (the start did not clear the VK_ variables)";
+        return nullptr;
+    }
 #if defined(_WIN32)
     const HMODULE module = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!module) {
@@ -43,7 +62,7 @@ PFN_vkGetInstanceProcAddr openVulkanLibrary(std::string& error) {
     }
     const auto entry = (PFN_vkGetInstanceProcAddr)(void*)GetProcAddress(module, "vkGetInstanceProcAddr");
 #elif defined(__APPLE__)
-    // <the app>/Contents/MacOS/<executable> -> <the app>/Contents/Frameworks/libvulkan.1.dylib, by absolute path
+    // <the app>/Contents/MacOS/<executable> -> <the app>/Contents/Frameworks/<the library>, by absolute path
     char executable[PATH_MAX];
     uint32_t size = sizeof(executable);
     char resolved[PATH_MAX];
@@ -53,7 +72,7 @@ PFN_vkGetInstanceProcAddr openVulkanLibrary(std::string& error) {
     }
     std::string path = resolved;
     const size_t slash = path.rfind('/');
-    path = path.substr(0, slash == std::string::npos ? 0 : slash) + "/../Frameworks/libvulkan.1.dylib";
+    path = path.substr(0, slash == std::string::npos ? 0 : slash) + "/../Frameworks/" + macLibraryName();
     if (!realpath(path.c_str(), resolved)) {
         error = "no Vulkan library (none in the app)";
         return nullptr;
@@ -132,21 +151,25 @@ ProbeResult probeVulkan(const char* applicationName) {
     vkEnumeratePhysicalDevices(context.instance, &result.gpusSeen, nullptr);
     std::vector<VkPhysicalDevice> devices(result.gpusSeen);
     vkEnumeratePhysicalDevices(context.instance, &result.gpusSeen, devices.data());
-    int best = -1;
+    // every card's name and kind, then the one rule (CardChoice.h), which also reads a card asked for by name
+    std::vector<VkPhysicalDeviceProperties> seen(result.gpusSeen);
+    std::vector<CardCandidate> cards(result.gpusSeen);
     for (uint32_t i = 0; i < result.gpusSeen; ++i) {
-        VkPhysicalDeviceProperties properties;
-        vkGetPhysicalDeviceProperties(devices[i], &properties);
-        const int score = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
-        if (score > best) {
-            best = score;
-            result.gpuName = properties.deviceName;
-            result.driverVersion = std::to_string(properties.driverVersion) + ", Vulkan "
-                + std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(properties.apiVersion))
-                + "." + std::to_string(VK_VERSION_PATCH(properties.apiVersion));
-        }
+        vkGetPhysicalDeviceProperties(devices[i], &seen[i]);
+        cards[i].name = seen[i].deviceName;
+        cards[i].discrete = seen[i].deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
     }
-    if (best < 0) {
+    const int picked = pickCard(cards, askedCard());
+    if (picked >= 0) {
+        const VkPhysicalDeviceProperties& properties = seen[picked];
+        result.gpuName = properties.deviceName;
+        result.driverVersion = std::to_string(properties.driverVersion) + ", Vulkan "
+            + std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(properties.apiVersion))
+            + "." + std::to_string(VK_VERSION_PATCH(properties.apiVersion));
+    } else if (cards.empty()) {
         result.error = "the Vulkan library lists no GPU";
+    } else {
+        result.error = cardNotFound(cards, askedCard());   // only a card asked for by name can leave a list unpicked
     }
     context.destroy();
     return result;
