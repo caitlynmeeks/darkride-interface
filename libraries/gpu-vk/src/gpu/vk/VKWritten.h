@@ -103,7 +103,8 @@ inline bool copyNeedsClearFirst(bool written, bool regionCoversLayer) {
 // How a WHOLE new image gets its first contents when it is made (a stand-in; a texture that has no stored texels).
 // THE ONE PLACE the way is chosen, from the image's usage alone: an image that can be drawn into (colour or depth
 // attachment use) by a pass's clear on load, a pass a level a layer; an image that cannot (3D, a cube made only to be
-// read, their stand-ins) by ONE buffer copy from UNDEFINED over every texel, the way a stored texture's texels arrive.
+// read, their stand-ins) by ONE buffer copy command from UNDEFINED over every texel, the way a stored texture's texels
+// arrive (zeros: from the shared zero source below, by regions; a stand-in's own texel: from a few bytes of its own).
 // Never the copy on an attachment-usage image; never a clear command on any image.
 enum class FirstWay { Pass, Copy };
 inline FirstWay firstWayFor(bool attachmentUse) {
@@ -122,8 +123,8 @@ inline bool noTexelsTextureAttachmentUse(bool cube, bool volume) {
     return !cube && !volume;
 }
 
-// The bytes a first-contents copy reads: every level of every layer and depth slice, one after the other, in a buffer
-// of its own (never shared with an upload's). texelBytes is the format's size (not a block format).
+// The texel bytes a first-contents copy writes: every level of every layer and depth slice. texelBytes is the format's
+// size (not a block format).
 inline uint64_t firstCopyBytes(uint32_t width, uint32_t height, uint32_t depth, uint32_t levels, uint32_t layers, uint32_t texelBytes) {
     uint64_t total = 0;
     for (uint32_t level = 0; level < levels; ++level) {
@@ -132,6 +133,110 @@ inline uint64_t firstCopyBytes(uint32_t width, uint32_t height, uint32_t depth, 
         total += w * h * d * layers * texelBytes;
     }
     return total;
+}
+
+// A mark is set only from a write that was RECORDED. A pass whose attachment view could not be made (a null view,
+// which Vulkan skips) writes nothing: no mark. True when the mark was set.
+inline bool markWhenViewed(WrittenLayers& written, uint32_t layer, bool viewMade) {
+    if (!viewMade) {
+        return false;
+    }
+    written.mark(layer);
+    return true;
+}
+
+// THE ZEROS A FIRST-CONTENTS COPY READS (performance + security, 11-21): ONE buffer of ZERO_SOURCE_BYTES, made once
+// at the backend's start, zero-filled once, never written again, used only as a copy's SOURCE, freed at the backend's
+// end. An all-zero image is written by regions that EACH read from offset 0 of it (Vulkan allows source ranges of one
+// copy command to overlap each other: its rules forbid a location read by a source region AND written by a
+// destination region, VUID-vkCmdCopyBufferToImage-pRegions-00173, and a location written by more than one
+// destination region, -12483). No buffer an image; nothing filled inside a frame.
+static const uint64_t ZERO_SOURCE_BYTES = 4ull * 1024 * 1024;
+// an image with more texel bytes than this is not given zeros: refused, counted (never expected), the zeros stand-in
+// answers
+static const uint64_t FIRST_COPY_REFUSE_BYTES = 64ull * 1024 * 1024;
+// first-contents copies recorded in one frame of the client: once a frame holds some, one that would take it past
+// this waits for a later frame (the first of a frame always goes, whatever its size under the refuse line)
+static const uint64_t FIRST_COPY_BYTES_A_FRAME = 16ull * 1024 * 1024;
+inline bool firstCopyFitsFrame(uint64_t frameBytesSoFar, uint64_t bytes) {
+    return frameBytesSoFar == 0 || frameBytesSoFar + bytes <= FIRST_COPY_BYTES_A_FRAME;
+}
+
+// One region of a first-contents copy from the zero source: rows [y, y + height) of depth slices [z, z + depth) of
+// layers [firstLayer, firstLayer + layerCount) of a level, every column. It reads 'bytes' from offset 0.
+struct FirstCopyRegion {
+    uint32_t level { 0 }, firstLayer { 0 }, layerCount { 1 };
+    uint32_t y { 0 }, z { 0 };
+    uint32_t width { 1 }, height { 1 }, depth { 1 };
+    uint64_t bytes { 0 };
+};
+
+// THE CUT: the regions that together write every texel of the image EXACTLY ONCE, each reading no more than
+// sourceBytes. A level whose slices fit is cut into runs of whole slices (depth ranges of a 3D level, layer ranges of
+// an array or cube); a slice that does not fit is cut into runs of whole rows. False (and no regions) when one row
+// does not fit, or a size is 0. Every region's bytes are checked HERE against sourceBytes: the copy is recorded from
+// this list alone.
+inline bool firstCopyRegions(uint32_t width, uint32_t height, uint32_t depth, uint32_t levels, uint32_t layers, uint32_t texelBytes,
+                             uint64_t sourceBytes, std::vector<FirstCopyRegion>& regions) {
+    regions.clear();
+    if (width == 0 || height == 0 || depth == 0 || levels == 0 || layers == 0 || texelBytes == 0) {
+        return false;
+    }
+    const auto push = [&](uint32_t level, uint32_t firstLayer, uint32_t layerCount, uint32_t y, uint32_t z, uint32_t w, uint32_t h, uint32_t d) {
+        FirstCopyRegion region;
+        region.level = level;
+        region.firstLayer = firstLayer;
+        region.layerCount = layerCount;
+        region.y = y;
+        region.z = z;
+        region.width = w;
+        region.height = h;
+        region.depth = d;
+        region.bytes = (uint64_t)w * h * d * layerCount * texelBytes;
+        regions.push_back(region);
+        return region.bytes != 0 && region.bytes <= sourceBytes;
+    };
+    bool fits = true;
+    for (uint32_t level = 0; level < levels && fits; ++level) {
+        const uint32_t w = (width >> level) ? (width >> level) : 1, h = (height >> level) ? (height >> level) : 1;
+        const uint32_t d = (depth >> level) ? (depth >> level) : 1;
+        const uint64_t rowBytes = (uint64_t)w * texelBytes, sliceBytes = rowBytes * h;
+        if (rowBytes > sourceBytes) {
+            fits = false;
+        } else if (sliceBytes <= sourceBytes) {
+            const uint64_t slices = sourceBytes / sliceBytes;   // whole slices a region, 1 or more
+            if (d > 1) {
+                for (uint32_t layer = 0; layer < layers && fits; ++layer) {
+                    for (uint32_t z = 0; z < d && fits; ) {
+                        const uint32_t run = (uint32_t)(slices < (uint64_t)(d - z) ? slices : (uint64_t)(d - z));
+                        fits = push(level, layer, 1, 0, z, w, h, run);
+                        z += run;
+                    }
+                }
+            } else {
+                for (uint32_t layer = 0; layer < layers && fits; ) {
+                    const uint32_t run = (uint32_t)(slices < (uint64_t)(layers - layer) ? slices : (uint64_t)(layers - layer));
+                    fits = push(level, layer, run, 0, 0, w, h, 1);
+                    layer += run;
+                }
+            }
+        } else {
+            const uint64_t rows = sourceBytes / rowBytes;       // whole rows a region, 1 or more
+            for (uint32_t layer = 0; layer < layers && fits; ++layer) {
+                for (uint32_t z = 0; z < d && fits; ++z) {
+                    for (uint32_t y = 0; y < h && fits; ) {
+                        const uint32_t run = (uint32_t)(rows < (uint64_t)(h - y) ? rows : (uint64_t)(h - y));
+                        fits = push(level, layer, 1, y, z, w, run, 1);
+                        y += run;
+                    }
+                }
+            }
+        }
+    }
+    if (!fits) {
+        regions.clear();
+    }
+    return fits;
 }
 
 // a region [x0, x1) x [y0, y1), in either order of its corners, against a layer of width x height

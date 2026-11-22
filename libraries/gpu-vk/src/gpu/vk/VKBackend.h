@@ -150,7 +150,18 @@ public:
         uint64_t blits { 0 }, resolves { 0 }, mipGenerations { 0 }, mipLevels { 0 };
         uint64_t blitsRefused { 0 };          // batch.blit calls not carried out
         uint64_t blitsIntoSeveralSamples { 0 };   // blits whose destination has several samples a texel
-        uint64_t writesWithNoBarrier { 0 };   // a transfer write recorded while toLayout found the layout unchanged
+        // a blit or resolve whose destination was already in the transfer layout (toLayout then records nothing):
+        // a barrier of the same layout was recorded between the write before it and this one (the writers list,
+        // rows 7 and 8). Never more than blits + resolves.
+        uint64_t sameLayoutBarriersAdded { 0 };
+        // layers of an array or cube given their pass clear when a view covering them was first sampled (a layer
+        // nothing had drawn yet: an unused cookie slot, an inactive cascade), so the rest of the array is read for real
+        uint64_t firstClearsAtSample { 0 };
+        // the same clear, given before a mip fill of an array with a layer nothing had drawn (once a layer)
+        uint64_t firstClearsForMips { 0 };
+        // never expected: a layer NOT marked written because its attachment view could not be made (the pass wrote
+        // nothing to it)
+        uint64_t marksWithheldNoView { 0 };
         std::vector<std::string> standInNames;   // the first 8 textures fed a stand-in by their layers, file name alone
     };
     const FirstContents& getFirstContents() const { return _firstContents; }
@@ -273,6 +284,9 @@ private:
     // one layer's first contents: a pass of its own over the layer's whole extent, clear on load of every aspect
     // (zeros; depth 0, stencil 0), nothing drawn. The image must be in its attachment layout and no pass open.
     void clearWholeLayer(VKTexture& target, uint32_t layer);
+    // the unwritten ones of a target's first 'count' layers each get clearWholeLayer (outside any pass: an open one
+    // is ended); true when all 'count' are written after it
+    bool clearUnwrittenLayers(VKTexture& target, uint32_t count);
     void endRendering();
     // The ONE reading of the current target's picture formats (its colours, how many, its depth, its samples), kept
     // in _output while formatsKnown. A draw's pipeline key and beginRendering both take them from here and from
@@ -390,6 +404,7 @@ private:
     std::vector<VkBufferView> _frameViews;   // views into this frame's memory, given back when the next frame begins
     VkDescriptorPool _descriptorPool { VK_NULL_HANDLE };
     vkutil::Buffer _zeros;
+    vkutil::Buffer _zeroSource;   // the first-contents zero source (VKWritten.h): a copy's source only, never written after its fill
     VkBufferView _zerosView { VK_NULL_HANDLE };
     struct StandIn {
         VkImage image { VK_NULL_HANDLE };

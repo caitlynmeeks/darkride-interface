@@ -199,7 +199,112 @@ void WrittenTests::testTheCopyCoversEveryLevelLayerAndSlice() {
     QCOMPARE(firstCopyBytes(8, 2, 1, 4, 1, 2), (uint64_t)((16 + 4 + 2 + 1) * 2));   // sides stop at 1
 }
 
-// The tripwire: neither clear command is called anywhere in the client's Vulkan code. The sources are found from this
+// security's MUST 1 (11-21): a mark only from a write that was recorded. A pass whose attachment view is null writes
+// nothing, so its layer stays unwritten: the next begin clears again and no view of it is read.
+void WrittenTests::testANullViewLeavesTheLayerUnwritten() {
+    WrittenLayers image;
+    image.reset(2);
+    QVERIFY(!markWhenViewed(image, 0, false));
+    QVERIFY(!image.written(0));
+    QVERIFY(beginChoice(image.written(0), false, true).forced);   // its next begin is still a first clear
+    QVERIFY(markWhenViewed(image, 0, true));
+    QVERIFY(image.written(0));
+    QVERIFY(!image.written(1));
+    QVERIFY(!markWhenViewed(image, 1, false));
+    QVERIFY(!image.written(0, 2));        // the array view: still not readable
+}
+
+// The cut of a first-contents copy from the shared zero source: every region reads no more than the source holds, and
+// the regions together write every texel of every level, layer and slice EXACTLY ONCE.
+static void checkCut(uint32_t width, uint32_t height, uint32_t depth, uint32_t levels, uint32_t layers, uint32_t texelBytes,
+                     uint64_t sourceBytes, size_t wantRegions = 0) {
+    std::vector<FirstCopyRegion> regions;
+    QVERIFY(firstCopyRegions(width, height, depth, levels, layers, texelBytes, sourceBytes, regions));
+    if (wantRegions != 0) {
+        QCOMPARE(regions.size(), wantRegions);
+    }
+    uint64_t bytes = 0;
+    std::vector<std::vector<uint8_t>> hits(levels);
+    const auto side = [](uint32_t size, uint32_t level) { return (size >> level) ? (size >> level) : 1u; };
+    for (uint32_t level = 0; level < levels; ++level) {
+        hits[level].assign((size_t)side(width, level) * side(height, level) * side(depth, level) * layers, 0);
+    }
+    for (const FirstCopyRegion& region : regions) {
+        QVERIFY(region.bytes > 0 && region.bytes <= sourceBytes);                     // never read past the source's end
+        QCOMPARE(region.bytes, (uint64_t)region.width * region.height * region.depth * region.layerCount * texelBytes);
+        QVERIFY(region.level < levels);
+        const uint32_t w = side(width, region.level), h = side(height, region.level), d = side(depth, region.level);
+        QCOMPARE(region.width, w);                                                    // every column
+        QVERIFY(region.y + region.height <= h && region.z + region.depth <= d);
+        QVERIFY(region.firstLayer + region.layerCount <= layers);
+        bytes += region.bytes;
+        for (uint32_t layer = region.firstLayer; layer < region.firstLayer + region.layerCount; ++layer) {
+            for (uint32_t z = region.z; z < region.z + region.depth; ++z) {
+                for (uint32_t y = region.y; y < region.y + region.height; ++y) {
+                    for (uint32_t x = 0; x < w; ++x) {
+                        ++hits[region.level][(((size_t)layer * d + z) * h + y) * w + x];
+                    }
+                }
+            }
+        }
+    }
+    QCOMPARE(bytes, firstCopyBytes(width, height, depth, levels, layers, texelBytes));
+    for (uint32_t level = 0; level < levels; ++level) {
+        for (uint8_t hit : hits[level]) {
+            if (hit != 1) {
+                QFAIL("a texel is written by no region, or by more than one");
+            }
+        }
+    }
+}
+
+void WrittenTests::testTheCutWritesEveryTexelOnceWithinTheSource() {
+    checkCut(1, 1, 1, 1, 1, 4, ZERO_SOURCE_BYTES, 1);          // a flat zeros stand-in
+    checkCut(1, 1, 1, 1, 6, 4, ZERO_SOURCE_BYTES, 1);          // a cube zeros stand-in: six faces in one region
+    checkCut(1, 9, 1, 1, 1, 8, ZERO_SOURCE_BYTES, 1);          // 'no probe volume' (1 x 9 x 1, 16-bit float RGBA)
+    // a 3D level into depth ranges with a last partial range: slices of 8 x 8 x 4 = 256 bytes, a source of 3 slices,
+    // 8 slices = 3 + 3 + 2; then 4 x 4 x 4 (64 bytes a slice: all 4 in one), 2 x 2 x 2, and the 1-texel level
+    checkCut(8, 8, 8, 4, 1, 4, 768, 3 + 1 + 1 + 1);
+    checkCut(8, 8, 8, 4, 1, 4, 256, 8 + 1 + 1 + 1);            // a source of exactly one slice
+    // a cube with levels, a source of 2 faces of level 0 (16 x 16 x 8 = 2048 bytes a face): 3 regions, then whole levels
+    checkCut(16, 16, 1, 5, 6, 8, 4096, 3 + 1 + 1 + 1 + 1);
+    // a slice larger than the source: rows. 16 x 10 x 4 = 640 bytes a slice, a source of 200 bytes = 3 rows of 64:
+    // 10 rows = 3 + 3 + 3 + 1, for each of 2 layers
+    checkCut(16, 10, 1, 1, 2, 4, 200, 8);
+    checkCut(16, 10, 3, 2, 1, 4, 200);                         // the same in a 3D image with a second level
+    checkCut(5, 3, 7, 3, 1, 2, 16);                            // odd sizes, a source of one row and a bit
+    checkCut(64, 64, 64, 7, 1, 8, ZERO_SOURCE_BYTES);          // a probe volume's order of size at the real source
+    // a 64 MB image at the real source (the refuse line's largest): 2048 x 2048 x 4 a layer x 4 layers; bytes only
+    std::vector<FirstCopyRegion> big;
+    QVERIFY(firstCopyRegions(2048, 2048, 1, 1, 4, 4, ZERO_SOURCE_BYTES, big));
+    QCOMPARE(big.size(), (size_t)16);
+    for (const FirstCopyRegion& region : big) {
+        QVERIFY(region.bytes <= ZERO_SOURCE_BYTES);
+    }
+}
+
+void WrittenTests::testACutThatCannotFitIsRefusedWhole() {
+    std::vector<FirstCopyRegion> regions;
+    QVERIFY(!firstCopyRegions(16, 4, 1, 1, 1, 4, 63, regions));     // one row is 64 bytes
+    QVERIFY(regions.empty());
+    QVERIFY(!firstCopyRegions(16, 4, 1, 3, 1, 4, 16, regions));     // the later levels would fit; level 0 does not
+    QVERIFY(regions.empty());                                       // nothing half-recorded
+    QVERIFY(!firstCopyRegions(0, 4, 1, 1, 1, 4, 1024, regions));
+    QVERIFY(!firstCopyRegions(4, 4, 1, 1, 1, 0, 1024, regions));    // a format with no plain texel size
+    QVERIFY(!firstCopyRegions(4, 4, 1, 1, 1, 4, 0, regions));       // no source
+}
+
+void WrittenTests::testTheFramesAllowanceOfCopyBytes() {
+    QVERIFY(firstCopyFitsFrame(0, FIRST_COPY_REFUSE_BYTES));        // the first of a frame always goes
+    QVERIFY(firstCopyFitsFrame(1, FIRST_COPY_BYTES_A_FRAME - 1));
+    QVERIFY(!firstCopyFitsFrame(1, FIRST_COPY_BYTES_A_FRAME));      // the rest wait a frame
+    QVERIFY(!firstCopyFitsFrame(FIRST_COPY_BYTES_A_FRAME, 1));
+    QVERIFY(ZERO_SOURCE_BYTES <= FIRST_COPY_BYTES_A_FRAME && FIRST_COPY_BYTES_A_FRAME <= FIRST_COPY_REFUSE_BYTES);
+}
+
+// The tripwire: neither clear command is NAMED anywhere in the client's code (the bare name, so a call through a
+// pointer or with a space before its bracket is found too; a comment that names one fails as well: say "a clear
+// command" in comments). The sources are found from this
 // test's own folder upward (the test runs where it was built); when they are not there the test is skipped.
 void WrittenTests::testNoClearCommandIsLeftInTheSources() {
     // (the compiler is given this file by a path relative to the build folder, so the tree is looked for upward from
@@ -215,8 +320,9 @@ void WrittenTests::testNoClearCommandIsLeftInTheSources() {
     if (!there) {
         QSKIP("the source tree this test was built from is not above the test's folder");
     }
-    const QStringList folders { "libraries/gpu-vk/src", "libraries/display-plugins-vk/src", "libraries/vk/src", "interface/src", "plugins" };
-    const QByteArray colourCall = QByteArray("vkCmdClearColor") + "Image(", depthCall = QByteArray("vkCmdClearDepthStencil") + "Image(";
+    // all of libraries/ (security, 11-21), the app and the plugins
+    const QStringList folders { "libraries", "interface/src", "plugins" };
+    const QByteArray colourCall = QByteArray("vkCmdClearColor") + "Image", depthCall = QByteArray("vkCmdClearDepthStencil") + "Image";
     int files = 0;
     QStringList found;
     for (const QString& folder : folders) {
@@ -233,6 +339,6 @@ void WrittenTests::testNoClearCommandIsLeftInTheSources() {
             }
         }
     }
-    QVERIFY2(files > 100, "too few source files were read for the answer to mean anything");
+    QVERIFY2(files > 1000, "too few source files were read for the answer to mean anything");
     QVERIFY2(found.isEmpty(), qPrintable("a clear command is called in: " + found.join(", ")));
 }

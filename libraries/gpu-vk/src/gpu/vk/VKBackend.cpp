@@ -272,7 +272,8 @@ void VKBackend::clearWholeLayer(VKTexture& target, uint32_t layer) {
     attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     if (attachment.imageView == VK_NULL_HANDLE) {
-        return;   // no such layer: nothing is marked
+        ++_firstContents.marksWithheldNoView;
+        return;   // no such layer, or its view could not be made: nothing is recorded and nothing is marked
     }
     VkRenderingInfo info { VK_STRUCTURE_TYPE_RENDERING_INFO };
     info.renderArea = { { 0, 0 }, target.extent };
@@ -287,6 +288,25 @@ void VKBackend::clearWholeLayer(VKTexture& target, uint32_t layer) {
     _context->beginRendering(_commands, &info);
     _context->endRendering(_commands);
     target.written.mark(layer);
+}
+
+bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count) {
+    if (count == 0 || count > target.layers) {
+        return false;
+    }
+    if (_output.rendering) {
+        endRendering();
+        ++_drawStats.restartsForTextures;
+    }
+    target.toLayout(_commands, (target.aspect & VK_IMAGE_ASPECT_COLOR_BIT) ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                                                           : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    for (uint32_t layer = 0; layer < count; ++layer) {
+        if (!target.written.written(layer)) {
+            clearWholeLayer(target, layer);   // zeros in every aspect; marks the layer when its view was made
+            ++_firstContents.firstClearsAtSample;
+        }
+    }
+    return target.written.written(0, count);
 }
 
 // The target's formats are NOT read here: they are targetFormats()'s (the same answer a draw's pipeline key was built
@@ -395,7 +415,10 @@ bool VKBackend::beginRendering(const Clear& clear) {
             colours[slot].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             colours[slot].clearValue.color = VkClearColorValue {};
         }
-        target->written.mark(layer);
+        // (a null view is skipped by the pass: nothing is written, so nothing is marked)
+        if (!markWhenViewed(target->written, layer, colours[slot].imageView != VK_NULL_HANDLE)) {
+            ++_firstContents.marksWithheldNoView;
+        }
     }
     if (depthTarget) {
         const uint32_t layer = framebuffer->getDepthStencilBufferSubresource();
@@ -413,7 +436,9 @@ bool VKBackend::beginRendering(const Clear& clear) {
                 depth.clearValue.depthStencil = value;
                 stencil.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
                 stencil.clearValue.depthStencil = value;
-                depthTarget->written.mark(layer);
+                if (!markWhenViewed(depthTarget->written, layer, depth.imageView != VK_NULL_HANDLE)) {
+                    ++_firstContents.marksWithheldNoView;
+                }
             }
         }
     }

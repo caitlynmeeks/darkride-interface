@@ -1408,7 +1408,8 @@ void VulkanDisplayPlugin::uncustomize() {
 }
 
 // THE ONE LINE EVERY RUN WRITES when the plugin lets go (diagnostics on or off): the counts that are never
-// expected. Every leg's "pass line 0" is read from it. Present thread (uncustomize).
+// expected. Every leg's "pass line 0" is read from it. Present thread (uncustomize): the thread that records every
+// frame (executeFrame, in present), so the backend's plain counters and its list of names are read with no writer.
 void VulkanDisplayPlugin::sayNeverExpected() {
     if (!_backendReady) {
         return;
@@ -1468,8 +1469,14 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ". WRITES OUTSIDE A PASS: blits " << first.blits << ", resolves " << first.resolves << ", mip generations "
         << first.mipGenerations << " (" << first.mipLevels << " levels), uploads " << gpu::vk::VKTexture::storedStats().made
         << ", clear commands 0 (none in the code: tests/gpu-vk reads the sources); first contents of whole new images: by a pass "
-        << firstWhole.byPass << ", by a copy " << firstWhole.byCopy << " (" << firstWhole.copyBytes << " bytes)"
-        << "; never expected: transfer writes with no barrier before them " << first.writesWithNoBarrier << ", blits refused "
+        << firstWhole.byPass << ", by a copy " << firstWhole.byCopy << " (" << firstWhole.copyBytes << " bytes from the shared zero source or a stand-in's own texel"
+        << ", the longest single recording " << (double)firstWhole.copyNsMax / 1.0e6 << " ms, waited for a later frame " << firstWhole.deferred
+        << "), array or cube layers given their pass clear at their first sample " << first.firstClearsAtSample
+        << ", layers cleared for mips " << first.firstClearsForMips
+        << ", same-layout barriers added before a blit or resolve " << first.sameLayoutBarriersAdded << " (never more than blits + resolves)"
+        << "; never expected: layers not marked written because their view could not be made " << first.marksWithheldNoView
+        << ", layer views not made " << firstWhole.viewsNotMade << ", whole new images over the byte cap " << firstWhole.overCap
+        << ", blits refused "
         << first.blitsRefused << ", blits into an image of several samples " << first.blitsIntoSeveralSamples
         << ", stand-ins not filled " << first.standInsNotMade << ", whole new images left unwritten " << firstWhole.refused
         << ", black frames not written " << view.blackFramesNotWritten
@@ -1937,7 +1944,8 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
         diag.unhandledSaid[command] = unhandled;
     }
     const auto& draws = backend->getDrawStats();
-    // first contents in these 10 s (the backend counts since the start; this function is the present thread's alone)
+    // first contents in these 10 s (the backend counts since the start; this function is the present thread's alone,
+    // and so is the recording: executeFrame runs on it, in present; nothing else writes these counters)
     static gpu::vk::VKBackend::FirstContents firstBefore;
     const gpu::vk::VKBackend::FirstContents& firstNow = backend->getFirstContents();
     const uint64_t firstClears10 = firstNow.firstClears - firstBefore.firstClears;
@@ -1959,6 +1967,16 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
     firstBefore.resolves = firstNow.resolves;
     firstBefore.mipGenerations = firstNow.mipGenerations;
     firstBefore.mipLevels = firstNow.mipLevels;
+    const uint64_t clearsAtSample10 = firstNow.firstClearsAtSample - firstBefore.firstClearsAtSample;
+    firstBefore.firstClearsAtSample = firstNow.firstClearsAtSample;
+    const uint64_t clearsForMips10 = firstNow.firstClearsForMips - firstBefore.firstClearsForMips;
+    firstBefore.firstClearsForMips = firstNow.firstClearsForMips;
+    const uint64_t sameLayout10 = firstNow.sameLayoutBarriersAdded - firstBefore.sameLayoutBarriersAdded;
+    firstBefore.sameLayoutBarriersAdded = firstNow.sameLayoutBarriersAdded;
+    static uint64_t firstCopyBytesBefore = 0;
+    const gpu::vk::FirstContentsCounts firstWholeNow = gpu::vk::firstContentsCounts();
+    const uint64_t firstCopyBytes10 = firstWholeNow.copyBytes - firstCopyBytesBefore;
+    firstCopyBytesBefore = firstWholeNow.copyBytes;
     qCDebug(displayPlugins).nospace() << "Vulkan diag 10s: presents " << diag.presents << " (new frames " << diag.newFrames
         << ", not drawn " << diag.notDrawn << "), wait for the last frame p99 " << diag.waitMs.percentile(0.99f) << " max "
         << diag.waitMs.max() << " ms (found finished already " << diag.waitsFoundDone << ", waited for " << diag.waitsMade
@@ -1973,8 +1991,12 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
         << ", validation errors " << vkutil::validationErrors()
         << ", in these 10 s: targets given their first clear by the backend " << firstClears10 << ", stand-ins for never-drawn samples "
         << standIns10 << ", load-clear passes before a partial copy " << clearsBeforeCopy10 << ", clears inside a pass " << clearsInsidePass10
-        << ", writes outside a pass: blits " << blits10 << ", resolves " << resolves10 << ", mip generations " << mips10 << " ("
+        << ", writes outside a pass: blits " << blits10 << ", resolves " << resolves10 << ", same-layout barriers added "
+        << sameLayout10 << ", mip generations " << mips10 << " ("
         << mipLevels10 << " levels), uploads " << uploads10 << ", clear commands 0"
+        << ", first contents by a copy: " << firstCopyBytes10 << " bytes (the longest single recording since the start "
+        << (double)firstWholeNow.copyNsMax / 1.0e6 << " ms, waited for a later frame since the start " << firstWholeNow.deferred
+        << "), layers cleared at their first sample " << clearsAtSample10 << ", layers cleared for mips " << clearsForMips10
         << ", samples left out of this line " << diag.waitMs.leftOut;
     {
         const gpu::vk::LiveCounts live = gpu::vk::takeLiveCounts();

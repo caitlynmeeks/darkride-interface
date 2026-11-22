@@ -39,6 +39,11 @@ private slots:
     void testTheColourStandInsAreCopied();
     void testTheDepthAndSeveralSampleStandInsGetAPass();
     void testTheCopyCoversEveryLevelLayerAndSlice();
+    // commit 19 (11-21): no mark from a null view; the cut of a zeros copy from the shared source; the frame's allowance
+    void testANullViewLeavesTheLayerUnwritten();
+    void testTheCutWritesEveryTexelOnceWithinTheSource();
+    void testACutThatCannotFitIsRefusedWhole();
+    void testTheFramesAllowanceOfCopyBytes();
     void testNoClearCommandIsLeftInTheSources();
 };
 

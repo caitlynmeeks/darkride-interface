@@ -32,13 +32,24 @@ struct FirstFill {
 };
 // since the start: whole new images given their first contents by passes, by one buffer copy (and its bytes), and
 // images left without because neither way could be recorded (never expected)
+// copyBytes: texel bytes written by copies. copyNsMax: the longest single recording of one (the cut and the copy
+// command; nothing is allocated or filled for zeros). deferred: copies that waited for a later frame (the frame's byte
+// allowance, VKWritten.h). Never expected: overCap (of the refused: more texel bytes than FIRST_COPY_REFUSE_BYTES),
+// viewsNotMade (a layer's attachment view could not be made: VKTexture::layerView).
 struct FirstContentsCounts {
     uint64_t byPass { 0 };
     uint64_t byCopy { 0 };
     uint64_t copyBytes { 0 };
+    uint64_t copyNsMax { 0 };
+    uint64_t deferred { 0 };
     uint64_t refused { 0 };
+    uint64_t overCap { 0 };
+    uint64_t viewsNotMade { 0 };
 };
 FirstContentsCounts firstContentsCounts();
+// The shared zero source (VKWritten.h, ZERO_SOURCE_BYTES): the backend makes it at its start and names it here; null
+// at its end. It must hold zeros in every byte, never be written after, and outlive every recording that names it.
+void setFirstContentsZeroSource(VkBuffer buffer, uint64_t bytes);
 // First contents of a WHOLE new image (every level, every layer and depth slice), recorded into 'commands': the image
 // goes from UNDEFINED to finalLayout with every texel written. The way is VKWritten.h's firstWayFor(the image's usage).
 // 'after' is what must be destroyed once the recording has RUN (the pass's views, or the copy's buffer): the caller
@@ -65,7 +76,9 @@ public:
     // LAB: a colour target a saved frame reads but never draws: its image at real size, every mip and layer, all zeros.
     // Also what a texture gets whose saved frame holds no readable texels (flat, cube or 3D): OpenGL's replay gives it
     // storage of its real shape that is never written
-    static VKTexture* syncCleared(const vkutil::Context& context, const Texture& texture);
+    // deferred (when given): set true when null was handed back ONLY because this frame's allowance of first-contents
+    // copy bytes is used up (live; VKWritten.h): the texture is to be asked for again in a later frame, not refused.
+    static VKTexture* syncCleared(const vkutil::Context& context, const Texture& texture, bool* deferred = nullptr);
     // how many stored textures were given their texels, how many bytes, and how many were refused, since the start
     // (zeroed: no readable texels in the saved frame, so an image of the real shape, all zeros)
     // madeAgain: of the made, a texture made anew from a larger mip that arrived (sync). notYet: asks that found a
@@ -85,7 +98,9 @@ public:
     static void fileNameCheck();
     ~VKTexture() override;
 
-    // the view of one layer (an array's slice, a cube's face), as a framebuffer attachment names it
+    // the view of one layer (an array's slice, a cube's face), as a framebuffer attachment names it. NULL when there
+    // is no such layer or the view could not be made (counted, asked again at the next use): a pass given a null view
+    // writes nothing, so no caller may mark the layer written from it (VKWritten.h, markWhenViewed).
     VkImageView layerView(uint32_t layer);
     // the view a shader samples: of this shape (flat, array, cube, cube array), depth alone for a depth-stencil image;
     // null when the image can't be seen in that shape
@@ -112,7 +127,8 @@ public:
     bool cube { false };
     bool volume { false };   // a 3D image (one layer; read through a 3D view only)
     // a flat texture with no stored texels (syncCleared): until it is first drawn into, a shader reading it gets the
-    // ZEROS stand-in (0, 0, 0, 0), not the unbound unit's black with full alpha
+    // ZEROS stand-in (0, 0, 0, 0), not the unbound unit's black with full alpha. Also set on an object with NO image
+    // whose texture was to be given zeros and was refused or waits for a later frame: the same stand-in answers.
     bool readsZeros { false };
     VkSampleCountFlagBits samples { VK_SAMPLE_COUNT_1_BIT };
     VkImageLayout layout { VK_IMAGE_LAYOUT_UNDEFINED };
@@ -120,12 +136,15 @@ public:
     // of a new object; set by the fill or copy an image is made with, a pass begun with a clear on load over the
     // whole layer, a copy or resolve into the whole layer.
     WrittenLayers written;
-    // may a view of this shape be read: every layer it covers is written (one compare once all are)
-    bool readableAs(VkImageViewType type) const {
-        const uint32_t count = (type == VK_IMAGE_VIEW_TYPE_2D_ARRAY || type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) ? layers
+    // the layers a view of this shape covers
+    uint32_t layersOf(VkImageViewType type) const {
+        return (type == VK_IMAGE_VIEW_TYPE_2D_ARRAY || type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) ? layers
             : type == VK_IMAGE_VIEW_TYPE_CUBE ? 6 : 1;
-        return written.written(0, count);
     }
+    // may a view of this shape be read: every layer it covers is written (one compare once all are)
+    bool readableAs(VkImageViewType type) const { return written.written(0, layersOf(type)); }
+    // its file name was put in the report's list of textures fed a stand-in by their layers (once a texture's object)
+    bool standInNamed { false };
     // a stored texture's first mip in the image (0 = its largest), and the frame it was last looked at for a larger
     // one (VKTexture::sync, live only)
     uint16_t firstMip { 0 };

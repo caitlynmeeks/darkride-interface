@@ -99,6 +99,7 @@ void VKBackend::dropKeptSets() {
 
 static const VkDeviceSize SCRATCH_BYTES = 32 * 1024 * 1024;
 static const VkDeviceSize ZEROS_BYTES = 64 * 1024;
+// (the first-contents zero source is a buffer of its own, VKWritten.h's ZERO_SOURCE_BYTES: a copy's source only)
 
 VKBackend::VKBackend(const vkutil::Context* context) : _context(context), _pipelines(new VKPipelineCache(*context)) {
     // Vulkan's clip depth runs 0..1: the engine's reversed depth then stores what OpenGL stores from -1..1 on the Mac
@@ -137,6 +138,15 @@ VKBackend::VKBackend(const vkutil::Context* context) : _context(context), _pipel
         pool.pPoolSizes = keptSizes;
         ok = ok && vkCreateDescriptorPool(context->device, &pool, nullptr, &_keptPool) == VK_SUCCESS;
     }
+    // The first-contents zero source (VKWritten.h): made once here, zero-filled once, never written again, a copy's
+    // source and nothing else, freed at this backend's end (after the last frame, as the frame's own memory).
+    if (vkutil::createBuffer(*context, ZERO_SOURCE_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::BufferAccess::CPU_WRITES, _zeroSource)
+        && _zeroSource.mapped) {
+        memset(_zeroSource.mapped, 0, ZERO_SOURCE_BYTES);
+        setFirstContentsZeroSource(_zeroSource.buffer, ZERO_SOURCE_BYTES);
+    } else {
+        ok = false;   // without it every zeros copy is refused and counted (the stand-ins answer)
+    }
     if (!ok) {
         qWarning() << "VK backend: its own buffers or descriptor pool could not be made";
     }
@@ -146,6 +156,7 @@ VKBackend::~VKBackend() {
     if (!_context) {
         return;
     }
+    setFirstContentsZeroSource(VK_NULL_HANDLE, 0);   // nothing records a copy from it after this
     if (deviceIsLost()) {
         return;   // a device seen lost is asked nothing, not even a destroy: what it held goes with the process
     }
@@ -174,6 +185,7 @@ VKBackend::~VKBackend() {
     if (_keptPool != VK_NULL_HANDLE) {
         vkDestroyDescriptorPool(device, _keptPool, nullptr);
     }
+    vkutil::destroyBuffer(*_context, _zeroSource);
     vkutil::destroyBuffer(*_context, _zeros);
     vkutil::destroyBuffer(*_context, _scratch);
 }
@@ -703,17 +715,25 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
             }
             const bool isFloat = binding.kind == NumberKind::FLOAT || binding.kind == NumberKind::NONE;
             // (VKWritten.h) a view is read only when every layer it covers was written whole
-            const bool unwrittenLayer = image && image->layout != VK_IMAGE_LAYOUT_UNDEFINED && !image->readableAs(viewTypeOf(binding));
-            if (image && image->layout != VK_IMAGE_LAYOUT_UNDEFINED && !unwrittenLayer && isFloat
+            bool unwrittenLayer = image && image->layout != VK_IMAGE_LAYOUT_UNDEFINED && !image->readableAs(viewTypeOf(binding));
+            const bool fits = image && image->layout != VK_IMAGE_LAYOUT_UNDEFINED && isFloat
                 && (image->samples != VK_SAMPLE_COUNT_1_BIT) == binding.multisampled
-                && (!binding.depth || (image->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))) {
-                bool drawnTo = false;
-                if (output) {
-                    drawnTo = output->getDepthStencilBuffer() == texture;
-                    for (uint32_t slot = 0; slot < Framebuffer::MAX_NUM_RENDER_BUFFERS && !drawnTo; ++slot) {
-                        drawnTo = output->getRenderBuffer(slot) == texture;
-                    }
+                && (!binding.depth || (image->aspect & VK_IMAGE_ASPECT_DEPTH_BIT));
+            bool drawnTo = false;
+            if (fits && output) {
+                drawnTo = output->getDepthStencilBuffer() == texture;
+                for (uint32_t slot = 0; slot < Framebuffer::MAX_NUM_RENDER_BUFFERS && !drawnTo; ++slot) {
+                    drawnTo = output->getRenderBuffer(slot) == texture;
                 }
+            }
+            if (unwrittenLayer && fits && !drawnTo) {
+                // An array or cube drawn a layer at a time, sampled while a layer of it was never drawn (an unused
+                // cookie slot, an inactive cascade): those layers get their pass clear now, once, and the view is
+                // read for real; not a stand-in for the whole array for good (performance, 11-21). Only an image
+                // that can be drawn into ever has an unwritten layer here (every other is written whole when made).
+                unwrittenLayer = !clearUnwrittenLayers(*image, image->layersOf(viewTypeOf(binding)));
+            }
+            if (fits && !unwrittenLayer) {
                 if (drawnTo) {
                     ++_drawStats.feedbackTextures;
                 } else {
@@ -735,9 +755,11 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                 toRead[toReadCount++] = image;
                 ++_drawStats.realTextures;
             } else {
-                // (a texture with no stored texels that nothing has drawn into yet reads as zeros)
-                info.imageView = standInView(binding, image && image->readsZeros
-                                             && (image->layout == VK_IMAGE_LAYOUT_UNDEFINED || unwrittenLayer));
+                // (a texture with no stored texels that nothing has drawn into yet reads as zeros; so does one that
+                // was to be given zeros and has no image: refused, or waiting for a later frame)
+                const VKTexture* const object = image ? image : (texture ? Backend::getGPUObject<VKTexture>(*texture) : nullptr);
+                info.imageView = standInView(binding, object && object->readsZeros
+                                             && (object->layout == VK_IMAGE_LAYOUT_UNDEFINED || unwrittenLayer));
                 info.sampler = samplerFor(Sampler::Desc(), binding.depth);
                 ++_drawStats.standInTextures;
                 ++(!texture ? _drawStats.standInUnset : !image ? _drawStats.standInNoImage
@@ -746,10 +768,14 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                     ++_firstContents.standInsByLayout;
                 } else if (unwrittenLayer) {
                     ++_firstContents.standInsByLayer;
-                    if (_firstContents.standInNames.size() < 8) {
-                        const std::string name = fileNameOnly(texture->source());
-                        if (std::find(_firstContents.standInNames.begin(), _firstContents.standInNames.end(), name) == _firstContents.standInNames.end()) {
-                            _firstContents.standInNames.push_back(name);
+                    if (!image->standInNamed) {
+                        // once a texture's object (one bool at every later bind): no string is built after it
+                        image->standInNamed = true;
+                        if (_firstContents.standInNames.size() < 8) {
+                            const std::string name = fileNameOnly(texture->source());
+                            if (std::find(_firstContents.standInNames.begin(), _firstContents.standInNames.end(), name) == _firstContents.standInNames.end()) {
+                                _firstContents.standInNames.push_back(name);
+                            }
                         }
                     }
                 }
@@ -1312,15 +1338,25 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
             qWarning() << "VK depth resolve not done: from" << source->getName().c_str() << "to" << destination->getName().c_str();
             return false;
         }
+        // both views BEFORE anything is recorded: with either one null the pass would resolve nothing (Vulkan skips
+        // a null attachment), so there is no pass and no mark
+        const VkImageView fromView = from->layerView(source->getDepthStencilBufferSubresource());
+        const VkImageView intoView = into->layerView(destination->getDepthStencilBufferSubresource());
+        if (fromView == VK_NULL_HANDLE || intoView == VK_NULL_HANDLE) {
+            ++_firstContents.marksWithheldNoView;
+            ++_firstContents.blitsRefused;
+            qWarning() << "VK depth resolve not done (a view could not be made): from" << source->getName().c_str() << "to" << destination->getName().c_str();
+            return false;
+        }
         endRendering();
         from->toLayout(_commands, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         into->toLayout(_commands, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         _sets.dirty[1] = true;
         VkRenderingAttachmentInfo depth { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-        depth.imageView = from->layerView(source->getDepthStencilBufferSubresource());
+        depth.imageView = fromView;
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
-        depth.resolveImageView = into->layerView(destination->getDepthStencilBufferSubresource());
+        depth.resolveImageView = intoView;
         depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1333,8 +1369,8 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
         _context->beginRendering(_commands, &info);
         _context->endRendering(_commands);
         // the resolve wrote the pass's whole area, which is the whole layer (the two extents are equal, above), in
-        // every aspect the pass names
-        into->written.mark(destination->getDepthStencilBufferSubresource());
+        // every aspect the pass names (both views were made: tested before the pass)
+        markWhenViewed(into->written, destination->getDepthStencilBufferSubresource(), true);
         // readable at once (see endRendering): the outline's draw reads it while another target is open
         into->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (_logTargets) {
@@ -1378,9 +1414,21 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     }
     sourceImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     if (destinationImage->layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
-        // (the writers list, rows 7 and 8) toLayout records nothing when the layout is already this one: the write
-        // below then has no barrier between it and the write before it. Counted; never expected.
-        ++_firstContents.writesWithNoBarrier;
+        // (the writers list, rows 7 and 8) toLayout records nothing when the layout is already this one, and the
+        // write below would then have no barrier between it and the transfer write before it: two unordered writes
+        // (the laptop's ORDER sitting, 11-22: wrong pictures 47 of 47 without one, clean 46 of 46 with one). So a
+        // barrier of the same layout, ONLY here (toLayout records the barrier in every other case), with narrow
+        // masks: a transfer write before, a transfer write after. NOT YET SHOWN ON THE 780M with these masks (the
+        // sitting's barrier was the lab tool's wide one): a lab pair is owed before the Windows checkbox ships.
+        VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = destinationImage->image;
+        barrier.subresourceRange = { destinationImage->aspect, 0, destinationImage->mips, 0, destinationImage->layers };
+        vkCmdPipelineBarrier(_commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        ++_firstContents.sameLayoutBarriersAdded;
     }
     destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     _sets.dirty[1] = true;
@@ -1440,8 +1488,17 @@ bool VKBackend::do_generateTextureMips(const Batch& batch, size_t paramOffset) {
         return false;   // never drawn into or bound: nothing to copy from
     }
     if (!image->written.all()) {
-        ++_firstContents.readsRefused;
-        return false;   // a layer's level 0 was never written whole: nothing to fill the levels from
+        // A layer nothing has drawn yet (an unused cookie slot, a terrain layer not painted): it gets its pass clear
+        // now, so the levels of the layers that WERE drawn can be filled; refused only when that could not be done
+        // (a pass's clear on load a layer, once a layer: the clear sets its mark; never a clear command)
+        const uint64_t atSampleBefore = _firstContents.firstClearsAtSample;
+        const bool cleared = image->layout != VK_IMAGE_LAYOUT_UNDEFINED && clearUnwrittenLayers(*image, image->layers);
+        _firstContents.firstClearsForMips += _firstContents.firstClearsAtSample - atSampleBefore;
+        _firstContents.firstClearsAtSample = atSampleBefore;
+        if (!cleared) {
+            ++_firstContents.readsRefused;
+            return false;   // a layer's level 0 is not written whole: nothing to fill the levels from
+        }
     }
     endRendering();
     if (!image->generateMips(_commands)) {
