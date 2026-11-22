@@ -18,6 +18,7 @@
 #include <gpu/Texture.h>
 #include <graphics/ShaderConstants.h>
 #include <graphics/Skybox.h>
+#include <model-baker/MeshVertexLayout.h>
 
 #include "render-utils/ShaderConstants.h"
 #include "DeferredLightingEffect.h"
@@ -151,6 +152,35 @@ void BuildPipelinesAhead::run(const RenderContextPointer& renderContext, const I
     if (visit != _shapesAskedVisit && list->seen(gpu::buildahead::Seen::SimpleShapes)) {
         GeometryCache::askSimpleShapePipelinesAhead(*list);
         _shapesAskedVisit = visit;
+    }
+    // THE PLAIN MODEL'S TRIO, asked ONCE A PROCESS, in this job's first frame (so before the first arrival's gate,
+    // and the hold covers them): the pipelines a static model with normals and one set of texture coordinates draws
+    // with: forward opaque, forward translucent, and the shadow passes'. Why fixed: the interface's own overlay
+    // models (the controllers' and the teleport's) always come, made by scripts that start at the arrival, often
+    // just after the gate, where their first draws built these three (the laptop's round 17). The format is the
+    // model baker's own function for every mesh (MeshVertexLayout.h), so it cannot drift from a built mesh's; the
+    // keys are the ones ModelMeshPartPayload::setShapeKey and askAhead give such a part. An engine constant: no
+    // world, script or file has a word in it. Marked to be kept over a world change (a first arrival that is
+    // left before they were built); once built, the backend keeps the pipelines with their programs.
+    // A model with another layout (vertex colours, a second set of coordinates, a normal map's key) asks its own
+    // pairs when its parts are made, as before. From the second frame on: one bool read.
+    if (!_plainModelAsked && list->hasRoom()) {
+        _plainModelAsked = true;
+        gpu::Offset stride = 0;
+        gpu::buildahead::Pair pair;
+        pair.format = baker::plainStaticMeshFormat(stride);
+        pair.strides[0] = (uint16_t)stride;
+        pair.primitive = gpu::TRIANGLES;
+        pair.byShapeKey = true;
+        pair.keptOverVisits = true;
+        pair.target = gpu::buildahead::Target::Forward;
+        pair.shapeKeyBits = (uint32_t)render::ShapeKey::Builder().withMaterial().build()._flags.to_ulong();
+        list->ask(pair);
+        pair.shapeKeyBits = (uint32_t)render::ShapeKey::Builder().withTranslucent().withMaterial().build()._flags.to_ulong();
+        list->ask(pair);
+        pair.target = gpu::buildahead::Target::Shadow;
+        pair.shapeKeyBits = (uint32_t)render::ShapeKey::Builder().build()._flags.to_ulong();
+        list->ask(pair);
     }
     size_t max = 0;
     switch (gpu::buildahead::drainStep(*list, max)) {

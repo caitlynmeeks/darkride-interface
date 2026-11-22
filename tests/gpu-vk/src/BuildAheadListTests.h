@@ -46,6 +46,12 @@ private slots:
     void testNewVisitLetsGoOfEverythingAndLeavesTheRideFlag();
     void testCloseLetsGoOfEverythingAndRefusesEveryLaterAsk();
     void testAKindSeenStaysSeenOverANewVisitUntilTheEnd();
+    void testAWorldChangeCarriesOnlyMarkedPairsThatAreNotDone();
+    void testACarriedPairRidesOneWorldChangeUnlessAskedAgain();
+    void testOneMoreMarkedPairThanTheCapKeepsTheCapInsideTheVisitsCount();
+    void testAnEqualMarkedAskMarksThePairTheListHolds();
+    void testTheHoldsTargetIncludesCarriedPairs();
+    void testAStoppedOrClosedListCarriesNothing();
     void testTheHoldDoesNotBeginWithNothingOpenNoDrainAStopOrAPassedCeiling();
     void testTheHoldWaitsForThePairsAskedBeforeItBeganAndNoOthers();
     void testTheHoldEndsAtTheGatesCeilingItsOwnCeilingOrAStop();
