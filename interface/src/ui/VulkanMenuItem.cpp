@@ -80,9 +80,25 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
 // name (ApplicationStartup: set<AudioScriptingInterface, scripting::Audio>), so it is asked for by that name and
 // cast; asked for as scripting::Audio there is none. With no such object (never so once the app has started) only
 // the loss's own mute is known.
-static bool mutedByChoice() {
+static bool mutedByChoice(bool* found = nullptr) {
     const auto audio = qSharedPointerDynamicCast<scripting::Audio>(DependencyManager::get<AudioScriptingInterface>());
+    if (found) {
+        *found = !audio.isNull();
+    }
     return audio && audio->isMuted();
+}
+
+// A closing dialog as it is shown: the microphone's state and the unsaved scripts are read from the app's own
+// objects now. The one place they are asked for, so the check at the start (install) runs the very lookups a loss
+// will run. muted: by the person's own choice, or for this run by the loss's handler (which leaves that choice alone).
+static vulkannotice::Dialog closingDialog(const vulkannotice::Dialog& dialog, bool* muted = nullptr,
+                                          bool* audioFound = nullptr) {
+    const bool isMuted = mutedByChoice(audioFound) || graphics::vulkanNotices()->microphoneMutedForThisRun();
+    if (muted) {
+        *muted = isMuted;
+    }
+    return vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(dialog, isMuted),
+                                            quitcheck::unsavedScriptNames());
 }
 
 void addItem(QAction* action) {
@@ -114,6 +130,17 @@ void install() {
     // the run's notices, from the start: a loss with nothing listening closes the app with no dialog
     listenTo(graphics::vulkanNotices());
 
+    // THE CLOSING DIALOG'S CHECK, once at each start: its text is made here from the app's real objects, with no
+    // window, so an object it cannot find is said in the log at the start and not met at a loss. One fixed line.
+    bool audioFound = false;
+    const vulkannotice::Dialog made = closingDialog(vulkannotice::pictureLostDialog(), nullptr, &audioFound);
+    if (audioFound && !made.body.isEmpty()) {
+        qCDebug(interfaceapp) << "Vulkan notice: closing dialog check: ok";
+    } else {
+        qCWarning(interfaceapp) << "Vulkan notice: closing dialog check: FAILED:"
+                                << (audioFound ? "no text was made" : "the audio object was not found");
+    }
+
     const graphics::BackendStartNotice notice = graphics::backendStartNotice();
     if (notice.kind == graphics::BackendStartNotice::Kind::None) {
         return;
@@ -131,13 +158,14 @@ void listenTo(graphics::VulkanNotices* notices) {
         showLine,
         [](const vulkannotice::Dialog& dialog, const QString& details) {
             // the one button closes Darkride; so does closing the dialog any other way. The microphone's state and
-            // the unsaved scripts are read now, as the dialog is made; the terrain still waiting is saved first, as
-            // at any quit
-            // muted by the person's own choice, or for this run by the loss's handler (which leaves that choice alone)
-            const bool muted = mutedByChoice() || graphics::vulkanNotices()->microphoneMutedForThisRun();
-            showDialog(vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(dialog, muted),
-                                                        quitcheck::unsavedScriptNames()), details,
-                       []() { quitcheck::closeAfterSaving(graphics::exitAfterLoss); });
+            // the unsaved scripts are read now, as the dialog is made (closingDialog); the terrain still waiting is
+            // saved first, as at any quit
+            bool muted = false;
+            const vulkannotice::Dialog closing = closingDialog(dialog, &muted);
+            // which microphone sentence the dialog carries, for a test to compare with what the loss's handler
+            // did: one of two fixed words, nothing else (written before the dialog's own line)
+            qCDebug(interfaceapp) << "Vulkan notice: microphone sentence:" << (muted ? "muted" : "on");
+            showDialog(closing, details, []() { quitcheck::closeAfterSaving(graphics::exitAfterLoss); });
         },
         qApp);
     listener->listenTo(notices);
