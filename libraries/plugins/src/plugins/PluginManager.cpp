@@ -252,7 +252,8 @@ DisplayPluginList PluginManager::getAllDisplayPlugins() {
             }
         }
         if (!listThem) {
-            qCInfo(plugins) << "Display plugins: the loaded libraries' display plugins are left out of the list:"
+            // (a debug line: an application may turn its info lines off, and a test row looks for this one)
+            qCDebug(plugins) << "Display plugins: the loaded libraries' display plugins are left out of the list:"
                             << _displayPluginNamesLeftOut;
         }
         for (auto plugin : _displayPlugins) {

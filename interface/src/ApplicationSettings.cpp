@@ -114,7 +114,7 @@ void Application::setAwayStateWhenFocusLostInVREnabled(bool enabled) {
 // is kept and the same start would otherwise say it every time. With OpenGL: one test, and one read of the flag.
 // Start-up only, main thread.
 static void noteHeadsetPassedOver() {
-    // (under private/: a script's Settings.setValue passes every key but those, and this one must stay the app's)
+    // (private/: no world's script may change it)
     static const QString BANNER_SHOWN_SETTING_NAME = "private/headsetPassedOverBannerShown";
     if (!gpu::backendChoice().makeDisplayPlugins) {
         Setting::Handle<bool> shown { BANNER_SHOWN_SETTING_NAME, false };
