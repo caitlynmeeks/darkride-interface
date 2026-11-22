@@ -114,6 +114,8 @@ const char* const LOSS_LINE_PREFIX = "Vulkan view: PICTURE LOST at";
 // a START whose device stopped answering (VulkanView::lost while _inStart): its own fixed first words, once
 const char* const FAILED_START_LINE_PREFIX = "Vulkan view: THE START'S DEVICE STOPPED ANSWERING at";
 const char* const CAUSE_DEVICE = "DEVICE LOST";
+// a frame the GPU did not take (the submit failed with a result other than a lost device): the run ends the same way
+const char* const CAUSE_REFUSED = "FRAME REFUSED";
 
 void pictureLost(gpu::ViewLoss::Kind kind, const char* place, const char* cause, int result) {
     if (!gpu::vk::noteDeviceLost()) {
@@ -238,7 +240,7 @@ private:
     // a call answered "device lost", or a wait for the whole device or a fence's reset failed. In a run: the loss
     // (pictureLost). Inside start(): the start's own outcome, which sets no flag of the run and tells no listener.
     // Either way the caller RETURNS at once and asks the device nothing more.
-    void lost(const char* place, VkResult result);
+    void lost(const char* place, VkResult result, const char* cause = CAUSE_DEVICE);
     float waitForLastFrameLocked();
     void windowGoing();
     void windowCame(QWindow* window);
@@ -336,7 +338,7 @@ bool VulkanView::makeAcquireSemaphore() {
     return true;
 }
 
-void VulkanView::lost(const char* place, VkResult result) {
+void VulkanView::lost(const char* place, VkResult result, const char* cause) {
     if (_inStart) {
         // ITEM 7: the view never started, so this is not a loss of the run: no flag, no listener. Said once, with
         // its own fixed first words; start() fails, destroys nothing more and waits for nothing again.
@@ -349,7 +351,7 @@ void VulkanView::lost(const char* place, VkResult result) {
         }
         return;
     }
-    pictureLost(gpu::ViewLoss::Kind::GpuLost, place, CAUSE_DEVICE, (int)result);
+    pictureLost(gpu::ViewLoss::Kind::GpuLost, place, cause, (int)result);
 }
 
 bool VulkanView::start(QWindow* window, gpu::ViewWindowHooks& hooks, std::string& error) {
@@ -918,17 +920,25 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
     const int64_t afterSubmit = steadyNs();
     lastSubmitUs = (uint32_t)((afterSubmit - submitStart) / 1000);
     lastPresentCallUs = 0;
-    if (submitted == VK_ERROR_DEVICE_LOST) {
-        // not "a frame could not be handed to the GPU" (the else below: its line, its count and a new swapchain are
-        // for a device that still answers): the loss is said by lost(), nothing more is asked, the lock is let go
-        lost("the frame's hand-over to the GPU", submitted);
+    if (submitted != VK_SUCCESS) {
+        // THE FAILED-SUBMIT RULE (security's MUST, 11-22): a frame that was not handed over ends the Vulkan run the
+        // way a lost device does, whatever the result (a lost device, no memory, a recording that did not end). Its
+        // recording already marked layers written, gave images their first contents and moved layouts in this
+        // process's own records, and NONE of those commands ran: a later frame would read images that were never
+        // written. So nothing is tried again and no swapchain is made again: the loss is said by lost() (one line,
+        // one call to the app, which unticks the setting and closes with its dialog), nothing more is asked of the
+        // GPU, the lock is let go. Counted too when the device still answers ("frames not handed over").
+        if (submitted != VK_ERROR_DEVICE_LOST) {
+            ++submitFailures;
+        }
+        lost("the frame's hand-over to the GPU", submitted, submitted == VK_ERROR_DEVICE_LOST ? CAUSE_DEVICE : CAUSE_REFUSED);
         lastHandOverLost = true;
         _readbackTaken = false;
         _readbackWanted = false;
         _mutex.unlock();
         return lastSubmitUs;
     }
-    if (submitted == VK_SUCCESS) {
+    {
         _frameInFlight = true;
         _inFlightFrame = frameNumber;
         _lastHandedOverFrame = frameNumber;
@@ -960,18 +970,6 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
             _swapchainStale = true;
             _retryAfterNs = 0;
         }
-    } else {
-        // The frame was NEVER handed over: it is not in flight, its number is never noted finished, and nothing
-        // of it ran on the GPU. The image taken is not given back and the semaphore it was taken with still holds
-        // its signal: the swapchain is made again and the semaphore anew (dropSwapchain, after the device wait).
-        if (submitFailures++ == 0) {
-            qCWarning(displayPlugins) << "Vulkan view: a frame could not be handed to the GPU (submit =" << (int)submitted
-                                      << "); said once and counted; the swapchain is made again";
-        }
-        _readbackTaken = false;
-        _acquiredSpent = true;
-        _swapchainStale = true;
-        _retryAfterNs = 0;
     }
     _readbackWanted = false;
     _mutex.unlock();
