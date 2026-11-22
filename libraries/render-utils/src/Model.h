@@ -124,6 +124,16 @@ public:
     // the switch between this model and an impostor card that stands in for it at a distance (ImpostorSwitch,
     // IMPOSTORS.md 2.4): the parts ask it per view whether to draw; null, the usual case, draws them always
     const std::shared_ptr<ImpostorSwitch>& getImpostorSwitch() const { return _impostorSwitch; }
+
+    // PIPELINE BUILD-AHEAD, "own content" (entry 57; gpu/BuildAhead.h): this model is the client's own, one that
+    // lives on over a world change. Its parts copy the word when they are made (ModelMeshPartPayload's
+    // constructor, nowhere else) and then mark the pairs they ask ahead to be kept over one world change, and ask
+    // an opaque key's translucent twin. It can only be set, by the one who makes the model, before the model has
+    // parts: ONE caller, MySkeletonModel's constructor (the own avatar's model). Not a property, not invokable, not
+    // a slot, not on a Config, not in the Graphics script API, never copied from one Model to another: nothing a
+    // script, a world or a file writes reaches it. With a backend that does not build ahead it is never read.
+    void setOwnContent() { _ownContent = true; }
+    bool isOwnContent() const { return _ownContent; }
     void setImpostorSwitch(const std::shared_ptr<ImpostorSwitch>& impostorSwitch, const render::ScenePointer& scene);
 
     // the automatic LODs of each render item (mesh part, AUTOMATIC-LODS.md): its triangles in full and at each level,
@@ -551,6 +561,7 @@ protected:
     bool shouldInvalidatePayloadShapeKey(int meshIndex);
 
     uint64_t _created;
+    bool _ownContent { false };   // setOwnContent(), above
 
 private:
     float _loadingPriority { 0.0f };

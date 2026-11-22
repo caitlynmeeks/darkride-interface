@@ -610,6 +610,7 @@ void BuildAheadListTests::testTheCountsTextSaysEveryCount() {
             "found kept 0", "refused 0", "refused by the drain 0", "held for the budget 0", "held with no frame recorded 0",
             "for no ticket of the list 0", "handed again after no answer 0", "drain frames held for a ride 0", "visits 0",
             "into this visit 0", "since the start 0", "let go past the cap of 24: 0",
+            "own content's translucent twins asked 0",
             "tokens 8", "a ride in view yes", "the world presented no", "the main view's drain job named NO and ran NO" }) {
         QVERIFY2(before.find(words) != std::string::npos, words);
     }
@@ -619,6 +620,10 @@ void BuildAheadListTests::testTheCountsTextSaysEveryCount() {
     const std::string after = text(list.counts());
     QVERIFY(after.find("the main view's drain job named NO and ran yes") != std::string::npos);
     QVERIFY(after.find("STOPPED") != std::string::npos);
+    list.noteTwinAsked();
+    list.noteTwinAsked();
+    QCOMPARE(list.counts().twinsAsked, uint64_t(2));
+    QVERIFY(text(list.counts()).find("own content's translucent twins asked 2") != std::string::npos);
 }
 
 void BuildAheadListTests::testTheDrainHasOneOwnerSetOnce() {

@@ -349,6 +349,7 @@ Counts List::counts() const {
     counts.done = (uint32_t)_done.size();
     counts.noRoom = _noRoom.load(std::memory_order_relaxed);
     counts.heldForARide = _heldForARide.load(std::memory_order_relaxed);
+    counts.twinsAsked = _twinsAsked.load(std::memory_order_relaxed);
     counts.tokens = _budget.tokens();
     counts.rideInView = rideInView();
     counts.presented = presented();
@@ -368,7 +369,7 @@ std::string gpu::buildahead::text(const Counts& c) {
         + "; handed again after no answer " + n(c.handedAgain) + ", drain frames held for a ride " + n(c.heldForARide)
         + ", visits " + n(c.visits) + " (pairs carried over unbuilt: into this visit " + n(c.carriedOver)
         + ", since the start " + n(c.carriedOverEver) + ", let go past the cap of " + n(MAX_KEPT_OVER_A_VISIT) + ": "
-        + n(c.pastTheKeptCap) + "), tokens " + n(c.tokens) + ", a ride in view " + (c.rideInView ? "yes" : "no")
+        + n(c.pastTheKeptCap) + "; own content's translucent twins asked " + n(c.twinsAsked) + "), tokens " + n(c.tokens) + ", a ride in view " + (c.rideInView ? "yes" : "no")
         + ", the world presented " + (c.presented ? "yes" : "no") + ", the main view's drain job named "
         + (c.drainOwner ? "yes" : "NO") + " and ran "
         + (c.drainSeen ? "yes" : "NO") + (c.stopped ? ", STOPPED (the device was lost)" : "");
