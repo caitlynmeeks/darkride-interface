@@ -294,19 +294,31 @@ bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count) {
     if (count == 0 || count > target.layers) {
         return false;
     }
-    // At most one try a frame an image (performance, 11-22): when a layer's view cannot be made nothing is marked,
-    // and without this every later bind of the texture would end the open pass and ask for the view again, a pass
-    // split per draw. The stand-in answers until a later frame's try.
-    if (target.clearTriedAtFrame == frameNumber()) {
+    // After a try in which a layer's view could not be made, the next try waits CLEAR_RETRY_FRAMES frames
+    // (performance, 11-22): nothing is marked by such a try, and without the wait every later bind of the texture
+    // would end the open pass and ask the driver for the view again, a pass split per draw. The stand-in answers
+    // meanwhile. In a tool frameNumber() never moves, so there one failed try means never again in that run: the
+    // stand-in answers to its end (it fails safe).
+    // What the unwritten layers and their smaller levels hold meanwhile: whatever the image's memory held when it
+    // was made, and nothing reads it: a view covering an unwritten layer is answered by the stand-in, and a mip fill
+    // from one is refused and counted (do_generateTextureMips).
+    static const uint64_t CLEAR_RETRY_FRAMES = 30;
+    if (target.clearTriedAtFrame != UINT64_MAX && frameNumber() - target.clearTriedAtFrame < CLEAR_RETRY_FRAMES) {
         return false;
     }
-    // The views first: the open pass is ended and the layout moved ONLY when a clear will be recorded.
+    // The views first: the open pass is ended and the layout moved ONLY when a clear will be recorded. Each layer's
+    // answer is kept for the loop below (layerView does not keep a view that could not be made, so asking twice
+    // would ask the driver twice): a bit a layer for the first 64, and a layer past them is asked again there.
     bool anyView = false, everyView = true;
+    uint64_t viewMade = 0;
     for (uint32_t layer = 0; layer < count; ++layer) {
         if (!target.written.written(layer)) {
             const bool made = target.layerView(layer) != VK_NULL_HANDLE;
             anyView = anyView || made;
             everyView = everyView && made;
+            if (made && layer < 64) {
+                viewMade |= uint64_t(1) << layer;
+            }
         }
     }
     if (!everyView) {
@@ -319,11 +331,13 @@ bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count) {
     if (_output.rendering) {
         endRendering();
         ++_drawStats.restartsForTextures;
+        ++_firstContents.passesRestartedForTextures;
     }
     target.toLayout(_commands, (target.aspect & VK_IMAGE_ASPECT_COLOR_BIT) ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
                                                                            : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     for (uint32_t layer = 0; layer < count; ++layer) {
-        if (!target.written.written(layer) && target.layerView(layer) != VK_NULL_HANDLE) {
+        const bool made = layer < 64 ? (viewMade >> layer) & 1u : target.layerView(layer) != VK_NULL_HANDLE;
+        if (!target.written.written(layer) && made) {
             clearWholeLayer(target, layer);   // zeros in every aspect; marks the layer
             if (target.written.written(layer)) {
                 ++_firstContents.firstClearsAtSample;   // counted only when the clear was recorded

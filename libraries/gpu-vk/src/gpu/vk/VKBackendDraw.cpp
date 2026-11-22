@@ -797,6 +797,7 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                 if (_output.rendering) {
                     endRendering();
                     ++_drawStats.restartsForTextures;
+                    ++_firstContents.passesRestartedForTextures;
                 }
                 toRead[i]->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }

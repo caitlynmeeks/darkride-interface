@@ -1471,6 +1471,7 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", the longest single recording " << (double)firstWhole.copyNsMax / 1.0e6 << " ms, waited for a later frame " << firstWhole.deferred
         << "), array or cube layers given their pass clear at their first sample " << first.firstClearsAtSample
         << ", layers cleared for mips " << first.firstClearsForMips
+        << ", passes ended and begun again so a texture could be read " << first.passesRestartedForTextures
         << ", same-layout barriers added before a blit or resolve " << first.sameLayoutBarriersAdded << " (never more than blits + resolves)"
         << "; never expected: layers not marked written because their view could not be made " << first.marksWithheldNoView
         << ", layer views not made " << firstWhole.viewsNotMade << ", whole new images over the byte cap " << firstWhole.overCap
@@ -1969,6 +1970,8 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
     firstBefore.firstClearsAtSample = firstNow.firstClearsAtSample;
     const uint64_t clearsForMips10 = firstNow.firstClearsForMips - firstBefore.firstClearsForMips;
     firstBefore.firstClearsForMips = firstNow.firstClearsForMips;
+    const uint64_t passRestarts10 = firstNow.passesRestartedForTextures - firstBefore.passesRestartedForTextures;
+    firstBefore.passesRestartedForTextures = firstNow.passesRestartedForTextures;
     const uint64_t sameLayout10 = firstNow.sameLayoutBarriersAdded - firstBefore.sameLayoutBarriersAdded;
     firstBefore.sameLayoutBarriersAdded = firstNow.sameLayoutBarriersAdded;
     static uint64_t firstCopyBytesBefore = 0;
@@ -1995,6 +1998,7 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
         << ", first contents by a copy: " << firstCopyBytes10 << " bytes (the longest single recording since the start "
         << (double)firstWholeNow.copyNsMax / 1.0e6 << " ms, waited for a later frame since the start " << firstWholeNow.deferred
         << "), layers cleared at their first sample " << clearsAtSample10 << ", layers cleared for mips " << clearsForMips10
+        << ", passes ended and begun again so a texture could be read " << passRestarts10
         << ", samples left out of this line " << diag.waitMs.leftOut;
     {
         const gpu::vk::LiveCounts live = gpu::vk::takeLiveCounts();

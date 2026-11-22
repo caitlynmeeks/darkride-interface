@@ -149,7 +149,7 @@ public:
     // its file name was put in the report's list of textures fed a stand-in by their layers (once a texture's object)
     bool standInNamed { false };
     // the frame in which a clear of its unwritten layers was tried and a layer's view could not be made
-    // (VKBackend::clearUnwrittenLayers: one try a frame, the stand-in answers meanwhile)
+    // (VKBackend::clearUnwrittenLayers: the next try waits 30 frames, the stand-in answers meanwhile)
     uint64_t clearTriedAtFrame { UINT64_MAX };   // (no frame: a tool counts none, and frame 0 must not read as tried)
     // a stored texture's first mip in the image (0 = its largest), and the frame it was last looked at for a larger
     // one (VKTexture::sync, live only)

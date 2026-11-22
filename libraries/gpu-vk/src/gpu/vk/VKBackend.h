@@ -162,6 +162,10 @@ public:
         // never expected: a layer NOT marked written because its attachment view could not be made (the pass wrote
         // nothing to it)
         uint64_t marksWithheldNoView { 0 };
+        // passes ended and begun again so a texture could be read (a bound image moved to the read layout, or a
+        // layer given its clear at its first sample, while a pass was open): each one splits a pass in two. Since the
+        // start; DrawStats::restartsForTextures is the same count for one frame.
+        uint64_t passesRestartedForTextures { 0 };
         std::vector<std::string> standInNames;   // the first 8 textures fed a stand-in by their layers, file name alone
     };
     const FirstContents& getFirstContents() const { return _firstContents; }
