@@ -294,6 +294,28 @@ bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count) {
     if (count == 0 || count > target.layers) {
         return false;
     }
+    // At most one try a frame an image (performance, 11-22): when a layer's view cannot be made nothing is marked,
+    // and without this every later bind of the texture would end the open pass and ask for the view again, a pass
+    // split per draw. The stand-in answers until a later frame's try.
+    if (target.clearTriedAtFrame == frameNumber()) {
+        return false;
+    }
+    // The views first: the open pass is ended and the layout moved ONLY when a clear will be recorded.
+    bool anyView = false, everyView = true;
+    for (uint32_t layer = 0; layer < count; ++layer) {
+        if (!target.written.written(layer)) {
+            const bool made = target.layerView(layer) != VK_NULL_HANDLE;
+            anyView = anyView || made;
+            everyView = everyView && made;
+        }
+    }
+    if (!everyView) {
+        target.clearTriedAtFrame = frameNumber();
+        ++_firstContents.marksWithheldNoView;
+    }
+    if (!anyView) {
+        return false;
+    }
     if (_output.rendering) {
         endRendering();
         ++_drawStats.restartsForTextures;
@@ -301,9 +323,11 @@ bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count) {
     target.toLayout(_commands, (target.aspect & VK_IMAGE_ASPECT_COLOR_BIT) ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
                                                                            : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     for (uint32_t layer = 0; layer < count; ++layer) {
-        if (!target.written.written(layer)) {
-            clearWholeLayer(target, layer);   // zeros in every aspect; marks the layer when its view was made
-            ++_firstContents.firstClearsAtSample;
+        if (!target.written.written(layer) && target.layerView(layer) != VK_NULL_HANDLE) {
+            clearWholeLayer(target, layer);   // zeros in every aspect; marks the layer
+            if (target.written.written(layer)) {
+                ++_firstContents.firstClearsAtSample;   // counted only when the clear was recorded
+            }
         }
     }
     return target.written.written(0, count);

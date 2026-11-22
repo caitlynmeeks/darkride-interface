@@ -1011,7 +1011,16 @@ VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture&
     uint64_t copyBytes = 0;
     if (!noTexelsTextureAttachmentUse(isCube, isVolume)) {
         copyBytes = firstCopyBytes(info.extent.width, info.extent.height, info.extent.depth, info.mipLevels, info.arrayLayers, plainTexelBytes(format));
-        if (isLive() && copyBytes != 0 && copyBytes <= FIRST_COPY_REFUSE_BYTES) {
+        if (copyBytes == 0 || copyBytes > FIRST_COPY_REFUSE_BYTES) {
+            // no plain texel size, or over the refuse line: refused HERE, before an image is made for nothing
+            // (the same two tests and counts as recordFirstContents, which such a texture now never reaches)
+            if (copyBytes != 0) {
+                ++_firstOverCap;
+            }
+            ++_firstRefused;
+            return nullptr;
+        }
+        if (isLive()) {
             if (_firstCopyFrame != frameNumber()) {
                 _firstCopyFrame = frameNumber();
                 _firstCopyFrameBytes = 0;

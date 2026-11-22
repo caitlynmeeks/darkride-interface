@@ -49,6 +49,9 @@ struct FirstContentsCounts {
 FirstContentsCounts firstContentsCounts();
 // The shared zero source (VKWritten.h, ZERO_SOURCE_BYTES): the backend makes it at its start and names it here; null
 // at its end. It must hold zeros in every byte, never be written after, and outlive every recording that names it.
+// THE NAME IS THE PROCESS'S (one device is live in a process, as VKLive.h's frame number and trash): a second
+// backend's end un-names the first's source (zeros copies are then refused and counted: it fails safe). If two
+// devices are ever live at once the name must move to the context.
 void setFirstContentsZeroSource(VkBuffer buffer, uint64_t bytes);
 // First contents of a WHOLE new image (every level, every layer and depth slice), recorded into 'commands': the image
 // goes from UNDEFINED to finalLayout with every texel written. The way is VKWritten.h's firstWayFor(the image's usage).
@@ -145,6 +148,9 @@ public:
     bool readableAs(VkImageViewType type) const { return written.written(0, layersOf(type)); }
     // its file name was put in the report's list of textures fed a stand-in by their layers (once a texture's object)
     bool standInNamed { false };
+    // the frame in which a clear of its unwritten layers was tried and a layer's view could not be made
+    // (VKBackend::clearUnwrittenLayers: one try a frame, the stand-in answers meanwhile)
+    uint64_t clearTriedAtFrame { UINT64_MAX };   // (no frame: a tool counts none, and frame 0 must not read as tried)
     // a stored texture's first mip in the image (0 = its largest), and the frame it was last looked at for a larger
     // one (VKTexture::sync, live only)
     uint16_t firstMip { 0 };
