@@ -96,7 +96,7 @@ void HttpRequestObject::send(const QVariant& data) {
                     refuse(reason);
                 }
             }, Qt::QueuedConnection);
-        }, _worldIsLocal);
+        }, _place);
     }
     if (!_async && _readyState != DONE) {
         // the script's queued callbacks run while it waits: a world's script's wait ends when its engine stops or its
@@ -214,7 +214,7 @@ void HttpRequestObject::doSend() {
         }, Qt::QueuedConnection);
         return;
     }
-    _byHand = _ruled && ScriptNetworkPolicy::applies(_origin, _worldIsLocal);
+    _byHand = _ruled && ScriptNetworkPolicy::applies(_origin, _place);
     QNetworkRequest request = _request;
     request.setUrl(_hopUrl);
     if (_byHand) {
@@ -342,7 +342,7 @@ void HttpRequestObject::followRedirect(int status) {
         }
         _decision = decision;
         doSend();
-    }, _worldIsLocal);
+    }, _place);
 }
 
 void HttpRequestObject::abort() {
@@ -404,7 +404,7 @@ HttpRequestFactory::HttpRequestFactory(ScriptEngine* engine) : QObject(engine), 
 HttpRequestObject* HttpRequestFactory::createRequest(const QString& origin) {
     auto request = new HttpRequestObject(this);
     if (_engine) {
-        request->setOrigin(_engine->ruledOrigin(_engine->verifiedScriptOrigin(origin)), _engine->networkRuled(), _engine->worldIsLocal());
+        request->setOrigin(_engine->ruledOrigin(_engine->verifiedScriptOrigin(origin)), _engine->networkRuled(), _engine->worldPlace());
         request->setWorldScript(_engine->holdsWorldRules() || _engine->isEntityServerScript());
         QPointer<ScriptEngine> engine(_engine);
         request->setLogger([engine](const QString& line) {

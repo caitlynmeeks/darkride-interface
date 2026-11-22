@@ -66,10 +66,10 @@ public:
     void setTimeout(int timeout) { _timeout = timeout; }
     /// Where the script that makes this request came from, and whether the network rule for a script's own requests
     /// (ScriptNetworkPolicy) holds here (a person's client); set by the factory.
-    void setOrigin(const QUrl& origin, bool ruled, bool worldIsLocal) {
+    void setOrigin(const QUrl& origin, bool ruled, ScriptNetworkPolicy::Place place) {
         _origin = origin;
         _ruled = ruled;
-        _worldIsLocal = worldIsLocal;
+        _place = place;
     }
     /// Whether the requesting script is a world's (an entity script, an avatar's, a server entity script): it never
     /// reads a file: address, whatever its world; set by the factory.
@@ -139,7 +139,8 @@ private:
     QTimer _timer;
     QUrl _origin;
     bool _ruled { false };
-    bool _worldIsLocal { false };   // the world the script is judged in (ScriptEngine::worldIsLocal), when it made the request
+    // the place of the world the script is judged in (ScriptEngine::worldPlace), when it made the request
+    ScriptNetworkPolicy::Place _place { ScriptNetworkPolicy::Place::Remote };
     bool _worldScript { false };    // a world's script: no file: address, whatever its world
     bool _deciding { false };    // the network rule is still judging (a name lookup)
     // a ruled request goes to the address the rule checked, each hop judged again: the hop's address by its name, the

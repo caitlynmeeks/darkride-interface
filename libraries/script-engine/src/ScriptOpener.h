@@ -33,6 +33,8 @@
 #include <QtCore/QUrl>
 #include <QtCore/QUuid>
 
+#include <ScriptNetworkPolicy.h>
+
 class ScriptOpener {
 public:
     /// Which script of the entity: its script (the one every visitor runs) or its serverScripts.
@@ -69,10 +71,10 @@ public:
     /// The judgement of a field's value before any fetch, on its own: where it lives and whether it may be opened in
     /// a world that is local (served from this machine or its network, or loaded from a file here) or from the
     /// network. A written-in value comes back with its text; a fetchable address with its url and no problem.
-    static Opened judge(const QString& value, bool worldIsLocal);
+    static Opened judge(const QString& value, ScriptNetworkPolicy::Place place);
 
 private:
-    static void fetch(const Opened& judged, bool worldIsLocal, QObject* context, Callback callback);
+    static void fetch(const Opened& judged, ScriptNetworkPolicy::Place place, QObject* context, Callback callback);
 };
 
 #endif // hifi_ScriptOpener_h

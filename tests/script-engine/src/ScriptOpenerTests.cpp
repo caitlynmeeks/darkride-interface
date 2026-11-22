@@ -16,8 +16,9 @@ QTEST_MAIN(ScriptOpenerTests)
 
 namespace {
 
-const bool FROM_THE_NETWORK = false;
-const bool LOCAL_WORLD = true;
+const ScriptNetworkPolicy::Place FROM_THE_NETWORK = ScriptNetworkPolicy::Place::Remote;
+const ScriptNetworkPolicy::Place TRUSTED_COMPUTERS_WORLD = ScriptNetworkPolicy::Place::TrustedLan;
+const ScriptNetworkPolicy::Place LOCAL_WORLD = ScriptNetworkPolicy::Place::ThisComputer;
 
 const QString CODE = "(function() {\n    this.preload = function() {};\n})";
 
@@ -35,7 +36,7 @@ void ScriptOpenerTests::testIsAddress() {
 }
 
 void ScriptOpenerTests::testCodeIsWrittenIn() {
-    for (bool local : { FROM_THE_NETWORK, LOCAL_WORLD }) {
+    for (ScriptNetworkPolicy::Place local : { FROM_THE_NETWORK, TRUSTED_COMPUTERS_WORLD, LOCAL_WORLD }) {
         const auto opened = ScriptOpener::judge(CODE, local);
         QVERIFY(opened.ok());
         QCOMPARE(opened.where, ScriptOpener::WRITTEN_IN);
@@ -55,7 +56,7 @@ void ScriptOpenerTests::testCodeIsWrittenIn() {
 
 void ScriptOpenerTests::testFileOnThisComputerRefused() {
     // in a world from the network and in a local one alike (a world file could name any file here)
-    for (bool local : { FROM_THE_NETWORK, LOCAL_WORLD }) {
+    for (ScriptNetworkPolicy::Place local : { FROM_THE_NETWORK, TRUSTED_COMPUTERS_WORLD, LOCAL_WORLD }) {
         const auto opened = ScriptOpener::judge("file:///Users/me/.ssh/id_rsa", local);
         QVERIFY(!opened.ok());
         QCOMPARE(opened.where, ScriptOpener::LOCAL_FILE);
@@ -68,7 +69,7 @@ void ScriptOpenerTests::testFileOnThisComputerRefused() {
 }
 
 void ScriptOpenerTests::testWebAndWorldFilesOpen() {
-    for (bool local : { FROM_THE_NETWORK, LOCAL_WORLD }) {
+    for (ScriptNetworkPolicy::Place local : { FROM_THE_NETWORK, TRUSTED_COMPUTERS_WORLD, LOCAL_WORLD }) {
         const auto web = ScriptOpener::judge("https://cdn.example.com/scripts/door.js", local);
         QVERIFY2(web.ok(), qPrintable(web.problem));
         QCOMPARE(web.where, ScriptOpener::WEB);
@@ -111,6 +112,15 @@ void ScriptOpenerTests::testPrivateAddressByTheWorld() {
         const auto allowed = ScriptOpener::judge(address, LOCAL_WORLD);
         QVERIFY2(allowed.ok(), qPrintable(address + ": " + allowed.problem));
     }
+    // a world on a trusted computer of the network is a world from the network here: with no computer on the list
+    // (this test sets none), every one of these is refused
+    if (ScriptNetworkPolicy::lanWorldAllowList().isEmpty()) {
+        for (const QString& address : privateAddresses) {
+            const auto refused = ScriptOpener::judge(address, TRUSTED_COMPUTERS_WORLD);
+            QVERIFY2(!refused.ok(), qPrintable(address));
+            QVERIFY2(refused.problem.contains("world from the network"), qPrintable(refused.problem));
+        }
+    }
     // a public name is judged by its addresses when the request goes out, not here
     const auto name = ScriptOpener::judge("https://scripts.example.org/door.js", FROM_THE_NETWORK);
     QVERIFY(name.ok());
@@ -128,7 +138,7 @@ void ScriptOpenerTests::testOtherSchemesCantOpen() {
         "data:text/javascript,alert(1)",
     };
     for (const QString& value : others) {
-        for (bool local : { FROM_THE_NETWORK, LOCAL_WORLD }) {
+        for (ScriptNetworkPolicy::Place local : { FROM_THE_NETWORK, TRUSTED_COMPUTERS_WORLD, LOCAL_WORLD }) {
             const auto opened = ScriptOpener::judge(value, local);
             QVERIFY2(!opened.ok(), qPrintable(value));
             QVERIFY2(opened.where.isEmpty(), qPrintable(value));

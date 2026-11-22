@@ -14,6 +14,7 @@
 
 #include <mutex>
 #include <ResourceCache.h>
+#include <ScriptNetworkPolicy.h>
 
 using contentAvailableCallback = std::function<void(const QString& scriptOrURL, const QString& contents, bool isURL, bool contentAvailable, const QString& status)>;
 /// The bytes of a script as fetched (a WebAssembly module); `success` false with the status when they could not be.
@@ -36,7 +37,7 @@ public:
     // a ruled script's download (ScriptCache::ruleFetch): its retries are ruled too
     bool ruled { false };
     QUrl ruleOrigin;
-    bool ruleWorldIsLocal { false };
+    ScriptNetworkPolicy::Place rulePlace { ScriptNetworkPolicy::Place::Remote };
     /// The rule this download runs under, as one key (ScriptCache::ruleKey); empty for a download under no rule.
     QString ruleKey() const;
     // ruled callers that may not join this download (it runs under no rule, or under another): each gets its own
@@ -45,7 +46,7 @@ public:
         contentAvailableCallback content;
         bytesAvailableCallback bytes;
         QUrl origin;
-        bool worldIsLocal { false };
+        ScriptNetworkPolicy::Place place { ScriptNetworkPolicy::Place::Remote };
     };
     std::vector<RuledWaiter> ruledWaiters { };
 };
@@ -79,13 +80,15 @@ public:
     /// address it goes to, and the rule holds for the cache too: a ruled fetch takes a cached copy only when that copy
     /// was fetched under the same rule, and never joins a download under no rule or another one; otherwise it makes
     /// its own ruled download.
-    void ruleFetch(const QUrl& url, const QUrl& origin, bool worldIsLocal);
-    /// A rule as one key, "origin|local" or "origin|remote": what a cached copy records and a ruled fetch asks for.
-    static QString ruleKey(const QUrl& origin, bool worldIsLocal);
+    void ruleFetch(const QUrl& url, const QUrl& origin, ScriptNetworkPolicy::Place place);
+    /// A rule as one key, the origin and the place's word (ScriptNetworkPolicy::placeKey: "origin|local",
+    /// "origin|lan", "origin|remote"): what a cached copy records and a ruled fetch asks for, made here and nowhere
+    /// else.
+    static QString ruleKey(const QUrl& origin, ScriptNetworkPolicy::Place place);
 
 private:
     void applyRule(ResourceRequest* request, const QUrl& url);
-    struct FetchRule { QUrl origin; bool worldIsLocal; };
+    struct FetchRule { QUrl origin; ScriptNetworkPolicy::Place place; };
     QHash<QUrl, FetchRule> _fetchRules;   // under _containerLock
     void scriptContentAvailable(int maxRetries); // new version
     void request(const QUrl& url, contentAvailableCallback contentAvailable, bytesAvailableCallback bytesAvailable, bool forceDownload, int maxRetries);

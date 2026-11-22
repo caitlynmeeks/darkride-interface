@@ -18,6 +18,7 @@
 #include <cstdint>
 
 #include "ByteRange.h"
+#include "ScriptNetworkPolicy.h"
 
 const QString STAT_ATP_REQUEST_STARTED = "StartedATPRequest";
 const QString STAT_HTTP_REQUEST_STARTED = "StartedHTTPRequest";
@@ -109,8 +110,8 @@ public:
     void setCacheEnabled(bool value) { _cacheEnabled = value; }
     void setByteRange(ByteRange byteRange) { _byteRange = byteRange; }
     /// The download is a script's own request, held to the network rule (ScriptNetworkPolicy) by this origin and
-    /// world: an HTTP download then judges each address it goes to and connects only to the checked one.
-    void setNetworkRule(const QUrl& origin, bool worldIsLocal) { _ruled = true; _ruleOrigin = origin; _ruleWorldIsLocal = worldIsLocal; }
+    /// world's place: an HTTP download then judges each address it goes to and connects only to the checked one.
+    void setNetworkRule(const QUrl& origin, ScriptNetworkPolicy::Place place) { _ruled = true; _ruleOrigin = origin; _rulePlace = place; }
     bool isNetworkRuled() const { return _ruled; }
     // A web request that may reach only Darkride's own content hosts (NetworkingConstants::isOurContentHost): the
     // first address and every redirect judged by it, besides the network rule, which it needs (set either first)
@@ -139,7 +140,7 @@ protected:
     bool _cacheEnabled { true };
     bool _ruled { false };
     QUrl _ruleOrigin;
-    bool _ruleWorldIsLocal { false };
+    ScriptNetworkPolicy::Place _rulePlace { ScriptNetworkPolicy::Place::Remote };
     bool _ourHostsOnly { false };
     bool _loadedFromCache { false };
     bool _usedLogin { false };

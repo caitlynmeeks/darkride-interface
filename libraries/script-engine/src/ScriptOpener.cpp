@@ -53,7 +53,7 @@ bool ScriptOpener::isAddress(const QString& value) {
     return !trimmed.isEmpty() && !trimmed.contains('\n') && !QUrl(trimmed).scheme().isEmpty();
 }
 
-ScriptOpener::Opened ScriptOpener::judge(const QString& value, bool worldIsLocal) {
+ScriptOpener::Opened ScriptOpener::judge(const QString& value, ScriptNetworkPolicy::Place place) {
     Opened opened;
     const QString trimmed = value.trimmed();
     if (!isAddress(trimmed)) {
@@ -85,7 +85,7 @@ ScriptOpener::Opened ScriptOpener::judge(const QString& value, bool worldIsLocal
         return opened;
     }
     // the world's rule, before any request goes out; a name is looked up by the request itself, under the same rule
-    const ScriptNetworkPolicy::Decision decision = ScriptNetworkPolicy::check(url, ENTITIES_ORIGIN, worldIsLocal);
+    const ScriptNetworkPolicy::Decision decision = ScriptNetworkPolicy::check(url, ENTITIES_ORIGIN, place);
     if (!decision.allowed && !decision.needsLookup) {
         qCDebug(scriptengine) << "ScriptOpener: not opened," << decision.reason << shown(url);
         opened.problem = "This script's address is one a world from the network may not reach.";
@@ -131,16 +131,16 @@ void ScriptOpener::open(const QUuid& entityId, const QString& which, QObject* co
             value = resources->normalizeURL(QUrl(value.trimmed())).toString();
         }
     }
-    const bool worldIsLocal = ScriptNetworkPolicy::isWorldLocal();
-    opened = judge(value, worldIsLocal);
+    const ScriptNetworkPolicy::Place place = ScriptNetworkPolicy::worldPlace();
+    opened = judge(value, place);
     if (!opened.ok() || opened.where == WRITTEN_IN) {
         callback(opened);
         return;
     }
-    fetch(opened, worldIsLocal, context, std::move(callback));
+    fetch(opened, place, context, std::move(callback));
 }
 
-void ScriptOpener::fetch(const Opened& judged, bool worldIsLocal, QObject* context, Callback callback) {
+void ScriptOpener::fetch(const Opened& judged, ScriptNetworkPolicy::Place place, QObject* context, Callback callback) {
     // the opener's own request, not the script cache's: a copy the cache holds, or a download already running for the
     // same address, may have been fetched by a script the rule doesn't hold (the person's own, a local world's) and
     // would come back here with no hop judged (security, 17:4x and 17:5x 11-07). This one is ruled as the entities
@@ -155,7 +155,7 @@ void ScriptOpener::fetch(const Opened& judged, bool worldIsLocal, QObject* conte
         callback(opened);
         return;
     }
-    request->setNetworkRule(ENTITIES_ORIGIN, worldIsLocal);
+    request->setNetworkRule(ENTITIES_ORIGIN, place);
     request->setCacheEnabled(false);
 
     // one answer, the first of the download and the time limit, on the context's thread, only while the context lives

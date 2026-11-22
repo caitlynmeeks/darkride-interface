@@ -111,7 +111,7 @@ void ScriptCache::request(const QUrl& url, contentAvailableCallback contentAvail
     // So the rule judges every fetch, cached or shared, not only a fresh download
     const auto pendingRule = _fetchRules.find(url);
     const bool ruledCaller = pendingRule != _fetchRules.end();
-    const QString callerKey = ruledCaller ? ruleKey(pendingRule->origin, pendingRule->worldIsLocal) : QString();
+    const QString callerKey = ruledCaller ? ruleKey(pendingRule->origin, pendingRule->place) : QString();
     if (_scriptCache.contains(url) && !forceDownload) {
         auto entry = _scriptCache[url];
         if (url.isLocalFile() || url.scheme().isEmpty()) {
@@ -152,7 +152,7 @@ void ScriptCache::request(const QUrl& url, contentAvailableCallback contentAvail
             // starts when the running one ends (scriptContentAvailable)
             // each waiter keeps its own rule: two callers under different rules each re-fetch under their own
             scriptRequest.ruledWaiters.push_back(
-                ScriptRequest::RuledWaiter { contentAvailable, bytesAvailable, pendingRule->origin, pendingRule->worldIsLocal });
+                ScriptRequest::RuledWaiter { contentAvailable, bytesAvailable, pendingRule->origin, pendingRule->place });
             _fetchRules.erase(pendingRule);
             lock.unlock();
             qCDebug(scriptengine) << "Already downloading script, and a ruled fetch waits for its own download of:"
@@ -280,7 +280,7 @@ void ScriptCache::scriptContentAvailable(int maxRetries) {
                             Lock lock(_containerLock);
                             if (_activeScriptRequests.contains(url) && _activeScriptRequests[url].ruled) {
                                 const ScriptRequest& record = _activeScriptRequests[url];
-                                request->setNetworkRule(record.ruleOrigin, record.ruleWorldIsLocal);
+                                request->setNetworkRule(record.ruleOrigin, record.rulePlace);
                             }
                         }
                         Q_ASSERT(request);
@@ -326,24 +326,24 @@ void ScriptCache::scriptContentAvailable(int maxRetries) {
         // the copy just cached (fetched under no rule, or another) isn't theirs to take; callers under one rule share
         // the ruled download the first of them starts, callers under another rule wait for their own in turn
         for (const ScriptRequest::RuledWaiter& waiter : ruledWaiters) {
-            ruleFetch(url, waiter.origin, waiter.worldIsLocal);
+            ruleFetch(url, waiter.origin, waiter.place);
             request(url, waiter.content, waiter.bytes, false, maxRetries);
         }
     }
 }
 
 QString ScriptRequest::ruleKey() const {
-    return ruled ? ScriptCache::ruleKey(ruleOrigin, ruleWorldIsLocal) : QString();
+    return ruled ? ScriptCache::ruleKey(ruleOrigin, rulePlace) : QString();
 }
 
-QString ScriptCache::ruleKey(const QUrl& origin, bool worldIsLocal) {
-    return origin.toString() + (worldIsLocal ? "|local" : "|remote");
+QString ScriptCache::ruleKey(const QUrl& origin, ScriptNetworkPolicy::Place place) {
+    return origin.toString() + "|" + ScriptNetworkPolicy::placeKey(place);
 }
 
-void ScriptCache::ruleFetch(const QUrl& unnormalizedURL, const QUrl& origin, bool worldIsLocal) {
+void ScriptCache::ruleFetch(const QUrl& unnormalizedURL, const QUrl& origin, ScriptNetworkPolicy::Place place) {
     const QUrl url = DependencyManager::get<ResourceManager>()->normalizeURL(unnormalizedURL);
     Lock lock(_containerLock);
-    _fetchRules[url] = FetchRule { origin, worldIsLocal };
+    _fetchRules[url] = FetchRule { origin, place };
 }
 
 void ScriptCache::applyRule(ResourceRequest* request, const QUrl& url) {
@@ -354,13 +354,13 @@ void ScriptCache::applyRule(ResourceRequest* request, const QUrl& url) {
         return;
     }
     if (request) {
-        request->setNetworkRule(found->origin, found->worldIsLocal);
+        request->setNetworkRule(found->origin, found->place);
     }
     if (_activeScriptRequests.contains(url)) {
         auto& scriptRequest = _activeScriptRequests[url];
         scriptRequest.ruled = true;
         scriptRequest.ruleOrigin = found->origin;
-        scriptRequest.ruleWorldIsLocal = found->worldIsLocal;
+        scriptRequest.rulePlace = found->place;
     }
     _fetchRules.erase(found);
 }

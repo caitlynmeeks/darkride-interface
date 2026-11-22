@@ -67,7 +67,7 @@ void FileResourceRequest::doSend() {
 
     // a script's own download held to the network rule (setNetworkRule) reads no file of this machine but the app's
     // own scripts, however the address came to name one (a mapped prefix included)
-    const bool ruledAway = _ruled && ScriptNetworkPolicy::applies(_ruleOrigin, _ruleWorldIsLocal) &&
+    const bool ruledAway = _ruled && ScriptNetworkPolicy::applies(_ruleOrigin, _rulePlace) &&
                            !ScriptNetworkPolicy::isAppScript(_url);
     if (ruledAway) {
         qCWarning(networking).noquote() << ScriptNetworkPolicy::refusalLine(_ruleOrigin, _url, "not a web address (file)");

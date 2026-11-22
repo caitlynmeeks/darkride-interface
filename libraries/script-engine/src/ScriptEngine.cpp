@@ -267,42 +267,57 @@ QUrl ScriptEngine::currentScriptOrigin() const {
     return url;
 }
 
-bool ScriptEngine::entityScriptsMayBeLocal() const {
+ScriptNetworkPolicy::Place ScriptEngine::entityWorldPlace() const {
+    using Place = ScriptNetworkPolicy::Place;
     if (_context != ENTITY_CLIENT_SCRIPT) {
-        return false;
+        return Place::Remote;
     }
     // decided by the world the engine serves, never by anything a script passes
     QMutexLocker locker(&_worldPlaceLock);
-    if (_worldPlace == WorldPlace::NotLocal) {
-        return false;
+    if (_worldPlace == WorldPlace::Over) {
+        return Place::Remote;
     }
     const ScriptNetworkPolicy::World world = ScriptNetworkPolicy::world();
     if (worldWasLeft() || !_worldEpochRead || !world.readable || world.epoch != _worldEpoch) {
-        _worldPlace = WorldPlace::NotLocal;   // its world is over: for good
-        return false;
+        _worldPlace = WorldPlace::Over;   // its world is over: for good
+        return Place::Remote;
     }
     if (world.connection == 0) {
-        return false;   // no world known yet: nothing is kept
+        return Place::Remote;   // no world known yet: nothing is kept
     }
     if (_worldPlace == WorldPlace::NotJudged) {
         _worldConnection = world.connection;
-        _worldPlace = world.local ? WorldPlace::Local : WorldPlace::NotLocal;
+        _worldPlace = WorldPlace::Served;
+        _servedPlace = world.place;
     } else if (world.connection != _worldConnection) {
-        _worldPlace = WorldPlace::NotLocal;   // another connection than the one it was judged under
+        _worldPlace = WorldPlace::Over;   // another connection than the one it was judged under
+        return Place::Remote;
+    } else if (static_cast<int>(world.place) < static_cast<int>(_servedPlace)) {
+        _servedPlace = world.place;   // the lowest place this connection has had; never back up
     }
-    return _worldPlace == WorldPlace::Local;
+    return _servedPlace;
 }
 
-bool ScriptEngine::worldIsLocal() const {
+bool ScriptEngine::entityScriptsMayBeLocal() const {
+    return entityWorldPlace() == ScriptNetworkPolicy::Place::ThisComputer;
+}
+
+ScriptNetworkPolicy::Place ScriptEngine::worldPlace() const {
     if (!isClientSide() || _heldToNetworkWorld || runsWornScripts()) {
-        return false;   // a server is in no world of a visitor's; an avatar's scripts are judged as from elsewhere
+        // a server is in no world of a visitor's; an avatar's scripts are judged as from elsewhere
+        return ScriptNetworkPolicy::Place::Remote;
     }
-    return _context == ENTITY_CLIENT_SCRIPT ? entityScriptsMayBeLocal() : ScriptNetworkPolicy::isWorldLocal();
+    return _context == ENTITY_CLIENT_SCRIPT ? entityWorldPlace() : ScriptNetworkPolicy::worldPlace();
 }
 
 QUrl ScriptEngine::ruledOrigin(const QUrl& origin) const {
     if (runsWornScripts() && ScriptNetworkPolicy::isLocalOrigin(origin)) {
         return QUrl("about:avatar");
+    }
+    if (_context == ENTITY_CLIENT_SCRIPT && ScriptNetworkPolicy::isLocalOrigin(origin) && !entityScriptsMayBeLocal()) {
+        // in a world that isn't this computer's, an entity script is the world's wherever it was loaded from (an
+        // address of the network included): judged as the engine's own, as effectiveSandbox does for its sandbox
+        return QUrl("about:Entities");
     }
     if (isClientSide() || !ScriptNetworkPolicy::isLocalOrigin(origin)) {
         return origin;
@@ -340,9 +355,9 @@ QString ScriptEngine::entityScriptRefusal(const QString& entityScript) const {
         return "this world reconnected after its scripts started, so its files on this machine weren't loaded. Reload "
                "the world's content (or visit it again) to run them.";
     }
-    const QString hint = ScriptNetworkPolicy::untrustedLanWorldHint();
-    return QString("a file of this machine, in a world that isn't served from it or from a computer of your network you "
-                   "trust") + (hint.isEmpty() ? QString() : ". " + hint);
+    // no line about trusting the world's computer: a trusted computer's world loads no file of this machine either
+    return "a file of this machine, in a world that isn't served from this machine. A world on another computer loads "
+           "its scripts from web addresses or its own asset server";
 }
 
 QString ScriptEngine::ruleEntityScriptFetch(const QString& entityScript) {
@@ -358,11 +373,11 @@ QString ScriptEngine::ruleEntityScriptFetch(const QString& entityScript) {
         return QString();   // one of the app's own scripts (qrc, or a file in its scripts folder) is no request
     }
     const QUrl origin(isClientSide() ? "about:Entities" : "about:entity-server");
-    const ScriptNetworkPolicy::Decision decision = ScriptNetworkPolicy::check(url, origin, worldIsLocal());
+    const ScriptNetworkPolicy::Decision decision = ScriptNetworkPolicy::check(url, origin, worldPlace());
     if (!decision.allowed && !decision.needsLookup) {
         return decision.reason;
     }
-    DependencyManager::get<ScriptCache>()->ruleFetch(url, origin, worldIsLocal());
+    DependencyManager::get<ScriptCache>()->ruleFetch(url, origin, worldPlace());
     return QString();
 }
 

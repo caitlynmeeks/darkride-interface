@@ -2040,7 +2040,7 @@ QVariantMap WasmScriptEngine::resolveInclude(const QString& file, const QString&
         // the network rule for a script's own requests: an include's download is a request too
         const QUrl origin = ruledOrigin(sandbox.isEmpty() ? currentScriptOrigin() : sandbox);
         QString reason;
-        if (!ScriptNetworkPolicy::decideBlocking(thisURL, origin, reason, worldIsLocal())) {
+        if (!ScriptNetworkPolicy::decideBlocking(thisURL, origin, reason, worldPlace())) {
             result["reason"] = ScriptNetworkPolicy::refusalLine(origin, thisURL, reason);
             return result;
         }
@@ -2119,7 +2119,7 @@ QVariantMap WasmScriptEngine::resolveModule(const QString& moduleId, const QStri
         // back to the script as data)
         const QUrl origin = ruledOrigin(sandbox.isEmpty() ? currentScriptOrigin() : sandbox);
         QString reason;
-        if (!ScriptNetworkPolicy::decideBlocking(url, origin, reason, worldIsLocal())) {
+        if (!ScriptNetworkPolicy::decideBlocking(url, origin, reason, worldPlace())) {
             scriptWarningMessage(ScriptNetworkPolicy::refusalLine(origin, url, reason));
             return fail("Refused: " + reason);
         }
@@ -2162,7 +2162,7 @@ QVariantMap WasmScriptEngine::fetchScript(const QString& url, bool forceDownload
     // one of the app's own scripts (canonical, inside its scripts folder) is no request to the network
     const bool appScript = target.isLocalFile() && ScriptNetworkPolicy::isAppScript(target);
     if (reason.isEmpty() && networkRuled() && !appScript &&
-        !ScriptNetworkPolicy::decideBlocking(target, ruledOrigin(origin), reason, worldIsLocal())) {
+        !ScriptNetworkPolicy::decideBlocking(target, ruledOrigin(origin), reason, worldPlace())) {
         // the network rule for a script's own requests
     }
     if (!reason.isEmpty()) {
@@ -2176,7 +2176,7 @@ QVariantMap WasmScriptEngine::fetchScript(const QString& url, bool forceDownload
     }
     if (networkRuled() && !appScript) {
         // the download goes to the address judged (each hop judged again)
-        scriptCache->ruleFetch(target, ruledOrigin(origin), worldIsLocal());
+        scriptCache->ruleFetch(target, ruledOrigin(origin), worldPlace());
     }
     BatchLoader* loader = new BatchLoader(QList<QUrl>({ QUrl(url) }));
     connect(loader, &BatchLoader::finished, this, [this, url, result](const QMap<QUrl, QString>& data, const QMap<QUrl, QString>& status) {

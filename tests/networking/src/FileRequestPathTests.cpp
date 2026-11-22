@@ -98,11 +98,11 @@ void FileRequestPathTests::aPathStaysRefusedToANetworkScript() {
     // a script from the network names a file here: refused as written, and as the engine reads it after normalizing
     const QUrl origin("https://cdn.example.com/x.js");
     for (const QString& address : { QString("/etc/hosts"), QString("//server/share/x.json"), QString("c:/x.json") }) {
-        QVERIFY2(!ScriptNetworkPolicy::check(QUrl(address), origin, false).allowed, qPrintable(address));
-        QVERIFY2(!ScriptNetworkPolicy::check(normalized(address), origin, false).allowed, qPrintable(address));
+        QVERIFY2(!ScriptNetworkPolicy::check(QUrl(address), origin, ScriptNetworkPolicy::Place::Remote).allowed, qPrintable(address));
+        QVERIFY2(!ScriptNetworkPolicy::check(normalized(address), origin, ScriptNetworkPolicy::Place::Remote).allowed, qPrintable(address));
     }
     // the same address from a script of this computer keeps it
-    QVERIFY(ScriptNetworkPolicy::check(normalized("/etc/hosts"), QUrl("file:///Users/someone/x.js"), false).allowed);
+    QVERIFY(ScriptNetworkPolicy::check(normalized("/etc/hosts"), QUrl("file:///Users/someone/x.js"), ScriptNetworkPolicy::Place::Remote).allowed);
 }
 
 void FileRequestPathTests::inStepWithContentAddresses() {
@@ -130,9 +130,9 @@ void FileRequestPathTests::appResources() {
     const QUrl origin("https://cdn.example.com/x.js");
     for (const QString& address : { QString("/~/../x"), QString("/~/%2e%2e/x"), QString("/~/..%2fx") }) {
         QVERIFY2(ContentAddresses::isOnThisComputer(address), qPrintable(address));
-        QVERIFY2(!ScriptNetworkPolicy::check(QUrl(address), origin, false).allowed, qPrintable(address));
-        QVERIFY2(!ScriptNetworkPolicy::check(normalized(address), origin, false).allowed, qPrintable(address));
+        QVERIFY2(!ScriptNetworkPolicy::check(QUrl(address), origin, ScriptNetworkPolicy::Place::Remote).allowed, qPrintable(address));
+        QVERIFY2(!ScriptNetworkPolicy::check(normalized(address), origin, ScriptNetworkPolicy::Place::Remote).allowed, qPrintable(address));
     }
     // and a network script reaches no file at all, the app's resources included
-    QVERIFY(!ScriptNetworkPolicy::check(normalized("/~/scripts/x.json"), origin, false).allowed);
+    QVERIFY(!ScriptNetworkPolicy::check(normalized("/~/scripts/x.json"), origin, ScriptNetworkPolicy::Place::Remote).allowed);
 }

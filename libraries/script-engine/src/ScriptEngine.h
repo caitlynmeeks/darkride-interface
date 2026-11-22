@@ -28,6 +28,7 @@
 #include <AvatarData.h>
 #include <AvatarHashMap.h>
 #include <LimitedNodeList.h>
+#include <ScriptNetworkPolicy.h>
 #include <EntityItemID.h>
 #include <EntitiesScriptEngineProvider.h>
 #include <EntityScriptUtils.h>
@@ -150,17 +151,21 @@ public:
     /// running): the claim counts only when the engine loaded such a script itself; otherwise the engine's own
     /// answer.
     virtual QUrl verifiedScriptOrigin(const QString& claimed) const { Q_UNUSED(claimed); return currentScriptOrigin(); }
-    /// Whether this engine's entity scripts may count as local: an entities engine on a client whose world is local
-    /// (ScriptNetworkPolicy::isWorldLocal: this computer, a file here, or a computer of the network the person
-    /// trusts), with the strict switch off. Answered once for the engine's life (an engine serves one world; the next
-    /// world gets a new engine): at its first ask while its world is known, and "no" from then on once its world was
-    /// left or its connection ended. Before its world is known the answer is "no", and nothing is kept.
+    /// The place of the world a client's entities engine serves (ScriptNetworkPolicy::Place), with the strict switch
+    /// off. Judged at its first ask while its world is known and held one way for the engine's life (an engine serves
+    /// one world; the next world gets a new engine): the lowest place its connection has had, and Remote from then on
+    /// once its world was left or its connection ended. Before its world is known the answer is Remote, and nothing
+    /// is kept. Remote for every other engine.
+    ScriptNetworkPolicy::Place entityWorldPlace() const;
+    /// Whether this engine's entity scripts may count as local, files of this machine included: only an entities
+    /// engine whose world is this computer's (entityWorldPlace() == Place::ThisComputer). A world on a trusted
+    /// computer of the network is not.
     bool entityScriptsMayBeLocal() const;
-    /// Whether the world this engine's scripts are judged in is local, for the network rule: a client's entities engine
-    /// goes by its own world, held one way (entityScriptsMayBeLocal); an engine that runs an avatar's scripts is in no
-    /// local world, whatever world the wearer is in (runsWornScripts); any other engine goes by the world the client
-    /// is in now.
-    bool worldIsLocal() const;
+    /// The place of the world this engine's scripts are judged in, for the network rule: a client's entities engine
+    /// goes by its own world, held one way (entityWorldPlace); an engine that runs an avatar's scripts is in no world
+    /// of the visitor's, whatever world the wearer is in (runsWornScripts: Remote); any other engine goes by the
+    /// world the client is in now.
+    ScriptNetworkPolicy::Place worldPlace() const;
     /// Why this engine's own script didn't load, as one fixed word (the reason ScriptEngines::scriptLoadError gives):
     /// "signed-out", "not-found", "refused", "no-answer", "not-a-script" or "other". Set just before
     /// errorLoadingScript is emitted; empty until then.
@@ -502,7 +507,7 @@ public:
     bool holdsWorldRules() const { return _context == ENTITY_CLIENT_SCRIPT || (_context == CLIENT_SCRIPT && _worldId != 0); }
     /// Whether this engine runs an avatar's scripts: a client script engine given a world id before it runs, by its
     /// maker (the app), never by a script. The network rule holds such scripts as scripts from elsewhere in every
-    /// world: they come with content the visitor wears, not from the visitor and not from the world (worldIsLocal,
+    /// world: they come with content the visitor wears, not from the visitor and not from the world (worldPlace,
     /// ruledOrigin). The app's building tools run the same way and are held so already (holdToNetworkWorldRules).
     bool runsWornScripts() const { return _context == CLIENT_SCRIPT && _worldId != 0; }
     /// Whether the world this engine runs the scripts of was left (ScriptCaller::retireWorld): its scripts' calls are
@@ -761,13 +766,14 @@ protected:
     bool _isInitialized { false };
     mutable QReadWriteLock _entityScriptsLock { QReadWriteLock::Recursive };
     QHash<EntityItemID, EntityScriptDetails> _entityScripts;
-    // entityScriptsMayBeLocal's answer, given once: the engine belongs to the connections' epoch it was made in, and to
-    // the first connection it asks under
+    // entityWorldPlace's answer: the engine belongs to the connections' epoch it was made in, and to the first
+    // connection it asks under; Served holds _servedPlace, which only ever goes down
     // Lock order: _worldPlaceLock first, then (inside ScriptNetworkPolicy::world) the domain handler's connection lock;
     // never take _worldPlaceLock while holding the handler's.
-    enum class WorldPlace { NotJudged, Local, NotLocal };
+    enum class WorldPlace { NotJudged, Served, Over };
     mutable QMutex _worldPlaceLock;
     mutable WorldPlace _worldPlace { WorldPlace::NotJudged };
+    mutable ScriptNetworkPolicy::Place _servedPlace { ScriptNetworkPolicy::Place::Remote };
     mutable quint64 _worldConnection { 0 };
     bool _worldEpochRead { false };
     quint64 _worldEpoch { 0 };
