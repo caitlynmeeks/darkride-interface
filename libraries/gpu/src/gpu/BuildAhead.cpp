@@ -262,7 +262,9 @@ void List::letGo(bool closing) {
         done.swap(_done);
         _added = 0;
         _open.store(0, std::memory_order_relaxed);
-        _seen.store(0, std::memory_order_relaxed);
+        if (closing) {
+            _seen.store(0, std::memory_order_relaxed);   // a new visit keeps the kinds seen (BuildAhead.h, Seen)
+        }
         if (closing) {
             _closed.store(true, std::memory_order_relaxed);
         } else if (!_closed.load(std::memory_order_relaxed)) {
@@ -337,6 +339,41 @@ Drain gpu::buildahead::drainStep(const List& list, size_t& max) {
     }
     max = presented ? (list.tokens() > 0 ? TAKE_WHEN_PRESENTED : 0) : TAKE_WHILE_LOADING;
     return Drain::Take;
+}
+
+// ---- the hold ----
+
+bool ArrivalHold::ready(const List& list, bool gateCeilingPassed, int64_t nowNs) {
+    if (_ended) {
+        return true;
+    }
+    if (!_began) {
+        if (!list.anythingOpen() || list.stopped() || !list.drainSeen() || gateCeilingPassed) {
+            return true;   // nothing to wait for, or nothing that would ever end the wait: no hold begins
+        }
+        const Counts counts = list.counts();
+        _began = true;
+        _beganNs = nowNs;
+        _target = counts.done + counts.waiting + counts.handed;   // every pair added in this visit so far
+        _addedAtBegin = counts.added;
+        _builtAtBegin = counts.built;
+        _summary = Summary();
+        _summary.held = true;
+        return false;
+    }
+    const Counts counts = list.counts();
+    const uint32_t left = counts.done < _target ? _target - counts.done : 0;
+    const bool ceiling = gateCeilingPassed || nowNs - _beganNs >= OWN_CEILING_NS || list.stopped();
+    if (left != 0 && !ceiling) {
+        return false;
+    }
+    _ended = true;
+    _summary.atCeiling = left != 0;
+    _summary.ms = (double)(nowNs - _beganNs) / 1000000.0;
+    _summary.built = counts.built >= _builtAtBegin ? counts.built - _builtAtBegin : 0;
+    _summary.left = left;
+    _summary.askedAfter = counts.added >= _addedAtBegin ? counts.added - _addedAtBegin : 0;
+    return true;
 }
 
 // ---- the process's one list ----

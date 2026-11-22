@@ -97,6 +97,10 @@ struct Pair {
 // thread may look up, so the object cannot ask where it is made: making one only notes its kind (List::noteSeen),
 // and the drain job, on the render thread, asks the kind's fixed pairs once a world visit. A FIXED set named here
 // by the engine, one bit each in one word: never an index, a count or a name from a world.
+// A kind seen once STAYS seen until close(): a new visit does not clear it. Why: objects that outlive a world
+// change (the interface's own local Shapes, an avatar's) are not made again, so their note would be lost and
+// their kind never asked in the new world (physics, 11-22). The price: a kind seen in an earlier world is asked
+// once in every later visit, two lookups and two asks, whether or not the new world has one.
 enum class Seen : uint32_t {
     SimpleShapes = 1u << 0,   // a Shape entity (the simple pipeline's instanced solid draw)
 };
@@ -185,9 +189,7 @@ public:
     Asked ask(const Pair& pair);
     // Content of this kind was made in this visit (see Seen). READ BEFORE WRITE: one relaxed read, and a store
     // (fetch_or) only while the bit is not set yet, so thousands of objects made in a frame write the word once
-    // and after that only read it. No lock. Cleared with the visit (newVisit, close). An object made as a visit
-    // ends may note into the visit that is going: its kind is then asked when the next one is made, or its
-    // pipeline is made at its first draw, as without any ask.
+    // and after that only read it. No lock. Cleared only by close(): see Seen.
     void noteSeen(Seen kind) {
         const uint32_t bit = (uint32_t)kind;
         if ((_seen.load(std::memory_order_relaxed) & bit) == 0) {
@@ -198,7 +200,7 @@ public:
     // ---- the drain (the render thread) ----
     // Anything waiting or handed? One atomic read: a frame with nothing takes no lock.
     bool anythingOpen() const { return _open.load(std::memory_order_relaxed) != 0; }
-    // Was content of this kind made in this visit? One atomic read.
+    // Was content of this kind made in this process (see Seen)? One atomic read.
     bool seen(Seen kind) const { return (_seen.load(std::memory_order_relaxed) & (uint32_t)kind) != 0; }
     // Up to `max` waiting pairs become handed, each with a new ticket, and are appended to `out` (0 = only the
     // look below). First, handed pairs that got no answer go back to the FRONT of the waiting ones (counted
@@ -219,6 +221,7 @@ public:
     bool isDrainOwner(const void* who) const { return who && _drainOwner.load(std::memory_order_relaxed) == who; }
     bool hasDrainOwner() const { return _drainOwner.load(std::memory_order_relaxed) != nullptr; }
     // the owner says once that it runs (one atomic read a frame after that)
+    bool drainSeen() const { return _drainSeen.load(std::memory_order_relaxed); }
     void noteDrainSeen() { if (!_drainSeen.load(std::memory_order_relaxed)) { _drainSeen.store(true, std::memory_order_relaxed); } }
     // For a handed pair the drain cannot turn into a command: the pair is DONE as refused. It keeps its objects and
     // stays known, so an equal pair asked later in this visit is not added and it is never handed again: ONLY
@@ -282,7 +285,7 @@ private:
     Counts _counts;
     std::atomic<bool> _room { true };
     std::atomic<uint64_t> _visit { 1 };
-    std::atomic<uint32_t> _seen { 0 };          // Seen bits of this visit
+    std::atomic<uint32_t> _seen { 0 };          // Seen bits, kept until close()
     std::atomic<bool> _closed { false };
     std::atomic<bool> _saidNoRoom { false };
     std::atomic<uint32_t> _open { 0 };          // waiting + handed
@@ -306,6 +309,44 @@ private:
 //                  got no answer)
 enum class Drain : uint8_t { Nothing = 0, HeldForARide, Take };
 Drain drainStep(const List& list, size_t& max);
+
+// THE HOLD (entry 57 commit 6): whether an arrival, whose loading screen could otherwise go now, waits for
+// pipelines still being built ahead. Plain values; one object, used on the main thread only, by the arrival gate.
+//   ready() is asked each time the arrival's other conditions are met. It answers true (do not wait) at once when:
+//   nothing waits or is handed (one atomic read, no lock); the list was stopped; no drain job has ever run (the
+//   main view does not draw forward: nothing would ever build them); or the gate's own ceiling has passed.
+//   Otherwise THE HOLD BEGINS at that call: the pairs added in this visit up to that moment are its target, and it
+//   answers false until that many pairs of the visit are done, or the gate's ceiling passes, or OWN_CEILING_NS
+//   have gone by since it began, or the list is stopped. Pairs asked after it began are counted, never waited for
+//   (the list hands in the order asked, pairs sent back go to the front, so the earlier ones are done first).
+//   While it holds it takes the list's lock once a call (the loading screen is up). Once it has ended it answers
+//   true without reading anything, until reset() (a new arrival).
+class ArrivalHold {
+public:
+    static constexpr int64_t OWN_CEILING_NS = 5000000000LL;
+    struct Summary {
+        bool held { false };          // a hold began in this arrival
+        bool atCeiling { false };     // it ended by a ceiling or a stop, not because its pairs were done
+        double ms { 0.0 };            // from its beginning to its end
+        uint64_t built { 0 };         // pipelines built while it held
+        uint32_t left { 0 };          // of its target, not done when it ended
+        uint32_t askedAfter { 0 };    // pairs added to the list after it began
+    };
+    bool ready(const List& list, bool gateCeilingPassed, int64_t nowNs);
+    void reset() { *this = ArrivalHold(); }
+    bool began() const { return _began; }
+    bool ended() const { return _ended; }
+    const Summary& summary() const { return _summary; }
+
+private:
+    bool _began { false };
+    bool _ended { false };
+    int64_t _beganNs { 0 };
+    uint32_t _target { 0 };
+    uint32_t _addedAtBegin { 0 };
+    uint64_t _builtAtBegin { 0 };
+    Summary _summary;
+};
 
 // The process's one list: null until start() (called once, on the main thread, after the backend that builds
 // ahead has started), the same object from then on. end() closes it (List::close) and is safe to call with no

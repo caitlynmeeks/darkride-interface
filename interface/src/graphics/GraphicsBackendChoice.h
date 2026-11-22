@@ -84,6 +84,23 @@ void exitAfterLoss();
 void startBuildAhead(bool (*rideInView)());
 void buildAheadWorldPresented(bool presented);
 void endBuildAhead();
+// THE HOLD (entry 57 commit 6; gpu::buildahead::ArrivalHold). Main thread, the arrival gate's alone.
+// arrivalReady: asked by the gate when its other conditions are met, LAST. True at once with OpenGL (one pointer
+// read) and whenever nothing waits to be built. Otherwise the loading screen stays while the pipelines asked before
+// that moment are built, never past the gate's own ceiling (the caller says when that has passed) nor 5 s. ONE line
+// an arrival that was held, when the hold ends: "held the arrival X ms, N built, M left at the ceiling, asked after
+// the hold began K" (counts only).
+// newWorld: where the old world's content has just gone, before the new world's arrives: the list lets go of every
+// pair it held and its count starts again (List::newVisit); a hold is forgotten.
+// traceText: for the arrival trace's line (TIVOLI_ARRIVAL_TRACE only): " buildAhead=waiting/handed/done", or nothing.
+// holding: a hold has begun in this arrival and has not ended (false with OpenGL: one pointer read). The gate reads
+// it FIRST and, while it is true, does not run its texture test again (servers, 11-22): that test keeps state on
+// every call, so the texture gate opens once, its reason and counters stay as they were when it opened, and the
+// hold alone decides from there, bounded by its own 5 s and the gate's ceiling.
+bool buildAheadArrivalReady(bool gateCeilingPassed);
+bool buildAheadHolding();
+void buildAheadNewWorld();
+QString buildAheadTraceText();
 
 }
 

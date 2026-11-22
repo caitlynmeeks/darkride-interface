@@ -689,7 +689,7 @@ void BuildAheadListTests::testNewVisitLetsGoOfEverythingAndLeavesTheRideFlag() {
     QVERIFY(next[0].ticket > lastTicket);
 }
 
-void BuildAheadListTests::testAKindSeenIsKeptForTheVisitAndClearedWithIt() {
+void BuildAheadListTests::testAKindSeenStaysSeenOverANewVisitUntilTheEnd() {
     using gpu::buildahead::Seen;
     List list;
     QVERIFY(!list.seen(Seen::SimpleShapes));               // nothing is seen at the start
@@ -701,12 +701,126 @@ void BuildAheadListTests::testAKindSeenIsKeptForTheVisitAndClearedWithIt() {
     QCOMPARE(before.asks, uint64_t(0));                    // a note is not an ask
     QCOMPARE(before.added, uint32_t(0));
     QVERIFY(!list.anythingOpen());
-    list.newVisit();                                       // cleared with the visit
-    QVERIFY(!list.seen(Seen::SimpleShapes));
-    list.noteSeen(Seen::SimpleShapes);
+    list.newVisit();                                       // a new visit keeps it (objects that outlive a world change)
     QVERIFY(list.seen(Seen::SimpleShapes));
-    list.close();                                          // and with the end
+    QCOMPARE(list.visit(), uint64_t(2));
+    list.close();                                          // only the end clears it
     QVERIFY(!list.seen(Seen::SimpleShapes));
+}
+
+void BuildAheadListTests::testTheHoldDoesNotBeginWithNothingOpenNoDrainAStopOrAPassedCeiling() {
+    using gpu::buildahead::ArrivalHold;
+    {
+        List list;                                         // nothing open
+        list.noteDrainSeen();
+        ArrivalHold hold;
+        QVERIFY(hold.ready(list, false, 1 * S));
+        QVERIFY(!hold.began());
+        QVERIFY(!hold.summary().held);
+    }
+    const PipelinePointer pipeline = aPipeline();
+    {
+        List list;                                         // pairs wait, but no drain job has ever run
+        list.ask(pairNumber(pipeline, 1));
+        ArrivalHold hold;
+        QVERIFY(hold.ready(list, false, 1 * S));
+        QVERIFY(!hold.began());
+    }
+    {
+        List list;                                         // the gate's ceiling has passed already
+        list.noteDrainSeen();
+        list.ask(pairNumber(pipeline, 1));
+        ArrivalHold hold;
+        QVERIFY(hold.ready(list, true, 1 * S));
+        QVERIFY(!hold.began());
+    }
+    {
+        List list;                                         // stopped (a lost device)
+        list.noteDrainSeen();
+        list.ask(pairNumber(pipeline, 1));
+        list.stopHanding();
+        ArrivalHold hold;
+        QVERIFY(hold.ready(list, false, 1 * S));
+        QVERIFY(!hold.began());
+    }
+}
+
+void BuildAheadListTests::testTheHoldWaitsForThePairsAskedBeforeItBeganAndNoOthers() {
+    using gpu::buildahead::ArrivalHold;
+    List list;
+    list.noteDrainSeen();
+    const PipelinePointer pipeline = aPipeline();
+    for (uint16_t i = 0; i < 3; ++i) {
+        list.ask(pairNumber(pipeline, i));
+    }
+    ArrivalHold hold;
+    QVERIFY(!hold.ready(list, false, 10 * S));             // the hold begins: its target is the three
+    QVERIFY(hold.began());
+    QVERIFY(!hold.ended());
+    list.ask(pairNumber(pipeline, 7));                     // asked after it began: counted, not waited for
+    const std::vector<Handed> handed = take(list, 3, 1, 10 * S);
+    QCOMPARE(handed.size(), size_t(3));
+    list.answer(handed[0].ticket, Result::Built);
+    list.answer(handed[1].ticket, Result::Found);
+    QVERIFY(!hold.ready(list, false, 10 * S + S / 10));    // two of three done
+    list.answer(handed[2].ticket, Result::HeldForBudget);  // sent back: still not done
+    QVERIFY(!hold.ready(list, false, 10 * S + S / 5));
+    const std::vector<Handed> again = take(list, 1, 2, 10 * S + S / 4);
+    QCOMPARE(again.size(), size_t(1));                     // the pair sent back comes first, before the later ask
+    list.answer(again[0].ticket, Result::Built);
+    QVERIFY(hold.ready(list, false, 10 * S + S / 2));      // the three are done; the fourth still waits
+    QVERIFY(hold.ended());
+    QVERIFY(list.anythingOpen());
+    const ArrivalHold::Summary summary = hold.summary();
+    QVERIFY(summary.held);
+    QVERIFY(!summary.atCeiling);
+    QCOMPARE(summary.ms, 500.0);
+    QCOMPARE(summary.built, uint64_t(2));
+    QCOMPARE(summary.left, uint32_t(0));
+    QCOMPARE(summary.askedAfter, uint32_t(1));
+    QVERIFY(hold.ready(list, false, 99 * S));              // ended: true from here on, nothing read
+    QCOMPARE(hold.summary().ms, 500.0);
+    hold.reset();                                          // a new arrival
+    QVERIFY(!hold.began());
+    QVERIFY(!hold.ready(list, false, 100 * S));            // the fourth pair is open: a new hold begins
+}
+
+void BuildAheadListTests::testTheHoldEndsAtTheGatesCeilingItsOwnCeilingOrAStop() {
+    using gpu::buildahead::ArrivalHold;
+    const PipelinePointer pipeline = aPipeline();
+    {
+        List list;                                         // the gate's ceiling
+        list.noteDrainSeen();
+        list.ask(pairNumber(pipeline, 1));
+        list.ask(pairNumber(pipeline, 2));
+        ArrivalHold hold;
+        QVERIFY(!hold.ready(list, false, 1 * S));
+        QVERIFY(hold.ready(list, true, 2 * S));
+        QVERIFY(hold.summary().atCeiling);
+        QCOMPARE(hold.summary().left, uint32_t(2));
+        QCOMPARE(hold.summary().ms, 1000.0);
+    }
+    {
+        List list;                                         // its own ceiling: 5 s after it began
+        list.noteDrainSeen();
+        list.ask(pairNumber(pipeline, 1));
+        ArrivalHold hold;
+        QVERIFY(!hold.ready(list, false, 1 * S));
+        QVERIFY(!hold.ready(list, false, 1 * S + ArrivalHold::OWN_CEILING_NS - 1));
+        QVERIFY(hold.ready(list, false, 1 * S + ArrivalHold::OWN_CEILING_NS));
+        QVERIFY(hold.summary().atCeiling);
+        QCOMPARE(hold.summary().left, uint32_t(1));
+    }
+    {
+        List list;                                         // a stop while it holds
+        list.noteDrainSeen();
+        list.ask(pairNumber(pipeline, 1));
+        ArrivalHold hold;
+        QVERIFY(!hold.ready(list, false, 1 * S));
+        list.stopHanding();
+        QVERIFY(hold.ready(list, false, 1 * S + 1));
+        QVERIFY(hold.summary().atCeiling);
+    }
 }
 
 void BuildAheadListTests::testCloseLetsGoOfEverythingAndRefusesEveryLaterAsk() {

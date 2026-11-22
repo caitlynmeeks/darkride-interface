@@ -20,6 +20,7 @@
 #include <QtCore/QStringList>
 
 #if DARKRIDE_VULKAN_BACKEND
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -416,6 +417,7 @@ QTimer* rideInViewTimer = nullptr;   // the main thread's alone
 const char* const DRAIN_JOB = "RenderMainView.DeferredForwardSwitch.RenderForwardTask.BuildPipelinesAhead";
 const char* const SWITCH_JOB = "RenderMainView.DeferredForwardSwitch";
 const int FORWARD_BRANCH = 1;   // RenderViewTask.cpp: addBranch<RenderForwardTask>("RenderForwardTask", 1, ...)
+gpu::buildahead::ArrivalHold arrivalHold;   // the main thread's alone (the arrival gate)
 }
 #endif
 
@@ -466,6 +468,7 @@ void graphics::buildAheadWorldPresented(bool presented) {
     }
     list->setPresented(presented);
     if (!presented) {
+        arrivalHold.reset();   // the gate has closed for a new arrival: its hold, if any, is its own
         return;
     }
     // ONE LINE AN ARRIVAL: does the main view draw forward now? Only the forward task carries the drain job; while
@@ -484,6 +487,55 @@ void graphics::buildAheadWorldPresented(bool presented) {
                                        << branch << "): nothing is built ahead while it does not; pipelines are made at their first draw";
     }
 #endif
+}
+
+bool graphics::buildAheadArrivalReady(bool gateCeilingPassed) {
+#if !DARKRIDE_VULKAN_BACKEND
+    (void)gateCeilingPassed;
+    return true;
+#else
+    const gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list) {
+        return true;   // OpenGL: nothing is built ahead
+    }
+    const bool endedBefore = arrivalHold.ended();
+    const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const bool ready = arrivalHold.ready(*list, gateCeilingPassed, nowNs);
+    if (ready && !endedBefore && arrivalHold.ended()) {
+        const gpu::buildahead::ArrivalHold::Summary& held = arrivalHold.summary();
+        qInfo().noquote().nospace() << "Graphics backend: build-ahead held the arrival " << QString::number(held.ms, 'f', 1)
+            << " ms, " << held.built << " built, " << held.left << " left at the ceiling, asked after the hold began "
+            << held.askedAfter;
+    }
+    return ready;
+#endif
+}
+
+bool graphics::buildAheadHolding() {
+#if DARKRIDE_VULKAN_BACKEND
+    return gpu::buildahead::list() && arrivalHold.began() && !arrivalHold.ended();
+#else
+    return false;
+#endif
+}
+
+void graphics::buildAheadNewWorld() {
+#if DARKRIDE_VULKAN_BACKEND
+    if (gpu::buildahead::List* const list = gpu::buildahead::list()) {
+        list->newVisit();
+        arrivalHold.reset();
+    }
+#endif
+}
+
+QString graphics::buildAheadTraceText() {
+#if DARKRIDE_VULKAN_BACKEND
+    if (const gpu::buildahead::List* const list = gpu::buildahead::list()) {
+        const gpu::buildahead::Counts counts = list->counts();
+        return QStringLiteral(" buildAhead=%1/%2/%3").arg(counts.waiting).arg(counts.handed).arg(counts.done);
+    }
+#endif
+    return QString();
 }
 
 void graphics::endBuildAhead() {
