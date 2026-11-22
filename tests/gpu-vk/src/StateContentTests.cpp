@@ -363,17 +363,34 @@ void StateContentTests::testAProgramWithNoVertexInputIsKeyedWithoutTheFormat() {
     QVERIFY(takesNoVertexInput(&none, 0));
     // no module (not compiled, or failed): not known, so NOT "no input"
     QVERIFY(!takesNoVertexInput(nullptr, 0));
-    // the module reads one input, at any location and of any kind (a world-written shader's position, say)
+    // the module reads one input a format could feed, at any such location and of any kind (a world-written
+    // shader's position, say)
     for (uint32_t location = 0; location < MAX_INPUT_LOCATIONS; ++location) {
         for (const NumberKind kind : { NumberKind::FLOAT, NumberKind::SIGNED, NumberKind::UNSIGNED }) {
             std::array<NumberKind, MAX_INPUT_LOCATIONS> one {};
             one[location] = kind;
-            QVERIFY(!takesNoVertexInput(&one, 0));
+            if (location == (uint32_t)Stream::DRAW_CALL_INFO) {
+                // tone mapping's case: the draw call info alone is the backend's own buffer, never a format's
+                QVERIFY(takesNoVertexInput(&one, 0));
+            } else {
+                QVERIFY(!takesNoVertexInput(&one, 0));
+            }
             QVERIFY(!takesNoVertexInput(&one, 1));
         }
     }
-    // the reflection lists an input the module does not read: the two disagree, so NOT "no input"
+    // the reflection lists a format's input the module does not read: the two disagree, so NOT "no input"
     QVERIFY(!takesNoVertexInput(&none, 1));
+    // which reflected inputs count: every location but the draw call info's (one outside the table counts too)
+    QVERIFY(!formatFedInput((int32_t)Stream::DRAW_CALL_INFO));
+    for (const int32_t location : { -1, 0, (int32_t)Stream::POSITION, (int32_t)Stream::DRAW_CALL_INFO - 1, (int32_t)MAX_INPUT_LOCATIONS, 99 }) {
+        QVERIFY(formatFedInput(location));
+    }
+    // the draw call info WITH a real attribute keeps its format
+    std::array<NumberKind, MAX_INPUT_LOCATIONS> both {};
+    both[Stream::DRAW_CALL_INFO] = NumberKind::SIGNED;
+    both[Stream::POSITION] = NumberKind::FLOAT;
+    QVERIFY(!takesNoVertexInput(&both, 1));
+    QVERIFY(!takesNoVertexInput(&both, 0));
 
     // the format a key is made with, under two layouts left set by other draws
     const Stream::FormatPointer layoutA = std::make_shared<Stream::Format>(), layoutB = std::make_shared<Stream::Format>();
@@ -405,6 +422,38 @@ void StateContentTests::testAProgramWithNoVertexInputIsKeyedWithoutTheFormat() {
     QVERIFY(sameKey(skyA, skyB));      // one pipeline for the sky
     QVERIFY(!sameKey(meshA, meshB));   // one a layout for a program with inputs
     QVERIFY(!sameKey(skyA, meshA));
+
+    // tone mapping's case (Windows round 18: its pipeline was made late, at a draw, once per leftover layout): its
+    // vertex module reads the draw call info alone. The rule's answer, put through the same keyFormatFor a draw and
+    // a build-ahead ask both use, gives ONE key under three leftover layouts, and the ask's key (the command's
+    // format) is the draw's key (the format last set).
+    std::array<NumberKind, MAX_INPUT_LOCATIONS> drawCallInfoOnly {};
+    drawCallInfoOnly[Stream::DRAW_CALL_INFO] = NumberKind::SIGNED;
+    const bool toneTakesNone = takesNoVertexInput(&drawCallInfoOnly, 0);
+    QVERIFY(toneTakesNone);
+    const Stream::FormatPointer layoutC = std::make_shared<Stream::Format>();
+    layoutC->setAttribute(Stream::POSITION, 0, Element(VEC3, FLOAT, XYZ), 0);
+    layoutC->setAttribute(Stream::TEXCOORD0, 1, Element(VEC2, FLOAT, UV), 0);
+    PipelineKey toneAsk, toneA, toneB, toneC;
+    for (PipelineKey* key : { &toneAsk, &toneA, &toneB, &toneC }) {
+        key->programSerial = 9;
+        key->stateId = 3;
+    }
+    fill(toneAsk, keyFormatFor(toneTakesNone, nullptr), 0, 0);   // the ask at the task's start: no format set yet
+    fill(toneA, keyFormatFor(toneTakesNone, layoutA.get()), 1, 12);
+    fill(toneB, keyFormatFor(toneTakesNone, layoutB.get()), 2, 24);
+    fill(toneC, keyFormatFor(toneTakesNone, layoutC.get()), 3, 12);
+    QVERIFY(sameKey(toneA, toneB) && sameKey(toneB, toneC));   // made once, whatever layout was left set
+    QVERIFY(sameKey(toneAsk, toneA));                          // the ask's key is the draw's
+    std::map<PipelineKey, int> made;
+    for (const PipelineKey* key : { &toneAsk, &toneA, &toneB, &toneC }) {
+        ++made[*key];
+    }
+    QCOMPARE(made.size(), size_t(1));
+    // the same module WITH a position keeps one key a layout (the draw call info beside a real attribute)
+    std::array<NumberKind, MAX_INPUT_LOCATIONS> withPosition = drawCallInfoOnly;
+    withPosition[Stream::POSITION] = NumberKind::FLOAT;
+    QVERIFY(!takesNoVertexInput(&withPosition, 1));
 }
 
 void StateContentTests::testOnePipelineObjectsEndRetiresNothing() {

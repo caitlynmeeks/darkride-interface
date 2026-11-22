@@ -460,12 +460,12 @@ uint64_t VKPipelineCache::programNumber(const Shader& program) {
     return mine ? mine->serial : 0;
 }
 
-bool gpu::vk::takesNoVertexInput(const std::array<NumberKind, MAX_INPUT_LOCATIONS>* moduleInputs, size_t reflectedInputs) {
-    if (!moduleInputs || reflectedInputs != 0) {
+bool gpu::vk::takesNoVertexInput(const std::array<NumberKind, MAX_INPUT_LOCATIONS>* moduleInputs, size_t reflectedFormatInputs) {
+    if (!moduleInputs || reflectedFormatInputs != 0) {
         return false;
     }
-    for (const NumberKind kind : *moduleInputs) {
-        if (kind != NumberKind::NONE) {
+    for (uint32_t location = 0; location < MAX_INPUT_LOCATIONS; ++location) {
+        if (formatFedInput((int32_t)location) && (*moduleInputs)[location] != NumberKind::NONE) {
             return false;
         }
     }
@@ -486,8 +486,13 @@ bool VKPipelineCache::programTakesNoVertexInput(const Shader& program, const VKS
     if (!vertexShader || !vertexModule || vertexModule->module == VK_NULL_HANDLE) {
         return false;   // not compiled: nothing is kept, the key carries the format
     }
-    // the reflection the pipeline's vertex layout is made from (make(), below)
-    const size_t reflected = vertexShader->getReflection(dialectInUse(), shader::Variant::Mono).inputs.size();
+    // the reflection the pipeline's vertex layout is made from (make(), below); once per program, never at a draw
+    size_t reflected = 0;
+    for (const auto& input : vertexShader->getReflection(dialectInUse(), shader::Variant::Mono).inputs) {
+        if (formatFedInput(input.second)) {
+            ++reflected;
+        }
+    }
     const bool none = takesNoVertexInput(&vertexModule->inputKinds, reflected);
     mine->vertexInput.store(none ? TAKES_NONE : TAKES_INPUT, std::memory_order_relaxed);
     return none;

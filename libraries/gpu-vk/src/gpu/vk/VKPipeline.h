@@ -124,10 +124,19 @@ private:
 // (make() reads the table's copy by stateId). They are NOT compared, and a key kept in a table is never read
 // through them.
 // THE RULE behind VKPipelineCache::programTakesNoVertexInput, by itself (unit rows): true only when the COMPILED
-// vertex module reads no input location (its SPIR-V, readInputKinds) AND the build's reflection of that shader, the
-// one the pipeline's vertex layout is made from, lists none. Both come from the shader's compile; neither is a name,
-// a flag or anything a shader's author states. No module (null) = false.
-bool takesNoVertexInput(const std::array<NumberKind, MAX_INPUT_LOCATIONS>* moduleInputs, size_t reflectedInputs);
+// vertex module reads no input location a format could feed (its SPIR-V, readInputKinds) AND the build's reflection
+// of that shader, the one the pipeline's vertex layout is made from, lists none. Both come from the shader's
+// compile; neither is a name, a flag or anything a shader's author states. No module (null) = false.
+// THE DRAW CALL INFO IS NOT A FORMAT'S INPUT: the input at Stream::DRAW_CALL_INFO is fed from the backend's own
+// per-instance buffer whatever format is set (make() never asks the format for it), so it counts on neither side:
+// a full-screen pass that reads only it (tone mapping's) is keyed without the format a draw before it left set,
+// like the sky. `reflectedFormatInputs` = the reflection's inputs that are not at that location (formatFedInputs).
+bool takesNoVertexInput(const std::array<NumberKind, MAX_INPUT_LOCATIONS>* moduleInputs, size_t reflectedFormatInputs);
+// Whether a reflected vertex input at this location is one a format could feed: every location but the draw call
+// info's (a location outside the table counts: it keeps the format in the key).
+inline bool formatFedInput(int32_t location) {
+    return location != (int32_t)Stream::DRAW_CALL_INFO;
+}
 // The format a key is made with: none for a program that takes no vertex input, else the one given (a draw: the
 // format last set; a build-ahead ask: the command's).
 inline const Stream::Format* keyFormatFor(bool noVertexInput, const Stream::Format* format) {
