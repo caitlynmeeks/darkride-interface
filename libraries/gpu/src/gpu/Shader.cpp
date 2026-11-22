@@ -11,6 +11,8 @@
 
 #include "Shader.h"
 
+#include <mutex>
+
 #include "Context.h"
 
 using namespace gpu;
@@ -78,6 +80,12 @@ Shader::~Shader()
 }
 
 static std::unordered_map<uint32_t, std::weak_ptr<Shader>> _shaderCache;
+// One lock for _shaderCache and _programMap: shaders and programs are made on the render thread at first draws
+// and on the main thread where a renderer is constructed (an impostor card, a terrain on a backend that builds
+// pipelines ahead), and two threads in one map at once is undefined behaviour. Held for the look-up and, when the
+// object is new, its making, so two threads asking for one program get one object. Taken where a shader or a
+// program object is asked for, never at a draw. Neither Shader constructor comes back into these two functions.
+static std::mutex _shaderMapsMutex;
 
 Shader::ID Shader::getID() const {
     if (isProgram()) {
@@ -89,6 +97,7 @@ Shader::ID Shader::getID() const {
 
 Shader::Pointer Shader::createOrReuseDomainShader(Type type, uint32_t sourceId) {
     // Don't attempt to cache non-static shaders
+    std::lock_guard<std::mutex> lock(_shaderMapsMutex);
     auto found = _shaderCache.find(sourceId);
     if (found != _shaderCache.end()) {
         auto sharedShader = (*found).second.lock();
@@ -130,6 +139,7 @@ ShaderPointer Shader::createOrReuseProgramShader(Type type, const Pointer& verte
     }
 
     // program key is defined, now try to reuse
+    std::lock_guard<std::mutex> lock(_shaderMapsMutex);
     auto found = _programMap.find(key);
     if (found != _programMap.end()) {
         auto sharedShader = (*found).second.lock();
