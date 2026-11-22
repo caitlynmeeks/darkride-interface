@@ -514,6 +514,13 @@ void BuildAheadTests::testAModelPartAsksOnceAKeyFromTheOnePlaceItsKeyIsSet() {
     const int room = slowBody.indexOf("if (!list || !list->hasRoom() || !_drawMesh) {");
     const int firstAsk = slowBody.indexOf("list->ask(pair);");
     QVERIFY(last > 0 && room > last && firstAsk > room);
+    // the guard: a part stops asking after MAX_ASKS asks (a key flipped every frame), before the list is touched
+    const int full = slowBody.indexOf("if (_asksMade >= MAX_ASKS) {");
+    const int counted = slowBody.indexOf("++_asksMade;");
+    const int listRead = slowBody.indexOf("gpu::buildahead::list()");
+    QVERIFY(full > last && slowBody.indexOf("return;", full) < counted && counted < listRead && listRead < room);
+    QCOMPARE(payload.count("_asksMade"), 2);
+    QVERIFY(header.contains("uint8_t _asksMade { 0 };") && header.contains("static const uint8_t MAX_ASKS { 8 };"));
     QCOMPARE(slowBody.count("list->ask(pair);"), 4);   // forward, its fade twin, shadow, its fade twin
     QCOMPARE(payload.count("list->ask("), 4);
     // every key given comes from the part's own key: no number from anywhere else is put into shapeKeyBits

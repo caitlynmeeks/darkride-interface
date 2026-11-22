@@ -223,9 +223,15 @@ private:
     render::ShapeKey _plainShapeKey{ render::ShapeKey::Builder::invalid() };   // _shapeKey without the shader's own pipeline (bindPlainPipeline)
     bool _prevUseDualQuaternionSkinning{ false };
     bool _cauterized{ false };
-    // pipeline build-ahead (askAheadIfKeyChanged). Both sit in the six bytes that were padding between the two bools
-    // above and the pointer below: the part does not grow and no other member moves.
+    // pipeline build-ahead (askAheadIfKeyChanged). All three sit in the six bytes that were padding between the two
+    // bools above and the pointer below: the part does not grow and no other member moves.
     bool _asksAhead { false };
+    // how many times this part has asked (askAhead). At MAX_ASKS it stops asking for the rest of its life: a real
+    // part has one to three keys, while a script that flips a part's material every frame would otherwise take the
+    // list's lock at every flip for pairs that are all known. Past it, a new key's pipeline is made at its first
+    // draw, as without build-ahead.
+    uint8_t _asksMade { 0 };
+    static const uint8_t MAX_ASKS { 8 };
     static const uint32_t NEVER_ASKED { 0xFFFFFFFFu };   // not a shape key's bits (a key has fewer than 32 flags)
     uint32_t _lastAskedKeyBits { NEVER_ASKED };
     std::shared_ptr<ImpostorSwitch> _impostorSwitch;

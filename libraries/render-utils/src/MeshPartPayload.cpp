@@ -620,6 +620,10 @@ void ModelMeshPartPayload::setShapeKey(bool invalidateShapeKey, PrimitiveMode pr
 // them (bindMesh, drawIndexed). The list's room is read first: full or closed = return without the lock.
 void ModelMeshPartPayload::askAhead() {
     _lastAskedKeyBits = (uint32_t)_shapeKey._flags.to_ulong();   // once a key, whatever the list answers
+    if (_asksMade >= MAX_ASKS) {
+        return;   // a part whose key keeps changing: it has stopped asking (no list, no lock, no atomic from here on)
+    }
+    ++_asksMade;
     gpu::buildahead::List* const list = gpu::buildahead::list();
     if (!list || !list->hasRoom() || !_drawMesh) {
         return;
