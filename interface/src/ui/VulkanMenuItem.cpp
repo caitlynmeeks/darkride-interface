@@ -12,6 +12,8 @@
 
 #if DARKRIDE_VULKAN_SETTING
 
+#include <QtCore/QList>
+#include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QAction>   // Qt 6 keeps it in QtGui, Qt 5 in QtWidgets
 #include <QtWidgets/QMenu>
@@ -28,6 +30,7 @@
 #include "graphics/VulkanSetting.h"
 #include "ui/Popup.h"
 #include "ui/QuitCheck.h"
+#include "ui/VulkanQuitEventMac.h"
 #include "ui/VulkanNoticeText.h"
 
 namespace vulkanmenu {
@@ -70,6 +73,37 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
             }, Qt::QueuedConnection);
         });
     }
+#if defined(Q_OS_MACOS)
+    if (then) {
+        // A QUIT ASKED FROM OUTSIDE THE APP WHILE THIS DIALOG IS UP CLOSES IT (the Dock's Quit, another app, a log
+        // out). macOS turns such a quit away while an application-modal dialog is on the screen, and this dialog's
+        // one answer is to close the app, so the person is asking for the same thing. The app takes the quit event
+        // while any such dialog is up (VulkanQuitEventMac.h) and closes the newest one from the event loop; what
+        // follows is what follows its button. When the last one has gone, macOS's own handling is back.
+        static QList<QPointer<QDialog>> closingDialogs;
+        closingDialogs.append(alert);
+        const bool taken = mac::takeQuitEvent([]() {
+            QMetaObject::invokeMethod(qApp, []() {
+                for (auto it = closingDialogs.crbegin(); it != closingDialogs.crend(); ++it) {
+                    if (*it) {
+                        qCDebug(interfaceapp) << "Vulkan notice: a quit from outside the app closes the dialog";
+                        (*it)->reject();
+                        return;
+                    }
+                }
+            }, Qt::QueuedConnection);
+        });
+        qCDebug(interfaceapp) << "Vulkan notice: outside quit while the dialog is up:" << (taken ? "taken" : "not taken");
+        QDialog* gone = alert;
+        QObject::connect(alert, &QDialog::finished, qApp, [gone](int) {
+            closingDialogs.removeAll(QPointer<QDialog>(gone));
+            closingDialogs.removeAll(QPointer<QDialog>());
+            if (closingDialogs.isEmpty()) {
+                mac::giveBackQuitEvent();
+            }
+        });
+    }
+#endif
     // one line when it goes, by its button or any other way (a test tells a press that arrived from one that never
     // did). The same fixed title; nothing else.
     const QString title = dialog.title;
