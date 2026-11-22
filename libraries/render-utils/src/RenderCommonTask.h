@@ -124,6 +124,7 @@ protected:
     uint64_t _drainFrame { 0 };
     uint64_t _fixedAskedVisit { 0 };                 // the world visit the fixed pairs (the sky) were last asked in
     uint64_t _shapesAskedVisit { 0 };                // and the one the simple shapes' two pairs were asked in
+    bool _plainModelAsked { false };                 // the plain model's trio was asked (once a process)
 };
 
 class DrawLayered3DConfig : public render::Job::Config {
