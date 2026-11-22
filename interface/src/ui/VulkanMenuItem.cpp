@@ -50,7 +50,17 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
                                   { { dialog.button, popup::Role::Default } }, qApp->getWindow());
     alert->setAttribute(Qt::WA_DeleteOnClose);
     if (then) {
-        QObject::connect(alert, &QDialog::finished, qApp, [then](int) { then(); });
+        // WHAT FOLLOWS ITS CLOSING RUNS FROM THE EVENT LOOP, never inside the closing itself. A quit asked while
+        // the dialog is up (the app's own, a script's, the Dock's) reaches Qt's "close every window before
+        // quitting" step, which closes this modal dialog first. Run in line, what follows (the closing dialogs end
+        // the app: an exit, which begins the app's shutdown there and then) would begin the shutdown INSIDE that
+        // step: from then on the app's event filter lets no event through, the main window's close event among
+        // them, so its close counts as accepted with nothing closed and Qt's step goes round for ever (the app ran
+        // its clean-up and never ended). Queued, Qt's step goes on to the main window, whose own close ends the
+        // app as at any quit; a press of the button meets no such step and ends the app one turn of the loop later.
+        QObject::connect(alert, &QDialog::finished, qApp, [then](int) {
+            QMetaObject::invokeMethod(qApp, then, Qt::QueuedConnection);
+        });
     }
     alert->show();
     // one line a test can wait on (debug: the client's log keeps it). The title is one of VulkanNoticeText's own
