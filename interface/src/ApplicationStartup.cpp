@@ -322,6 +322,12 @@ bool setupEssentials(bool runningMarkerExisted) {
     auto pluginManager = PluginManager::getInstance();
     pluginManager->setInputPluginProvider([] { return getInputPlugins(); });
     pluginManager->setDisplayPluginProvider([] { return getDisplayPlugins(); });
+    // The headset libraries' display plugins are OpenGL ones: a view drawn by another backend (gpu/BackendChoice.h)
+    // has no OpenGL context for them, so its list is that backend's plugins only. Read when the list is made, after
+    // the provider's answer (which is where a backend that could not start has emptied the record): the two halves
+    // of the list always agree. With OpenGL the record is empty and the libraries' plugins are listed as always. The
+    // headset INPUT plugins are listed either way.
+    pluginManager->setLoadedDisplayPluginsWanted([] { return !gpu::backendChoice().makeDisplayPlugins; });
     pluginManager->setInputPluginSettingsPersister([](const InputPluginList& plugins) { saveInputPluginSettings(plugins); });
     // The runtime plug-ins load here, on the main thread, before the audio client exists: left to the first lookup,
     // the audio client's codec search would load them from its own thread and the plug-ins' objects (the MIDI

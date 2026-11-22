@@ -45,6 +45,7 @@
 #include <ui/OffscreenQmlSurfaceCache.h>
 #include <PhysicsEngine.h>
 #include <plugins/PluginManager.h>
+#include <gpu/BackendChoice.h>   // the saved display name is kept in a launch another backend draws
 #include <RecordingScriptingInterface.h>
 #include <ScriptEngines.h>
 #include <ScriptCache.h>
@@ -120,7 +121,12 @@ void Application::onAboutToQuit() {
 
     // The active display plugin needs to be loaded before the menu system is active,
     // so its persisted explicitly here
-    Setting::Handle<QString>{ ACTIVE_DISPLAY_PLUGIN_SETTING_NAME }.set(getActiveDisplayPlugin()->getName());
+    // (Not in a launch drawn by another backend than OpenGL (gpu/BackendChoice.h): its list holds no headset plugin,
+    // and writing its desktop plugin's name here would put it over a saved headset. Left as it was, the headset
+    // start comes back when that backend is turned off.)
+    if (!gpu::backendChoice().makeDisplayPlugins) {
+        Setting::Handle<QString>{ ACTIVE_DISPLAY_PLUGIN_SETTING_NAME }.set(getActiveDisplayPlugin()->getName());
+    }
 
     _signInGate.shutdown();   // the sign-in setting cleared
 
