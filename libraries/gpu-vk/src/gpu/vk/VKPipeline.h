@@ -312,6 +312,11 @@ public:
         const VKPipelineObject* object { nullptr };
     };
     Drawn forDraw(const PipelineKey& key);
+    // The same find-or-make for a BUILD-AHEAD ask (entry 57; the backend's do_buildPipelineAhead): the key is the
+    // one a draw of that combination builds (VKBackend::keyFor), so a later draw finds what this made. A pipeline
+    // made here is counted apart ('built ahead') and never as 'made after loading'. The caller keeps neither
+    // pointer: it asks and returns. A key with a number of 0 is refused here, counted, with no line.
+    Drawn forBuildAhead(const PipelineKey& key);
 
     // Drawing thread, once at each NEW frame's start, before the backend resets its per-frame state: the two checks
     // that run once a start, then the entries of gpu objects that died are taken out (sweepDead) and retired
@@ -378,7 +383,11 @@ public:
         uint32_t stateTableAsksMostAFrame { 0 };
         double makingMs { 0.0 };
         double slowestMs { 0.0 };
-        uint32_t madeAfterLoading { 0 };
+        uint32_t madeAfterLoading { 0 };      // made AT A DRAW after loading (a build-ahead make is not counted here)
+        // build-ahead asks (entry 57): all of them; those that made a pipeline (the others found it kept, or were
+        // refused); of the made, those after the loading screen had gone; asks refused for a key number of 0
+        uint32_t buildAheadAsks { 0 }, builtAhead { 0 }, builtAheadAfterLoading { 0 }, buildAheadRefused { 0 };
+        double builtAheadMs { 0.0 };
         double slowestAfterLoadingMs { 0.0 };
         // when the NEWEST of those was made (std::chrono::steady_clock, nanoseconds; 0: none yet). Written only
         // where such a pipeline is made. A ride's report reads "none since the measured lap began" from it.
@@ -434,6 +443,7 @@ private:
     Counts _counts;
     bool _formatRefusedNow { false };
     bool _afterLoading { false };
+    bool _buildingAhead { false };   // true only inside forBuildAhead (the drawing thread): kept() counts by it
     bool _checkedOnce { false };
     // lines a world must not be able to fill a log with: each kind is said at most this many times in a process's
     // life (members of the one cache: nothing a world does starts a count again)

@@ -1000,6 +1000,80 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
     return true;
 }
 
+// The key of a pipeline, from what a draw has set or a build-ahead ask carries (VKBackend.h). The fields and where a
+// DRAW's are last written are listed in issueDraw, above its call. Inlined into both callers: the draw's stride
+// answer reads its own input state in place, nothing is copied for it.
+template <typename StrideOf>
+PipelineKey VKBackend::keyFor(const Pipeline* pipeline, uint32_t stateId, uint64_t programSerial, const Stream::Format* format,
+                              Primitive primitive, StrideOf&& strideOf) {
+    PipelineKey key;
+    key.pipeline = pipeline;
+    key.format = format;
+    key.formatId = key.format ? _pipelines->formatContentId(*key.format) : 0;
+    key.stateId = stateId;
+    key.programSerial = programSerial;
+    key.primitive = primitive;
+    memcpy(key.colours, _output.colours, sizeof(key.colours));
+    key.colourCount = _output.colourCount;
+    key.depth = _output.depth;
+    key.samples = _output.samples;
+    if (key.format) {
+        // the channels the format feeds, kept with its number: no walk of the format's map at a draw
+        uint32_t channels = _pipelines->formatChannels(key.formatId, *key.format);
+        for (uint32_t channel = 0; channels != 0 && channel < MAX_CHANNELS; ++channel, channels >>= 1) {
+            if (channels & 1u) {
+                key.strides[channel] = strideOf(channel);
+            }
+        }
+    }
+    return key;
+}
+
+// A build-ahead ask (Batch::buildPipelineAhead, entry 57): the pipeline a draw of this combination to the
+// framebuffer set NOW would need is found or made, and nothing else happens: no pass is begun, no set bound, nothing
+// issued, and the pipeline, input format and buffers the batch has SET are not touched. The draw's own checks, in
+// the draw's order (issueDraw): a pipeline with a program, a framebuffer that is not the window's, the target's
+// formats, then the cache (which refuses a key with a number of 0). What it shares with a later draw: the one
+// reading of the target's formats (targetFormats: the answer a draw to this framebuffer would read itself) and the
+// shaders' modules. NO CALLER YET (entry 57 commit 3): nothing records this command.
+// The Pipeline is held by the batch for the batch's life, so the key's raw pointer is good for this call, and the
+// cache keeps no key's pointer for reading (VKPipeline.h, PipelineKey). The two numbers are taken on this, the
+// drawing thread (security's MUST A).
+bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {
+    static_assert(MAX_CHANNELS == Batch::BUILD_AHEAD_CHANNELS, "the command carries a stride for each channel of the backend");
+    if (!_commands) {
+        return false;
+    }
+    const PipelinePointer pipeline = batch._pipelines.get(batch._params[paramOffset + 0]._uint);
+    const Stream::FormatPointer format = batch._streamFormats.get(batch._params[paramOffset + 1]._uint);
+    const Primitive primitive = (Primitive)batch._params[paramOffset + 2]._uint;
+    uint16_t strides[MAX_CHANNELS];
+    memcpy(strides, batch.readData(batch._params[paramOffset + 3]._uint), sizeof(strides));
+    if (!pipeline || !pipeline->getProgram() || !_output.framebuffer || _output.framebuffer->isSwapchain()
+        || (!_output.formatsKnown && !targetFormats())) {
+        ++_buildAheadNotAsked;
+        return true;   // handled: there is nothing to build for it (counted)
+    }
+    Stamp stampSeen = 0;
+    const uint32_t stateId = VKPipelineCache::stateNumber(*pipeline, stampSeen);
+    const uint64_t programSerial = VKPipelineCache::programNumber(*pipeline->getProgram());
+    // the program's modules, as do_setPipeline makes them where a pipeline is set
+    for (const ShaderPointer& shader : pipeline->getProgram()->getShaders()) {
+        if (shader) {
+            bool madeNow = false;
+            const VKShader* module = VKShader::sync(*_context, *shader, madeNow);
+            if (madeNow) {
+                ++(module ? _shadersMade : _shadersFailed);
+            }
+        }
+    }
+    const PipelineKey key = keyFor(pipeline.get(), stateId, programSerial, format.get(), primitive,
+                                   [&strides](uint32_t channel) { return strides[channel]; });
+    (void)_pipelines->forBuildAhead(key);     // found, or made and kept; neither pointer is kept here
+    (void)_pipelines->takeFormatRefusal();    // (a refusal at make is this ask's alone, as a draw's is)
+    return true;
+}
+
 bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
     ++_batch.currentDraw;
     const PipelinePointer& pipeline = _pipeline.pipeline;
@@ -1042,26 +1116,8 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
         return false;
     }
     StageClock layoutClock(*this, STAGE_PIPELINE_LOOKUP);
-    PipelineKey key;
-    key.pipeline = pipeline.get();
-    key.format = _input.format.get();
-    key.formatId = key.format ? _pipelines->formatContentId(*key.format) : 0;
-    key.stateId = _pipeline.stateId;
-    key.programSerial = _pipeline.programSerial;
-    key.primitive = draw.primitive;
-    memcpy(key.colours, _output.colours, sizeof(key.colours));
-    key.colourCount = _output.colourCount;
-    key.depth = _output.depth;
-    key.samples = _output.samples;
-    if (key.format) {
-        // the channels the format feeds, kept with its number: no walk of the format's map at a draw
-        uint32_t channels = _pipelines->formatChannels(key.formatId, *key.format);
-        for (uint32_t channel = 0; channels != 0 && channel < MAX_CHANNELS; ++channel, channels >>= 1) {
-            if (channels & 1u) {
-                key.strides[channel] = (uint16_t)_input.channels[channel].stride;
-            }
-        }
-    }
+    const PipelineKey key = keyFor(pipeline.get(), _pipeline.stateId, _pipeline.programSerial, _input.format.get(), draw.primitive,
+                                   [this](uint32_t channel) { return (uint16_t)_input.channels[channel].stride; });
     const VKPipelineCache::Drawn drawn = _pipelines->forDraw(key);
     const ProgramLayout* layout = drawn.layout;
     // A key refused at make (its format's content was no longer the one the key named when make read it) is not

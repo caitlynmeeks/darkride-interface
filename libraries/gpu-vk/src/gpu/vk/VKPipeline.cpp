@@ -79,6 +79,11 @@ std::atomic<uint64_t> nextObjectSerial { 1 };
 
 // CHECKED (a dynamic_cast): null when the object's place holds something that is not ours, or ours of the other
 // kind. Made on the first ask. Asked once for each set of another pipeline, never per draw.
+// DRAWING THREAD ONLY (security's MUST A, entry 57), and so are stateNumber and programNumber, which call it: a
+// second thread's first ask of the same object would replace the object's place and free the ObjectSerial the
+// first still holds. The build-ahead handler asks them on the drawing thread too (do_buildPipelineAhead); a thread
+// that only QUEUES asks (entry 57's later commits) holds the program and the pipeline objects themselves and never
+// calls these.
 template <typename U> ObjectSerial* objectSerial(const U& object, bool program) {
     GPUObject* held = Backend::getGPUObject<GPUObject>(object);
     if (!held) {
@@ -161,6 +166,12 @@ StateWords gpu::vk::stateWords(const State::Data& values) {
     put(values.flags.antialisedLineEnable ? 1u : 0u);
     put(values.flags.alphaToCoverageEnable ? 1u : 0u);
     static_assert(StateWords::COUNT == 2 + 3 + 3 + 6 + 6 + 1 + 7 + 3 + 6, "one word for each field of gpu::State::Data");
+#if defined(__clang__)
+    // (security's SHOULD, entry 57 commit 3) the record's size where every build of ours on the Mac is made: a field
+    // added to gpu::State::Data fails here until it has its word above and its line in StateContentTests. Not
+    // asserted under other compilers: their size of the same record has not been read.
+    static_assert(sizeof(State::Data) == 112, "gpu::State::Data changed: give the new field its word");
+#endif
     return content;
 }
 
@@ -889,8 +900,13 @@ void VKPipelineCache::frameStart() {
 // is full), or whose format and content number do not go together (a format with no number: the table's ceiling), is
 // looked up in no table: nothing is made or kept for it and its draw is left out, never drawn with another state's
 // or another program's pipeline. Never expected.
+// (ONE test for a draw's key and a build-ahead's)
+static bool keyHasItsNumbers(const PipelineKey& key) {
+    return key.stateId != 0 && key.programSerial != 0 && key.pipeline && (key.format != nullptr) == (key.formatId != 0);
+}
+
 bool VKPipelineCache::keyKnown(const PipelineKey& key) {
-    if (key.stateId != 0 && key.programSerial != 0 && key.pipeline && (key.format != nullptr) == (key.formatId != 0)) {
+    if (keyHasItsNumbers(key)) {
         return true;
     }
     if (++_counts.keysNotKnown <= LINES_A_KIND) {
@@ -921,6 +937,23 @@ VKPipelineCache::Drawn VKPipelineCache::forDraw(const PipelineKey& key) {
     return drawn;
 }
 
+VKPipelineCache::Drawn VKPipelineCache::forBuildAhead(const PipelineKey& key) {
+    static const ProgramLayout NO_LAYOUT;
+    ++_counts.buildAheadAsks;
+    if (!keyHasItsNumbers(key)) {
+        ++_counts.buildAheadRefused;
+        Drawn none;
+        none.layout = &NO_LAYOUT;
+        none.object = &NO_PIPELINE;
+        _formatRefusedNow = false;
+        return none;
+    }
+    _buildingAhead = true;
+    const Drawn built = forDraw(key);
+    _buildingAhead = false;
+    return built;
+}
+
 // the kept pipeline of a known key: one map find at a draw; made (in line) on the first ask
 const VKPipelineObject& VKPipelineCache::kept(const PipelineKey& key) {
     const auto found = _pipelines.find(key);
@@ -936,8 +969,15 @@ const VKPipelineObject& VKPipelineCache::kept(const PipelineKey& key) {
     const double ms = timer.nsecsElapsed() / 1.0e6;
     _counts.makingMs += ms;
     _counts.slowestMs = std::max(_counts.slowestMs, ms);
-    if (_afterLoading) {
-        // performance's counter: a pipeline made in a frame after the loading screen has gone
+    if (_buildingAhead) {
+        // made for a build-ahead ask, not for a draw: counted apart, and 'made after loading' stays the draws' own
+        ++_counts.builtAhead;
+        _counts.builtAheadMs += ms;
+        if (_afterLoading) {
+            ++_counts.builtAheadAfterLoading;
+        }
+    } else if (_afterLoading) {
+        // performance's counter: a pipeline made AT A DRAW in a frame after the loading screen has gone
         ++_counts.madeAfterLoading;
         _counts.slowestAfterLoadingMs = std::max(_counts.slowestAfterLoadingMs, ms);
         _counts.newestAfterLoadingNs =
@@ -973,11 +1013,11 @@ void VKPipelineCache::sayLate(const PipelineKey& key, const VKPipelineObject& pi
     // Date.now() and the lab's own "at wall clock" lines read, so a make can be set against a ride's marks
     const long long wallMs = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-    vkutil::logLine("pipeline made after loading, line %u of at most %u, at wall clock %lld ms: %s; %s in %.1f ms; pipelines of this pair made so far %u; "
+    vkutil::logLine("pipeline made after loading, line %u of at most %u, at wall clock %lld ms: %s; %s %s in %.1f ms; pipelines of this pair made so far %u; "
                     "key: program number %llu, state content %u, format content %u, primitive %d, colour formats %s, depth format %d, "
                     "samples %d, state fields set 0x%llx",
                     _lateLinesSaid, LATE_LINES, wallMs, named ? _names[pipeline.namesNumber - 1].c_str() : "a pair with no name kept",
-                    pipeline.pipeline != VK_NULL_HANDLE ? "made" : "FAILED", ms, ofPair, (unsigned long long)key.programSerial,
+                    pipeline.pipeline != VK_NULL_HANDLE ? "made" : "FAILED", _buildingAhead ? "for a build-ahead ask" : "at a draw", ms, ofPair, (unsigned long long)key.programSerial,
                     key.stateId, key.formatId, (int)key.primitive, colours, (int)key.depth, (int)key.samples, state);
 }
 

@@ -95,6 +95,8 @@ const VKBackend::CommandCall VKBackend::_commandCalls[Batch::NUM_COMMANDS] = {
 
     &VKBackend::do_nothing,     // pushProfileRange
     &VKBackend::do_nothing,     // popProfileRange
+
+    &VKBackend::do_buildPipelineAhead,
 };
 
 VKBackend::VKBackend() {

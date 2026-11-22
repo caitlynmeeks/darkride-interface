@@ -331,6 +331,22 @@ void Batch::setPipeline(const PipelinePointer& pipeline) {
     _params.emplace_back(_pipelines.cache(pipeline));
 }
 
+// params, in this order: the pipeline's place in the batch's cache, the format's, the primitive, the strides' offset
+// in the batch's data (BUILD_AHEAD_CHANNELS uint16 values)
+void Batch::buildPipelineAhead(const PipelinePointer& pipeline, const Stream::FormatPointer& format, Primitive primitive,
+                               const uint16* strides) {
+    ADD_COMMAND(buildPipelineAhead);
+
+    uint16 kept[BUILD_AHEAD_CHANNELS] {};
+    if (strides) {
+        memcpy(kept, strides, sizeof(kept));
+    }
+    _params.emplace_back(_pipelines.cache(pipeline));
+    _params.emplace_back(_streamFormats.cache(format));
+    _params.emplace_back((uint32)primitive);
+    _params.emplace_back(cacheData(sizeof(kept), kept));
+}
+
 void Batch::setStateBlendFactor(const Vec4& factor) {
     ADD_COMMAND(setStateBlendFactor);
 

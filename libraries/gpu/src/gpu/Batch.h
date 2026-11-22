@@ -196,6 +196,15 @@ public:
 
     // Pipeline Stage
     void setPipeline(const PipelinePointer& pipeline);
+    // (Darkride, entry 57) Asks the backend to have its drawing pipeline for this combination ready BEFORE a draw
+    // needs it: this pipeline, this vertex format, each vertex buffer's stride by input channel, this primitive,
+    // for the framebuffer that is set at this point of the batch (its formats and sample count). It draws nothing,
+    // begins no pass, and changes nothing a later command of the batch reads (not the pipeline set, not the input
+    // format or buffers). A backend that needs none of this to make its pipelines (OpenGL) does nothing. The command
+    // is not written into saved frames. 'strides' has BUILD_AHEAD_CHANNELS entries, or is null for all zero.
+    static const uint32 BUILD_AHEAD_CHANNELS = 16;
+    void buildPipelineAhead(const PipelinePointer& pipeline, const Stream::FormatPointer& format, Primitive primitive,
+                            const uint16* strides);
 
     void setStateBlendFactor(const Vec4& factor);
 
@@ -377,6 +386,9 @@ public:
 
         COMMAND_pushProfileRange,
         COMMAND_popProfileRange,
+
+        // (Darkride, entry 57) added LAST: no earlier command's number moves
+        COMMAND_buildPipelineAhead,
 
         NUM_COMMANDS,
     };

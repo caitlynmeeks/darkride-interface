@@ -1441,6 +1441,8 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", render states past the table " << pipelines.statesPastTable
         << ", render states changed in place after their number " << pipelines.statesFoundAgain
         << ", pipelines made after loading " << pipelines.madeAfterLoading << " (" << newestMade << ")"
+        << ", pipelines built ahead after loading " << pipelines.builtAheadAfterLoading
+        << ", build-ahead asks with a key not known " << pipelines.buildAheadRefused
         << ", validation errors " << vkutil::validationErrors()
         << ", presents not drawn " << _counts.notDrawn
         << ", black frames " << view.blackFrames
@@ -1459,6 +1461,8 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", pairs of held frames not read " << view.frameGpuOfHeldFrames
         << "; second-camera snapshots answered with no picture " << _counts.secondCameraSnapshots
         << ", snapshots of a present that drew nothing " << _counts.snapshotsOfNothing
+        << ", build-ahead asks " << pipelines.buildAheadAsks << " (made a pipeline " << pipelines.builtAhead << " in "
+        << pipelines.builtAheadMs << " ms; not put to the cache " << backend->getBuildAheadNotAsked() << ")"
         << ", state contents known " << pipelines.stateContentsKnown << " (the table was asked " << pipelines.stateTableAsks
         << " times, " << pipelines.stateTableAsksMostAFrame << " at most in one frame)"
         << ", shader materials drawn plain " << textShaders.builderText << ", other text shaders drawn plain " << textShaders.otherText

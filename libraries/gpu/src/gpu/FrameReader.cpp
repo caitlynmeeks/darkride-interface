@@ -708,7 +708,9 @@ std::vector<uint8_t> Deserializer::fromBase64(const json& node) {
     return result;
 }
 
-static std::unordered_map<std::string, Batch::Command> getCommandNameMap() {
+// (Darkride, entry 57: handed back by reference. It was handed back by value, a copy of the whole map for each
+// command read.)
+static const std::unordered_map<std::string, Batch::Command>& getCommandNameMap() {
     static std::unordered_map<std::string, Batch::Command> result;
     if (result.empty()) {
         for (Batch::Command i = Batch::COMMAND_draw; i < Batch::NUM_COMMANDS; i = (Batch::Command)(i + 1)) {
@@ -721,7 +723,16 @@ static std::unordered_map<std::string, Batch::Command> getCommandNameMap() {
 void Deserializer::readCommand(const json& commandNode, Batch& batch) {
     size_t count = commandNode.size();
     std::string commandName = commandNode[0];
-    Batch::Command command = getCommandNameMap()[commandName];
+    // (Darkride, entry 57) looked up with find(): operator[] on a name the list does not hold put a new entry in the
+    // map and answered command 0, a draw, with whatever parameters followed. A frame with such a name is refused
+    // whole (the file's other refusals throw the same way). A build-ahead ask is never in a saved frame (the writer
+    // leaves it out); one found in a file is refused too.
+    const auto& names = getCommandNameMap();
+    const auto found = names.find(commandName);
+    if (found == names.end() || found->second == Batch::COMMAND_buildPipelineAhead) {
+        throw std::runtime_error("a saved frame names a command this build cannot read");
+    }
+    Batch::Command command = found->second;
     batch._commands.push_back(command);
     batch._commandOffsets.push_back(batch._params.size());
     for (size_t i = 1; i < count; ++i) {

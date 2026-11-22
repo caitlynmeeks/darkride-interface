@@ -109,6 +109,7 @@ public:
     }
     uint32_t getDrawsPrepared() const { return _drawsPrepared; }
     uint32_t getDrawsNotPrepared() const { return _drawsNotPrepared; }
+    uint32_t getBuildAheadNotAsked() const { return _buildAheadNotAsked; }
     // this frame's draws issued to the device, and what they were given
     struct DrawStats {
         uint32_t issued { 0 };
@@ -264,6 +265,14 @@ private:
     bool do_startNamedCall(const Batch& batch, size_t paramOffset);
     bool do_stopNamedCall(const Batch& batch, size_t paramOffset);
     bool do_glColor4f(const Batch& batch, size_t paramOffset);
+    bool do_buildPipelineAhead(const Batch& batch, size_t paramOffset);
+    // THE ONE BUILDER OF A PIPELINE KEY (entry 57): a draw's and a build-ahead ask's. strideOf(channel) answers a
+    // vertex buffer's stride (a draw: the buffer set on that channel; a build-ahead: the command's own list); it is
+    // asked only for the channels the format feeds. The target's formats are _output's, read by targetFormats()
+    // before this is called. Defined in VKBackendDraw.cpp, where both callers are.
+    template <typename StrideOf>
+    PipelineKey keyFor(const Pipeline* pipeline, uint32_t stateId, uint64_t programSerial, const Stream::Format* format,
+                       Primitive primitive, StrideOf&& strideOf);
 
     // One draw, whole: the images it reads made readable, the target begun, the pipeline for this combination bound,
     // the camera written, descriptor sets and vertex buffers bound, and the draw issued.
@@ -461,6 +470,9 @@ private:
     std::set<uint64_t> _keyFormatsDiffered;
     uint32_t _keyFormatsDifferedDraws { 0 };
     uint32_t _targetsNotBegun { 0 };
+    // build-ahead asks left without an ask of the cache: no pipeline or program, no framebuffer or the window's own,
+    // or the target's formats could not be read
+    uint32_t _buildAheadNotAsked { 0 };
     FirstContents _firstContents;
     struct PipelineState {
         PipelinePointer pipeline;
