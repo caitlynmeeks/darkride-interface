@@ -213,8 +213,8 @@ void initTerrainPipelines() {
 // Pipeline build-ahead (entry 57): the pairs a terrain's chunk draws will need, asked when a terrain renderer is
 // made (the main thread; once an entity, never from a draw or an update). Only on a backend that builds ahead
 // (the start-up record): elsewhere this is one test and nothing else changes.
-//   the forward pass     the chunks' own forward pipeline, not wireframe (a wireframe terrain's is made at its
-//                        first draw, as today)
+//   the forward pass     the chunks' own forward pipeline, not wireframe (a wireframe terrain's pipeline object
+//                        exists too, but the backend builds it at its first draw, as today)
 //   the shadow passes    for a terrain that casts shadows as it is made: the standard undeformed shadow key
 //                        (renderShadowCasters picks by the key's deformation bits; a chunk has none)
 // Each pair = that pipeline or key + the chunks' vertex format and stride + TRIANGLES, as TerrainChunkPayload::

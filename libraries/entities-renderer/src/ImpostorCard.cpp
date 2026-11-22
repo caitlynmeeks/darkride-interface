@@ -7,6 +7,8 @@
 
 #include "ImpostorCard.h"
 
+#include <atomic>
+
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -78,14 +80,22 @@ namespace {
     // record): elsewhere this is one test. The forward pipeline and the shadow pass's, each with the unit
     // square's format and stride as a strip, as ImpostorCard::render sets them. The shadow pair is asked without
     // knowing whether this card will cast one (its key bits come after it is made; entities cast by default).
-    // Every card asks: the list keeps one of equal pairs, and a new world visit, which empties the list, is
-    // covered by that visit's first card. Nothing here comes from a script or a file.
+    // The first card of a world visit asks (a new visit empties the list); the later ones pay one test, one
+    // atomic read and one compare. Nothing here comes from a script or a file.
     void askImpostorPipelinesAhead() {
         if (!gpu::backendChoice().buildsPipelinesAhead) {
             return;
         }
         gpu::buildahead::List* const list = gpu::buildahead::list();
-        if (!list || !list->hasRoom()) {
+        if (!list) {
+            return;
+        }
+        // once a world visit, not once a card (performance's MUST C1): cards are made inside the entity
+        // renderers' updates, thousands on an arrival frame. The visit is read before the asks and stored after
+        // them, whatever they answered (no room included).
+        static std::atomic<uint64_t> lastVisitAsked { 0 };
+        const uint64_t visit = list->visit();
+        if (lastVisitAsked.load(std::memory_order_relaxed) == visit) {
             return;
         }
         gpu::buildahead::Pair pair;
@@ -98,6 +108,7 @@ namespace {
         pair.target = gpu::buildahead::Target::Shadow;
         pair.pipeline = _pipelines[VARIANT_SHADOW];
         list->ask(pair);
+        lastVisitAsked.store(visit, std::memory_order_relaxed);
     }
 }
 

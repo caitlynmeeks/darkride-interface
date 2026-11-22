@@ -164,6 +164,12 @@ public:
     // ---- the askers (any thread) ----
     // One atomic read. False once MAX_PAIRS_A_VISIT pairs were added in this visit, and after close().
     bool hasRoom() const { return _room.load(std::memory_order_relaxed); }
+    // The number of this world visit: 1 at the start, one more at every newVisit(). One atomic read. For an asker
+    // whose pairs are the same for every object of its kind (a card, a terrain, a track): it keeps the visit it
+    // last asked in and asks only when this differs, so a world of thousands of them takes the lock once a visit,
+    // not once an object. Read it BEFORE the asks and store it after they returned: a visit that changes in
+    // between then asks again.
+    uint64_t visit() const { return _visit.load(std::memory_order_relaxed); }
     // Reads hasRoom() first and returns NoRoom without the lock when it is false (the first such ask of a visit
     // writes one line, with the pair's shader file names only). Otherwise: the lock, a compare against the pairs of
     // this visit, an append. It takes no number from any object (the backend does that on its own thread).
@@ -253,6 +259,7 @@ private:
     uint32_t _added { 0 };
     Counts _counts;
     std::atomic<bool> _room { true };
+    std::atomic<uint64_t> _visit { 1 };
     std::atomic<bool> _closed { false };
     std::atomic<bool> _saidNoRoom { false };
     std::atomic<uint32_t> _open { 0 };          // waiting + handed

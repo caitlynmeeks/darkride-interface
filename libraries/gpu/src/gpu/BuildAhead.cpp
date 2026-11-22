@@ -266,6 +266,7 @@ void List::letGo(bool closing) {
             _closed.store(true, std::memory_order_relaxed);
         } else if (!_closed.load(std::memory_order_relaxed)) {
             ++_counts.visits;
+            _visit.fetch_add(1, std::memory_order_relaxed);
             if (!_stopped.load(std::memory_order_relaxed)) {   // a stopped list never has room again
                 _saidNoRoom.store(false, std::memory_order_relaxed);
                 _room.store(true, std::memory_order_relaxed);

@@ -666,6 +666,9 @@ void BuildAheadListTests::testNewVisitLetsGoOfEverythingAndLeavesTheRideFlag() {
     QCOMPARE(counts.added, uint32_t(0));
     QCOMPARE(counts.waiting + counts.handed + counts.done, uint32_t(0));
     QCOMPARE(counts.visits, uint64_t(1));
+    // the visit number an asker of one fixed set of pairs compares against: 1 at the start, one more a visit
+    QCOMPARE(list.visit(), uint64_t(2));
+    QCOMPARE(gpu::buildahead::List().visit(), uint64_t(1));
     QVERIFY(list.hasRoom());
     QVERIFY(!list.anythingOpen());
     QVERIFY(!list.rideInView());                           // untouched
