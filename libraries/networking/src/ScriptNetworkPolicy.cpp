@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMutex>
 #include <QtCore/QRegularExpression>
@@ -78,14 +79,24 @@ bool isLanComputerAddress(const QHostAddress& plain) {
     return plain.protocol() == QAbstractSocket::IPv6Protocol && (plain.isUniqueLocalUnicast() || plain.isSiteLocal());
 }
 
-// Whether this is an address of one of this computer's own network ports (a plain address).
+// Whether this is an address of one of this computer's own network ports (a plain address). The ports' addresses are
+// asked of the system at most once a second and kept as plain addresses in between: a judgement in a world on a
+// trusted computer (a script may ask many a frame) pays a lock, a clock read and a few compares. An address this
+// computer got less than a second ago may be missed for that long, and one it lost may count as its own for that long.
 bool isOwnAddress(const QHostAddress& plain) {
-    for (const QHostAddress& own : QNetworkInterface::allAddresses()) {
-        if (plainAddress(own) == plain) {
-            return true;
+    static constexpr qint64 MAX_AGE_MS = 1000;
+    static QMutex mutex;
+    static QElapsedTimer age;
+    static QList<QHostAddress> own;
+    QMutexLocker locker(&mutex);
+    if (!age.isValid() || age.elapsed() > MAX_AGE_MS) {
+        own.clear();
+        for (const QHostAddress& address : QNetworkInterface::allAddresses()) {
+            own.append(plainAddress(address));
         }
+        age.start();
     }
-    return false;
+    return own.contains(plain);
 }
 
 // Where the world the client is in runs: its place, and its address when it is a computer of the person's network
