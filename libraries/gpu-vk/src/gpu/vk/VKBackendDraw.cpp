@@ -1306,23 +1306,48 @@ bool VKBackend::do_drawIndexedInstances(const Batch& batch, size_t paramOffset) 
     return issueDraw(batch, draw);
 }
 
+// A write into an image that is ALREADY in the transfer-destination layout: toLayout records nothing then, and the
+// write would have no barrier between it and the transfer write before it: two unordered writes (the writers list,
+// rows 7 and 8; the laptop's ORDER sitting, 11-22: wrong pictures 47 of 47 without one, clean 46 of 46 with one). So a
+// barrier of the same layout, ONLY in that case (toLayout records the barrier in every other), with narrow masks: a
+// transfer write before, a transfer write after. NOT YET SHOWN ON THE 780M with these masks (the sitting's barrier
+// was the lab tool's wide one): a lab pair is owed before the Windows checkbox ships. One compare when the layout is
+// another; nothing allocated, nothing looked up. The colour blit and resolve call it, and the depth copy.
+static bool sameLayoutBarrierBeforeWrite(VkCommandBuffer commands, const VKTexture& destination) {
+    if (destination.layout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+        return false;
+    }
+    VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.oldLayout = barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = destination.image;
+    barrier.subresourceRange = { destination.aspect, 0, destination.mips, 0, destination.layers };
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    return true;
+}
+
 // A framebuffer's colour copied into another's: a resolve when the source has several samples a texel, else a
-// scaled copy. Depth copies: not yet.
+// scaled copy. Depth between two depth-only framebuffers: a resolve from several samples, an exact copy of the
+// rectangle from one (depthBlitWay, VKWritten.h).
 bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     if (!_commands) {
         return false;
     }
     const FramebufferPointer source = batch._framebuffers.get(batch._params[paramOffset]._uint);
     const FramebufferPointer destination = batch._framebuffers.get(batch._params[paramOffset + 5]._uint);
-    Vec4i from, to;
+    Vec4i fromRect, toRect;
     for (int i = 0; i < 4; ++i) {
-        from[i] = batch._params[paramOffset + 1 + i]._int;
-        to[i] = batch._params[paramOffset + 6 + i]._int;
+        fromRect[i] = batch._params[paramOffset + 1 + i]._int;
+        toRect[i] = batch._params[paramOffset + 6 + i]._int;
     }
     // A depth resolve (the forward frame's copy of its many-sample depth into a one-sample one): Vulkan's resolve
     // command takes no depth, so it is a pass over the source that draws nothing and names the destination as its
     // resolve image (sample 0, as OpenGL's blit of depth takes one sample). Always on: the forward frame's later
     // passes read the resolved depth.
+    // A depth COPY (#262: a light's shadow tile is redrawn starting from a copy of its static tile,
+    // RenderLocalShadowTask's copyStaticMap; one sample each side): vkCmdCopyImage over the rectangle, further down.
     const bool depthResolve = true;
     if (depthResolve && source && destination && !source->isSwapchain() && !destination->isSwapchain() && !source->getRenderBuffer(0)
         && !destination->getRenderBuffer(0) && source->getDepthStencilBuffer() && destination->getDepthStencilBuffer()) {
@@ -1332,12 +1357,73 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
             ++_firstContents.readsRefused;
             from = nullptr;   // its layer was never written whole: not a source
         }
-        if (!from || !into || from == into || from->layout == VK_IMAGE_LAYOUT_UNDEFINED || from->samples == VK_SAMPLE_COUNT_1_BIT
-            || into->samples != VK_SAMPLE_COUNT_1_BIT || from->format != into->format || from->extent.width != into->extent.width
-            || from->extent.height != into->extent.height || !(from->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
+        // which way, from plain values (VKWritten.h, unit rows in tests/gpu-vk): every condition the resolve had,
+        // and the copy's own (the same rectangle size, inside both images, no stencil aspect)
+        DepthBlitWay way = DepthBlitWay::Refused;
+        if (from && into && from != into && from->layout != VK_IMAGE_LAYOUT_UNDEFINED) {
+            DepthBlitSide sourceSide, destinationSide;
+            sourceSide.samples = (uint32_t)from->samples;
+            sourceSide.width = from->extent.width;
+            sourceSide.height = from->extent.height;
+            sourceSide.x0 = fromRect.x; sourceSide.y0 = fromRect.y; sourceSide.x1 = fromRect.z; sourceSide.y1 = fromRect.w;
+            destinationSide.samples = (uint32_t)into->samples;
+            destinationSide.width = into->extent.width;
+            destinationSide.height = into->extent.height;
+            destinationSide.x0 = toRect.x; destinationSide.y0 = toRect.y; destinationSide.x1 = toRect.z; destinationSide.y1 = toRect.w;
+            way = depthBlitWay(sourceSide, destinationSide, from->format == into->format, (from->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0,
+                               (from->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0);
+        }
+        if (way == DepthBlitWay::Refused) {
             ++_firstContents.blitsRefused;
-            qWarning() << "VK depth resolve not done: from" << source->getName().c_str() << "to" << destination->getName().c_str();
+            qWarning() << "VK depth resolve or copy not done: from" << source->getName().c_str() << "to" << destination->getName().c_str();
             return false;
+        }
+        if (way == DepthBlitWay::Copy) {
+            // The colour blit's rules, line for line (below), for the depth aspect of one layer.
+            const uint32_t fromLayer = source->getDepthStencilBufferSubresource(), intoLayer = destination->getDepthStencilBufferSubresource();
+            if (fromLayer >= from->layers || intoLayer >= into->layers) {
+                ++_firstContents.blitsRefused;
+                qWarning() << "VK depth copy not done (no such layer): from" << source->getName().c_str() << "to" << destination->getName().c_str();
+                return false;
+            }
+            endRendering();
+            // (VKWritten.h) a copy into part of a layer never written whole: the layer's first contents come first
+            const bool wholeLayer = regionCoversLayer(toRect.x, toRect.y, toRect.z, toRect.w, into->extent.width, into->extent.height);
+            if (copyNeedsClearFirst(into->written.written(intoLayer), wholeLayer)) {
+                into->toLayout(_commands, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+                clearWholeLayer(*into, intoLayer);
+                ++_firstContents.clearsBeforeCopy;
+            }
+            // The source STAYS in the transfer-source layout after the copy (performance, 11-22: several tiles are
+            // copied from one static atlas in a row, and no shader reads it; its next draw moves it to the attachment
+            // layout as any target's begin does). The destination goes to the read layout at once, below, as a colour
+            // blit's does: so two copies in a row into one atlas each get toLayout's own barrier, and a tile that is
+            // copied and then not drawn into is readable by the lighting pass.
+            from->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            if (sameLayoutBarrierBeforeWrite(_commands, *into)) {
+                ++_firstContents.sameLayoutBarriersAdded;   // not expected from this path (see above); the rule is the colour blit's
+            }
+            into->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            _sets.dirty[1] = true;
+            VkImageCopy region {};
+            region.srcSubresource = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, fromLayer, 1 };
+            region.dstSubresource = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, intoLayer, 1 };
+            region.srcOffset = { fromRect.x, fromRect.y, 0 };
+            region.dstOffset = { toRect.x, toRect.y, 0 };
+            region.extent = { (uint32_t)(fromRect.z - fromRect.x), (uint32_t)(fromRect.w - fromRect.y), 1 };
+            vkCmdCopyImage(_commands, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, into->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            ++_firstContents.depthCopies;
+            _firstContents.depthCopyTexels += (uint64_t)region.extent.width * region.extent.height;
+            if (wholeLayer) {
+                into->written.mark(intoLayer);
+            }
+            into->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);   // readable at once (see endRendering)
+            if (_logTargets) {
+                vkutil::logLine("VKBLIT depth copy \"%.96s\" layer %u %d %d %d %d -> \"%.96s\" layer %u %d %d (format %d)", source->getName().c_str(),
+                                fromLayer, fromRect.x, fromRect.y, fromRect.z, fromRect.w, destination->getName().c_str(), intoLayer, toRect.x, toRect.y,
+                                (int)from->format);
+            }
+            return true;
         }
         // both views BEFORE anything is recorded: with either one null the pass would resolve nothing (Vulkan skips
         // a null attachment), so there is no pass and no mark
@@ -1403,50 +1489,36 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     _seenTargets[destination->getName()] = destination->getRenderBuffer(0);
     if (_logTargets) {
         vkutil::logLine("VKBLIT \"%.96s\" (format %d, %d samples) %d %d %d %d -> \"%.96s\" (format %d, %d samples) %d %d %d %d", source->getName().c_str(),
-                        (int)sourceImage->format, (int)sourceImage->samples, from.x, from.y, from.z, from.w, destination->getName().c_str(),
-                        (int)destinationImage->format, (int)destinationImage->samples, to.x, to.y, to.z, to.w);
+                        (int)sourceImage->format, (int)sourceImage->samples, fromRect.x, fromRect.y, fromRect.z, fromRect.w, destination->getName().c_str(),
+                        (int)destinationImage->format, (int)destinationImage->samples, toRect.x, toRect.y, toRect.z, toRect.w);
     }
     // (VKWritten.h) a copy into part of a layer never written whole: the layer's first contents come first
-    const bool wholeLayer = regionCoversLayer(to.x, to.y, to.z, to.w, destinationImage->extent.width, destinationImage->extent.height);
+    const bool wholeLayer = regionCoversLayer(toRect.x, toRect.y, toRect.z, toRect.w, destinationImage->extent.width, destinationImage->extent.height);
     if (copyNeedsClearFirst(destinationImage->written.written(0), wholeLayer)) {
         destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         clearWholeLayer(*destinationImage, 0);
         ++_firstContents.clearsBeforeCopy;
     }
     sourceImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    if (destinationImage->layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
-        // (the writers list, rows 7 and 8) toLayout records nothing when the layout is already this one, and the
-        // write below would then have no barrier between it and the transfer write before it: two unordered writes
-        // (the laptop's ORDER sitting, 11-22: wrong pictures 47 of 47 without one, clean 46 of 46 with one). So a
-        // barrier of the same layout, ONLY here (toLayout records the barrier in every other case), with narrow
-        // masks: a transfer write before, a transfer write after. NOT YET SHOWN ON THE 780M with these masks (the
-        // sitting's barrier was the lab tool's wide one): a lab pair is owed before the Windows checkbox ships.
-        VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.oldLayout = barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image = destinationImage->image;
-        barrier.subresourceRange = { destinationImage->aspect, 0, destinationImage->mips, 0, destinationImage->layers };
-        vkCmdPipelineBarrier(_commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-        ++_firstContents.sameLayoutBarriersAdded;
+    if (sameLayoutBarrierBeforeWrite(_commands, *destinationImage)) {
+        ++_firstContents.sameLayoutBarriersAdded;   // (the writers list, rows 7 and 8: the function's own text)
     }
     destinationImage->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     _sets.dirty[1] = true;
     const VkImageSubresourceLayers layer { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
     if (sourceImage->samples != VK_SAMPLE_COUNT_1_BIT) {
-        const bool sameSize = (from.z - from.x) == (to.z - to.x) && (from.w - from.y) == (to.w - to.y);
+        const bool sameSize = (fromRect.z - fromRect.x) == (toRect.z - toRect.x) && (fromRect.w - fromRect.y) == (toRect.w - toRect.y);
         if (!sameSize || sourceImage->format != destinationImage->format || destinationImage->samples != VK_SAMPLE_COUNT_1_BIT) {
             ++_firstContents.blitsRefused;
             qWarning() << "VK blit not done: a resolve between formats" << (int)sourceImage->format << (int)destinationImage->format
-                << "or sizes" << (from.z - from.x) << (to.z - to.x);
+                << "or sizes" << (fromRect.z - fromRect.x) << (toRect.z - toRect.x);
             return false;
         }
         VkImageResolve region {};
         region.srcSubresource = region.dstSubresource = layer;
-        region.srcOffset = { from.x, from.y, 0 };
-        region.dstOffset = { to.x, to.y, 0 };
-        region.extent = { (uint32_t)(from.z - from.x), (uint32_t)(from.w - from.y), 1 };
+        region.srcOffset = { fromRect.x, fromRect.y, 0 };
+        region.dstOffset = { toRect.x, toRect.y, 0 };
+        region.extent = { (uint32_t)(fromRect.z - fromRect.x), (uint32_t)(fromRect.w - fromRect.y), 1 };
         vkCmdResolveImage(_commands, sourceImage->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destinationImage->image,
                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         ++_firstContents.resolves;
@@ -1458,10 +1530,10 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     }
     VkImageBlit region {};
     region.srcSubresource = region.dstSubresource = layer;
-    region.srcOffsets[0] = { from.x, from.y, 0 };
-    region.srcOffsets[1] = { from.z, from.w, 1 };
-    region.dstOffsets[0] = { to.x, to.y, 0 };
-    region.dstOffsets[1] = { to.z, to.w, 1 };
+    region.srcOffsets[0] = { fromRect.x, fromRect.y, 0 };
+    region.srcOffsets[1] = { fromRect.z, fromRect.w, 1 };
+    region.dstOffsets[0] = { toRect.x, toRect.y, 0 };
+    region.dstOffsets[1] = { toRect.z, toRect.w, 1 };
     vkCmdBlitImage(_commands, sourceImage->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destinationImage->image,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
     ++_firstContents.blits;

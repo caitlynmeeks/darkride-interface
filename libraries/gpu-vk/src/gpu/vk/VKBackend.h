@@ -154,6 +154,8 @@ public:
         // a barrier of the same layout was recorded between the write before it and this one (the writers list,
         // rows 7 and 8). Never more than blits + resolves.
         uint64_t sameLayoutBarriersAdded { 0 };
+        // one-sample depth copies carried out (a light's shadow tile from its static tile, #262), and their texels
+        uint64_t depthCopies { 0 }, depthCopyTexels { 0 };
         // layers of an array or cube given their pass clear when a view covering them was first sampled (a layer
         // nothing had drawn yet: an unused cookie slot, an inactive cascade), so the rest of the array is read for real
         uint64_t firstClearsAtSample { 0 };

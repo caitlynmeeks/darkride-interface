@@ -1464,7 +1464,8 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << "), stand-ins for never-drawn samples: by layout " << first.standInsByLayout << ", by layer bit " << first.standInsByLayer
         << " (" << firstNames << "), copies not done for an unwritten source " << first.readsRefused
         << ", begins with attachments of several sizes " << first.areasNotOfOneSize
-        << ". WRITES OUTSIDE A PASS: blits " << first.blits << ", resolves " << first.resolves << ", mip generations "
+        << ". WRITES OUTSIDE A PASS: blits " << first.blits << ", resolves " << first.resolves << ", depth copies "
+        << first.depthCopies << " (" << first.depthCopyTexels << " texels), mip generations "
         << first.mipGenerations << " (" << first.mipLevels << " levels), uploads " << gpu::vk::VKTexture::storedStats().made
         << ", clear commands 0 (none in the code: tests/gpu-vk reads the sources); first contents of whole new images: by a pass "
         << firstWhole.byPass << ", by a copy " << firstWhole.byCopy << " (" << firstWhole.copyBytes << " bytes from the shared zero source or a stand-in's own texel"
@@ -1962,6 +1963,10 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
     const uint64_t uploadsNow = gpu::vk::VKTexture::storedStats().made;
     const uint64_t uploads10 = uploadsNow - uploadsBefore;
     uploadsBefore = uploadsNow;
+    const uint64_t depthCopies10 = firstNow.depthCopies - firstBefore.depthCopies;
+    const uint64_t depthCopyTexels10 = firstNow.depthCopyTexels - firstBefore.depthCopyTexels;
+    firstBefore.depthCopies = firstNow.depthCopies;
+    firstBefore.depthCopyTexels = firstNow.depthCopyTexels;
     firstBefore.blits = firstNow.blits;
     firstBefore.resolves = firstNow.resolves;
     firstBefore.mipGenerations = firstNow.mipGenerations;
@@ -1992,7 +1997,8 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
         << ", validation errors " << vkutil::validationErrors()
         << ", in these 10 s: targets given their first clear by the backend " << firstClears10 << ", stand-ins for never-drawn samples "
         << standIns10 << ", load-clear passes before a partial copy " << clearsBeforeCopy10 << ", clears inside a pass " << clearsInsidePass10
-        << ", writes outside a pass: blits " << blits10 << ", resolves " << resolves10 << ", same-layout barriers added "
+        << ", writes outside a pass: blits " << blits10 << ", resolves " << resolves10 << ", depth copies " << depthCopies10
+        << " (" << depthCopyTexels10 << " texels), same-layout barriers added "
         << sameLayout10 << ", mip generations " << mips10 << " ("
         << mipLevels10 << " levels), uploads " << uploads10 << ", clear commands 0"
         << ", first contents by a copy: " << firstCopyBytes10 << " bytes (the longest single recording since the start "

@@ -9,6 +9,8 @@
 //
 #include "WrittenTests.h"
 
+#include <limits>
+
 #include <gpu/vk/VKWritten.h>
 
 #include <QtCore/QCoreApplication>
@@ -341,4 +343,82 @@ void WrittenTests::testNoClearCommandIsLeftInTheSources() {
     }
     QVERIFY2(files > 1000, "too few source files were read for the answer to mean anything");
     QVERIFY2(found.isEmpty(), qPrintable("a clear command is called in: " + found.join(", ")));
+}
+
+namespace {
+// a side: samples, the image's size, the rectangle
+DepthBlitSide side(uint32_t samples, uint32_t width, uint32_t height, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    DepthBlitSide made;
+    made.samples = samples;
+    made.width = width;
+    made.height = height;
+    made.x0 = x0; made.y0 = y0; made.x1 = x1; made.y1 = y1;
+    return made;
+}
+}
+
+void WrittenTests::testADepthBlitFromSeveralSamplesIsAResolve() {
+    // the forward frame's depth: four samples into one, whole image to whole image
+    QVERIFY(depthBlitWay(side(4, 1920, 1080, 0, 0, 1920, 1080), side(1, 1920, 1080, 0, 0, 1920, 1080), true, true, false) == DepthBlitWay::Resolve);
+    QVERIFY(depthBlitWay(side(4, 1920, 1080, 0, 0, 1920, 1080), side(1, 1920, 1080, 0, 0, 1920, 1080), true, true, true) == DepthBlitWay::Resolve);   // stencil too, as before
+    QVERIFY(depthBlitWay(side(2, 64, 64, 0, 0, 64, 64), side(1, 64, 64, 0, 0, 64, 64), true, true, false) == DepthBlitWay::Resolve);
+    // the resolve never looked at the rectangles (it writes the whole layer): it still does not
+    QVERIFY(depthBlitWay(side(4, 64, 64, 0, 0, 0, 0), side(1, 64, 64, 9, 9, 3, 3), true, true, false) == DepthBlitWay::Resolve);
+    // the two extents must be equal
+    QVERIFY(depthBlitWay(side(4, 64, 64, 0, 0, 64, 64), side(1, 32, 64, 0, 0, 32, 64), true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(side(4, 64, 64, 0, 0, 64, 64), side(1, 64, 32, 0, 0, 64, 32), true, true, false) == DepthBlitWay::Refused);
+}
+
+void WrittenTests::testADepthBlitFromOneSampleIsACopyOfTheRectangle() {
+    // a spot light's tile of 1024 in an atlas of 4096: the same rectangle in the static atlas and the working one
+    QVERIFY(depthBlitWay(side(1, 4096, 4096, 1024, 2048, 2048, 3072), side(1, 4096, 4096, 1024, 2048, 2048, 3072), true, true, false) == DepthBlitWay::Copy);
+    // another place in the destination, the same size
+    QVERIFY(depthBlitWay(side(1, 4096, 4096, 0, 0, 512, 512), side(1, 2048, 2048, 1536, 1536, 2048, 2048), true, true, false) == DepthBlitWay::Copy);
+    // the whole layer, and one texel
+    QVERIFY(depthBlitWay(side(1, 512, 512, 0, 0, 512, 512), side(1, 512, 512, 0, 0, 512, 512), true, true, false) == DepthBlitWay::Copy);
+    QVERIFY(depthBlitWay(side(1, 512, 512, 511, 511, 512, 512), side(1, 512, 512, 0, 0, 1, 1), true, true, false) == DepthBlitWay::Copy);
+}
+
+void WrittenTests::testADepthCopyCannotScaleTurnOverOrLeaveItsImage() {
+    const DepthBlitSide good = side(1, 1024, 1024, 0, 0, 512, 512);
+    QVERIFY(depthBlitWay(good, good, true, true, false) == DepthBlitWay::Copy);
+    // another size (a blit could scale; a copy cannot)
+    QVERIFY(depthBlitWay(good, side(1, 1024, 1024, 0, 0, 256, 512), true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(good, side(1, 1024, 1024, 0, 0, 512, 1024), true, true, false) == DepthBlitWay::Refused);
+    // corners in the other order (a turned-over blit), either side, either axis
+    QVERIFY(depthBlitWay(side(1, 1024, 1024, 512, 0, 0, 512), good, true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(good, side(1, 1024, 1024, 0, 512, 512, 0), true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(side(1, 1024, 1024, 512, 512, 0, 0), side(1, 1024, 1024, 512, 512, 0, 0), true, true, false) == DepthBlitWay::Refused);
+    // empty
+    QVERIFY(depthBlitWay(side(1, 1024, 1024, 5, 5, 5, 9), side(1, 1024, 1024, 5, 5, 5, 9), true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(side(1, 1024, 1024, 5, 5, 9, 5), side(1, 1024, 1024, 5, 5, 9, 5), true, true, false) == DepthBlitWay::Refused);
+    // outside its image: a negative corner, past the right edge, past the top, on either side
+    QVERIFY(depthBlitWay(side(1, 1024, 1024, -1, 0, 511, 512), good, true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(side(1, 1024, 1024, 0, -1, 512, 511), good, true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(good, side(1, 1024, 1024, 513, 0, 1025, 512), true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(good, side(1, 1024, 1024, 0, 513, 512, 1025), true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(side(1, 256, 256, 0, 0, 512, 512), good, true, true, false) == DepthBlitWay::Refused);
+    // an image of no size, and the largest corners (no overflow in the size compare)
+    QVERIFY(depthBlitWay(side(1, 0, 0, 0, 0, 1, 1), good, true, true, false) == DepthBlitWay::Refused);
+    const int32_t most = std::numeric_limits<int32_t>::max(), least = std::numeric_limits<int32_t>::min();
+    QVERIFY(depthBlitWay(side(1, 1024, 1024, least, least, most, most), side(1, 1024, 1024, least, least, most, most), true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(side(1, 0xFFFFFFFFu, 0xFFFFFFFFu, 0, 0, most, most), side(1, 1024, 1024, 0, 0, 512, 512), true, true, false) == DepthBlitWay::Refused);
+    // exactly to the edges is inside
+    QVERIFY(depthBlitWay(side(1, 1024, 1024, 512, 512, 1024, 1024), side(1, 512, 512, 0, 0, 512, 512), true, true, false) == DepthBlitWay::Copy);
+}
+
+void WrittenTests::testADepthBlitIsRefusedForFormatsSamplesAndStencil() {
+    const DepthBlitSide one = side(1, 512, 512, 0, 0, 512, 512), four = side(4, 512, 512, 0, 0, 512, 512);
+    // formats differ; no depth aspect
+    QVERIFY(depthBlitWay(one, one, false, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(four, one, false, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(one, one, true, false, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(four, one, true, false, false) == DepthBlitWay::Refused);
+    // a destination of several samples, from either kind of source
+    QVERIFY(depthBlitWay(one, four, true, true, false) == DepthBlitWay::Refused);
+    QVERIFY(depthBlitWay(four, four, true, true, false) == DepthBlitWay::Refused);
+    // a ONE-sample copy of a format with stencil: refused (depth alone would be written; the layer could not be marked)
+    QVERIFY(depthBlitWay(one, one, true, true, true) == DepthBlitWay::Refused);
+    // a sample count of 0 is no image
+    QVERIFY(depthBlitWay(side(0, 512, 512, 0, 0, 512, 512), one, true, true, false) == DepthBlitWay::Refused);
 }

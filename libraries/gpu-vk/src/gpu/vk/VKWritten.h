@@ -246,6 +246,43 @@ inline bool regionCoversLayer(int32_t x0, int32_t y0, int32_t x1, int32_t y1, ui
     return left <= 0 && bottom <= 0 && right >= (int32_t)width && top >= (int32_t)height;
 }
 
+// A blit of DEPTH between two depth-only framebuffers (Batch::blit): which way it is carried out, from plain values.
+//   Resolve   the source has several samples a texel: a pass over the source that names the destination as its
+//             resolve image (sample 0). Whole image to whole image: the two extents must be equal.
+//   Copy      the source has one sample (a light's shadow tile starts as a copy of its static tile, #262): an exact
+//             image copy of the depth aspect over the rectangle. A copy cannot scale or turn over: the two
+//             rectangles are the same size, not empty, their corners in order, each inside its own image.
+//   Refused   everything else: not carried out, counted, said. In both ways the destination has one sample, the two
+//             formats are the same and have a depth aspect. A ONE-SAMPLE copy of a format that also has STENCIL is
+//             refused: the copy writes depth alone (as OpenGL's depth blit), and a layer written in one of its two
+//             aspects cannot be marked written (the engine's shadow maps are depth alone).
+enum class DepthBlitWay { Resolve, Copy, Refused };
+struct DepthBlitSide {
+    uint32_t samples { 1 };
+    uint32_t width { 0 }, height { 0 };
+    // the blit's rectangle on this side: [x0, x1) x [y0, y1)
+    int32_t x0 { 0 }, y0 { 0 }, x1 { 0 }, y1 { 0 };
+};
+inline bool rectInside(const DepthBlitSide& side) {
+    return side.x0 >= 0 && side.y0 >= 0 && side.x0 < side.x1 && side.y0 < side.y1
+        && (int64_t)side.x1 <= (int64_t)side.width && (int64_t)side.y1 <= (int64_t)side.height;
+}
+inline DepthBlitWay depthBlitWay(const DepthBlitSide& source, const DepthBlitSide& destination, bool sameFormat, bool hasDepth,
+                                 bool hasStencil) {
+    if (!sameFormat || !hasDepth || destination.samples != 1 || source.samples == 0) {
+        return DepthBlitWay::Refused;
+    }
+    if (source.samples != 1) {
+        return (source.width == destination.width && source.height == destination.height) ? DepthBlitWay::Resolve : DepthBlitWay::Refused;
+    }
+    if (hasStencil || !rectInside(source) || !rectInside(destination)) {
+        return DepthBlitWay::Refused;
+    }
+    const bool sameSize = (int64_t)source.x1 - source.x0 == (int64_t)destination.x1 - destination.x0
+        && (int64_t)source.y1 - source.y0 == (int64_t)destination.y1 - destination.y0;
+    return sameSize ? DepthBlitWay::Copy : DepthBlitWay::Refused;
+}
+
 } }
 
 #endif // hifi_gpu_vk_VKWritten_h

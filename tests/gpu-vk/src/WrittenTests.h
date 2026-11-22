@@ -45,6 +45,11 @@ private slots:
     void testACutThatCannotFitIsRefusedWhole();
     void testTheFramesAllowanceOfCopyBytes();
     void testNoClearCommandIsLeftInTheSources();
+    // #262 (11-22): a depth blit's way, from plain values
+    void testADepthBlitFromSeveralSamplesIsAResolve();
+    void testADepthBlitFromOneSampleIsACopyOfTheRectangle();
+    void testADepthCopyCannotScaleTurnOverOrLeaveItsImage();
+    void testADepthBlitIsRefusedForFormatsSamplesAndStencil();
 };
 
 #endif // hifi_WrittenTests_h
