@@ -122,6 +122,7 @@ protected:
     gpu::FramebufferPointer _shadowFramebuffer;      // made at the first frame that hands a shadow pair
     std::vector<gpu::buildahead::Handed> _handed;    // this frame's; emptied before run() returns
     uint64_t _drainFrame { 0 };
+    uint64_t _fixedAskedVisit { 0 };                 // the world visit the fixed pairs (the sky) were last asked in
 };
 
 class DrawLayered3DConfig : public render::Job::Config {

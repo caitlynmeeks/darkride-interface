@@ -17,6 +17,7 @@
 #include <gpu/Framebuffer.h>
 #include <gpu/Texture.h>
 #include <graphics/ShaderConstants.h>
+#include <graphics/Skybox.h>
 
 #include "render-utils/ShaderConstants.h"
 #include "DeferredLightingEffect.h"
@@ -128,6 +129,19 @@ void BuildPipelinesAhead::run(const RenderContextPointer& renderContext, const I
         return;   // no list; or not the one job the application named (the main view's)
     }
     list->noteDrainSeen();
+    // THE FIXED PAIRS, asked once a world visit by this job (the owner's: the main view's), before the step below so
+    // they are handed with the visit's first pairs: the sky's forward pipeline. It takes no vertex input, so its
+    // pair has no format (the backend keys such a program without one) and it is one pipeline whatever was drawn
+    // before it. Asked whether or not this world draws a sky: one pipeline a process at most (later visits find
+    // it kept). A frame after the first of a visit pays one atomic read and one compare here.
+    if (const uint64_t visit = list->visit(); visit != _fixedAskedVisit) {
+        gpu::buildahead::Pair sky;
+        sky.pipeline = graphics::Skybox::pipelineFor(true);
+        sky.primitive = gpu::TRIANGLE_STRIP;
+        sky.target = gpu::buildahead::Target::Forward;
+        list->ask(sky);
+        _fixedAskedVisit = visit;
+    }
     size_t max = 0;
     switch (gpu::buildahead::drainStep(*list, max)) {
         case gpu::buildahead::Drain::Nothing:
