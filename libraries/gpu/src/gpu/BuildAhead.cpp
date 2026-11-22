@@ -153,7 +153,7 @@ size_t List::take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Ha
     std::lock_guard<std::mutex> lock(_mutex);
     // handed pairs with no answer go back to the front, in the order they were handed
     if (!_handed.empty()) {
-        const int64_t limitNs = presented() ? NO_ANSWER_NS : NO_ANSWER_LOADING_NS;
+        const int64_t limitNs = NO_ANSWER_NS;
         const uint64_t lastRan = _lastDrainFrameRan;
         const auto noAnswer = [lastRan, nowNs, limitNs](const HandedEntry& entry) {
             return entry.drainFrame < lastRan || nowNs - entry.handedNs >= limitNs;

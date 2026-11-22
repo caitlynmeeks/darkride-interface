@@ -261,7 +261,7 @@ void BuildAheadListTests::testAPairWithNoAnswerGoesBackOnceALaterDrainFrameRan()
     QVERIFY(third[0].ticket != first[0].ticket && third[1].ticket != first[1].ticket);
 }
 
-void BuildAheadListTests::testTheBackstopIsAQuarterSecondLoadingAndTwoSecondsPresented() {
+void BuildAheadListTests::testTheBackstopIsTwoSecondsLoadingAndPresented() {
     for (const bool presented : { false, true }) {
         List list;
         list.setPresented(presented);
@@ -269,8 +269,8 @@ void BuildAheadListTests::testTheBackstopIsAQuarterSecondLoadingAndTwoSecondsPre
         list.ask(pairNumber(pipeline, 0));
         const std::vector<Handed> first = take(list, 1, 1, 10 * S);
         QCOMPARE((int)first.size(), 1);
-        const int64_t limit = presented ? List::NO_ANSWER_NS : List::NO_ANSWER_LOADING_NS;
-        QCOMPARE(limit, presented ? 2 * S : 250 * MS);
+        const int64_t limit = List::NO_ANSWER_NS;
+        QCOMPARE(limit, 2 * S);
         QVERIFY(take(list, 1, 2, 10 * S + limit - 1).empty());   // just under: still handed, nothing to take
         QCOMPARE(list.counts().handedAgain, uint64_t(0));
         const std::vector<Handed> again = take(list, 1, 3, 10 * S + limit);
@@ -280,6 +280,40 @@ void BuildAheadListTests::testTheBackstopIsAQuarterSecondLoadingAndTwoSecondsPre
     }
 }
 
+// Behind the loading screen a frame that builds a first-ever pipeline runs for hundreds of ms while the render
+// thread goes on draining. The pairs of the running frame, and of a frame queued behind it, stay handed: each
+// answer finds its ticket, nothing is handed twice (the cold start of 11-22: 38 pairs were, at 250 ms).
+void BuildAheadListTests::testAFrameSlowerThanAQuarterSecondIsNotHandedAgain() {
+    List list;                                             // not presented: behind the loading screen
+    const PipelinePointer pipeline = aPipeline();
+    for (uint16_t i = 0; i < 4; ++i) {
+        list.ask(pairNumber(pipeline, i));
+    }
+    const std::vector<Handed> first = take(list, 3, 1, 10 * S);               // frame 1: pairs 0, 1, 2
+    QCOMPARE(first.size(), size_t(3));
+    const std::vector<Handed> second = take(list, 16, 2, 10 * S + 7 * MS);    // frame 2, queued behind it: pair 3
+    QCOMPARE(second.size(), size_t(1));
+    // frame 1 is still running: the drain's later frames find nothing to take and send nothing back
+    for (uint64_t frame = 3; frame < 90; ++frame) {
+        QVERIFY(take(list, 16, frame, 10 * S + (int64_t)frame * 7 * MS).empty());
+    }
+    list.answer(first[0].ticket, Result::Built);                              // 577 ms after it was handed
+    QVERIFY(take(list, 16, 90, 10 * S + 640 * MS).empty());
+    list.answer(first[1].ticket, Result::Built);                              // a second slow build in the same frame
+    QVERIFY(take(list, 16, 91, 10 * S + 1200 * MS).empty());
+    list.answer(first[2].ticket, Result::Found);
+    list.answer(second[0].ticket, Result::Built);                             // frame 2 runs next
+    QVERIFY(take(list, 16, 92, 10 * S + 1800 * MS).empty());
+    const Counts counts = list.counts();
+    QCOMPARE(counts.handedAgain, uint64_t(0));
+    QCOMPARE(counts.unknownTickets, uint64_t(0));
+    QCOMPARE(counts.built, uint64_t(3));
+    QCOMPARE(counts.found, uint64_t(1));
+    QCOMPARE(counts.done, uint32_t(4));
+    QCOMPARE(counts.waiting + counts.handed, uint32_t(0));
+    QVERIFY(!list.anythingOpen());
+}
+
 void BuildAheadListTests::testALateAnswerOfAnyResultChangesNothing() {
     for (const Result late : { Result::Built, Result::Found, Result::Refused, Result::HeldForBudget, Result::HeldNoFrame }) {
         for (const Result second : { Result::Built, Result::HeldForBudget }) {
@@ -287,7 +321,7 @@ void BuildAheadListTests::testALateAnswerOfAnyResultChangesNothing() {
             const PipelinePointer pipeline = aPipeline();
             list.ask(pairNumber(pipeline, 0));
             const std::vector<Handed> one = take(list, 1, 1, 10 * S);                 // ticket 1
-            const std::vector<Handed> two = take(list, 1, 2, 10 * S + 300 * MS);      // no answer: handed again, ticket 2
+            const std::vector<Handed> two = take(list, 1, 2, 10 * S + 3 * S);         // no answer: handed again, ticket 2
             QCOMPARE((int)two.size(), 1);
             QVERIFY(two[0].ticket != one[0].ticket);
             const Counts before = list.counts();

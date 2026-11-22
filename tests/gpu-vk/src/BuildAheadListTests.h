@@ -28,7 +28,8 @@ private slots:
     void testTakeHandsInOrderWithTicketsNeverZeroNeverTwice();
     void testBuiltFoundAndRefusedAreDoneAndHeldGoesBackToTheFront();
     void testAPairWithNoAnswerGoesBackOnceALaterDrainFrameRan();
-    void testTheBackstopIsAQuarterSecondLoadingAndTwoSecondsPresented();
+    void testTheBackstopIsTwoSecondsLoadingAndPresented();
+    void testAFrameSlowerThanAQuarterSecondIsNotHandedAgain();
     void testALateAnswerOfAnyResultChangesNothing();
     void testADonePairIsNeverMovedByAnyAnswer();
     void testAnUnknownTicketIsCountedAndChangesNothing();

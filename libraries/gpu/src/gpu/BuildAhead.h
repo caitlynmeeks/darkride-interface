@@ -205,11 +205,13 @@ public:
     // Up to `max` waiting pairs become handed, each with a new ticket, and are appended to `out` (0 = only the
     // look below). First, handed pairs that got no answer go back to the FRONT of the waiting ones (counted
     // "handed again"): those of a drain frame earlier than the last one the backend is known to have run, and
-    // those older than the backstop (NO_ANSWER_LOADING_NS behind the loading screen, NO_ANSWER_NS after). Why:
-    // the present thread executes only the newest queued frame, so a recorded command may never run.
+    // those older than the backstop, NO_ANSWER_NS. Why: the present thread executes only the newest queued frame,
+    // so a recorded command may never run. The backstop is the same behind the loading screen and after it, and
+    // far longer than a frame: a frame that builds a first-ever pipeline takes hundreds of ms (577 ms on the Mac,
+    // 137 ms on a laptop's integrated card), and a pair sent back while its frame was still running was handed
+    // twice, its first answer then finding no ticket (the cold start of 11-22; the backstop was 250 ms there).
     // `drainFrame` must rise with every call that hands anything. Returns how many were handed.
     static constexpr int64_t NO_ANSWER_NS = 2000000000LL;
-    static constexpr int64_t NO_ANSWER_LOADING_NS = 250000000LL;
     size_t take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Handed>& out);
     void noteHeldForARide();
     // THE ONE DRAIN. Who may call take() is decided by an identity (an opaque address: the main view's drain job's
