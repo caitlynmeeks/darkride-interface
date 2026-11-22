@@ -1420,7 +1420,7 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
             region.extent = { (uint32_t)(fromRect.z - fromRect.x), (uint32_t)(fromRect.w - fromRect.y), 1 };
             vkCmdCopyImage(_commands, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, into->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
             ++_firstContents.depthCopies;
-            if (atlasOf(*destination) == ShadowAtlas::Working) {
+            if (atlasOf(destination) == ShadowAtlas::Working) {
                 _firstContents.layeredTilesRedrawn.add();   // a light's tile starts again from its static tile
             }
             _firstContents.depthCopyTexels += (uint64_t)region.extent.width * region.extent.height;

@@ -494,3 +494,65 @@ void WrittenTests::testALineIsSaidAtMostSoManyTimes() {
     QCOMPARE(never.said, 0u);
 }
 
+
+void WrittenTests::testAValueIsMadeOnceForAnObject() {
+    KeptByObject<std::string, int> kept(8);
+    int makes = 0;
+    const auto length = [&](const std::string& text) { ++makes; return (int)text.size(); };
+    const auto one = std::make_shared<std::string>("Local shadow atlas"), two = std::make_shared<std::string>("x");
+    QCOMPARE(kept.get(one, length), 18);
+    QCOMPARE(kept.get(two, length), 1);
+    for (int i = 0; i < 100; ++i) {
+        QCOMPARE(kept.get(one, length), 18);
+        QCOMPARE(kept.get(two, length), 1);
+    }
+    QCOMPARE(makes, 2);
+    QCOMPARE(kept.made, uint64_t(2));
+    // a second reference to the same object is the same object; the ask touches no count
+    const std::shared_ptr<std::string> again = one;
+    const long uses = one.use_count();
+    QCOMPARE(kept.get(again, length), 18);
+    QCOMPARE(makes, 2);
+    QCOMPARE(one.use_count(), uses);
+    // the table holds no strong reference: the object ends when its owners let go
+    QCOMPARE(two.use_count(), 1L);
+}
+
+void WrittenTests::testAnotherObjectAtADeadOnesAddressGetsItsOwnValue() {
+    // two owners of ONE address (the second owns nothing and only names the first's object: an aliasing pointer with
+    // another control block), as a new object made where a dead one lay
+    KeptByObject<std::string, int> kept(8);
+    int makes = 0;
+    auto text = std::make_shared<std::string>("first");
+    const auto length = [&](const std::string& value) { ++makes; return (int)value.size(); };
+    QCOMPARE(kept.get(text, length), 5);
+    const auto otherOwner = std::make_shared<int>(0);
+    const std::shared_ptr<std::string> sameAddress(otherOwner, text.get());
+    *text = "now longer";
+    QCOMPARE(kept.get(sameAddress, length), 10);   // not the kept 5: the owner is another
+    QCOMPARE(makes, 2);
+    QCOMPARE(kept.size(), size_t(1));              // the entry was written again, not added
+    QCOMPARE(kept.get(sameAddress, length), 10);
+    QCOMPARE(makes, 2);
+}
+
+void WrittenTests::testAFullTableDropsTheDeadAndElseKeepsNothing() {
+    KeptByObject<std::string, int> kept(4);
+    const auto length = [](const std::string& value) { return (int)value.size(); };
+    std::vector<std::shared_ptr<std::string>> alive;
+    for (int i = 0; i < 4; ++i) {
+        alive.push_back(std::make_shared<std::string>(std::string((size_t)i + 1, 'a')));
+        QCOMPARE(kept.get(alive.back(), length), i + 1);
+    }
+    // full of living objects: a fifth is answered and not kept
+    const auto fifth = std::make_shared<std::string>("fifth");
+    QCOMPARE(kept.get(fifth, length), 5);
+    QCOMPARE(kept.size(), size_t(4));
+    QCOMPARE(kept.notKept, uint64_t(1));
+    // two die: the next new object drops them and is kept
+    alive.resize(2);
+    QCOMPARE(kept.get(fifth, length), 5);
+    QCOMPARE(kept.size(), size_t(3));
+    QCOMPARE(kept.notKept, uint64_t(1));
+    QCOMPARE(kept.made, uint64_t(5));
+}

@@ -291,27 +291,15 @@ void VKBackend::clearWholeLayer(VKTexture& target, uint32_t layer) {
     target.written.mark(layer);
 }
 
-namespace {
-// what the backend keeps on a framebuffer object: which shadow atlas it is (read from its name once)
-struct FramebufferNote : gpu::GPUObject {
-    explicit FramebufferNote(ShadowAtlas atlas) : atlas(atlas) {}
-    const ShadowAtlas atlas;
-};
-}
-
 // The name is compared where the backend first meets the framebuffer OBJECT (a framebuffer is named when it is made,
-// Framebuffer::create); every later ask reads the note. A place that holds something that is not ours (another
-// backend's object) is left alone and answers None. The recording thread's only.
-ShadowAtlas VKBackend::atlasOf(const Framebuffer& framebuffer) {
-    GPUObject* const held = Backend::getGPUObject<GPUObject>(framebuffer);
-    if (!held) {
-        FramebufferNote* const made = new FramebufferNote(shadowAtlasOf(framebuffer.getName()));
-        Backend::setGPUObject(framebuffer, made);
-        ++_firstContents.framebufferNotesMade;
-        return made->atlas;
-    }
-    const FramebufferNote* const mine = dynamic_cast<const FramebufferNote*>(held);
-    return mine ? mine->atlas : ShadowAtlas::None;
+// Framebuffer::create); every later ask is one find in the backend's own table. The framebuffer's backend place
+// (gpuObject) is neither read nor written: the OpenGL backend keeps its own object there and reads it by a plain cast.
+// The recording thread's only.
+ShadowAtlas VKBackend::atlasOf(const FramebufferPointer& framebuffer) {
+    const ShadowAtlas atlas = _atlasNotes.get(framebuffer, [](const Framebuffer& made) { return shadowAtlasOf(made.getName()); });
+    _firstContents.framebufferNotesMade = _atlasNotes.made;
+    _firstContents.framebufferNotesNotKept = _atlasNotes.notKept;
+    return atlas;
 }
 
 void VKBackend::sayPassSplit(const Texture* texture, const VKTexture& image, const char* why) {
@@ -539,7 +527,7 @@ bool VKBackend::beginRendering(const Clear& clear) {
     info.pStencilAttachment = hasStencil ? &stencil : nullptr;
     _context->beginRendering(_commands, &info);
     // (one read of the framebuffer object's note a pass; the name is compared once an object: atlasOf)
-    switch (atlasOf(*framebuffer)) {
+    switch (atlasOf(framebuffer)) {
         case ShadowAtlas::Working: ++_firstContents.shadowAtlasPasses; break;
         case ShadowAtlas::Static: ++_firstContents.shadowStaticAtlasPasses; break;
         case ShadowAtlas::None: break;

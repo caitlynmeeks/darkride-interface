@@ -55,6 +55,10 @@ private slots:
     void testTheAtlasNamesAreTheOnesRenderUtilsMakes();
     void testACountKeepsItsMostInOneFrame();
     void testALineIsSaidAtMostSoManyTimes();
+    // seam commit 26 (11-22): a value kept by an object, off the object
+    void testAValueIsMadeOnceForAnObject();
+    void testAnotherObjectAtADeadOnesAddressGetsItsOwnValue();
+    void testAFullTableDropsTheDeadAndElseKeepsNothing();
 };
 
 #endif // hifi_WrittenTests_h

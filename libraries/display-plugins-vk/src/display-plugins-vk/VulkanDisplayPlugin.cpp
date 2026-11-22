@@ -1480,7 +1480,7 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << " (the first 8 each have a 'pass split' line), passes begun on the lights' shadow atlases: working " << first.shadowAtlasPasses
         << ", static " << first.shadowStaticAtlasPasses << ", layered tiles redrawn (depth copies into the working atlas) "
         << first.layeredTilesRedrawn.total << " (" << first.layeredTilesRedrawn.mostAFrame << " at most in one frame)"
-        << ", framebuffer notes made " << first.framebufferNotesMade
+        << ", framebuffer notes made " << first.framebufferNotesMade << " (not kept, never expected: " << first.framebufferNotesNotKept << ")"
         << ", same-layout barriers added before a blit or resolve " << first.sameLayoutBarriersAdded << " (never more than blits + resolves)"
         << "; never expected: layers not marked written because their view could not be made " << first.marksWithheldNoView
         << ", layer views not made " << firstWhole.viewsNotMade << ", whole new images over the byte cap " << firstWhole.overCap

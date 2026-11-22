@@ -175,10 +175,11 @@ public:
         // depth copies whose destination is the working shadow atlas = light tiles redrawn starting from their
         // static tile ("layered"), and the most in one frame
         CountWithMostAFrame layeredTilesRedrawn;
-        // notes made by atlasOf: one small allocation for each framebuffer OBJECT first met at a pass begin or a
-        // depth copy. A steady view makes none (performance, 11-22: a count that rises in every 10 s line means some
+        // notes made by atlasOf (a copy of its table's count): one small allocation for each framebuffer OBJECT first
+        // met at a pass begin or a depth copy. A steady view makes none (performance, 11-22: a count that rises in every 10 s line means some
         // code makes framebuffer objects anew every frame, and then the note must live in storage the object has).
         uint64_t framebufferNotesMade { 0 };
+        uint64_t framebufferNotesNotKept { 0 };   // never expected: over MAX_FRAMEBUFFER_NOTES framebuffers alive at once
         std::vector<std::string> standInNames;   // the first 8 textures fed a stand-in by their layers, file name alone
     };
     const FirstContents& getFirstContents() const { return _firstContents; }
@@ -305,8 +306,11 @@ private:
     // is ended); true when all 'count' are written after it
     // 'named': the texture the image is of, for the pass split's line (may be null)
     bool clearUnwrittenLayers(VKTexture& target, uint32_t count, const Texture* named);
-    // which shadow atlas a framebuffer is: its name is read once for a framebuffer object, the answer kept on it
-    ShadowAtlas atlasOf(const Framebuffer& framebuffer);
+    // which shadow atlas a framebuffer is: its name is read once for a framebuffer object and the answer kept HERE, by
+    // the object (KeptByObject, VKWritten.h); nothing is put on the framebuffer's backend place
+    ShadowAtlas atlasOf(const FramebufferPointer& framebuffer);
+    static const size_t MAX_FRAMEBUFFER_NOTES = 512;
+    KeptByObject<Framebuffer, ShadowAtlas> _atlasNotes { MAX_FRAMEBUFFER_NOTES };
     // One line for each of the first PASS_SPLIT_LINES passes ended and begun again so a texture could be read
     // (passesRestartedForTextures counts them all): the texture, the target being drawn to, the program, the wall
     // clock. Called where the split is made, before the pass is ended.

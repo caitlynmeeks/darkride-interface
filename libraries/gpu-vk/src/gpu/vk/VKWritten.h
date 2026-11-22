@@ -18,7 +18,9 @@
 #define hifi_gpu_vk_VKWritten_h
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace gpu { namespace vk {
@@ -250,13 +252,53 @@ inline bool regionCoversLayer(int32_t x0, int32_t y0, int32_t x1, int32_t y1, ui
 // Which of the lights' two shadow atlases a framebuffer draws to, from the name render-utils makes it with
 // (RenderLocalShadowTask.cpp: "Local shadow atlas", the one the lighting reads, and "Local shadow static atlas", its
 // twin that holds the things that do not move). Asked ONCE for each framebuffer object, where the backend first meets
-// it (VKBackend::atlasOf keeps the answer on the object); never at a pass's begin. For counting only: nothing is
+// it (VKBackend::atlasOf keeps the answer by the object, KeptByObject below); never at a pass's begin. For counting only: nothing is
 // drawn differently for the answer. tests/gpu-vk reads the two names out of render-utils' source.
 enum class ShadowAtlas : uint8_t { None, Working, Static };
 inline ShadowAtlas shadowAtlasOf(const std::string& framebufferName) {
     return framebufferName == "Local shadow atlas" ? ShadowAtlas::Working
         : framebufferName == "Local shadow static atlas" ? ShadowAtlas::Static : ShadowAtlas::None;
 }
+
+// A small value kept FOR an object, by the object's address, in the keeper's own memory: nothing is put on the object
+// (a gpu object's backend place is shared with the OpenGL backend, which reads it by a plain cast: security, 11-22).
+// The address alone is not trusted: an entry also holds a weak reference, and an ask answers from the entry only when
+// its reference and the asker's share one owner (no count is touched by that compare). Another object at a dead
+// one's address gets its own value. At 'most' entries the dead ones are dropped; still full = the value is made at
+// each ask and not kept (never expected). One thread's only.
+template <typename T, typename V> class KeptByObject {
+public:
+    explicit KeptByObject(size_t most) : _most(most) {}
+    template <typename Make> V get(const std::shared_ptr<T>& object, Make&& make) {
+        const auto found = _kept.find(object.get());
+        if (found != _kept.end()) {
+            if (!found->second.first.owner_before(object) && !object.owner_before(found->second.first)) {
+                return found->second.second;
+            }
+            ++made;
+            found->second = { std::weak_ptr<T>(object), make(*object) };
+            return found->second.second;
+        }
+        if (_kept.size() >= _most) {
+            for (auto entry = _kept.begin(); entry != _kept.end();) {
+                entry = entry->second.first.expired() ? _kept.erase(entry) : std::next(entry);
+            }
+            if (_kept.size() >= _most) {
+                ++notKept;
+                return make(*object);
+            }
+        }
+        ++made;
+        return _kept.emplace(object.get(), std::make_pair(std::weak_ptr<T>(object), make(*object))).first->second.second;
+    }
+    size_t size() const { return _kept.size(); }
+    uint64_t made { 0 };      // values made and kept (an allocation each, unless an entry was written again)
+    uint64_t notKept { 0 };   // asks answered without keeping: the table was full of living objects (never expected)
+
+private:
+    const size_t _most;
+    std::unordered_map<const T*, std::pair<std::weak_ptr<T>, V>> _kept;
+};
 
 // A count that is also wanted as 'the most in one frame': add() at each event, newFrame() where a new frame's
 // recording begins. (A frame recorded in several command buffers is one frame: only a NEW frame begins the count.)
