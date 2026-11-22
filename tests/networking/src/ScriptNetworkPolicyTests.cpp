@@ -12,14 +12,17 @@
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QHostInfo>
+#include <QtNetwork/QNetworkInterface>
 #include <QtNetwork/QNetworkProxy>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QEventLoop>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QProcess>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
 
@@ -151,7 +154,7 @@ void ScriptNetworkPolicyTests::requestsFromTheNetwork() {
     QFETCH(bool, allowed);
     QFETCH(bool, needsLookup);
     const QUrl origin("https://cdn.example.com/worlds/x.js");
-    const auto decision = ScriptNetworkPolicy::check(QUrl(target), origin);
+    const auto decision = ScriptNetworkPolicy::check(QUrl(target), origin, ScriptNetworkPolicy::worldPlace());
     QCOMPARE(decision.allowed, allowed);
     QCOMPARE(decision.needsLookup, needsLookup);
     if (!allowed && !needsLookup) {
@@ -167,26 +170,26 @@ void ScriptNetworkPolicyTests::requestsFromLocalScripts() {
                                 "https://api.example.com/v1", "http://192.168.1.1/" };
     for (const QString& origin : origins) {
         for (const QString& target : targets) {
-            const auto decision = ScriptNetworkPolicy::check(QUrl(target), QUrl(origin));
+            const auto decision = ScriptNetworkPolicy::check(QUrl(target), QUrl(origin), ScriptNetworkPolicy::worldPlace());
             QVERIFY2(decision.allowed && !decision.needsLookup,
                      qPrintable(origin + " -> " + target + " should be allowed at once"));
         }
     }
     // the same requests from a script on the network
     for (const QString& target : targets) {
-        const auto decision = ScriptNetworkPolicy::check(QUrl(target), QUrl("https://cdn.example.com/x.js"));
+        const auto decision = ScriptNetworkPolicy::check(QUrl(target), QUrl("https://cdn.example.com/x.js"), ScriptNetworkPolicy::worldPlace());
         QVERIFY2(!decision.allowed, qPrintable(target + " should not be allowed at once from the network"));
     }
 }
 
 void ScriptNetworkPolicyTests::resolvedAddresses() {
-    QVERIFY(ScriptNetworkPolicy::checkAddresses({ QHostAddress("93.184.216.34") }).allowed);
-    QVERIFY(ScriptNetworkPolicy::checkAddresses({ QHostAddress("93.184.216.34"), QHostAddress("2606:2800:220:1::1") }).allowed);
+    QVERIFY(ScriptNetworkPolicy::checkAddresses({ QHostAddress("93.184.216.34") }, ScriptNetworkPolicy::Place::Remote).allowed);
+    QVERIFY(ScriptNetworkPolicy::checkAddresses({ QHostAddress("93.184.216.34"), QHostAddress("2606:2800:220:1::1") }, ScriptNetworkPolicy::Place::Remote).allowed);
     // one private address among public ones refuses the name (a name may be made to answer with both)
-    const auto mixed = ScriptNetworkPolicy::checkAddresses({ QHostAddress("93.184.216.34"), QHostAddress("127.0.0.1") });
+    const auto mixed = ScriptNetworkPolicy::checkAddresses({ QHostAddress("93.184.216.34"), QHostAddress("127.0.0.1") }, ScriptNetworkPolicy::Place::Remote);
     QVERIFY(!mixed.allowed);
     QVERIFY(mixed.reason.contains("127.0.0.1"));
-    QVERIFY(!ScriptNetworkPolicy::checkAddresses({}).allowed);
+    QVERIFY(!ScriptNetworkPolicy::checkAddresses({}, ScriptNetworkPolicy::Place::Remote).allowed);
 }
 
 void ScriptNetworkPolicyTests::lookupOfAPublicName() {
@@ -194,14 +197,16 @@ void ScriptNetworkPolicyTests::lookupOfAPublicName() {
     bool called = false;
     ScriptNetworkPolicy::Decision got;
     ScriptNetworkPolicy::decide(QUrl("https://8.8.8.8/"), QUrl("https://cdn.example.com/x.js"), this,
-                                [&](const ScriptNetworkPolicy::Decision& decision) { called = true; got = decision; });
+                                [&](const ScriptNetworkPolicy::Decision& decision) { called = true; got = decision; },
+                                ScriptNetworkPolicy::worldPlace());
     QVERIFY(called);
     QVERIFY(got.allowed);
     // localhost by name resolves to loopback: refused after the lookup, on this thread
     called = false;
     QEventLoop loop;
     ScriptNetworkPolicy::decide(QUrl("http://127.0.0.1.nip.io/"), QUrl("https://cdn.example.com/x.js"), this,
-                                [&](const ScriptNetworkPolicy::Decision& decision) { called = true; got = decision; loop.quit(); });
+                                [&](const ScriptNetworkPolicy::Decision& decision) { called = true; got = decision; loop.quit(); },
+                                ScriptNetworkPolicy::worldPlace());
     if (!called) {
         QTimer::singleShot(5000, &loop, &QEventLoop::quit);
         loop.exec();
@@ -214,13 +219,13 @@ void ScriptNetworkPolicyTests::lookupOfAPublicName() {
 
 void ScriptNetworkPolicyTests::blockingDecisions() {
     QString reason;
-    QVERIFY(ScriptNetworkPolicy::decideBlocking(QUrl("http://127.0.0.1:8080/x.json"), QUrl("file:///Users/someone/test.js"), reason));
-    QVERIFY(!ScriptNetworkPolicy::decideBlocking(QUrl("http://127.0.0.1:8080/x.json"), QUrl("https://cdn.example.com/x.js"), reason));
+    QVERIFY(ScriptNetworkPolicy::decideBlocking(QUrl("http://127.0.0.1:8080/x.json"), QUrl("file:///Users/someone/test.js"), reason, ScriptNetworkPolicy::worldPlace()));
+    QVERIFY(!ScriptNetworkPolicy::decideBlocking(QUrl("http://127.0.0.1:8080/x.json"), QUrl("https://cdn.example.com/x.js"), reason, ScriptNetworkPolicy::worldPlace()));
     QVERIFY(!reason.isEmpty());
-    QVERIFY(ScriptNetworkPolicy::decideBlocking(QUrl("https://8.8.8.8/x.json"), QUrl("https://cdn.example.com/x.js"), reason));
-    QVERIFY(!ScriptNetworkPolicy::decideBlocking(QUrl("file:///etc/hosts"), QUrl("https://cdn.example.com/x.js"), reason));
+    QVERIFY(ScriptNetworkPolicy::decideBlocking(QUrl("https://8.8.8.8/x.json"), QUrl("https://cdn.example.com/x.js"), reason, ScriptNetworkPolicy::worldPlace()));
+    QVERIFY(!ScriptNetworkPolicy::decideBlocking(QUrl("file:///etc/hosts"), QUrl("https://cdn.example.com/x.js"), reason, ScriptNetworkPolicy::worldPlace()));
     // a name: looked up here, on this thread; refused when it leads home or cannot be found
-    QVERIFY(!ScriptNetworkPolicy::decideBlocking(QUrl("http://127.0.0.1.nip.io/"), QUrl("https://cdn.example.com/x.js"), reason));
+    QVERIFY(!ScriptNetworkPolicy::decideBlocking(QUrl("http://127.0.0.1.nip.io/"), QUrl("https://cdn.example.com/x.js"), reason, ScriptNetworkPolicy::worldPlace()));
 }
 
 // The app's own scripts: qrc, or a file in the app's scripts folder once both paths are canonical, so that a path which
@@ -266,12 +271,12 @@ void ScriptNetworkPolicyTests::appScripts() {
 void ScriptNetworkPolicyTests::testRequestsGoToTheCheckedAddress() {
     // a name's answers: all public, the first is the address; one private among them refuses the name
     const QHostAddress publicV4("93.184.216.34"), publicV6("2606:2800:220:1::1");
-    ScriptNetworkPolicy::Decision decision = ScriptNetworkPolicy::checkAddresses({ publicV4, publicV6 });
+    ScriptNetworkPolicy::Decision decision = ScriptNetworkPolicy::checkAddresses({ publicV4, publicV6 }, ScriptNetworkPolicy::Place::Remote);
     QVERIFY(decision.allowed);
     QCOMPARE(decision.address, publicV4);
-    QVERIFY(!ScriptNetworkPolicy::checkAddresses({ publicV4, QHostAddress("127.0.0.1") }).allowed);
-    QVERIFY(!ScriptNetworkPolicy::checkAddresses({ publicV6, QHostAddress("::ffff:192.168.1.1") }).allowed);
-    QVERIFY(!ScriptNetworkPolicy::checkAddresses({ QHostAddress("fe80::1") }).allowed);
+    QVERIFY(!ScriptNetworkPolicy::checkAddresses({ publicV4, QHostAddress("127.0.0.1") }, ScriptNetworkPolicy::Place::Remote).allowed);
+    QVERIFY(!ScriptNetworkPolicy::checkAddresses({ publicV6, QHostAddress("::ffff:192.168.1.1") }, ScriptNetworkPolicy::Place::Remote).allowed);
+    QVERIFY(!ScriptNetworkPolicy::checkAddresses({ QHostAddress("fe80::1") }, ScriptNetworkPolicy::Place::Remote).allowed);
 
     // pinned: the address in the URL, the name in the Host header (with a port that isn't the default) and for the
     // certificate and the handshake's name
@@ -282,7 +287,7 @@ void ScriptNetworkPolicyTests::testRequestsGoToTheCheckedAddress() {
     QCOMPARE(https.peerVerifyName(), QString("example.com"));
     // the name goes in the Host header, so the request stays on HTTP/1.1 (Qt 6 would ask for HTTP/2)
     QCOMPARE(https.attribute(QNetworkRequest::Http2AllowedAttribute).toBool(), false);
-    ScriptNetworkPolicy::Decision v6 = ScriptNetworkPolicy::checkAddresses({ publicV6 });
+    ScriptNetworkPolicy::Decision v6 = ScriptNetworkPolicy::checkAddresses({ publicV6 }, ScriptNetworkPolicy::Place::Remote);
     QNetworkRequest http(QUrl("http://example.com/"));
     ScriptNetworkPolicy::pin(http, v6);
     QCOMPARE(http.url().toString(), QString("http://[2606:2800:220:1::1]/"));
@@ -305,7 +310,7 @@ void ScriptNetworkPolicyTests::testPinnedNameIsCheckedOnEveryRequest() {
     if (info.error() != QHostInfo::NoError || info.addresses().isEmpty()) {
         QSKIP("no network");
     }
-    const ScriptNetworkPolicy::Decision decision = ScriptNetworkPolicy::checkAddresses(info.addresses());
+    const ScriptNetworkPolicy::Decision decision = ScriptNetworkPolicy::checkAddresses(info.addresses(), ScriptNetworkPolicy::Place::Remote);
     QVERIFY(decision.allowed);
     QNetworkAccessManager manager;
     auto fetch = [&manager](QNetworkRequest request) {
@@ -354,23 +359,23 @@ void ScriptNetworkPolicyTests::worldLeft() {
     const int LEFT = 9301;
     const QUrl target("https://example.com/data");
     const QUrl local("file:///tmp/world/script.js");
-    QVERIFY(ScriptNetworkPolicy::check(target, local, true).allowed);
+    QVERIFY(ScriptNetworkPolicy::check(target, local, ScriptNetworkPolicy::Place::ThisComputer).allowed);
     ScriptCaller::retireWorld(LEFT);
     {
         ScriptCaller::WorldScope world(LEFT);
         for (const QUrl& origin : { local, QUrl("https://cdn.example.com/x.js") }) {
-            const auto decision = ScriptNetworkPolicy::check(target, origin, true);
+            const auto decision = ScriptNetworkPolicy::check(target, origin, ScriptNetworkPolicy::Place::ThisComputer);
             QVERIFY(!decision.allowed);
             QVERIFY(!decision.needsLookup);
             QVERIFY(decision.reason.contains("was left"));
         }
         QString reason;
-        QVERIFY(!ScriptNetworkPolicy::decideBlocking(target, local, reason, true));
+        QVERIFY(!ScriptNetworkPolicy::decideBlocking(target, local, reason, ScriptNetworkPolicy::Place::ThisComputer));
         QVERIFY(reason.contains("was left"));
     }
     {
         ScriptCaller::WorldScope world(LEFT + 1);
-        QVERIFY(ScriptNetworkPolicy::check(target, local, true).allowed);
+        QVERIFY(ScriptNetworkPolicy::check(target, local, ScriptNetworkPolicy::Place::ThisComputer).allowed);
     }
 }
 
@@ -423,7 +428,7 @@ void ScriptNetworkPolicyTests::ruledDownloadNeverCarriesTheLogin() {
         HTTPResourceRequest request(privateFile, ResourceRequest::IS_NOT_OBSERVABLE);
         if (ruled) {
             // a script's download (ruled)
-            request.setNetworkRule(QUrl("https://example.invalid/world/entity.js"), true);
+            request.setNetworkRule(QUrl("https://example.invalid/world/entity.js"), ScriptNetworkPolicy::Place::ThisComputer);
         }
         QEventLoop loop;
         connect(&request, &ResourceRequest::finished, &loop, &QEventLoop::quit);
@@ -502,25 +507,191 @@ void ScriptNetworkPolicyTests::lanWorldAllowListRefusals() {
     QVERIFY2(refused[2].startsWith("\"203.0.113.5\" left out: only an address on a private network"), qPrintable(refused[2]));
 }
 
+// An address of a private network that is none of this computer's own (the rows below need another computer's).
+static QString addressOfAnotherComputer(const QList<QHostAddress>& taken = {}) {
+    const QList<QHostAddress> own = QNetworkInterface::allAddresses();
+    for (const char* candidate : { "192.168.77.20", "10.77.77.20", "172.20.77.20", "192.168.78.21" }) {
+        const QHostAddress address(candidate);
+        if (!own.contains(address) && !taken.contains(address)) {
+            return candidate;
+        }
+    }
+    return QString();
+}
+
 void ScriptNetworkPolicyTests::worldAddresses() {
+    using Place = ScriptNetworkPolicy::Place;
     const QList<QHostAddress> none;
     const QList<QHostAddress> trusted { QHostAddress("192.168.1.20"), QHostAddress("fd12:3456::5") };
-    // this computer: local with no list
+    // this computer: with no list, and whatever a list holds
     for (const char* address : { "127.0.0.1", "127.3.4.5", "::1", "::ffff:127.0.0.1" }) {
-        QVERIFY2(ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(address), none), address);
+        QVERIFY2(ScriptNetworkPolicy::placeOfWorldAddress(QHostAddress(address), none) == Place::ThisComputer, address);
+        QVERIFY2(ScriptNetworkPolicy::placeOfWorldAddress(QHostAddress(address), trusted) == Place::ThisComputer, address);
     }
-    // a computer of the network: local only when the person put it on the list (matched to the address, an IPv4
-    // address carried in IPv6 as the IPv4 one)
+    // a computer of the network: trusted only when the person put it on the list (matched to the address, an IPv4
+    // address carried in IPv6 as the IPv4 one), and then a trusted computer of the network, never this computer
     for (const char* address : { "192.168.1.20", "::ffff:192.168.1.20", "fd12:3456::5" }) {
-        QVERIFY2(!ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(address), none), address);
-        QVERIFY2(ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(address), trusted), address);
+        QVERIFY2(ScriptNetworkPolicy::placeOfWorldAddress(QHostAddress(address), none) == Place::Remote, address);
+        QVERIFY2(ScriptNetworkPolicy::placeOfWorldAddress(QHostAddress(address), trusted) == Place::TrustedLan, address);
     }
-    // another of the network, the network's other kinds, and the internet: not local, whatever the list holds
+    // another of the network, the network's other kinds, and the internet: remote, whatever the list holds
     for (const char* address : { "192.168.1.21", "10.0.0.5", "100.64.0.1", "169.254.169.254", "fe80::1", "fd12:3456::6",
                                  "203.0.113.5", "0.0.0.0" }) {
-        QVERIFY2(!ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(address), trusted), address);
+        QVERIFY2(ScriptNetworkPolicy::placeOfWorldAddress(QHostAddress(address), trusted) == Place::Remote, address);
     }
-    QVERIFY(!ScriptNetworkPolicy::isWorldAddressLocal(QHostAddress(), trusted));
+    QVERIFY(ScriptNetworkPolicy::placeOfWorldAddress(QHostAddress(), trusted) == Place::Remote);
+}
+
+void ScriptNetworkPolicyTests::worldAddressKindsAreJudgedBeforeTheList() {
+    using Place = ScriptNetworkPolicy::Place;
+    // a list made by hand, holding what parseLanWorldAllowList never lets in: no entry of these kinds makes a
+    // trusted computer, and none makes this computer less than itself
+    const QList<QHostAddress> made { QHostAddress("127.0.0.1"), QHostAddress("::1"), QHostAddress("169.254.10.10"),
+                                     QHostAddress("fe80::1"), QHostAddress("0.0.0.0"), QHostAddress("224.0.0.251"),
+                                     QHostAddress("203.0.113.5") };
+    QVERIFY(ScriptNetworkPolicy::placeOfWorldAddress(QHostAddress("127.0.0.1"), made) == Place::ThisComputer);
+    QVERIFY(ScriptNetworkPolicy::placeOfWorldAddress(QHostAddress("::1"), made) == Place::ThisComputer);
+    for (const char* address : { "169.254.10.10", "fe80::1", "0.0.0.0", "224.0.0.251", "203.0.113.5" }) {
+        QVERIFY2(ScriptNetworkPolicy::placeOfWorldAddress(QHostAddress(address), made) == Place::Remote, address);
+    }
+    // one of this computer's own addresses on its network is never another computer, listed or not
+    int checked = 0;
+    for (const QHostAddress& own : QNetworkInterface::allAddresses()) {
+        QHostAddress plain(own);
+        plain.setScopeId(QString());
+        if (plain.isLoopback() || plain.isLinkLocal() || ScriptNetworkPolicy::parseLanWorldAllowList({ plain.toString() }).isEmpty()) {
+            continue;
+        }
+        QVERIFY2(ScriptNetworkPolicy::placeOfWorldAddress(plain, { plain }) == Place::Remote, qPrintable(plain.toString()));
+        ++checked;
+    }
+    if (checked == 0) {
+        qInfo() << "no address of a private network on this computer: the own-address part ran on none";
+    }
+}
+
+void ScriptNetworkPolicyTests::placesAreOrderedAndKeyed() {
+    using Place = ScriptNetworkPolicy::Place;
+    QVERIFY(static_cast<int>(Place::Remote) < static_cast<int>(Place::TrustedLan));
+    QVERIFY(static_cast<int>(Place::TrustedLan) < static_cast<int>(Place::ThisComputer));
+    QCOMPARE(ScriptNetworkPolicy::placeKey(Place::Remote), QString("remote"));
+    QCOMPARE(ScriptNetworkPolicy::placeKey(Place::TrustedLan), QString("lan"));
+    QCOMPARE(ScriptNetworkPolicy::placeKey(Place::ThisComputer), QString("local"));
+}
+
+void ScriptNetworkPolicyTests::onlyThisComputerLiftsTheRule() {
+    using Place = ScriptNetworkPolicy::Place;
+    const QUrl world("about:Entities");
+    const QUrl fromTheWeb("https://cdn.example.com/x.js");
+    const QUrl ownFile("file:///Users/someone/test.js");
+    for (const QUrl& origin : { world, fromTheWeb }) {
+        QVERIFY(ScriptNetworkPolicy::applies(origin, Place::Remote));
+        QVERIFY(ScriptNetworkPolicy::applies(origin, Place::TrustedLan));
+        QVERIFY(!ScriptNetworkPolicy::applies(origin, Place::ThisComputer));
+    }
+    // the person's own script keeps every address in every world
+    for (Place place : { Place::Remote, Place::TrustedLan, Place::ThisComputer }) {
+        QVERIFY(!ScriptNetworkPolicy::applies(ownFile, place));
+    }
+    // with no world (this test has none) the narrow name says no, and the place is Remote
+    QVERIFY(!ScriptNetworkPolicy::isWorldLocal());
+    QVERIFY(ScriptNetworkPolicy::worldPlace() == Place::Remote);
+}
+
+void ScriptNetworkPolicyTests::aTrustedComputersWorldIsHeldToTheRule() {
+    using Place = ScriptNetworkPolicy::Place;
+    // TrustedLan is judged as Remote for everything that isn't a web address of a listed computer: with no list set
+    // in this test's environment, every row below is refused in both places and allowed for this computer's world
+    if (!ScriptNetworkPolicy::lanWorldAllowList().isEmpty()) {
+        QSKIP("this run has a LAN world allow list of its own; the row is for a run without one");
+    }
+    const QUrl origin("about:Entities");
+    for (const char* target : { "http://127.0.0.1:8080/", "http://[::1]/", "http://localhost/", "http://192.168.1.20/",
+                                "http://10.0.0.5:8080/x", "http://169.254.169.254/latest/", "http://[fe80::1]/",
+                                "http://0.0.0.0/", "http://printer.local/", "http://nas/", "file:///etc/hosts",
+                                "ws://127.0.0.1:9000/", "ws://192.168.1.20:9000/", "ftp://192.168.1.20/a" }) {
+        for (Place place : { Place::Remote, Place::TrustedLan }) {
+            const auto decision = ScriptNetworkPolicy::check(QUrl(target), origin, place);
+            QVERIFY2(!decision.allowed && !decision.needsLookup, target);
+        }
+        QVERIFY2(ScriptNetworkPolicy::check(QUrl(target), origin, Place::ThisComputer).allowed, target);
+    }
+    for (const char* address : { "127.0.0.1", "::1", "192.168.1.20", "169.254.10.10", "fe80::1", "0.0.0.0", "10.0.0.5" }) {
+        QVERIFY2(ScriptNetworkPolicy::isRefusedAddress(QHostAddress(address), Place::Remote), address);
+        QVERIFY2(ScriptNetworkPolicy::isRefusedAddress(QHostAddress(address), Place::TrustedLan), address);
+        QVERIFY2(!ScriptNetworkPolicy::checkAddresses({ QHostAddress("93.184.216.34"), QHostAddress(address) },
+                                                      Place::TrustedLan).allowed, address);
+    }
+    // a public address: as for any world
+    QVERIFY(!ScriptNetworkPolicy::isRefusedAddress(QHostAddress("93.184.216.34"), Place::TrustedLan));
+    QVERIFY(ScriptNetworkPolicy::check(QUrl("https://203.0.113.9/x"), origin, Place::TrustedLan).allowed);
+    QVERIFY(ScriptNetworkPolicy::check(QUrl("https://example.com/x"), origin, Place::TrustedLan).needsLookup);
+    QVERIFY(ScriptNetworkPolicy::check(QUrl("atp:/scripts/x.js"), origin, Place::TrustedLan).allowed);
+}
+
+void ScriptNetworkPolicyTests::aTrustedComputersWorldReachesListedComputers() {
+    using Place = ScriptNetworkPolicy::Place;
+    // the list is read from the environment once per process: this row runs itself again as a child with one
+    static const char* CHILD = "DARKRIDE_TEST_LISTED_COMPUTER";
+    const QString listed = qEnvironmentVariable(CHILD);
+    if (listed.isEmpty()) {
+        const QString other = addressOfAnotherComputer();
+        if (other.isEmpty()) {
+            QSKIP("every candidate address is one of this computer's own");
+        }
+        QProcess child;
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(CHILD, other);
+        environment.insert(ScriptNetworkPolicy::LAN_WORLD_ALLOW_LIST_ENV, QString("%1 127.0.0.1 169.254.10.10").arg(other));
+        environment.remove("DARKRIDE_SCRIPT_NETWORK_STRICT");
+        child.setProcessEnvironment(environment);
+        child.setProcessChannelMode(QProcess::MergedChannels);
+        child.start(QCoreApplication::applicationFilePath(), { "aTrustedComputersWorldReachesListedComputers" });
+        QVERIFY(child.waitForFinished(60000));
+        const QByteArray output = child.readAll();
+        QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0, output.constData());
+        QVERIFY2(output.contains("PASS   : ScriptNetworkPolicyTests::aTrustedComputersWorldReachesListedComputers()"),
+                 output.constData());
+        return;
+    }
+    const QUrl origin("about:Entities");
+    const QHostAddress computer(listed);
+    QVERIFY(ScriptNetworkPolicy::lanWorldAllowList().contains(computer));
+    const QString unlisted = addressOfAnotherComputer({ computer });
+    QVERIFY(!unlisted.isEmpty());
+    // the one thing more: the web schemes to a listed computer, by address
+    for (const char* scheme : { "http", "https", "ws", "wss" }) {
+        const QUrl target(QString("%1://%2:8080/x").arg(scheme, listed));
+        QVERIFY2(ScriptNetworkPolicy::check(target, origin, Place::TrustedLan).allowed, qPrintable(target.toString()));
+        // not for a world from anywhere else
+        QVERIFY2(!ScriptNetworkPolicy::check(target, origin, Place::Remote).allowed, qPrintable(target.toString()));
+    }
+    QVERIFY(!ScriptNetworkPolicy::isRefusedAddress(computer, Place::TrustedLan));
+    QVERIFY(!ScriptNetworkPolicy::isRefusedAddress(QHostAddress(QString("::ffff:%1").arg(listed)), Place::TrustedLan));
+    QVERIFY(ScriptNetworkPolicy::isRefusedAddress(computer, Place::Remote));
+    // a name: allowed when every answer is public or listed, and sent to the checked address
+    const auto named = ScriptNetworkPolicy::checkAddresses({ computer }, Place::TrustedLan);
+    QVERIFY(named.allowed);
+    QCOMPARE(named.address, computer);
+    QVERIFY(ScriptNetworkPolicy::checkAddresses({ QHostAddress("93.184.216.34"), computer }, Place::TrustedLan).allowed);
+    QVERIFY(!ScriptNetworkPolicy::checkAddresses({ computer, QHostAddress(unlisted) }, Place::TrustedLan).allowed);
+    QVERIFY(!ScriptNetworkPolicy::checkAddresses({ computer, QHostAddress("127.0.0.1") }, Place::TrustedLan).allowed);
+    QVERIFY(!ScriptNetworkPolicy::checkAddresses({ computer }, Place::Remote).allowed);
+    // everything else stays as for a world from the internet: another computer of the network, this computer, its
+    // files, the other schemes, names that mean the network by their spelling
+    const QStringList refused { QString("http://%1/").arg(unlisted), "http://127.0.0.1:8080/", "http://[::1]/",
+                                "http://localhost/", "http://169.254.10.10/", "http://printer.local/", "http://nas/",
+                                "file:///etc/hosts", QString("ftp://%1/a").arg(listed),
+                                QString("file://%1/share/a").arg(listed) };
+    for (const QString& target : refused) {
+        const auto decision = ScriptNetworkPolicy::check(QUrl(target), origin, Place::TrustedLan);
+        QVERIFY2(!decision.allowed && !decision.needsLookup, qPrintable(target));
+    }
+    // entries of the kinds the list never holds were left out of it, and stay refused
+    QVERIFY(ScriptNetworkPolicy::isRefusedAddress(QHostAddress("127.0.0.1"), Place::TrustedLan));
+    QVERIFY(ScriptNetworkPolicy::isRefusedAddress(QHostAddress("169.254.10.10"), Place::TrustedLan));
+    // a file of this machine is never read by a ruled download of such a world
+    QVERIFY(ScriptNetworkPolicy::applies(origin, Place::TrustedLan));
 }
 
 void ScriptNetworkPolicyTests::lanWorldAllowListSettingIsProtected() {

@@ -38,6 +38,7 @@
 #include <ResourceRequestObserver.h>
 #include <AvatarLogging.h>
 #include <EntityItem.h>
+#include <EntityTreeElement.h>
 #include <EntityItemProperties.h>
 
 // The baker's steps a body skips (Baker.cpp's job names): normals, tangents, the GPU meshes and their LODs, Draco
@@ -925,7 +926,8 @@ void ScriptableAvatar::setAvatarEntityData(const AvatarEntityMap& avatarEntityDa
                 // build outgoing payload
                 OctreePacketData packetData(false, AvatarTraits::MAXIMUM_TRAIT_SIZE);
                 EncodeBitstreamParams params;
-                EntityTreeElementExtraEncodeDataPointer extra { nullptr };
+                // never null: an item that doesn't fit is noted in it
+                EntityTreeElementExtraEncodeDataPointer extra { std::make_shared<EntityTreeElementExtraEncodeData>() };
                 OctreeElement::AppendState appendState = entity->appendEntityData(&packetData, params, extra);
 
                 if (appendState == OctreeElement::COMPLETED) {
@@ -977,7 +979,8 @@ void ScriptableAvatar::updateAvatarEntity(const QUuid& entityID, const QByteArra
         if (entity) {
             OctreePacketData packetData(false, AvatarTraits::MAXIMUM_TRAIT_SIZE);
             EncodeBitstreamParams params;
-            EntityTreeElementExtraEncodeDataPointer extra { nullptr };
+            // never null: an item that doesn't fit is noted in it
+            EntityTreeElementExtraEncodeDataPointer extra { std::make_shared<EntityTreeElementExtraEncodeData>() };
             OctreeElement::AppendState appendState = entity->appendEntityData(&packetData, params, extra);
 
             if (appendState == OctreeElement::COMPLETED) {
@@ -993,7 +996,8 @@ void ScriptableAvatar::updateAvatarEntity(const QUuid& entityID, const QByteArra
         if (somethingChanged) {
             OctreePacketData packetData(false, AvatarTraits::MAXIMUM_TRAIT_SIZE);
             EncodeBitstreamParams params;
-            EntityTreeElementExtraEncodeDataPointer extra { nullptr };
+            // never null: an item that doesn't fit is noted in it
+            EntityTreeElementExtraEncodeDataPointer extra { std::make_shared<EntityTreeElementExtraEncodeData>() };
             OctreeElement::AppendState appendState = entity->appendEntityData(&packetData, params, extra);
 
             if (appendState == OctreeElement::COMPLETED) {

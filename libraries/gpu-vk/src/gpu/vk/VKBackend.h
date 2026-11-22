@@ -20,6 +20,7 @@
 #include <vk/Context.h>
 
 #include "VKPipeline.h"
+#include "VKWritten.h"
 
 #include <map>
 #include <memory>
@@ -28,6 +29,8 @@
 #include <string>
 
 namespace gpu { namespace vk {
+
+class VKTexture;
 
 // The colour a draw's unfed vertex inputs read (OpenGL's current attribute value) follows ONE fixed rule, the callers'
 // own: every caller of Batch::_glColor4f sets its format, then its colour, then draws. So each format command puts
@@ -106,6 +109,7 @@ public:
     }
     uint32_t getDrawsPrepared() const { return _drawsPrepared; }
     uint32_t getDrawsNotPrepared() const { return _drawsNotPrepared; }
+    uint32_t getBuildAheadNotAsked() const { return _buildAheadNotAsked; }
     // this frame's draws issued to the device, and what they were given
     struct DrawStats {
         uint32_t issued { 0 };
@@ -132,6 +136,54 @@ public:
         uint32_t constantsNotWritten { 0 };
     };
     const DrawStats& getDrawStats() const { return _drawStats; }
+    // First contents (VKWritten.h has the rule), since the start. Plain counters of the recording thread.
+    struct FirstContents {
+        uint64_t firstClears { 0 };           // attachment layers given their first clear by the backend
+        uint64_t firstClearsByOwnPass { 0 };  // of those: by a pass of their own (the begin's area was not the whole layer)
+        uint64_t clearsBeforeCopy { 0 };      // passes with a clear on load before a copy or resolve into part of a layer
+        uint64_t clearsInsidePass { 0 };      // clears recorded inside an open pass
+        uint64_t clearsInsidePassScissored { 0 };   // of those: cut by the scissor rectangle
+        uint64_t standInsByLayout { 0 };      // bindings fed the stand-in: the image was never drawn or copied into
+        uint64_t standInsByLayer { 0 };       // bindings fed the stand-in: a layer the view covers is unwritten
+        uint64_t readsRefused { 0 };          // copies, resolves and mip fills not done: their source is unwritten
+        uint64_t areasNotOfOneSize { 0 };     // begins whose attachments were not all of one size
+        uint64_t standInsNotMade { 0 };       // stand-ins whose first contents could not be recorded (never expected)
+        // writes outside a pass, by kind (the writers list), and the two never-expected cases beside them
+        uint64_t blits { 0 }, resolves { 0 }, mipGenerations { 0 }, mipLevels { 0 };
+        uint64_t blitsRefused { 0 };          // batch.blit calls not carried out
+        uint64_t blitsIntoSeveralSamples { 0 };   // blits whose destination has several samples a texel
+        // a blit or resolve whose destination was already in the transfer layout (toLayout then records nothing):
+        // a barrier of the same layout was recorded between the write before it and this one (the writers list,
+        // rows 7 and 8). Never more than blits + resolves.
+        uint64_t sameLayoutBarriersAdded { 0 };
+        // one-sample depth copies carried out (a light's shadow tile from its static tile, #262), and their texels
+        uint64_t depthCopies { 0 }, depthCopyTexels { 0 };
+        // layers of an array or cube given their pass clear when a view covering them was first sampled (a layer
+        // nothing had drawn yet: an unused cookie slot, an inactive cascade), so the rest of the array is read for real
+        uint64_t firstClearsAtSample { 0 };
+        // the same clear, given before a mip fill of an array with a layer nothing had drawn (once a layer)
+        uint64_t firstClearsForMips { 0 };
+        // never expected: a layer NOT marked written because its attachment view could not be made (the pass wrote
+        // nothing to it)
+        uint64_t marksWithheldNoView { 0 };
+        // passes ended and begun again so a texture could be read (a bound image moved to the read layout, or a
+        // layer given its clear at its first sample, while a pass was open): each one splits a pass in two. Since the
+        // start; DrawStats::restartsForTextures is the same count for one frame.
+        uint64_t passesRestartedForTextures { 0 };
+        // passes begun on the lights' two shadow atlases (ShadowAtlas, VKWritten.h): the working one and its static
+        // twin. A pass ended and begun again (the count above) is two. Not the once-ever first-contents clear of a layer.
+        uint64_t shadowAtlasPasses { 0 }, shadowStaticAtlasPasses { 0 };
+        // depth copies whose destination is the working shadow atlas = light tiles redrawn starting from their
+        // static tile ("layered"), and the most in one frame
+        CountWithMostAFrame layeredTilesRedrawn;
+        // notes made by atlasOf (a copy of its table's count): one small allocation for each framebuffer OBJECT first
+        // met at a pass begin or a depth copy. A steady view makes none (performance, 11-22: a count that rises in every 10 s line means some
+        // code makes framebuffer objects anew every frame, and then the note must live in storage the object has).
+        uint64_t framebufferNotesMade { 0 };
+        uint64_t framebufferNotesNotKept { 0 };   // never expected: over MAX_FRAMEBUFFER_NOTES framebuffers alive at once
+        std::vector<std::string> standInNames;   // the first 8 textures fed a stand-in by their layers, file name alone
+    };
+    const FirstContents& getFirstContents() const { return _firstContents; }
     // for looking into a frame: the first colour texture of a framebuffer of this name that was drawn or copied to
     TexturePointer getSeenTarget(const std::string& name) const {
         const auto found = _seenTargets.find(name);
@@ -213,6 +265,14 @@ private:
     bool do_startNamedCall(const Batch& batch, size_t paramOffset);
     bool do_stopNamedCall(const Batch& batch, size_t paramOffset);
     bool do_glColor4f(const Batch& batch, size_t paramOffset);
+    bool do_buildPipelineAhead(const Batch& batch, size_t paramOffset);
+    // THE ONE BUILDER OF A PIPELINE KEY (entry 57): a draw's and a build-ahead ask's. strideOf(channel) answers a
+    // vertex buffer's stride (a draw: the buffer set on that channel; a build-ahead: the command's own list); it is
+    // asked only for the channels the format feeds. The target's formats are _output's, read by targetFormats()
+    // before this is called. Defined in VKBackendDraw.cpp, where both callers are.
+    template <typename StrideOf>
+    PipelineKey keyFor(const Pipeline* pipeline, uint32_t stateId, uint64_t programSerial, const Stream::Format* format,
+                       Primitive primitive, StrideOf&& strideOf);
 
     // One draw, whole: the images it reads made readable, the target begun, the pipeline for this combination bound,
     // the camera written, descriptor sets and vertex buffers bound, and the draw issued.
@@ -236,7 +296,7 @@ private:
     static const VkDeviceSize NO_OFFSET = ~(VkDeviceSize)0;
     VkDeviceSize scratchWrite(const void* data, VkDeviceSize size, VkDeviceSize alignment);
     // one-texel stand-ins for what a binding names but nothing feeds, by the shape the shader reads
-    VkImageView standInView(const TextureBinding& binding);
+    VkImageView standInView(const TextureBinding& binding, bool zeros = false);
     VkSampler samplerFor(const Sampler::Desc& desc, bool forceComparison);
 
     // Drawing to the current framebuffer begins when the first clear or draw needs it, so a clear that comes first
@@ -248,6 +308,28 @@ private:
         uint32_t stencil { 0 };
     };
     bool beginRendering(const Clear& clear);
+    // one layer's first contents: a pass of its own over the layer's whole extent, clear on load of every aspect
+    // (zeros; depth 0, stencil 0), nothing drawn. The image must be in its attachment layout and no pass open.
+    void clearWholeLayer(VKTexture& target, uint32_t layer);
+    // the unwritten ones of a target's first 'count' layers each get clearWholeLayer (outside any pass: an open one
+    // is ended); true when all 'count' are written after it
+    // 'named': the texture the image is of, for the pass split's line (may be null)
+    bool clearUnwrittenLayers(VKTexture& target, uint32_t count, const Texture* named);
+    // which shadow atlas a framebuffer is: its name is read once for a framebuffer object and the answer kept HERE, by
+    // the object (KeptByObject, VKWritten.h); nothing is put on the framebuffer's backend place
+    ShadowAtlas atlasOf(const FramebufferPointer& framebuffer);
+    static const size_t MAX_FRAMEBUFFER_NOTES = 512;
+    KeptByObject<Framebuffer, ShadowAtlas> _atlasNotes { MAX_FRAMEBUFFER_NOTES };
+    // One line for each of the first PASS_SPLIT_LINES passes ended and begun again so a texture could be read
+    // (passesRestartedForTextures counts them all): the texture, the target being drawn to, the program, the wall
+    // clock. Called where the split is made, before the pass is ended.
+    void sayPassSplit(const Texture* texture, const VKTexture& image, const char* why);
+    static const uint32_t PASS_SPLIT_LINES = 8;
+    SaidAtMost _passSplitsSaid;
+    // the 'not done' warnings of do_blit: the first BLIT_REFUSAL_LINES in the process are said, every one is counted
+    // (blitsRefused): a world that asks for a refused blit every frame cannot fill the log (security, 11-22)
+    static const uint32_t BLIT_REFUSAL_LINES = 8;
+    SaidAtMost _blitRefusalsSaid;
     void endRendering();
     // The ONE reading of the current target's picture formats (its colours, how many, its depth, its samples), kept
     // in _output while formatsKnown. A draw's pipeline key and beginRendering both take them from here and from
@@ -365,6 +447,7 @@ private:
     std::vector<VkBufferView> _frameViews;   // views into this frame's memory, given back when the next frame begins
     VkDescriptorPool _descriptorPool { VK_NULL_HANDLE };
     vkutil::Buffer _zeros;
+    vkutil::Buffer _zeroSource;   // the first-contents zero source (VKWritten.h): a copy's source only, never written after its fill
     VkBufferView _zerosView { VK_NULL_HANDLE };
     struct StandIn {
         VkImage image { VK_NULL_HANDLE };
@@ -382,17 +465,26 @@ private:
     uint32_t _drawsPrepared { 0 };
     uint32_t _drawsNotPrepared { 0 };
     // Never expected (every log reads 0): draws left out because their pipeline key's target formats were not the
-    // begun target's, one line for each pipeline (by its number, not its address; 64 at most for the process);
+    // begun target's, one line for each program (by its number, not its address; 64 at most for the process);
     // targets not begun because an attachment was not what was read (8 lines at most for the process)
     std::set<uint64_t> _keyFormatsDiffered;
     uint32_t _keyFormatsDifferedDraws { 0 };
     uint32_t _targetsNotBegun { 0 };
+    // build-ahead asks left without an ask of the cache: no pipeline or program, no framebuffer or the window's own,
+    // or the target's formats could not be read
+    uint32_t _buildAheadNotAsked { 0 };
+    FirstContents _firstContents;
     struct PipelineState {
         PipelinePointer pipeline;
-        // the pipeline's own number and its program's (VKPipelineCache::pipelineNumber, programNumber), taken where
-        // the pipeline is set; a draw copies them into its key. 0 = not known: no draw goes out.
-        uint64_t serial { 0 };
+        // the content number of the pipeline's state and its program's number (VKPipelineCache::stateNumber,
+        // programNumber), taken where the pipeline is set; a draw copies them into its key. 0 = not known: no draw
+        // goes out. stateStamp: the state's change stamp the content number was taken at (do_setPipeline compares).
+        uint32_t stateId { 0 };
+        Stamp stateStamp { 0 };
         uint64_t programSerial { 0 };
+        // the program takes no vertex input (VKPipelineCache::programTakesNoVertexInput), taken with the two
+        // numbers where another pipeline is set: a draw then keys without the format last set (keyFormatFor)
+        bool noVertexInput { false };
         VkPipeline bound { VK_NULL_HANDLE };
         Vec4i scissor { 0, 0, 1, 1 };
         bool scissorEnable { false };   // from the pipeline's state, when pipelines exist

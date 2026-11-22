@@ -49,6 +49,24 @@ static const quint64 DELETED_ENTITIES_EXTRA_USECS_TO_CONSIDER = USECS_PER_MSEC *
 const float EntityTree::DEFAULT_MAX_TMP_ENTITY_LIFETIME = 60 * 60; // 1 hour
 static const QString DOMAIN_UNLIMITED = "domainUnlimited";
 
+static thread_local bool addingCopyOfWorldEntity = false;
+
+EntityTree::CopyOfWorldEntity::CopyOfWorldEntity(bool isCopyOfWorldEntity) : _previous(addingCopyOfWorldEntity) {
+    addingCopyOfWorldEntity = isCopyOfWorldEntity;
+}
+
+EntityTree::CopyOfWorldEntity::~CopyOfWorldEntity() {
+    addingCopyOfWorldEntity = _previous;
+}
+
+bool EntityTree::CopyOfWorldEntity::isActive() {
+    return addingCopyOfWorldEntity;
+}
+
+bool EntityTree::CopyOfWorldEntity::originIsWorlds(const EntityItemPointer& original) {
+    return !original || !original->isVisitorsOwn();
+}
+
 EntityTree::EntityTree(bool shouldReaverage) :
     Octree(shouldReaverage)
 {
@@ -517,6 +535,48 @@ void EntityTree::warnTooBigToStream(const EntityItem& probe, const EntityPropert
             << "bytes alone, more than the" << EntityItem::streamSectionRoom() - STREAM_HEADER_GROWTH
             << "the server allows for it (a stream packet's" << EntityItem::streamSectionRoom()
             << "less" << STREAM_HEADER_GROWTH << "for its header to grow)";
+    }
+}
+
+namespace {
+// who sent an edit, in words: the world's own servers' edits come from our code, an app's from anyone's
+QString senderInWords(const SharedNodePointer& senderNode) {
+    if (!senderNode) {
+        return "this server";
+    }
+    switch (senderNode->getType()) {
+        case NodeType::PhysicsServer:
+            return "the world's physics server (ours) " + senderNode->getUUID().toString();
+        case NodeType::EntityScriptServer:
+            return "the world's script server (ours) " + senderNode->getUUID().toString();
+        case NodeType::Agent:
+            return "an app or agent " + senderNode->getUUID().toString();
+        default:
+            return QString("a node of type %1 ").arg(QChar::fromLatin1((char)senderNode->getType()))
+                   + senderNode->getUUID().toString();
+    }
+}
+}
+
+void EntityTree::countRefusedEdit(const SharedNodePointer& senderNode, bool notFinite) {
+    _refusedEdits++;
+    _refusedEditsUnlogged++;
+    if (notFinite) {
+        _notFiniteEdits++;
+        _notFiniteEditsUnlogged++;
+    }
+    const quint64 LINE_EVERY = 60 * USECS_PER_SECOND;
+    const quint64 now = usecTimestampNow();
+    if (_refusedEditsLoggedAt == 0 || now - _refusedEditsLoggedAt >= LINE_EVERY) {
+        qCInfo(entities).noquote() << QString("%1 edit(s) refused as they were read since the last such line (%2 with a "
+                                              "number that isn't finite, %3 running past their end), the last from %4; "
+                                              "%5 so far")
+                                          .arg(_refusedEditsUnlogged).arg(_notFiniteEditsUnlogged)
+                                          .arg(_refusedEditsUnlogged - _notFiniteEditsUnlogged)
+                                          .arg(senderInWords(senderNode)).arg((uint64_t)_refusedEdits);
+        _refusedEditsUnlogged = 0;
+        _notFiniteEditsUnlogged = 0;
+        _refusedEditsLoggedAt = now;
     }
 }
 
@@ -1069,11 +1129,12 @@ EntityItemPointer EntityTree::addEntity(const EntityItemID& entityID, const Enti
         if (recordCreationTime) {
             result->recordCreationTime();
         }
+        // who made it, before anything else can see it: a world's script (the guards mark its calls on its own thread),
+        // or a copy of a world's entity, is the world; otherwise the visitor's side (the app, the visitor's own scripts)
+        const bool madeByWorld = ScriptCaller::isWorld() || CopyOfWorldEntity::isActive();
         if (result->isLocalEntity()) {
-            // who made it, before anything else can see it: a world's script (the guards mark its calls on its own
-            // thread) or the visitor's side (the app, the visitor's own scripts)
-            result->setLocalOwner(ScriptCaller::isWorld() ? entity::LocalOwner::WORLD : entity::LocalOwner::VISITOR);
-        } else if (result->isMyAvatarEntity() && ScriptCaller::isWorld()) {
+            result->setLocalOwner(madeByWorld ? entity::LocalOwner::WORLD : entity::LocalOwner::VISITOR);
+        } else if (result->isMyAvatarEntity() && madeByWorld) {
             // an avatar entity a world's script made (a hat the world hands out) is the world's: it may change it
             // while the visitor is there, and it is never saved with the visitor's avatar (MyAvatar)
             result->setLocalOwner(entity::LocalOwner::WORLD);
@@ -2024,9 +2085,17 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
             } else {
                 validEditPacket = EntityItemProperties::decodeEntityEditPacket(editData, maxLength, processedBytes, entityItemID, properties);
                 if (!validEditPacket) {
-                    // an edit that can't be read ends its packet: where a next edit would begin isn't known (the
-                    // reader stopped inside this one), so the bytes after it are never read as an edit of their own
-                    processedBytes = maxLength;
+                    if (EntityItemProperties::lastEditReadWholeButNotFinite()) {
+                        // a number that isn't finite: the reader went on to the edit's end and applied nothing of
+                        // it, so this edit alone is refused and the next one in the packet is read (processedBytes
+                        // is this edit's own length)
+                        countRefusedEdit(senderNode, true);
+                    } else {
+                        // an edit that can't be read ends its packet: where a next edit would begin isn't known (the
+                        // reader stopped inside this one), so the bytes after it are never read as an edit of their own
+                        processedBytes = maxLength;
+                        countRefusedEdit(senderNode, false);
+                    }
                 }
             }
 

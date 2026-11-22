@@ -34,9 +34,6 @@ public:
 
     void resetForNewMixer();
 
-public slots:
-    void processTraitOverride(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode);
-
 private:
     using Mutex = std::recursive_mutex;
     using Lock = std::lock_guard<Mutex>;

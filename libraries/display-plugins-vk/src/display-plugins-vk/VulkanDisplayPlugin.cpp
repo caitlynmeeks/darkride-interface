@@ -39,6 +39,7 @@
 #include <gl/Context.h>
 
 #include <gpu/Batch.h>
+#include <gpu/BuildAhead.h>
 #include <gpu/Context.h>
 #include <gpu/Frame.h>
 #include <gpu/FrameIOKeys.h>
@@ -114,10 +115,24 @@ const char* const LOSS_LINE_PREFIX = "Vulkan view: PICTURE LOST at";
 // a START whose device stopped answering (VulkanView::lost while _inStart): its own fixed first words, once
 const char* const FAILED_START_LINE_PREFIX = "Vulkan view: THE START'S DEVICE STOPPED ANSWERING at";
 const char* const CAUSE_DEVICE = "DEVICE LOST";
+// a frame the GPU did not take (the submit failed with a result other than a lost device): the run ends the same way
+const char* const CAUSE_REFUSED = "FRAME REFUSED";
+
+// the pipeline build-ahead list's counts in words (gpu/BuildAhead.h), or that this process has none
+static std::string buildAheadListText() {
+    const gpu::buildahead::List* const list = gpu::buildahead::list();
+    return list ? gpu::buildahead::text(list->counts()) : std::string("none in this process");
+}
 
 void pictureLost(gpu::ViewLoss::Kind kind, const char* place, const char* cause, int result) {
     if (!gpu::vk::noteDeviceLost()) {
         return;   // seen before, by this thread or another: said and sent already
+    }
+    // nothing more can be built: the pipeline build-ahead list hands nothing from here on and refuses every ask
+    // (atomics only: no lock, nothing let go; gpu/BuildAhead.h). No frame is executed after a loss
+    // (presentAfterLoss), so without this its drain would hand the same pairs again at every no-answer backstop.
+    if (gpu::buildahead::List* const buildAhead = gpu::buildahead::list()) {
+        buildAhead->stopHanding();
     }
     qCCritical(displayPlugins).nospace() << LOSS_LINE_PREFIX << " " << place << " (" << cause << ", result " << result
         << "): nothing more is asked of the GPU in this run. Send this log.";
@@ -227,7 +242,7 @@ public:
 
     // plain counts since the start
     uint32_t swapchainsMade { 0 }, swapchainsRefused { 0 };
-    uint64_t imagesNotReady { 0 }, blackFrames { 0 }, framesNotFinishedInTime { 0 };
+    uint64_t imagesNotReady { 0 }, blackFrames { 0 }, blackFramesNotWritten { 0 }, framesNotFinishedInTime { 0 };
     uint64_t beginFailures { 0 }, submitFailures { 0 }, presentFailures { 0 };
     uint64_t frameGpuNotReady { 0 }, frameGpuZero { 0 }, frameGpuOfHeldFrames { 0 };
     uint64_t deviceWaits { 0 };             // vkDeviceWaitIdle before a swapchain change (unbounded by Vulkan's own rule)
@@ -238,7 +253,7 @@ private:
     // a call answered "device lost", or a wait for the whole device or a fence's reset failed. In a run: the loss
     // (pictureLost). Inside start(): the start's own outcome, which sets no flag of the run and tells no listener.
     // Either way the caller RETURNS at once and asks the device nothing more.
-    void lost(const char* place, VkResult result);
+    void lost(const char* place, VkResult result, const char* cause = CAUSE_DEVICE);
     float waitForLastFrameLocked();
     void windowGoing();
     void windowCame(QWindow* window);
@@ -261,6 +276,17 @@ private:
     bool _firstFrameSaid { false };
     VkSurfaceKHR _surface { VK_NULL_HANDLE };
     vkutil::Swapchain _swapchain;
+    // a view of each window image, made the first time a frame with no picture must show black through a pass
+    // (endFrame); they go before their swapchain does
+    std::vector<VkImageView> _blackViews;
+    void dropBlackViews() {
+        for (VkImageView view : _blackViews) {
+            if (view != VK_NULL_HANDLE) {
+                vkDestroyImageView(_context.device, view, nullptr);
+            }
+        }
+        _blackViews.clear();
+    }
     bool _swapchainStale { true };
     glm::uvec2 _wantedAtCreate { 0 };
     int64_t _retryAfterNs { 0 };
@@ -325,7 +351,7 @@ bool VulkanView::makeAcquireSemaphore() {
     return true;
 }
 
-void VulkanView::lost(const char* place, VkResult result) {
+void VulkanView::lost(const char* place, VkResult result, const char* cause) {
     if (_inStart) {
         // ITEM 7: the view never started, so this is not a loss of the run: no flag, no listener. Said once, with
         // its own fixed first words; start() fails, destroys nothing more and waits for nothing again.
@@ -338,7 +364,7 @@ void VulkanView::lost(const char* place, VkResult result) {
         }
         return;
     }
-    pictureLost(gpu::ViewLoss::Kind::GpuLost, place, CAUSE_DEVICE, (int)result);
+    pictureLost(gpu::ViewLoss::Kind::GpuLost, place, cause, (int)result);
 }
 
 bool VulkanView::start(QWindow* window, gpu::ViewWindowHooks& hooks, std::string& error) {
@@ -509,6 +535,7 @@ void VulkanView::dropSwapchain() {
         }
     }
     _rendered.clear();
+    dropBlackViews();
     _swapchain.destroy(_context);
     _swapchainStale = true;
     // AFTER the swapchain whose acquire may have signalled it is gone: the semaphore for the next image is made
@@ -603,6 +630,7 @@ bool VulkanView::ensureSwapchain(const glm::uvec2& wantedPixels) {
                 }
             }
             _rendered.clear();
+            dropBlackViews();
             _swapchain.destroy(_context);
             _swapchainStale = true;
             if (swapchainsRefused++ == 0) {
@@ -811,7 +839,7 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
     vkutil::changeLayout(_commands, windowImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     _readbackTaken = false;
     lastHandOverLost = false;
-    if (picture && picture->samples == VK_SAMPLE_COUNT_1_BIT && picture->layout != VK_IMAGE_LAYOUT_UNDEFINED) {
+    if (picture && picture->samples == VK_SAMPLE_COUNT_1_BIT && picture->layout != VK_IMAGE_LAYOUT_UNDEFINED && picture->written.written(0)) {
         // the composite to the window, turned over (rows are kept as OpenGL keeps them). The composite is sRGB and
         // an sRGB window format is taken where the surface offers one, so the texels arrive as they are stored.
         picture->toLayout(_commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -844,9 +872,45 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
         if (blackFrames++ == 0) {
             qCWarning(displayPlugins) << "Vulkan view: a frame had no picture to show and was shown black; said once and counted";
         }
-        const VkClearColorValue black { { 0.0f, 0.0f, 0.0f, 1.0f } };
-        const VkImageSubresourceRange whole { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-        vkCmdClearColorImage(_commands, windowImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &whole);
+        // By a pass's clear on load over the whole image, never a clear command (VKWritten.h's rule): the image goes to
+        // the attachment layout for the pass and back, so the lines after this branch are the same for both.
+        if (_blackViews.size() != _swapchain.images.size()) {
+            dropBlackViews();
+            _blackViews.assign(_swapchain.images.size(), VK_NULL_HANDLE);
+        }
+        VkImageView& view = _blackViews[_imageIndex];
+        if (view == VK_NULL_HANDLE) {
+            VkImageViewCreateInfo viewInfo { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+            viewInfo.image = windowImage;
+            viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            viewInfo.format = _swapchain.format;
+            viewInfo.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+            if (vkCreateImageView(_context.device, &viewInfo, nullptr, &view) != VK_SUCCESS) {
+                view = VK_NULL_HANDLE;
+            }
+        }
+        if (view != VK_NULL_HANDLE) {
+            vkutil::changeLayout(_commands, windowImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            VkRenderingAttachmentInfo attachment { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+            attachment.imageView = view;
+            attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            attachment.clearValue.color = { { 0.0f, 0.0f, 0.0f, 1.0f } };
+            VkRenderingInfo pass { VK_STRUCTURE_TYPE_RENDERING_INFO };
+            pass.renderArea = { { 0, 0 }, _swapchain.extent };
+            pass.layerCount = 1;
+            pass.colorAttachmentCount = 1;
+            pass.pColorAttachments = &attachment;
+            _context.beginRendering(_commands, &pass);
+            _context.endRendering(_commands);
+            vkutil::changeLayout(_commands, windowImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        } else {
+            // never expected: no view of the window's image could be made, so this frame's image was not written
+            ++blackFramesNotWritten;
+        }
     }
     vkutil::changeLayout(_commands, windowImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     if (_frameTimer != VK_NULL_HANDLE) {
@@ -869,17 +933,25 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
     const int64_t afterSubmit = steadyNs();
     lastSubmitUs = (uint32_t)((afterSubmit - submitStart) / 1000);
     lastPresentCallUs = 0;
-    if (submitted == VK_ERROR_DEVICE_LOST) {
-        // not "a frame could not be handed to the GPU" (the else below: its line, its count and a new swapchain are
-        // for a device that still answers): the loss is said by lost(), nothing more is asked, the lock is let go
-        lost("the frame's hand-over to the GPU", submitted);
+    if (submitted != VK_SUCCESS) {
+        // THE FAILED-SUBMIT RULE (security's MUST, 11-22): a frame that was not handed over ends the Vulkan run the
+        // way a lost device does, whatever the result (a lost device, no memory, a recording that did not end). Its
+        // recording already marked layers written, gave images their first contents and moved layouts in this
+        // process's own records, and NONE of those commands ran: a later frame would read images that were never
+        // written. So nothing is tried again and no swapchain is made again: the loss is said by lost() (one line,
+        // one call to the app, which unticks the setting and closes with its dialog), nothing more is asked of the
+        // GPU, the lock is let go. Counted too when the device still answers ("frames not handed over").
+        if (submitted != VK_ERROR_DEVICE_LOST) {
+            ++submitFailures;
+        }
+        lost("the frame's hand-over to the GPU", submitted, submitted == VK_ERROR_DEVICE_LOST ? CAUSE_DEVICE : CAUSE_REFUSED);
         lastHandOverLost = true;
         _readbackTaken = false;
         _readbackWanted = false;
         _mutex.unlock();
         return lastSubmitUs;
     }
-    if (submitted == VK_SUCCESS) {
+    {
         _frameInFlight = true;
         _inFlightFrame = frameNumber;
         _lastHandedOverFrame = frameNumber;
@@ -911,18 +983,6 @@ uint32_t VulkanView::endFrame(gpu::vk::VKTexture* picture, uint64_t frameNumber,
             _swapchainStale = true;
             _retryAfterNs = 0;
         }
-    } else {
-        // The frame was NEVER handed over: it is not in flight, its number is never noted finished, and nothing
-        // of it ran on the GPU. The image taken is not given back and the semaphore it was taken with still holds
-        // its signal: the swapchain is made again and the semaphore anew (dropSwapchain, after the device wait).
-        if (submitFailures++ == 0) {
-            qCWarning(displayPlugins) << "Vulkan view: a frame could not be handed to the GPU (submit =" << (int)submitted
-                                      << "); said once and counted; the swapchain is made again";
-        }
-        _readbackTaken = false;
-        _acquiredSpent = true;
-        _swapchainStale = true;
-        _retryAfterNs = 0;
     }
     _readbackWanted = false;
     _mutex.unlock();
@@ -1359,7 +1419,8 @@ void VulkanDisplayPlugin::uncustomize() {
 }
 
 // THE ONE LINE EVERY RUN WRITES when the plugin lets go (diagnostics on or off): the counts that are never
-// expected. Every leg's "pass line 0" is read from it. Present thread (uncustomize).
+// expected. Every leg's "pass line 0" is read from it. Present thread (uncustomize): the thread that records every
+// frame (executeFrame, in present), so the backend's plain counters and its list of names are read with no writer.
 void VulkanDisplayPlugin::sayNeverExpected() {
     if (!_backendReady) {
         return;
@@ -1371,6 +1432,12 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         pipelines = backend->getPipelineCache()->counts();
     }
     const gpu::vk::TextShaderCounts textShaders = gpu::vk::textShaderCounts();
+    const gpu::vk::VKBackend::FirstContents first = backend->getFirstContents();
+    const gpu::vk::FirstContentsCounts firstWhole = gpu::vk::firstContentsCounts();
+    QString firstNames = first.standInNames.empty() ? QStringLiteral("none") : QString();
+    for (const std::string& name : first.standInNames) {
+        firstNames += (firstNames.isEmpty() ? "\"" : ", \"") + QString::fromStdString(name) + "\"";
+    }
     // for a ride's report: its pass line "none made after the warm-up lap" = the newest is older than the measured
     // lap's start (the same steady clock as the cache's stamp)
     const QString newestMade = pipelines.newestAfterLoadingNs == 0 ? QStringLiteral("none")
@@ -1384,7 +1451,11 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", pipelines refused by vertex format " << pipelines.refusedByVertexFormat
         << ", formats past the table " << pipelines.formatsPastTable
         << ", draws with a key not known " << pipelines.keysNotKnown
+        << ", render states past the table " << pipelines.statesPastTable
+        << ", render states changed in place after their number " << pipelines.statesFoundAgain
         << ", pipelines made after loading " << pipelines.madeAfterLoading << " (" << newestMade << ")"
+        << ", pipelines built ahead after loading " << pipelines.builtAheadAfterLoading
+        << ", build-ahead asks with a key not known " << pipelines.buildAheadRefused
         << ", validation errors " << vkutil::validationErrors()
         << ", presents not drawn " << _counts.notDrawn
         << ", black frames " << view.blackFrames
@@ -1403,7 +1474,39 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", pairs of held frames not read " << view.frameGpuOfHeldFrames
         << "; second-camera snapshots answered with no picture " << _counts.secondCameraSnapshots
         << ", snapshots of a present that drew nothing " << _counts.snapshotsOfNothing
+        << ", build-ahead asks " << pipelines.buildAheadAsks << " (made a pipeline " << pipelines.builtAhead << " in "
+        << pipelines.builtAheadMs << " ms, the slowest " << pipelines.slowestBuiltAheadMs << " ms; not put to the cache " << backend->getBuildAheadNotAsked()
+        << "; found kept " << pipelines.buildAheadFound << ", held for the budget " << pipelines.buildAheadHeld << ")"
+        << ", the build-ahead list: " << buildAheadListText().c_str()
+        << ", state contents known " << pipelines.stateContentsKnown << " (the table was asked " << pipelines.stateTableAsks
+        << " times, " << pipelines.stateTableAsksMostAFrame << " at most in one frame)"
         << ", shader materials drawn plain " << textShaders.builderText << ", other text shaders drawn plain " << textShaders.otherText
+        << ". FIRST CONTENTS: targets given their first clear by the backend " << first.firstClears << " (by a pass of their own "
+        << first.firstClearsByOwnPass << "), load-clear passes before a partial copy " << first.clearsBeforeCopy
+        << ", clears inside a pass " << first.clearsInsidePass << " (scissored " << first.clearsInsidePassScissored
+        << "), stand-ins for never-drawn samples: by layout " << first.standInsByLayout << ", by layer bit " << first.standInsByLayer
+        << " (" << firstNames << "), copies not done for an unwritten source " << first.readsRefused
+        << ", begins with attachments of several sizes " << first.areasNotOfOneSize
+        << ". WRITES OUTSIDE A PASS: blits " << first.blits << ", resolves " << first.resolves << ", depth copies "
+        << first.depthCopies << " (" << first.depthCopyTexels << " texels), mip generations "
+        << first.mipGenerations << " (" << first.mipLevels << " levels), uploads " << gpu::vk::VKTexture::storedStats().made
+        << ", clear commands 0 (none in the code: tests/gpu-vk reads the sources); first contents of whole new images: by a pass "
+        << firstWhole.byPass << ", by a copy " << firstWhole.byCopy << " (" << firstWhole.copyBytes << " bytes from the shared zero source or a stand-in's own texel"
+        << ", the longest single recording " << (double)firstWhole.copyNsMax / 1.0e6 << " ms, waited for a later frame " << firstWhole.deferred
+        << "), array or cube layers given their pass clear at their first sample " << first.firstClearsAtSample
+        << ", layers cleared for mips " << first.firstClearsForMips
+        << ", passes ended and begun again so a texture could be read " << first.passesRestartedForTextures
+        << " (the first 8 each have a 'pass split' line), passes begun on the lights' shadow atlases: working " << first.shadowAtlasPasses
+        << ", static " << first.shadowStaticAtlasPasses << ", layered tiles redrawn (depth copies into the working atlas) "
+        << first.layeredTilesRedrawn.total << " (" << first.layeredTilesRedrawn.mostAFrame << " at most in one frame)"
+        << ", framebuffer notes made " << first.framebufferNotesMade << " (not kept, never expected: " << first.framebufferNotesNotKept << ")"
+        << ", same-layout barriers added before a blit or resolve " << first.sameLayoutBarriersAdded << " (never more than blits + resolves)"
+        << "; never expected: layers not marked written because their view could not be made " << first.marksWithheldNoView
+        << ", layer views not made " << firstWhole.viewsNotMade << ", whole new images over the byte cap " << firstWhole.overCap
+        << ", blits refused "
+        << first.blitsRefused << ", blits into an image of several samples " << first.blitsIntoSeveralSamples
+        << ", stand-ins not filled " << first.standInsNotMade << ", whole new images left unwritten " << firstWhole.refused
+        << ", black frames not written " << view.blackFramesNotWritten
         << ". (\"pipelines made after loading\" counts those made while a world is presented: from the arrival gate"
            " opening to the next loading screen.) Rounds after a loss of the picture: "
         << _counts.roundsAfterLoss << (gpu::vk::deviceIsLost() ? " (THE PICTURE WAS LOST IN THIS RUN)" : "");
@@ -1754,6 +1857,11 @@ bool VulkanDisplayPlugin::present(RefreshRateController* pacer) {
         if (presentedNow != _worldPresentedTold) {
             _worldPresentedTold = presentedNow;
             static_cast<gpu::vk::VKBackend*>(_gpuContext->getBackend().get())->setAfterLoading(presentedNow);
+            // one line an arrival where the process has a build-ahead list (none: one pointer read)
+            if (presentedNow && gpu::buildahead::list()) {
+                qCDebug(displayPlugins).nospace() << "Vulkan view: the world is presented; the build-ahead list: "
+                    << buildAheadListText().c_str();
+            }
         }
         _gpuContext->recycle();
     }
@@ -1868,6 +1976,53 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
         diag.unhandledSaid[command] = unhandled;
     }
     const auto& draws = backend->getDrawStats();
+    // first contents in these 10 s (the backend counts since the start; this function is the present thread's alone,
+    // and so is the recording: executeFrame runs on it, in present; nothing else writes these counters)
+    static gpu::vk::VKBackend::FirstContents firstBefore;
+    const gpu::vk::VKBackend::FirstContents& firstNow = backend->getFirstContents();
+    const uint64_t firstClears10 = firstNow.firstClears - firstBefore.firstClears;
+    const uint64_t standIns10 = (firstNow.standInsByLayout + firstNow.standInsByLayer) - (firstBefore.standInsByLayout + firstBefore.standInsByLayer);
+    const uint64_t clearsBeforeCopy10 = firstNow.clearsBeforeCopy - firstBefore.clearsBeforeCopy;
+    const uint64_t clearsInsidePass10 = firstNow.clearsInsidePass - firstBefore.clearsInsidePass;
+    firstBefore.firstClears = firstNow.firstClears;
+    firstBefore.standInsByLayout = firstNow.standInsByLayout;
+    firstBefore.standInsByLayer = firstNow.standInsByLayer;
+    firstBefore.clearsBeforeCopy = firstNow.clearsBeforeCopy;
+    firstBefore.clearsInsidePass = firstNow.clearsInsidePass;
+    const uint64_t blits10 = firstNow.blits - firstBefore.blits, resolves10 = firstNow.resolves - firstBefore.resolves;
+    const uint64_t mips10 = firstNow.mipGenerations - firstBefore.mipGenerations, mipLevels10 = firstNow.mipLevels - firstBefore.mipLevels;
+    static uint64_t uploadsBefore = 0;
+    const uint64_t uploadsNow = gpu::vk::VKTexture::storedStats().made;
+    const uint64_t uploads10 = uploadsNow - uploadsBefore;
+    uploadsBefore = uploadsNow;
+    const uint64_t depthCopies10 = firstNow.depthCopies - firstBefore.depthCopies;
+    const uint64_t depthCopyTexels10 = firstNow.depthCopyTexels - firstBefore.depthCopyTexels;
+    firstBefore.depthCopies = firstNow.depthCopies;
+    firstBefore.depthCopyTexels = firstNow.depthCopyTexels;
+    firstBefore.blits = firstNow.blits;
+    firstBefore.resolves = firstNow.resolves;
+    firstBefore.mipGenerations = firstNow.mipGenerations;
+    firstBefore.mipLevels = firstNow.mipLevels;
+    const uint64_t clearsAtSample10 = firstNow.firstClearsAtSample - firstBefore.firstClearsAtSample;
+    firstBefore.firstClearsAtSample = firstNow.firstClearsAtSample;
+    const uint64_t clearsForMips10 = firstNow.firstClearsForMips - firstBefore.firstClearsForMips;
+    firstBefore.firstClearsForMips = firstNow.firstClearsForMips;
+    const uint64_t passRestarts10 = firstNow.passesRestartedForTextures - firstBefore.passesRestartedForTextures;
+    firstBefore.passesRestartedForTextures = firstNow.passesRestartedForTextures;
+    const uint64_t atlasPasses10 = firstNow.shadowAtlasPasses - firstBefore.shadowAtlasPasses;
+    const uint64_t staticAtlasPasses10 = firstNow.shadowStaticAtlasPasses - firstBefore.shadowStaticAtlasPasses;
+    const uint64_t layeredTiles10 = firstNow.layeredTilesRedrawn.total - firstBefore.layeredTilesRedrawn.total;
+    firstBefore.shadowAtlasPasses = firstNow.shadowAtlasPasses;
+    firstBefore.shadowStaticAtlasPasses = firstNow.shadowStaticAtlasPasses;
+    firstBefore.layeredTilesRedrawn.total = firstNow.layeredTilesRedrawn.total;
+    const uint64_t framebufferNotes10 = firstNow.framebufferNotesMade - firstBefore.framebufferNotesMade;
+    firstBefore.framebufferNotesMade = firstNow.framebufferNotesMade;
+    const uint64_t sameLayout10 = firstNow.sameLayoutBarriersAdded - firstBefore.sameLayoutBarriersAdded;
+    firstBefore.sameLayoutBarriersAdded = firstNow.sameLayoutBarriersAdded;
+    static uint64_t firstCopyBytesBefore = 0;
+    const gpu::vk::FirstContentsCounts firstWholeNow = gpu::vk::firstContentsCounts();
+    const uint64_t firstCopyBytes10 = firstWholeNow.copyBytes - firstCopyBytesBefore;
+    firstCopyBytesBefore = firstWholeNow.copyBytes;
     qCDebug(displayPlugins).nospace() << "Vulkan diag 10s: presents " << diag.presents << " (new frames " << diag.newFrames
         << ", not drawn " << diag.notDrawn << "), wait for the last frame p99 " << diag.waitMs.percentile(0.99f) << " max "
         << diag.waitMs.max() << " ms (found finished already " << diag.waitsFoundDone << ", waited for " << diag.waitsMade
@@ -1880,7 +2035,21 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
         << ", never drawn " << draws.standInNeverDrawn << ", wrong kind " << draws.standInMismatch << "), stand-in buffers "
         << draws.standInBuffers << ", constants written " << draws.constantsWritten << " read again " << draws.constantsReused
         << ", validation errors " << vkutil::validationErrors()
-        << ", samples left out of this line " << diag.waitMs.leftOut;
+        << ", in these 10 s: targets given their first clear by the backend " << firstClears10 << ", stand-ins for never-drawn samples "
+        << standIns10 << ", load-clear passes before a partial copy " << clearsBeforeCopy10 << ", clears inside a pass " << clearsInsidePass10
+        << ", writes outside a pass: blits " << blits10 << ", resolves " << resolves10 << ", depth copies " << depthCopies10
+        << " (" << depthCopyTexels10 << " texels), same-layout barriers added "
+        << sameLayout10 << ", mip generations " << mips10 << " ("
+        << mipLevels10 << " levels), uploads " << uploads10 << ", clear commands 0"
+        << ", first contents by a copy: " << firstCopyBytes10 << " bytes (the longest single recording since the start "
+        << (double)firstWholeNow.copyNsMax / 1.0e6 << " ms, waited for a later frame since the start " << firstWholeNow.deferred
+        << "), layers cleared at their first sample " << clearsAtSample10 << ", layers cleared for mips " << clearsForMips10
+        << ", passes ended and begun again so a texture could be read " << passRestarts10
+        << ", passes begun on the lights' shadow atlases: working " << atlasPasses10 << ", static " << staticAtlasPasses10
+        << ", layered tiles redrawn " << layeredTiles10 << " (" << firstNow.layeredTilesRedrawn.mostAFrame
+        << " at most in one frame since the start), framebuffer notes made " << framebufferNotes10
+        << ", samples left out of this line " << diag.waitMs.leftOut
+        << ", the build-ahead list: " << buildAheadListText().c_str();
     {
         const gpu::vk::LiveCounts live = gpu::vk::takeLiveCounts();
         qCDebug(displayPlugins).nospace() << "Vulkan diag 10s calls (median / p99 / max ms): next image " << diag.acquireMs.percentile(0.5f)

@@ -94,6 +94,7 @@ private slots:
     void testAvatarScriptsAreRuledInEveryWorld();
     void testWorldMappingDestinations();
     void testLanWorlds();
+    void testATrustedComputersWorldKeepsNoFileAndNoServiceOfThisComputer();
     void testWorldScriptReadsNoFiles();
     void testStrictWinsOverTheAllowList();
     void testAnEntityScriptsErrorTextIsKeptShort();

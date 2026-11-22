@@ -17,6 +17,7 @@
 #include "ModelBakerLogging.h"
 #include <hfm/HFMModelMath.h>
 #include "ModelMath.h"
+#include "MeshVertexLayout.h"
 
 using vec2h = glm::tvec2<glm::detail::hdata>;
 
@@ -62,11 +63,11 @@ void buildGraphicsMesh(const hfm::Mesh& hfmMesh, graphics::MeshPointer& graphics
     // evaluate all attribute elements and data sizes
 
     // Position is a vec3
-    const auto positionElement = gpu::Element(gpu::VEC3, gpu::FLOAT, gpu::XYZ); 
+    const auto positionElement = baker::meshPositionElement();
     const int positionsSize = numVerts * positionElement.getSize();
 
     // Normal and tangent are always there together packed in normalized xyz32bits word (times 2)
-    const auto normalElement = HFM_NORMAL_ELEMENT;
+    const auto normalElement = baker::meshNormalElement();
     const int normalsSize = (int)meshNormals.size() * normalElement.getSize();
     const int tangentsSize = (int)meshTangents.size() * normalElement.getSize();
     // If there are normals then there should be tangents
@@ -77,19 +78,19 @@ void buildGraphicsMesh(const hfm::Mesh& hfmMesh, graphics::MeshPointer& graphics
     const auto normalsAndTangentsSize = normalsSize + tangentsSize;
 
     // Color attrib
-    const auto colorElement = HFM_COLOR_ELEMENT;
+    const auto colorElement = baker::meshColorElement();
     const int colorsSize = hfmMesh.colors.size() * colorElement.getSize();
 
     // Texture coordinates are stored in 2 half floats
-    const auto texCoordsElement = gpu::Element(gpu::VEC2, gpu::HALF, gpu::UV);
+    const auto texCoordsElement = baker::meshTexCoordElement();
     const int texCoordsSize = hfmMesh.texCoords.size() * texCoordsElement.getSize();
     const int texCoords1Size = hfmMesh.texCoords1.size() * texCoordsElement.getSize();
 
     // Support for 4 skinning clusters:
     // 4 Indices are uint8 ideally, uint16 if more than 256.
-    const auto clusterIndiceElement = ((numDeformerControllers < (uint16_t)UINT8_MAX) ? gpu::Element(gpu::VEC4, gpu::UINT8, gpu::XYZW) : gpu::Element(gpu::VEC4, gpu::UINT16, gpu::XYZW));
+    const auto clusterIndiceElement = baker::meshClusterIndexElement(numDeformerControllers >= (uint16_t)UINT8_MAX);
     // 4 Weights are normalized 16bits
-    const auto clusterWeightElement = gpu::Element(gpu::VEC4, gpu::NUINT16, gpu::XYZW);
+    const auto clusterWeightElement = baker::meshClusterWeightElement();
 
     // Record cluster sizes
     const size_t numVertClusters = hfmMesh.clusterWeightsPerVertex == 0 ? 0 : hfmMesh.clusterIndices.size() / hfmMesh.clusterWeightsPerVertex;
@@ -207,53 +208,22 @@ void buildGraphicsMesh(const hfm::Mesh& hfmMesh, graphics::MeshPointer& graphics
 
     gpu::BufferPointer attribBuffer;
     size_t totalAttribBufferSize = totalVertsSize;
-    gpu::uint8 posChannel = 0;
-    gpu::uint8 tangentChannel = posChannel;
-    gpu::uint8 attribChannel = posChannel;
     bool interleavePositions = true;
     bool interleaveNormalsTangents = true;
 
-    // Define the vertex format, compute the offset for each attributes as we append them to the vertex format
-    gpu::Offset bufOffset = 0;
-    if (positionsSize) {
-        vertexFormat->setAttribute(gpu::Stream::POSITION, posChannel, positionElement, bufOffset);
-        bufOffset += positionElement.getSize();
-        if (!interleavePositions) {
-            bufOffset = 0;
-        }
-    }
-    if (normalsSize) {
-        vertexFormat->setAttribute(gpu::Stream::NORMAL, tangentChannel, normalElement, bufOffset);
-        bufOffset += normalElement.getSize();
-        vertexFormat->setAttribute(gpu::Stream::TANGENT, tangentChannel, normalElement, bufOffset);
-        bufOffset += normalElement.getSize();
-        if (!interleaveNormalsTangents) {
-            bufOffset = 0;
-        }
-    }
-
-    // Pack normal and Tangent with the rest of atributes
-    if (colorsSize) {
-        vertexFormat->setAttribute(gpu::Stream::COLOR, attribChannel, colorElement, bufOffset);
-        bufOffset += colorElement.getSize();
-    }
-    if (texCoordsSize) {
-        vertexFormat->setAttribute(gpu::Stream::TEXCOORD, attribChannel, texCoordsElement, bufOffset);
-        bufOffset += texCoordsElement.getSize();
-    }
-    if (texCoords1Size) {
-        vertexFormat->setAttribute(gpu::Stream::TEXCOORD1, attribChannel, texCoordsElement, bufOffset);
-        bufOffset += texCoordsElement.getSize();
-    } else if (texCoordsSize) {
-        vertexFormat->setAttribute(gpu::Stream::TEXCOORD1, attribChannel, texCoordsElement, bufOffset - texCoordsElement.getSize());
-    }
-    if (clusterIndicesSize) {
-        vertexFormat->setAttribute(gpu::Stream::SKIN_CLUSTER_INDEX, attribChannel, clusterIndiceElement, bufOffset);
-        bufOffset += clusterIndiceElement.getSize();
-    }
-    if (clusterWeightsSize) {
-        vertexFormat->setAttribute(gpu::Stream::SKIN_CLUSTER_WEIGHT, attribChannel, clusterWeightElement, bufOffset);
-        bufOffset += clusterWeightElement.getSize();
+    // Define the vertex format: every attribute interleaved in one channel, in one place that the pipeline
+    // build-ahead also reads (MeshVertexLayout.h), so a mesh's format and the one asked ahead cannot drift
+    {
+        baker::MeshVertexContent content;
+        content.positions = positionsSize != 0;
+        content.normals = normalsSize != 0;
+        content.colors = colorsSize != 0;
+        content.texCoords = texCoordsSize != 0;
+        content.texCoords1 = texCoords1Size != 0;
+        content.clusterIndices = clusterIndicesSize != 0;
+        content.clusterWeights = clusterWeightsSize != 0;
+        content.wideClusterIndices = numDeformerControllers >= (uint16_t)UINT8_MAX;
+        baker::setMeshVertexFormat(*vertexFormat, content);
     }
 
     // Finally, allocate and fill the attribBuffer interleaving the attributes as needed:

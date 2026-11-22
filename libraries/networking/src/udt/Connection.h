@@ -12,8 +12,10 @@
 #ifndef hifi_Connection_h
 #define hifi_Connection_h
 
+#include <deque>
 #include <list>
 #include <memory>
+#include <set>
 
 #include <QtCore/QObject>
 
@@ -35,9 +37,14 @@ class Socket;
 
 class PendingReceivedMessage {
 public:
-    void enqueuePacket(std::unique_ptr<Packet> packet);
+    // false = a duplicate, not kept
+    bool enqueuePacket(std::unique_ptr<Packet> packet);
     bool hasAvailablePackets() const;
     std::unique_ptr<Packet> removeNextPacket();
+    Packet::MessagePartNumber nextPartNumber() const { return _nextPartNumber; }
+    // what the parts in the list count against their sender's and the process's budgets
+    static qint64 heldCost(const Packet& packet);
+    qint64 bytesHeld() const;
     
     std::list<std::unique_ptr<Packet>> _packets;
 
@@ -65,6 +72,7 @@ public:
     void processControl(ControlPacketPointer controlPacket);
 
     void queueReceivedMessagePacket(std::unique_ptr<Packet> packet);
+    size_t getMessagesInProgress() const { return _pendingReceivedMessages.size(); }
     
     ConnectionStats::Stats sampleStats() { return _stats.sample(); }
 
@@ -99,6 +107,13 @@ private:
     void processHandshakeACK(ControlPacketPointer controlPacket);
     
     void resetReceiveState();
+    using ReceivedMessages = std::map<MessageNumber, PendingReceivedMessage>;
+    const char* openEntry(MessageNumber messageNumber, ReceivedMessages::iterator& it);   // null = made
+    void closeEntry(ReceivedMessages::iterator it);
+    void dropReceivedMessage(MessageNumber messageNumber);
+    void failReceivedMessage(MessageNumber messageNumber, const char* refusal);
+    const char* holdBytes(qint64 bytes);   // null = held; else why not
+    void letGoOfHeldBytes(qint64 bytes);
     
     SendQueue& getSendQueue();
     SequenceNumber nextACK() const;
@@ -133,6 +148,11 @@ private:
     std::unique_ptr<SendQueue> _sendQueue;
     
     std::map<MessageNumber, PendingReceivedMessage> _pendingReceivedMessages;
+    qint64 _heldMessageBytes { 0 };   // parts held ahead of a late one and the entries' overhead, across all messages
+    qint64 _holdAllowance { -1 };     // the most this sender may have held here (-1 = not asked yet)
+    p_high_resolution_clock::time_point _holdAllowanceAskedAt;
+    std::set<MessageNumber> _failedMessageNumbers;   // the last few given up: their later parts are dropped
+    std::deque<MessageNumber> _failedMessageOrder;
 
     // Re-used control packets
     ControlPacketPointer _ackPacket;

@@ -193,7 +193,7 @@ void HTTPResourceRequest::judgeAndSend() {
         _hopDecision = decision;
         _requestUrl = _hopUrl;
         sendNow();
-    }, _ruleWorldIsLocal);
+    }, _rulePlace);
 }
 
 void HTTPResourceRequest::finishRefused(const QString& reason) {

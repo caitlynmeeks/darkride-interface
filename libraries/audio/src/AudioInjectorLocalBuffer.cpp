@@ -35,10 +35,18 @@ bool AudioInjectorLocalBuffer::seek(qint64 pos) {
 }
 
 qint64 AudioInjectorLocalBuffer::readData(char* data, qint64 maxSize) {
-    if (!_isStopped && _audioData) {
-        
+    if (!_isStopped && _audioData && _audioData->getNumBytes() > 0) {
+        // the read position stays inside the sound, whatever it was set to; past the end reads nothing (or loops
+        // from the front)
+        const int numBytes = (int)_audioData->getNumBytes();
+        if (_currentOffset < 0) {
+            _currentOffset = 0;
+        } else if (_currentOffset > numBytes) {
+            _currentOffset = numBytes;
+        }
+
         // first copy to the end of the raw audio
-        int bytesToEnd = (int)_audioData->getNumBytes() - _currentOffset;
+        int bytesToEnd = numBytes - _currentOffset;
         
         int bytesRead = maxSize;
         

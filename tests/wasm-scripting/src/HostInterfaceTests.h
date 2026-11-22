@@ -35,6 +35,7 @@ private slots:
     void testWorldLeft();
     void testDeliveriesAfterWorldLeft();
     void testDeliveryCost();
+    void testAQuitIsDeliveredOnItsObjectsThreadOnce();
 };
 
 #endif // hifi_HostInterfaceTests_h

@@ -42,8 +42,8 @@ AudioInjectorOptions::AudioInjectorOptions() :
  *     A value of <code>1.0</code> means there is no change in pitch.<br />
  *     A value of <code>16.0</code> raises the pitch by 2 octaves.
  * @property {boolean} loop=false - If <code>true</code>, the sound is played repeatedly until playback is stopped.
- * @property {number} secondOffset=0 - Starts playback from a specified time (seconds) within the sound file, &ge; 
- *     <code>0</code>.
+ * @property {number} secondOffset=0 - Starts playback from a specified time (seconds) within the sound file, &ge;
+ *     <code>0</code>. A time at or past the sound's end plays it from the start.
  * @property {boolean} localOnly=false - If <code>true</code>, the sound is played back locally on the client rather than to
  *     others via the audio mixer.
  * @property {boolean} ignorePenumbra=false - <p class="important">Deprecated: This property is deprecated and will be

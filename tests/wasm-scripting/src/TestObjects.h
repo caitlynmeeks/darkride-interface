@@ -13,15 +13,28 @@
 #ifndef hifi_TestObjects_h
 #define hifi_TestObjects_h
 
+#include <atomic>
 #include <functional>
 
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
+#include <QtCore/QThread>
 #include <QtCore/QUuid>
 #include <QtCore/QVariant>
 
 #include <RegisteredMetaTypes.h>
+
+/// Stands in for the application's object of this name: its quit() is delivered on the object's own thread.
+class TestScriptingInterface : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE void quit() { ++quits; onObjectsThread = QThread::currentThread() == thread(); }
+    Q_INVOKABLE void other() { ++others; }
+    std::atomic<int> quits { 0 };
+    std::atomic<int> others { 0 };
+    std::atomic<bool> onObjectsThread { false };
+};
 
 /// Another class, for the checks that a handle of one class is not accepted as another, and for the objects a
 /// method makes new for each call (counted, so a test can tell they are deleted).

@@ -14,12 +14,19 @@
 #ifndef DARKRIDE_VULKAN_BACKEND
 #error "DARKRIDE_VULKAN_BACKEND is defined as 0 or 1 by interface/CMakeLists.txt"
 #endif
+#ifndef DARKRIDE_VULKAN_SDK_LOADER
+#error "DARKRIDE_VULKAN_SDK_LOADER is defined as 0 or 1 by interface/CMakeLists.txt"
+#endif
+#if DARKRIDE_VULKAN_SDK_LOADER && !DARKRIDE_VULKAN_BACKEND
+#error "DARKRIDE_VULKAN_SDK_LOADER=1 needs DARKRIDE_VULKAN_BACKEND=1 (the top CMakeLists refuses the pair too)"
+#endif
 
 #include <QtCore/QDebug>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QStringList>
 
 #if DARKRIDE_VULKAN_BACKEND
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -35,14 +42,19 @@
 #include <AudioClient.h>
 #include <DependencyManager.h>
 #include <gl/GLWidget.h>
+#include <VehicleSimulation.h>
 
 #include "Application.h"
 #include "ClientOptions.h"
 #include "VulkanSetting.h"
 
 #include <gpu/BackendChoice.h>
+#include <gpu/BuildAhead.h>
+#include <render/Engine.h>
 #include <plugins/Forward.h>
 #include <display-plugins-vk/VulkanDisplayPlugin.h>
+#include <vk/Environment.h>
+#include <vk/CardChoice.h>
 #include <vk/Loader.h>
 #include <gpu/vk/VKCompiledIn.h>
 
@@ -75,11 +87,46 @@ __attribute__((used)) const char darkrideBuildSwitchVulkanBackend[] = "DARKRIDE-
 #endif
 }
 
+// The same for the Vulkan TEST SHAPE (the top CMakeLists' DARKRIDE_VULKAN_SDK_LOADER option): in the program file in
+// BOTH states and in every build shape, so the package step reads a positive "=0" and refuses "=1" or neither.
+extern "C" {
+#if defined(_MSC_VER)
+#pragma comment(linker, "/include:darkrideBuildSwitchVulkanSdkLoader")
+extern const char darkrideBuildSwitchVulkanSdkLoader[];
+#if DARKRIDE_VULKAN_SDK_LOADER
+const char darkrideBuildSwitchVulkanSdkLoader[] = "DARKRIDE-BUILD-SWITCH VULKAN_SDK_LOADER=1";
+#else
+const char darkrideBuildSwitchVulkanSdkLoader[] = "DARKRIDE-BUILD-SWITCH VULKAN_SDK_LOADER=0";
+#endif
+#else
+extern const char darkrideBuildSwitchVulkanSdkLoader[];
+#if DARKRIDE_VULKAN_SDK_LOADER
+__attribute__((used)) const char darkrideBuildSwitchVulkanSdkLoader[] = "DARKRIDE-BUILD-SWITCH VULKAN_SDK_LOADER=1";
+#else
+__attribute__((used)) const char darkrideBuildSwitchVulkanSdkLoader[] = "DARKRIDE-BUILD-SWITCH VULKAN_SDK_LOADER=0";
+#endif
+#endif
+}
+
 namespace {
 
 QString& choiceLine() {
     static QString line = QStringLiteral("Graphics backend: OpenGL");   // made at the first call, never at launch
     return line;
+}
+
+#if DARKRIDE_VULKAN_BACKEND
+// the line a good start writes (lines::started), made at the choice from what the probe found
+QString& startedLine() {
+    static QString line;
+    return line;
+}
+#endif
+
+// what the probe found and chose (lines::chosen), kept for the line the view's start writes; empty until a choice
+QString& chosenText() {
+    static QString text;
+    return text;
 }
 
 // where and why a chosen backend's start for the view failed ("at <stage>: <reason>"); empty when none has
@@ -175,6 +222,7 @@ void closeAtOnce(const char* why) {
 
 // THE LOSS, ON THE MAIN THREAD (the one queued call of viewLost below; at most once in a process). In this order:
 //  1. the setting is unticked and SAVED (a build with the setting), before anything a person sees and before any exit;
+//  1a. a vehicle this client drives is told its driver has let go (entry 54): it brakes, whatever follows;
 //  2. the ways the app closes at once: it is closing already; a build with no closing dialog (the setting is not in
 //     it: no setting was read, so none is unticked, and nobody outside the team has such a build); no person at this
 //     start; nothing connected to the loss's signal;
@@ -212,6 +260,11 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
         qCritical().noquote() << "Graphics backend: the picture was lost with Vulkan while Darkride was closing already; it goes on closing";
         return;
     }
+    // THE DRIVER LETS GO (vehicle master plan entry 54, team/physics/ENTRY-54-BRAKE-AT-A-LOST-PICTURE.md). From here
+    // every path ends the app (close at once, or the closing dialog), and nobody can see the road any more: a
+    // vehicle this client drives eases off and brakes from its next physics step, as the server already does for a
+    // driver gone silent. The latch is never cleared, so this call belongs only where the app does not survive.
+    VehicleSimulation::localDriverLetGo();
 #if !DARKRIDE_VULKAN_SETTING
     Q_UNUSED(loss);
     closeAtOnce("this build has no closing dialog");
@@ -290,7 +343,12 @@ bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {
     gpu::BackendChoice& choice = gpu::backendChoice();
     choice.buildsTextShaders = false;      // no shader is built from text at run time on Vulkan at this step
     choice.secondCameraPictures = false;   // its display path cannot read the second camera's picture back
-    choiceLine() = choiceLine() + QStringLiteral("; started for the view");
+    // it builds its drawing pipelines ahead of their first draw: the process's one list exists from here on (the
+    // render tasks, built after this, read the answer; graphics::startBuildAhead marks the job and starts the timer)
+    choice.buildsPipelinesAhead = true;
+    gpu::buildahead::start();
+    // the ONE "Graphics backend:" start-up line of a Vulkan run, written only here, after the view really started
+    choiceLine() = startedLine();
     qInfo().noquote() << choiceLine();
     return true;
 }
@@ -305,7 +363,8 @@ DisplayPluginList makeVulkanDisplayPlugins() {
         gpu::BackendChoice& choice = gpu::backendChoice();
         const gpu::BackendChoice given = std::move(choice);   // holds this call's own slot until the return
         choice = gpu::BackendChoice();
-        choiceLine() = choiceLine() + QStringLiteral("; its display plug-ins were asked for before the view's start: OpenGL");
+        graphics::endBuildAhead();   // the record is emptied: no list outlives it (none was started on this path)
+        choiceLine() = graphics::lines::fellBack(chosenText(), QStringLiteral("its display plug-ins were asked for before the view's start"));
         qWarning().noquote() << choiceLine();
         return getDisplayPlugins();
     }
@@ -358,13 +417,242 @@ QString graphics::backendChoiceLine() {
     return choiceLine();
 }
 
+void graphics::clearVulkanEnvironment() {
+#if DARKRIDE_VULKAN_BACKEND
+    vkutil::clearVulkanEnvironment();
+#endif
+}
+
+QStringList graphics::startUpNotes() {
+    QStringList notes;
+#if DARKRIDE_VULKAN_BACKEND
+    if (vkutil::sdkLoaderBuild()) {
+        notes << graphics::lines::testShape();
+    } else if (vkutil::vulkanEnvironmentCleared()) {
+        notes << graphics::lines::environmentCleared(vkutil::vulkanVariablesRemoved(), vkutil::threadsAtClearing());
+    } else {
+        notes << graphics::lines::environmentNotCleared();
+    }
+#endif
+    return notes;
+}
+
+QString graphics::lines::testShape() {
+    return QStringLiteral("Graphics test shape: this build opens the Vulkan SDK's loader and keeps the VK_ variables "
+                          "(DARKRIDE_VULKAN_SDK_LOADER); not a product build, not for timing");
+}
+
+QString graphics::lines::environmentCleared(int removed, int threads) {
+    const QString line = QStringLiteral("Graphics environment: %1 VK_ or MVK_ variable(s) removed before the start").arg(removed);
+    return threads > 0 ? line + QStringLiteral(", %1 thread(s) in the process at that moment").arg(threads) : line;
+}
+
+QString graphics::lines::environmentNotCleared() {
+    return QStringLiteral("Graphics environment: the VK_ and MVK_ variables could not all be removed before the start; "
+                          "Vulkan is not used in this run");
+}
+
+QString graphics::lines::chosen(const QString& gpu, const QString& driver, const QString& layers, const QString& probeMs,
+                                const QString& backend) {
+    return QStringLiteral("Vulkan asked, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" chosen for the view")
+        .arg(gpu, driver, layers, probeMs, backend);
+}
+
+QString graphics::lines::cardTextRefused() {
+    return QStringLiteral("Graphics backend: Vulkan asked, the graphics card text asked for is not 1 to 64 plain characters; OpenGL");
+}
+
+QString graphics::lines::cardAskedFor(const QString& text) {
+    return QStringLiteral("; card asked for by name: \"%1\"").arg(text);
+}
+
+QString graphics::lines::choice(const QString& chosen) {
+    return QStringLiteral("Graphics choice: ") + chosen;
+}
+
+QString graphics::lines::started(const QString& gpu, const QString& driver, const QString& layers, const QString& probeMs,
+                                 const QString& backend) {
+    return QStringLiteral("Graphics backend: Vulkan, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" started for the view")
+        .arg(gpu, driver, layers, probeMs, backend);
+}
+
+QString graphics::lines::fellBack(const QString& chosen, const QString& whatHappened) {
+    return QStringLiteral("Graphics backend: %1; %2: OpenGL").arg(chosen, whatHappened);
+}
+
+// ---- pipeline build-ahead: the application's three lines (GraphicsBackendChoice.h) ----
+// In a build with no Vulkan backend compiled in, each is an empty function: no list can exist there.
+
+#if DARKRIDE_VULKAN_BACKEND
+namespace {
+QTimer* rideInViewTimer = nullptr;   // the main thread's alone
+const char* const DRAIN_JOB = "RenderMainView.DeferredForwardSwitch.RenderForwardTask.BuildPipelinesAhead";
+const char* const SWITCH_JOB = "RenderMainView.DeferredForwardSwitch";
+const int FORWARD_BRANCH = 1;   // RenderViewTask.cpp: addBranch<RenderForwardTask>("RenderForwardTask", 1, ...)
+gpu::buildahead::ArrivalHold arrivalHold;   // the main thread's alone (the arrival gate)
+}
+#endif
+
+void graphics::startBuildAhead(bool (*rideInView)()) {
+#if !DARKRIDE_VULKAN_BACKEND
+    (void)rideInView;
+#else
+    if (!gpu::backendChoice().buildsPipelinesAhead) {
+        return;
+    }
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list || !rideInView || rideInViewTimer) {
+        return;
+    }
+    // THE MAIN VIEW'S MARK. By the job's full path (the second camera's and the mirrors' tasks carry a job of the
+    // same name, never marked), not by a render mode. Whether the main view draws forward is NOT said here: the
+    // switch still holds its built value at this point (the render-method setting reaches it later,
+    // RenderScriptingInterface::setRenderMethod), so that word is said at each arrival (buildAheadWorldPresented).
+    bool marked = false;
+    if (const auto engine = qApp->getRenderEngine()) {
+        if (QObject* const job = engine->getConfiguration()->getConfig(QString::fromLatin1(DRAIN_JOB))) {
+            marked = list->setDrainOwner(job);   // the job asks the list with this same address (QObject*)
+        }
+    }
+    if (!marked) {
+        qWarning().noquote().nospace() << "Graphics backend: build-ahead: the main view's job was NOT FOUND (" << DRAIN_JOB
+                                       << "): nothing will be built ahead; pipelines are made at their first draw";
+    } else {
+        qInfo().noquote() << "Graphics backend: build-ahead: the main view's job marked";
+    }
+    // THE RIDE-IN-VIEW TIMER: the callback is the call and one store
+    rideInViewTimer = new QTimer();
+    rideInViewTimer->setInterval(250);
+    QObject::connect(rideInViewTimer, &QTimer::timeout, rideInViewTimer, [list, rideInView] {
+        list->setRideInView(rideInView());
+    });
+    rideInViewTimer->start();
+#endif
+}
+
+void graphics::buildAheadWorldPresented(bool presented) {
+#if !DARKRIDE_VULKAN_BACKEND
+    (void)presented;
+#else
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list) {
+        return;
+    }
+    list->setPresented(presented);
+    if (!presented) {
+        arrivalHold.reset();   // the gate has closed for a new arrival: its hold, if any, is its own
+        return;
+    }
+    // ONE LINE AN ARRIVAL: does the main view draw forward now? Only the forward task carries the drain job; while
+    // the main view draws deferred nothing is built ahead. One read of the switch's branch, here, where the
+    // render-method setting has been applied; nothing a frame.
+    int branch = -1;
+    if (const auto engine = qApp->getRenderEngine()) {
+        if (QObject* const methodSwitch = engine->getConfiguration()->getConfig(QString::fromLatin1(SWITCH_JOB))) {
+            branch = methodSwitch->property("branch").toInt();
+        }
+    }
+    if (branch == FORWARD_BRANCH) {
+        qInfo().noquote() << "Graphics backend: build-ahead: at this arrival the main view draws forward";
+    } else {
+        qWarning().noquote().nospace() << "Graphics backend: build-ahead: at this arrival the main view does not draw forward (branch "
+                                       << branch << "): nothing is built ahead while it does not; pipelines are made at their first draw";
+    }
+#endif
+}
+
+#if DARKRIDE_VULKAN_BACKEND
+namespace {
+// Asks the hold and writes its ONE line when this call ended it. passedOver: the gate was passed without asking the
+// hold (Show me now, the loading time limit, no loading screen); the line then says so.
+bool askArrivalHold(const gpu::buildahead::List& list, bool ceilingPassed, bool passedOver) {
+    const bool endedBefore = arrivalHold.ended();
+    const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const bool ready = arrivalHold.ready(list, ceilingPassed, nowNs);
+    if (ready && !endedBefore && arrivalHold.ended()) {
+        const gpu::buildahead::ArrivalHold::Summary& held = arrivalHold.summary();
+        qInfo().noquote().nospace() << "Graphics backend: build-ahead held the arrival " << QString::number(held.ms, 'f', 1)
+            << " ms, " << held.built << " built, " << held.left << " left at the ceiling, asked after the hold began "
+            << held.askedAfter << (passedOver ? "; ended by the gate, which was passed without it" : "");
+    }
+    return ready;
+}
+}
+#endif
+
+bool graphics::buildAheadArrivalReady(bool gateCeilingPassed) {
+#if !DARKRIDE_VULKAN_BACKEND
+    (void)gateCeilingPassed;
+    return true;
+#else
+    const gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list) {
+        return true;   // OpenGL: nothing is built ahead
+    }
+    return askArrivalHold(*list, gateCeilingPassed, false);
+#endif
+}
+
+void graphics::buildAheadArrivalPassedOver() {
+#if DARKRIDE_VULKAN_BACKEND
+    const gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (list && arrivalHold.began() && !arrivalHold.ended()) {
+        askArrivalHold(*list, true, true);   // a passed ceiling ends a hold that has begun: its line is written now
+    }
+#endif
+}
+
+bool graphics::buildAheadHolding() {
+#if DARKRIDE_VULKAN_BACKEND
+    return gpu::buildahead::list() && arrivalHold.began() && !arrivalHold.ended();
+#else
+    return false;
+#endif
+}
+
+void graphics::buildAheadNewWorld() {
+#if DARKRIDE_VULKAN_BACKEND
+    if (gpu::buildahead::List* const list = gpu::buildahead::list()) {
+        list->newVisit();
+        arrivalHold.reset();
+    }
+#endif
+}
+
+QString graphics::buildAheadTraceText() {
+#if DARKRIDE_VULKAN_BACKEND
+    if (const gpu::buildahead::List* const list = gpu::buildahead::list()) {
+        const gpu::buildahead::Counts counts = list->counts();
+        return QStringLiteral(" buildAhead=%1/%2/%3").arg(counts.waiting).arg(counts.handed).arg(counts.done);
+    }
+#endif
+    return QString();
+}
+
+void graphics::endBuildAhead() {
+#if DARKRIDE_VULKAN_BACKEND
+    if (rideInViewTimer) {
+        rideInViewTimer->stop();
+        delete rideInViewTimer;
+        rideInViewTimer = nullptr;
+    }
+    gpu::buildahead::end();
+#endif
+}
+
 void graphics::backendCouldNotStart() {
+    graphics::endBuildAhead();   // the caller has just emptied the record: no list outlives it
     const QString why = startError().isEmpty() ? QString() : QStringLiteral(" (%1)").arg(startError());
-    choiceLine() = choiceLine() + QStringLiteral("; it could not start for the view%1: OpenGL").arg(why);
+    choiceLine() = graphics::lines::fellBack(chosenText(), QStringLiteral("it could not start for the view%1").arg(why));
     qWarning().noquote() << choiceLine();
 }
 
 void graphics::chooseBackend(const QString& asked) {
+    // said at every start of a build that can run Vulkan, whatever is asked (the web helpers inherit the app's
+    // environment either way); ApplicationStartup says them again once the log file exists
+    for (const QString& note : graphics::startUpNotes()) {
+        qInfo().noquote() << note;
+    }
     if (asked.isEmpty()) {
         return;   // nothing asked: OpenGL, and nothing of Vulkan is touched
     }
@@ -391,6 +679,15 @@ void graphics::chooseBackend(const QString& asked) {
     // touched here; the instance is destroyed again inside the probe. Found, the record is filled (the one place),
     // and the view's start (Application::initializeGL) tries Vulkan first; that start failing, or the backstop
     // above, puts the launch back on OpenGL.
+    // A card asked for by name (--graphics-card, the command line only): handed to the Vulkan library before the
+    // probe, so the probe and the view's device read the same text. A text that is not 1 to 64 plain characters is
+    // not guessed at: no Vulkan in this run.
+    const QString cardAsked = ClientOptions::get().graphicsCard;
+    if (!cardAsked.isEmpty() && !vkutil::setAskedCard(cardAsked.toUtf8().toStdString())) {
+        choiceLine() = graphics::lines::cardTextRefused();
+        qInfo().noquote() << choiceLine();
+        return;
+    }
     QElapsedTimer timer;
     timer.start();
     const vkutil::ProbeResult found = vkutil::probeVulkan("Darkride");
@@ -410,9 +707,17 @@ void graphics::chooseBackend(const QString& asked) {
                 .arg(QString::fromStdString(found.error), layerNames, took);
         } else {
             // naming the backend here is also what keeps it in the app where our libraries are static (VKCompiledIn.h)
-            line = QStringLiteral("Graphics backend: Vulkan asked, %1, driver %2, layers %3, probe %4 ms; backend \"%5\" chosen for the view")
-                .arg(QString::fromStdString(found.gpuName), QString::fromStdString(found.driverVersion), layerNames, took,
-                     QLatin1String(gpu::vk::compiledInName()));
+            // NOT a "Graphics backend:" line (GraphicsBackendChoice.h): the choice, said once; the view's start writes
+            // the "Graphics backend:" line (startVulkanView, backendCouldNotStart, the plug-in backstop)
+            const QString gpuName = QString::fromStdString(found.gpuName);
+            const QString driver = QString::fromStdString(found.driverVersion);
+            const QString backendName = QLatin1String(gpu::vk::compiledInName());
+            chosenText() = graphics::lines::chosen(gpuName, driver, layerNames, took, backendName);
+            startedLine() = graphics::lines::started(gpuName, driver, layerNames, took, backendName);
+            line = graphics::lines::choice(chosenText());
+            if (!cardAsked.isEmpty()) {
+                line += graphics::lines::cardAskedFor(cardAsked);   // the asked text is plain characters here
+            }
             gpu::BackendChoice& choice = gpu::backendChoice();
             choice.startBackend = &startVulkanView;
             choice.makeDisplayPlugins = &makeVulkanDisplayPlugins;

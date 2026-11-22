@@ -21,6 +21,8 @@ private slots:
     void neverToScripts();
     void refusedProtected();
     void protectedKeys();
+    void microphonePortAndCacheNames();
+    void appKeys();
 };
 
 #endif // hifi_SettingKeyTests_h

@@ -392,6 +392,9 @@ Page {
         property var gameController: null       // the SDL2 plugin's "Enabled" preference, or null
         property bool gameControllerOn: false
         property bool headsetAvailable: false
+        // headsets left out of this launch's display list (the view is drawn with Vulkan); a build without the answer
+        // leaves none out
+        property bool headsetsLeftOut: false
 
         // the devices people know by another name; any other with a set-up page is SteamVR's (OpenVR names itself by
         // its headset: "HTC Vive", "Valve Index" ...)
@@ -437,6 +440,7 @@ Page {
                 }
             }
             headsetAvailable = HMD.isHMDAvailable();
+            headsetsLeftOut = PanelTheme.headsetsLeftOut !== undefined && PanelTheme.headsetsLeftOut();
         }
 
         function setGameController(on) {
@@ -570,6 +574,15 @@ Page {
                     onPressed: controls.openOldPage("")
                 }
             }
+        }
+
+        // in place of the VR section when this launch left the headsets out: the words alone, as the section's note
+        // (no rows, so no card is drawn). Words: team/mary's VULKAN-WORDS, "Headsets with the box on" (1).
+        Section {
+            visible: controls.headsetsLeftOut && !(controls.headsetAvailable || root.inHeadset)
+            title: "VR"
+            footer: "Headsets aren't available with Vulkan yet. To use yours, untick Developer > Render > Use Vulkan "
+                + "(experimental) and restart Darkride; your headset settings are kept."
         }
 
         Section {

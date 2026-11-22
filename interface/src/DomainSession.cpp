@@ -42,6 +42,7 @@
 #include <display-plugins/hmd/HmdDisplayPlugin.h>
 
 #include "Application.h"
+#include "graphics/GraphicsBackendChoice.h"
 #include "ClientOptions.h"
 #include "AudioClient.h"
 #include "avatar/AvatarManager.h"
@@ -524,6 +525,9 @@ void DomainSession::clearDomainOctreeDetails(bool clearAll) {
 
     // reset the model renderer
     clearAll ? qApp->getEntities()->clear() : qApp->getEntities()->clearDomainAndNonOwnedEntities();
+    // the old world's content has gone: the pipeline build-ahead list lets go of what it held for it, before the
+    // new world's first content is made (entry 57; with OpenGL one pointer read)
+    graphics::buildAheadNewWorld();
 
     DependencyManager::get<AnimationCache>()->clearUnusedResources();
     DependencyManager::get<SoundCache>()->clearUnusedResources();
@@ -544,6 +548,11 @@ void DomainSession::domainURLChanged(QUrl domainURL) {
 }
 
 void DomainSession::goToErrorDomainURL(QUrl errorDomainURL) {
+    // The error world is loaded with no reset and no clear before it (servers' read, 11-22: a refusal that arrives
+    // while still connected), so the pipeline build-ahead list still counts the world just left: it starts over
+    // here, and a refused visitor is not kept on the loading screen for that world's pipelines. Called twice after a
+    // refused move that did clear: harmless (it lets go and starts the count again). With OpenGL one pointer read.
+    graphics::buildAheadNewWorld();
     // disable physics until we have enough information about our new location to not cause craziness.
     setIsServerlessMode(errorDomainURL.scheme() != URL_SCHEME_HIFI);
     if (isServerlessMode()) {
@@ -738,8 +747,13 @@ void DomainSession::traceArrivalGate() {
         << " landing=" << (_octreeProcessor.safeLandingIsActive() ? "tracking" : "idle")
         << " received=" << progress.received << " waiting=" << progress.waiting << " serverDone=" << progress.serverDone
         << " arrivalWait=" << _arrivalWaitsForNearby.load() << " worldLoading=" << _worldLoading.active
-        << " settingsKnown=" << _worldLoading.settingsKnown << " serverless=" << isServerlessMode();
+        << " settingsKnown=" << _worldLoading.settingsKnown << " serverless=" << isServerlessMode()
+        << graphics::buildAheadTraceText();
 }
+
+// the texture gate's ceiling (gpuTextureMemSizeStable); the pipeline build-ahead's hold never outlasts it either
+// (tryToEnablePhysics)
+static const qint64 TEXTURE_GATE_CEILING_MS = 15 * MSECS_PER_SECOND;
 
 bool DomainSession::gpuTextureMemSizeStable() {
     auto renderConfig = qApp->getRenderEngine()->getConfiguration();
@@ -760,7 +774,6 @@ bool DomainSession::gpuTextureMemSizeStable() {
     // something to wait for: a full scene received, or a serverless world, which never counts one (editor-ui). Past it
     // the test passes with its reason on the "Physics enabled" line. The engine's own cap rule (GLTextureTransfer.cpp)
     // is the cure that lets the sizes settle; this is the safety net under it.
-    static const qint64 TEXTURE_GATE_CEILING_MS = 15 * MSECS_PER_SECOND;
     if (!_textureGateCeiling.isValid() && (_fullSceneReceivedCounter > 0 || isServerlessMode())) {
         _textureGateCeiling.start();
         _textureGateCeilingAnchor = _fullSceneReceivedCounter > 0 ? "the first full scene" : "the arrival (serverless)";
@@ -917,7 +930,16 @@ void DomainSession::updateFirstArrivalHold() {
 void DomainSession::tryToEnablePhysics(bool skipTextureCheck) {
     bool enableInterstitial = DependencyManager::get<NodeList>()->getDomainHandler().getInterstitialModeEnabled() ||
         _worldLoading.active || _arrivalWaitsForNearby;
-    if (skipTextureCheck || !enableInterstitial || gpuTextureMemSizeStable()) {
+    // The pipeline build-ahead's hold (entry 57) is read LAST and only once the texture gate is open: with OpenGL
+    // one pointer read that answers true. It skips with the texture check and never outlasts that gate's ceiling.
+    // Once a hold has begun the texture test is not run again (it keeps state on every call): the texture gate
+    // opens once, and the hold alone decides from there, for 5 s at most.
+    if (skipTextureCheck || !enableInterstitial ||
+        ((graphics::buildAheadHolding() || gpuTextureMemSizeStable()) &&
+         graphics::buildAheadArrivalReady(_textureGateCeiling.isValid() && _textureGateCeiling.hasExpired(TEXTURE_GATE_CEILING_MS)))) {
+        if (skipTextureCheck || !enableInterstitial) {
+            graphics::buildAheadArrivalPassedOver();   // a hold begun earlier in this arrival ends here, with its line
+        }
         _fullSceneCounterAtLastPhysicsCheck = _fullSceneReceivedCounter;
         _lastQueriedViews.clear();  // Force new view.
         // process octree stats packets are sent in between full sends of a scene (this isn't currently true).

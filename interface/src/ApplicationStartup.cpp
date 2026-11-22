@@ -88,6 +88,7 @@
 #include "DiscoverabilityManager.h"
 #include "GLCanvas.h"
 #include "scripting/Audio.h"
+#include "scripting/AudioDevices.h"
 #include "scripting/TestScriptingInterface.h"
 #include "scripting/HMDScriptingInterface.h"
 #include "scripting/ControllerScriptingInterface.h"
@@ -322,6 +323,12 @@ bool setupEssentials(bool runningMarkerExisted) {
     auto pluginManager = PluginManager::getInstance();
     pluginManager->setInputPluginProvider([] { return getInputPlugins(); });
     pluginManager->setDisplayPluginProvider([] { return getDisplayPlugins(); });
+    // The headset libraries' display plugins are OpenGL ones: a view drawn by another backend (gpu/BackendChoice.h)
+    // has no OpenGL context for them, so its list is that backend's plugins only. Read when the list is made, after
+    // the provider's answer (which is where a backend that could not start has emptied the record): the two halves
+    // of the list always agree. With OpenGL the record is empty and the libraries' plugins are listed as always. The
+    // headset INPUT plugins are listed either way.
+    pluginManager->setLoadedDisplayPluginsWanted([] { return !gpu::backendChoice().makeDisplayPlugins; });
     pluginManager->setInputPluginSettingsPersister([](const InputPluginList& plugins) { saveInputPluginSettings(plugins); });
     // The runtime plug-ins load here, on the main thread, before the audio client exists: left to the first lookup,
     // the audio client's codec search would load them from its own thread and the plug-ins' objects (the MIDI
@@ -593,6 +600,9 @@ void Application::startServices() {
     qCDebug(interfaceapp) << "[VERSION] BUILD_GLOBAL_SERVICES:" << BuildInfo::BUILD_GLOBAL_SERVICES;
     // the backend this run draws with, in the log file too (main() chose before the file logger existed)
     qCInfo(interfaceapp).noquote() << graphics::backendChoiceLine();
+    for (const QString& note : graphics::startUpNotes()) {   // a build that can run Vulkan: its environment line
+        qCInfo(interfaceapp).noquote() << note;
+    }
 #if USE_STABLE_GLOBAL_SERVICES
     qCDebug(interfaceapp) << "[VERSION] We will use STABLE global services.";
 #else
@@ -639,6 +649,9 @@ void Application::startServices() {
             }
         });
         audioIO->setNoAudioInput(ClientOptions::get().noAudioInput);
+        // the display plug-ins start later, so the app is in its desktop context here; a headset's saved output
+        // applies when its context starts
+        audioIO->setStartOutputDeviceName(scripting::savedAudioDeviceName(false, QAudio::AudioOutput));
         audioIO->startThread();
     }
 
@@ -690,6 +703,8 @@ void Application::connectServices() {
         if (const auto& noteWorldPresented = gpu::backendChoice().noteWorldPresented) {
             noteWorldPresented(physicsEnabled);
         }
+        // and the pipeline build-ahead list, false as well as true (with OpenGL: one pointer read)
+        graphics::buildAheadWorldPresented(physicsEnabled);
     });
     connect(&domainHandler, &DomainHandler::connectedToDomain, &_display, &Display::updateWindowTitle);
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [] { StartupProfiler::instant("connected to a domain"); });
@@ -1881,7 +1896,9 @@ static void setWebViewSwitches() {
 
     // Disable signed distance field font rendering on ATI/AMD GPUs, due to
     // a High Fidelity bug report: text drawn white in the web views on those GPUs
-    std::string vendor{ (const char*)glGetString(GL_VENDOR) };
+    // (no OpenGL functions loaded, or no context current: the vendor is unknown and the switch is left out)
+    const char* vendorText = glGetString ? (const char*)glGetString(GL_VENDOR) : nullptr;
+    std::string vendor{ vendorText ? vendorText : "" };
     if ((vendor.find("AMD") != std::string::npos) || (vendor.find("ATI") != std::string::npos)) {
         chromiumFlags << "--disable-distance-field-text";
     }
@@ -2032,6 +2049,11 @@ bool Application::initializeViewWithoutOpenGL() {
         _qmlShareContext->create(globalShareContext);
         if (!_qmlShareContext->makeCurrent()) {
             qCWarning(interfaceapp, "Unable to make QML shared context current");
+        } else {
+            // The process's OpenGL functions, loaded here once: with OpenGL the view's own context loads them the
+            // first time it is made current (gl::Context), and this view has none. The UI's contexts, the lines
+            // below and every later OpenGL call of the UI need them.
+            gl::initModuleGl();
         }
         // what initializeGL reads with the view's context current, read with this one
         gl::ContextInfo::get(true);
@@ -2060,6 +2082,9 @@ void Application::initializeRenderEngine() {
             StartupProfiler::Scope step("initializeRenderEngine: the render engine and its pipelines (GraphicsEngine::initializeRender)");
             _graphicsEngine.initializeRender();
         }
+        // pipeline build-ahead (GraphicsBackendChoice.h): the main view's job marked and the ride-in-view timer
+        // started, only where the backend builds ahead (with OpenGL: one test)
+        graphics::startBuildAhead([]() -> bool { return qApp->isRideInView(); });
         DependencyManager::get<Keyboard>()->registerKeyboardHighlighting();
     });
 }

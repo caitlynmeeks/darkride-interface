@@ -7,6 +7,8 @@
 
 #include "ImpostorCard.h"
 
+#include <atomic>
+
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -16,6 +18,8 @@
 #include <DeferredLightingEffect.h>
 #include <DependencyManager.h>
 #include <FadeEffect.h>
+#include <gpu/BackendChoice.h>
+#include <gpu/BuildAhead.h>
 #include <StencilMaskPass.h>
 #include <ViewFrustum.h>
 #include <shaders/Shaders.h>
@@ -70,6 +74,42 @@ namespace {
             _quadFormat->setAttribute(gpu::Stream::POSITION, 0, gpu::Element(gpu::VEC3, gpu::FLOAT, gpu::XYZ), 0);
         });
     }
+
+    // Pipeline build-ahead (entry 57): the pairs a card's draws will need, asked when a card is made (the main
+    // thread, once a card; never from a draw or an update). Only on a backend that builds ahead (the start-up
+    // record): elsewhere this is one test. The forward pipeline and the shadow pass's, each with the unit
+    // square's format and stride as a strip, as ImpostorCard::render sets them. The shadow pair is asked without
+    // knowing whether this card will cast one (its key bits come after it is made; entities cast by default).
+    // The first card of a world visit asks (a new visit empties the list); the later ones pay one test, one
+    // atomic read and one compare. Nothing here comes from a script or a file.
+    void askImpostorPipelinesAhead() {
+        if (!gpu::backendChoice().buildsPipelinesAhead) {
+            return;
+        }
+        gpu::buildahead::List* const list = gpu::buildahead::list();
+        if (!list) {
+            return;
+        }
+        // once a world visit, not once a card (performance's MUST C1): cards are made inside the entity
+        // renderers' updates, thousands on an arrival frame. The visit is read before the asks and stored after
+        // them, whatever they answered (no room included).
+        static std::atomic<uint64_t> lastVisitAsked { 0 };
+        const uint64_t visit = list->visit();
+        if (lastVisitAsked.load(std::memory_order_relaxed) == visit) {
+            return;
+        }
+        gpu::buildahead::Pair pair;
+        pair.format = _quadFormat;
+        pair.strides[0] = (uint16_t)sizeof(glm::vec3);
+        pair.primitive = gpu::TRIANGLE_STRIP;
+        pair.target = gpu::buildahead::Target::Forward;
+        pair.pipeline = _pipelines[VARIANT_FORWARD];
+        list->ask(pair);
+        pair.target = gpu::buildahead::Target::Shadow;
+        pair.pipeline = _pipelines[VARIANT_SHADOW];
+        list->ask(pair);
+        lastVisitAsked.store(visit, std::memory_order_relaxed);
+    }
 }
 
 ImpostorEntry ImpostorEntry::parse(const QString& userData) {
@@ -101,6 +141,7 @@ ImpostorEntry ImpostorEntry::parse(const QString& userData) {
 
 ImpostorCard::ImpostorCard() : _switch(std::make_shared<ImpostorSwitch>()) {
     initImpostorPipelines();
+    askImpostorPipelinesAhead();
     _params = std::make_shared<gpu::Buffer>(sizeof(Params), nullptr);
 }
 

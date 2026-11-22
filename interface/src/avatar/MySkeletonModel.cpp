@@ -21,6 +21,9 @@
 
 
 MySkeletonModel::MySkeletonModel(Avatar* owningAvatar, QObject* parent) : SkeletonModel(owningAvatar, parent) {
+    // the own avatar's model is the client's own content: the pipelines its parts ask ahead are kept over a world
+    // change (Model::setOwnContent; pipeline build-ahead). The one caller. Nothing else of the avatar changes.
+    setOwnContent();
 }
 
 Rig::CharacterControllerState convertCharacterControllerState(CharacterController::State state) {

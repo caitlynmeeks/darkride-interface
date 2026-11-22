@@ -12,12 +12,14 @@
 #include <cstring>
 
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMutex>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
 #include <QtCore/QStringList>
 #include <QtNetwork/QHostInfo>
+#include <QtNetwork/QNetworkInterface>
 
 #include <DependencyManager.h>
 #include <PathUtils.h>
@@ -77,10 +79,30 @@ bool isLanComputerAddress(const QHostAddress& plain) {
     return plain.protocol() == QAbstractSocket::IPv6Protocol && (plain.isUniqueLocalUnicast() || plain.isSiteLocal());
 }
 
-// Where the world the client is in runs: whether it is local, and its address when it is a computer of the person's
-// network that isn't on the allow list.
+// Whether this is an address of one of this computer's own network ports (a plain address). The ports' addresses are
+// asked of the system at most once a second and kept as plain addresses in between: a judgement in a world on a
+// trusted computer (a script may ask many a frame) pays a lock, a clock read and a few compares. An address this
+// computer got less than a second ago may be missed for that long, and one it lost may count as its own for that long.
+bool isOwnAddress(const QHostAddress& plain) {
+    static constexpr qint64 MAX_AGE_MS = 1000;
+    static QMutex mutex;
+    static QElapsedTimer age;
+    static QList<QHostAddress> own;
+    QMutexLocker locker(&mutex);
+    if (!age.isValid() || age.elapsed() > MAX_AGE_MS) {
+        own.clear();
+        for (const QHostAddress& address : QNetworkInterface::allAddresses()) {
+            own.append(plainAddress(address));
+        }
+        age.start();
+    }
+    return own.contains(plain);
+}
+
+// Where the world the client is in runs: its place, and its address when it is a computer of the person's network
+// that isn't on the allow list.
 struct WorldPlace {
-    bool local { false };
+    ScriptNetworkPolicy::Place place { ScriptNetworkPolicy::Place::Remote };
     QHostAddress untrustedLan;
 };
 
@@ -100,7 +122,7 @@ WorldPlace placeOfWorld(const DomainHandler::Connection& connection) {
         // name other than localhost is no address of this computer and none the person chose)
         const QString host = connection.url.host().toLower();
         if (host.isEmpty() || host == "localhost") {
-            place.local = true;
+            place.place = ScriptNetworkPolicy::Place::ThisComputer;
             return place;
         }
         address = QHostAddress(host);
@@ -112,14 +134,14 @@ WorldPlace placeOfWorld(const DomainHandler::Connection& connection) {
     }
     const QHostAddress plain = plainAddress(address);
     if (plain.isLoopback()) {
-        place.local = true;
+        place.place = ScriptNetworkPolicy::Place::ThisComputer;
         return place;
     }
-    if (!ScriptNetworkPolicy::isPrivateAddress(plain)) {
-        return place;   // a public address is never on the list, which isn't read
+    if (!isLanComputerAddress(plain)) {
+        return place;   // no other address is ever on the list, which isn't read
     }
-    place.local = ScriptNetworkPolicy::isWorldAddressLocal(plain, ScriptNetworkPolicy::lanWorldAllowList());
-    if (!place.local && isLanComputerAddress(plain)) {
+    place.place = ScriptNetworkPolicy::placeOfWorldAddress(plain, ScriptNetworkPolicy::lanWorldAllowList());
+    if (place.place == ScriptNetworkPolicy::Place::Remote) {
         place.untrustedLan = plain;
     }
     return place;
@@ -214,8 +236,24 @@ bool ScriptNetworkPolicy::isLocalOrigin(const QUrl& scriptUrl) {
     return address.isNull() ? isLocalHostName(host) : isPrivateAddress(address);
 }
 
+ScriptNetworkPolicy::Place ScriptNetworkPolicy::worldPlace() {
+    return placeOfWorld().place;
+}
+
 bool ScriptNetworkPolicy::isWorldLocal() {
-    return placeOfWorld().local;
+    return worldPlace() == Place::ThisComputer;
+}
+
+QString ScriptNetworkPolicy::placeKey(Place place) {
+    switch (place) {
+        case Place::ThisComputer:
+            return "local";
+        case Place::TrustedLan:
+            return "lan";
+        case Place::Remote:
+            break;
+    }
+    return "remote";
 }
 
 ScriptNetworkPolicy::World ScriptNetworkPolicy::world() {
@@ -229,16 +267,24 @@ ScriptNetworkPolicy::World ScriptNetworkPolicy::world() {
     world.readable = true;
     world.epoch = connection->epoch;
     world.connection = connection->id;
-    world.local = placeOfWorld(*connection).local;
+    world.place = placeOfWorld(*connection).place;
     return world;
 }
 
-bool ScriptNetworkPolicy::isWorldAddressLocal(const QHostAddress& address, const QList<QHostAddress>& allowList) {
+ScriptNetworkPolicy::Place ScriptNetworkPolicy::placeOfWorldAddress(const QHostAddress& address,
+                                                                    const QList<QHostAddress>& allowList) {
     if (address.isNull()) {
-        return false;
+        return Place::Remote;
     }
     const QHostAddress plain = plainAddress(address);
-    return plain.isLoopback() || allowList.contains(plain);
+    if (plain.isLoopback()) {
+        return Place::ThisComputer;   // before the list is asked: no entry makes this computer less
+    }
+    // the kinds of address the list never holds are refused before it is asked, whatever a caller's list says
+    if (!isLanComputerAddress(plain) || !allowList.contains(plain) || isOwnAddress(plain)) {
+        return Place::Remote;
+    }
+    return Place::TrustedLan;
 }
 
 QList<QHostAddress> ScriptNetworkPolicy::parseLanWorldAllowList(const QStringList& entries, QStringList* refused) {
@@ -294,7 +340,7 @@ QList<QHostAddress> ScriptNetworkPolicy::lanWorldAllowList() {
             for (const QHostAddress& address : list) {
                 shown.append(address.toString());
             }
-            logOnce(QString("Worlds on these computers of the network count as local (%1): %2")
+            logOnce(QString("These computers of the network are trusted (%1): %2")
                         .arg(LAN_WORLD_ALLOW_LIST_ENV, shown.join(", ")));
         }
         return list;
@@ -333,18 +379,26 @@ QList<QHostAddress> ScriptNetworkPolicy::lanWorldAllowList() {
 }
 
 QHostAddress ScriptNetworkPolicy::untrustedLanWorldAddress() {
-    return placeOfWorld().untrustedLan;
+    const QHostAddress address = placeOfWorld().untrustedLan;
+    // one of this computer's own addresses is never trusted as another computer (placeOfWorldAddress)
+    return address.isNull() || isOwnAddress(address) ? QHostAddress() : address;
 }
 
 QString ScriptNetworkPolicy::untrustedLanWorldHint() {
-    const QHostAddress address = untrustedLanWorldAddress();
+    const QHostAddress address = placeOfWorld().untrustedLan;
     if (address.isNull()) {
         return QString();
     }
     const QString shown = address.toString();
-    return QString("This world runs on another computer of your network (%1), not on this one, so it's treated like a "
-                   "world from the internet. If that computer is yours, trust it: start Darkride with the environment "
-                   "variable %2=%1.")
+    if (isOwnAddress(address)) {
+        return QString("This world is reached at this computer's address on your network (%1), so it's treated like a "
+                       "world from the internet. To have it count as this computer's own, open it at localhost.")
+            .arg(shown);
+    }
+    return QString("This world runs on another computer on your network (%1), so it's treated like a world from the "
+                   "internet. If that computer is yours, you can trust it: start Darkride with the environment "
+                   "variable %2=%1. Its scripts can then reach the computers you trust, but never this computer's "
+                   "files or services.")
         .arg(shown, LAN_WORLD_ALLOW_LIST_ENV);
 }
 
@@ -385,14 +439,31 @@ bool ScriptNetworkPolicy::isAppScript(const QUrl& scriptUrl) {
            path.startsWith(folder + "/", PathUtils::getFSCaseSensitivity());
 }
 
-bool ScriptNetworkPolicy::applies(const QUrl& origin, bool worldIsLocal) {
+bool ScriptNetworkPolicy::applies(const QUrl& origin, Place place) {
     if (isStrict()) {
         return !isAppScript(origin);
     }
-    return !isLocalOrigin(origin) && !worldIsLocal;
+    // only a world of this computer lifts the rule; a world on a trusted computer of the network is held to it
+    return !isLocalOrigin(origin) && place != Place::ThisComputer;
 }
 
-ScriptNetworkPolicy::Decision ScriptNetworkPolicy::check(const QUrl& target, const QUrl& origin, bool worldIsLocal) {
+bool ScriptNetworkPolicy::isRefusedAddress(const QHostAddress& address, Place place) {
+    if (!isPrivateAddress(address)) {
+        return false;
+    }
+    if (place != Place::TrustedLan || isStrict() || address.isNull()) {
+        return true;
+    }
+    // the one thing a trusted computer's world has more: the web addresses of the computers on the list now. The
+    // kinds of address the list never holds, and this computer's own, are refused before the list is asked
+    const QHostAddress plain = plainAddress(address);
+    if (plain.isLoopback() || !isLanComputerAddress(plain) || isOwnAddress(plain)) {
+        return true;
+    }
+    return !lanWorldAllowList().contains(plain);
+}
+
+ScriptNetworkPolicy::Decision ScriptNetworkPolicy::check(const QUrl& target, const QUrl& origin, Place place) {
     Decision decision;
     if (ScriptCaller::isRetired()) {
         // a script of a world that was left reaches nothing more, wherever it came from (security #32)
@@ -400,7 +471,7 @@ ScriptNetworkPolicy::Decision ScriptNetworkPolicy::check(const QUrl& target, con
         decision.reason = WORLD_LEFT;
         return decision;
     }
-    if (!applies(origin, worldIsLocal)) {
+    if (!applies(origin, place)) {
         return decision;
     }
     const QString scheme = target.scheme().toLower();
@@ -420,7 +491,7 @@ ScriptNetworkPolicy::Decision ScriptNetworkPolicy::check(const QUrl& target, con
     }
     const QHostAddress address(host);
     if (!address.isNull()) {
-        if (isPrivateAddress(address)) {
+        if (isRefusedAddress(address, place)) {
             decision.allowed = false;
             decision.reason = "an address on this machine or its network";
         }
@@ -436,7 +507,7 @@ ScriptNetworkPolicy::Decision ScriptNetworkPolicy::check(const QUrl& target, con
     return decision;
 }
 
-ScriptNetworkPolicy::Decision ScriptNetworkPolicy::checkAddresses(const QList<QHostAddress>& addresses) {
+ScriptNetworkPolicy::Decision ScriptNetworkPolicy::checkAddresses(const QList<QHostAddress>& addresses, Place place) {
     Decision decision;
     if (addresses.isEmpty()) {
         decision.allowed = false;
@@ -444,7 +515,7 @@ ScriptNetworkPolicy::Decision ScriptNetworkPolicy::checkAddresses(const QList<QH
         return decision;
     }
     for (const QHostAddress& address : addresses) {
-        if (isPrivateAddress(address)) {
+        if (isRefusedAddress(address, place)) {
             // one private answer among public ones refuses the name: a name that answers both ways is a sign of rebinding
             decision.allowed = false;
             decision.reason = "the name leads to an address on this machine or its network (" + address.toString() + ")";
@@ -487,13 +558,13 @@ void ScriptNetworkPolicy::pin(QNetworkRequest& request, const Decision& decision
 }
 
 void ScriptNetworkPolicy::decide(const QUrl& target, const QUrl& origin, QObject* context,
-                                 std::function<void(const Decision&)> callback, bool worldIsLocal) {
-    const Decision first = check(target, origin, worldIsLocal);
+                                 std::function<void(const Decision&)> callback, Place place) {
+    const Decision first = check(target, origin, place);
     if (!first.needsLookup) {
         callback(first);
         return;
     }
-    QHostInfo::lookupHost(target.host(), context, [callback](const QHostInfo& info) {
+    QHostInfo::lookupHost(target.host(), context, [callback, place](const QHostInfo& info) {
         if (ScriptCaller::isRetired()) {
             // the world was left while the name was looked up (the callback runs on the script's own thread)
             Decision decision;
@@ -509,19 +580,19 @@ void ScriptNetworkPolicy::decide(const QUrl& target, const QUrl& origin, QObject
             callback(decision);
             return;
         }
-        callback(checkAddresses(info.addresses()));
+        callback(checkAddresses(info.addresses(), place));
     });
 }
 
-bool ScriptNetworkPolicy::decideBlocking(const QUrl& target, const QUrl& origin, QString& reason, bool worldIsLocal) {
-    Decision decision = check(target, origin, worldIsLocal);
+bool ScriptNetworkPolicy::decideBlocking(const QUrl& target, const QUrl& origin, QString& reason, Place place) {
+    Decision decision = check(target, origin, place);
     if (decision.needsLookup) {
         const QHostInfo info = QHostInfo::fromName(target.host());
         if (info.error() != QHostInfo::NoError) {
             reason = "the name could not be looked up (" + info.errorString() + ")";
             return false;
         }
-        decision = checkAddresses(info.addresses());
+        decision = checkAddresses(info.addresses(), place);
     }
     reason = decision.reason;
     return decision.allowed;
@@ -534,9 +605,9 @@ QString ScriptNetworkPolicy::refusalLine(const QUrl& origin, const QUrl& target,
         const QString text = url.toDisplayString();
         return text.length() > MAX_SHOWN ? text.left(MAX_SHOWN) + "..." : text;
     };
-    QString line = QString("%1 may not reach %2: %3. A script from the network uses web addresses to public hosts only; "
-                           "a script loaded from this machine, or a world served from it or from a computer of your "
-                           "network you trust, keeps every address.")
+    QString line = QString("%1 may not reach %2: %3. Scripts loaded over the network reach public web addresses only, "
+                           "and in a world on a home-network computer you trust, the computers you trust too. Scripts "
+                           "loaded from this computer, and worlds it serves, reach any address.")
                        .arg(origin.isEmpty() ? QString("a script") : shown(origin), shown(target), reason);
     const QString hint = untrustedLanWorldHint();
     if (!hint.isEmpty()) {

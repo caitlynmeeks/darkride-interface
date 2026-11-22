@@ -360,6 +360,7 @@ QWidget* InspectorPanel::buildSection(const QString& sectionId, QWidget* parent)
         }
         PropertyEditor* editor = nullptr;
         QWidget* label = nullptr;
+        QLabel* note = nullptr;   // a text field's size note (below)
         if (spec->header) {
             if (!head) {
                 head = new QWidget(frame);
@@ -433,13 +434,27 @@ QWidget* InspectorPanel::buildSection(const QString& sectionId, QWidget* parent)
                 label->setContentsMargins(0, 4, 0, 0);
             }
             grid->addWidget(label, rowIndex, 0, Qt::AlignLeft | (tall ? Qt::AlignTop : Qt::AlignVCenter));
-            if (spec->kind == PropertyKind::UserData || spec->kind == PropertyKind::TerrainLayers || spec->kind == PropertyKind::Impostor
-                || spec->kind == PropertyKind::Driveable || parts) {
+            bool wide = spec->kind == PropertyKind::UserData || spec->kind == PropertyKind::TerrainLayers
+                || spec->kind == PropertyKind::Impostor || spec->kind == PropertyKind::Driveable || parts;
+            if (wide) {
                 grid->addWidget(editor, rowIndex, 0, 1, 2);   // its section's header names it: it takes the whole width
             } else {
                 grid->addWidget(editor, rowIndex, 1);
             }
             ++rowIndex;
+            // a text field's note, under it, hidden until a Return is refused for a value too big to save
+            if (spec->kind == PropertyKind::String || spec->kind == PropertyKind::Url
+                || spec->kind == PropertyKind::Json || spec->kind == PropertyKind::UserData) {
+                note = new QLabel(body);
+                note->setObjectName("EditorInspectorSizeNote");
+                note->setProperty("key", spec->key);   // for Test.inspectorField's sizeNote
+                note->setTextFormat(Qt::PlainText);   // its sentence is never read as rich text
+                note->setWordWrap(true);
+                note->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                note->hide();
+                grid->addWidget(note, rowIndex, wide ? 0 : 1, 1, wide ? 2 : 1);
+                ++rowIndex;
+            }
         }
 
         QString key = spec->key;
@@ -473,7 +488,7 @@ QWidget* InspectorPanel::buildSection(const QString& sectionId, QWidget* parent)
                 editor->showValueMenu(label->mapToGlobal(pos));
             });
         }
-        _rows.insert(key, Row { spec, label, editor });
+        _rows.insert(key, Row { spec, label, editor, note });
     }
     _sections.insert(sectionId, frame);
     return frame;
@@ -482,7 +497,12 @@ QWidget* InspectorPanel::buildSection(const QString& sectionId, QWidget* parent)
 void InspectorPanel::applyValues(const QVector<EntityItemProperties>& snapshots, bool force) {
     for (auto it = _rows.begin(); it != _rows.end(); ++it) {
         Row& row = it.value();
-        if (!force && row.editor->isEditing()) {
+        if (force && row.note) {
+            row.note->clear();   // another selection: the refused text goes with the note
+            row.note->hide();
+        }
+        // a field whose Return was refused keeps the person's text until they change the selection or save
+        if (!force && (row.editor->isEditing() || (row.note && !row.note->text().isEmpty()))) {
             continue;
         }
         if (auto layers = qobject_cast<TerrainLayersEditor*>(row.editor)) {
@@ -576,6 +596,15 @@ bool InspectorPanel::conditionHolds(const QString& showWhen, const EntityItemPro
     return true;
 }
 
+void InspectorPanel::showSizeNote(const QString& key, const QString& sentence) {
+    auto it = _rows.find(key);
+    if (it == _rows.end() || !it->note) {
+        return;
+    }
+    it->note->setText(sentence);
+    it->note->setVisible(!sentence.isEmpty() && it->editor->isVisible());
+}
+
 void InspectorPanel::applyVisibility(const EntityItemProperties& first) {
     QStringList claimed;
     QSet<QString> sectionsShown;
@@ -585,6 +614,9 @@ void InspectorPanel::applyVisibility(const EntityItemProperties& first) {
             it->label->setVisible(shown);
         }
         it->editor->setVisible(shown);
+        if (it->note) {
+            it->note->setVisible(shown && !it->note->text().isEmpty());
+        }
         if (shown) {
             sectionsShown.insert(it->spec->section);
         }

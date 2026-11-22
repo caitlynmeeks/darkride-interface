@@ -45,6 +45,14 @@ public:
      */
     Q_INVOKABLE QString meshToOBJ(MeshProxyList in);
 
+    // For the app's own code, not scripts. Whether a part with these values stays inside the mesh's buffers: its
+    // indices inside the index buffer, and every vertex they name (with the base added) inside the vertex buffer.
+    static bool meshPartInRange(const MeshPointer& mesh, quint32 firstIndex, quint32 numIndices, quint32 baseVertex);
+    // Whether every part of the mesh, as it is now, stays inside the mesh's buffers.
+    static bool meshPartsInRange(const MeshPointer& mesh);
+    // Whether the mesh's indices are 32-bit, as the code that works out a mesh's bounds reads them.
+    static bool meshIndicesAre32Bit(const MeshPointer& mesh);
+
     /**jsdoc
      * Combines multiple meshes into one.
      * @function Model.appendMeshes

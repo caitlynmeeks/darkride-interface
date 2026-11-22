@@ -408,8 +408,9 @@ OctreeElement::AppendState EntityItem::appendEntityData(
     }
 
     // If any part of the model items didn't fit, then the element is considered partial
-    if (appendState != OctreeElement::COMPLETED) {
-        // add this item into our list for the next appendElementData() pass
+    if (appendState != OctreeElement::COMPLETED && entityTreeElementExtraEncodeData) {
+        // add this item into our list for the next appendElementData() pass (a caller that makes one pass only
+        // gives no list: its answer is the append state alone)
         entityTreeElementExtraEncodeData->entities.insert(getEntityItemID(), propertiesDidntFit);
     }
 

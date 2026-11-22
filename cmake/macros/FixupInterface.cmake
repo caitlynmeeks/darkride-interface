@@ -4,6 +4,7 @@
 #
 #  Copyright 2016 High Fidelity, Inc.
 #  Created by Stephen Birarda on January 6th, 2016
+#  Changed by release (Darkride) on 2026-11-21: MoltenVK goes into the app first (TargetMoltenVK.cmake)
 #
 #  Distributed under the Apache License, Version 2.0.
 #  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
@@ -15,6 +16,10 @@ macro(fixup_interface)
         string(REPLACE " " "\\ " ESCAPED_INSTALL_PATH ${INTERFACE_INSTALL_DIR})
         set(_INTERFACE_INSTALL_PATH "${ESCAPED_INSTALL_PATH}/${ESCAPED_BUNDLE_NAME}.app")
 
+        # the Vulkan driver into Frameworks (a build that can run Vulkan only), BEFORE macdeployqt below: post-build
+        # steps run in the order they are added, and a file added after the app is signed breaks its signature
+        target_moltenvk()
+
         find_program(MACDEPLOYQT_COMMAND macdeployqt PATHS "${QT_DIR}/bin" NO_DEFAULT_PATH)
 
         if (NOT MACDEPLOYQT_COMMAND AND (PRODUCTION_BUILD OR PR_BUILD))
@@ -23,6 +28,17 @@ macro(fixup_interface)
                 Check that the variable QT_DIR points to your Qt installation.\
             ")
         endif ()
+
+        # Changed by release (Darkride) on 2026-11-21: macdeployqt copies a library into Contents/Frameworks only when
+        # it isn't there yet, and the program it fixes up loads from there, so in an incremental build an older copy of
+        # one of ours would stay and be loaded. Ours go first, every build of the app (a library dropped from the build
+        # goes with them); macdeployqt then copies each one still used fresh from the build. Our names only
+        # (libtivoli-*.dylib), this app's own Frameworks folder only, nothing recursive.
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND /bin/sh -c "rm -f \"$1\"/libtivoli-*.dylib" remove-our-libraries
+                "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Frameworks"
+            VERBATIM
+        )
 
         if (RELEASE_TYPE STREQUAL "DEV")
             install(CODE "

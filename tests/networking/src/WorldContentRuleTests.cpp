@@ -185,7 +185,7 @@ void WorldContentRuleTests::ourHostsOnlyJudgesEveryHop() {
         HTTPResourceRequest request(url, ResourceRequest::IS_NOT_OBSERVABLE);
         // judged as a world on this machine, so that the network rule itself allows every address here and only the
         // our-hosts test decides
-        request.setNetworkRule(QUrl("about:physics-server"), true);
+        request.setNetworkRule(QUrl("about:physics-server"), ScriptNetworkPolicy::Place::ThisComputer);
         request.setOurHostsOnly(true);
         QEventLoop loop;
         connect(&request, &ResourceRequest::finished, &loop, &QEventLoop::quit);

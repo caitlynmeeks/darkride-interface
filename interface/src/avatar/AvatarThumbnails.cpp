@@ -38,6 +38,7 @@
 #include "MyAvatar.h"
 #include "SecondaryCamera.h"
 #include "editor/EditorCreate.h"
+#include "ui/Snapshot.h"
 
 namespace {
     const float FIELD_OF_VIEW = 30.0f;       // degrees, vertical: a portrait lens
@@ -77,6 +78,13 @@ namespace {
         auto skeleton = myAvatar ? myAvatar->getSkeletonModel() : nullptr;
         return skeleton && skeleton->getURL() == myAvatar->getSkeletonModelURL() && skeleton->isLoaded();
     }
+
+    const char* NO_CAMERA_PICTURES = "the graphics in use give no camera pictures yet";
+}
+
+bool AvatarThumbnails::canTake() const {
+    // the one answer there is to whether the graphics in use give the second camera a picture (Snap asks it too)
+    return Snapshot::secondCameraHasPictures();
 }
 
 QString AvatarThumbnails::pictureName(const QString& name) {
@@ -114,6 +122,10 @@ QByteArray AvatarThumbnails::fit(const QImage& image) {
 }
 
 void AvatarThumbnails::capture(Done done) {
+    if (!canTake()) {
+        done(QByteArray(), NO_CAMERA_PICTURES);   // at once: no wait for the avatar, the camera never turned on
+        return;
+    }
     if (avatarLoaded()) {
         shoot(done);
         return;
@@ -140,6 +152,10 @@ void AvatarThumbnails::capture(Done done) {
 }
 
 void AvatarThumbnails::shoot(Done done, int frames) {
+    if (!canTake()) {
+        done(QByteArray(), NO_CAMERA_PICTURES);
+        return;
+    }
     auto renderConfig = qApp->getRenderEngine()->getConfiguration();
     auto camera = renderConfig ? dynamic_cast<SecondaryCameraJobConfig*>(renderConfig->getConfig("SecondaryCamera")) : nullptr;
     auto myAvatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
@@ -265,6 +281,8 @@ QString AvatarThumbnails::keep(const QByteArray& jpeg, QString& error) const {
 void AvatarThumbnails::take(QJSValue callback) {
     capture([this, callback](const QByteArray& jpeg, const QString& error) mutable {
         if (!error.isEmpty()) {
+            // the panel shows its own words; the reason is the builder's, in the log
+            qCDebug(interfaceapp) << "Avatar picture: Take Picture not taken:" << error;
             answer(callback, error, QString());
             return;
         }
@@ -415,7 +433,8 @@ QVariantMap AvatarThumbnails::autoPictures() const {
 void AvatarThumbnails::autoPictureFor(const QString& url) {
     // DARKRIDE_AUTO_AVATAR_PICTURES=0: none (a timing run's clients, whose secondary camera mustn't switch on)
     static const bool off = qEnvironmentVariable("DARKRIDE_AUTO_AVATAR_PICTURES") == "0";
-    if (off || url.isEmpty() || url == _autoUrl || autoIndex().contains(url)) {
+    // none either while the graphics give no camera pictures: no wait, no camera turned on, nothing spent
+    if (off || !canTake() || url.isEmpty() || url == _autoUrl || autoIndex().contains(url)) {
         return;   // being waited for already, or it has its picture
     }
     _autoUrl = url;

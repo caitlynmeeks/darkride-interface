@@ -206,6 +206,8 @@ constexpr const char*  COMMAND_NAMES[] = {
 
     "pushProfileRange",
     "popProfileRange",
+
+    "buildPipelineAhead",
 };
 
 template<class T, size_t N>

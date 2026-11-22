@@ -354,6 +354,69 @@ EOF
     return 1
 }
 
+# Names that look like keys, tokens or passwords, and AI tools' session variables: never handed to a test client
+# (security's finding, 2026-11-21: clients and their web helpers inherited the launching shell's whole environment;
+# macOS open hands the app the caller's exports as well as its --env pairs). Matched against the NAME only, case
+# blind. The client reads none of them (no getenv of such a name in interface/ or libraries/). Set here, not by the
+# caller.
+HARNESS_SECRET_NAMES='^(GH|AWS|HF)_|CLAUDE|ANTHROPIC|OPENAI|OPENROUTER|DEEPINFRA|HCLOUD|GITHUB|AZURE|GEMINI|HUGGING|KEY|TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|COOKIE|AUTH|PRIVATE'
+
+# Exceptions: whole names (exact, case and all, space between) that match HARNESS_SECRET_NAMES but are test settings a
+# client must get. Each one is security's to add. TIVOLI_LAB_HOLD_KEY: the key a Vulkan lab build holds down in a
+# forced-loss run (rendering's lab, p3-waiter.sh), a key name like W, not a secret. Set here, not by the caller.
+HARNESS_PASS_NAMES='TIVOLI_LAB_HOLD_KEY'
+
+# secret_env_names: the names in this shell's environment that match HARNESS_SECRET_NAMES and are not in
+# HARNESS_PASS_NAMES, one a line. Every place below that keeps names from the client asks this function, so they all
+# agree. A value with a line break can add a line that only reads as a name: unsetting that does nothing, and
+# client_start then refuses (closed when unsure). An empty HARNESS_PASS_NAMES lets nothing through. Called through
+# $(...) so zsh splits the result as sh does.
+secret_env_names() {
+    env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -i -E "$HARNESS_SECRET_NAMES" | sort -u | drop_pass_names
+    return 0
+}
+
+# drop_pass_names: copies the names on its input, one a line, leaving out each one in HARNESS_PASS_NAMES (the whole
+# name, exactly). A function of its own because macOS's /bin/sh (bash 3.2) can't parse a case inside $(...)
+drop_pass_names() {
+    while IFS= read -r _sn; do
+        case " $HARNESS_PASS_NAMES " in *" $_sn "*) ;; *) echo "$_sn" ;; esac
+    done
+    return 0
+}
+
+# client_env_line <pid>: one line naming how many variables the running client <pid> holds and which of them look
+# like keys or tokens (HARNESS_SECRET_NAMES less HARNESS_PASS_NAMES), names only, never a value (security's proof,
+# 11-21). From ps eww, which prints a process's environment after its command line; a value with a space can split
+# into a word that is no name, which is not counted. "unreadable" when ps shows no environment (a system program's).
+# A key-like name that launchd's own environment holds (launchctl getenv; SSH_AUTH_SOCK, the ssh agent's socket, for
+# every app) reaches every app opened on this Mac whatever the runner does: it is named apart, not counted as the
+# runner's. The runner's own value of such a name is still removed.
+client_env_line() {
+    _envwords=$(ps eww -o command= -p "$1" 2>/dev/null | tr ' ' '\n' | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u)
+    if [ -z "$_envwords" ]; then
+        echo "client_start: client environment: unreadable (pid $1)" >&2
+        return 0
+    fi
+    _envn=$(echo "$_envwords" | wc -l | tr -d ' ')
+    _envkeys=""; _envlaunchd=""
+    for _sn in $(echo "$_envwords" | grep -i -E "$HARNESS_SECRET_NAMES" | drop_pass_names); do
+        if [ -n "$(launchctl getenv "$_sn" 2>/dev/null)" ]; then
+            _envlaunchd="$_envlaunchd $_sn"
+        else
+            _envkeys="$_envkeys $_sn"
+        fi
+    done
+    _envnote=""
+    [ -z "$_envlaunchd" ] || _envnote="; launchd's own, in every app:$_envlaunchd"
+    if [ -z "$_envkeys" ]; then
+        echo "client_start: client environment: $_envn names, 0 key-like from the runner$_envnote"
+    else
+        echo "client_start: client environment: $_envn names, KEY-LIKE from the runner:$_envkeys (names only)$_envnote" >&2
+    fi
+    return 0
+}
+
 # A caller's set -e (sh's errexit, zsh's ERR_EXIT) is switched off for the call and put back after it: in a client
 # started in the background by such a runner, a grep that found nothing in the end path (status 1) ended it before the
 # end lines, the helper stop and the walled-off check, and left <log>.started behind (scripting's run-client.sh, 11-18)
@@ -398,6 +461,18 @@ _client_start_run() {
             return 1
         }
     fi
+    # no key-like name reaches the client (HARNESS_SECRET_NAMES): each launch below removes them all in its own
+    # subshell first; here, before anything starts, the same removal is tried and the client refused if a name is left.
+    # The last line must be the end word: zsh ends the whole subshell at an unset it can't do (a read-only variable),
+    # which would otherwise look like "nothing left"
+    _left=$( (for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done; secret_env_names; echo "names-removed") )
+    if [ "$_left" != names-removed ]; then
+        echo "client_start: REFUSED: names that look like keys or tokens can't be taken out of the environment, so no client starts: $(echo "$_left" | grep -v -x names-removed | tr '\n' ' ')(the removal itself stops at a read-only one)" >&2
+        return 1
+    fi
+    # the names kept from this client, once, never their values
+    _secrets=" $(secret_env_names | tr '\n' ' ')"
+    [ "$_secrets" = " " ] || echo "client_start: not passed to the client (names only):$_secrets"
     # --noAudioInput: the client opens no microphone, so a rebuilt (ad-hoc signed) build raises no macOS microphone
     # prompt in front of the test; CLIENT_MIC=1 for a test that needs the microphone. Older builds list the option as
     # unknown and go on
@@ -419,7 +494,7 @@ _client_start_run() {
     fi
     [ -z "$_wallhome${CFFIXED_USER_HOME:-}" ] || : > "$_log.started"
     if [ -z "$_app" ] || [ "$(uname)" != Darwin ]; then
-        "$BIN" "$@" > "$_log" 2>&1 &
+        ( for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done; exec "$BIN" "$@" ) > "$_log" 2>&1 &
         _cpid=$!
         wait $_cpid
         _status=$?
@@ -440,6 +515,7 @@ _client_start_run() {
     [ -z "${CLIENT_OPEN_URL:-}" ] || set -- "$CLIENT_OPEN_URL" "$@"
     set -- -a "$_app" "$@"
     for _var in $(env | grep -E '^(TIVOLI|HIFI|DARKRIDE|QT|QSG|XDG|DYLD|CFFIXED)_[A-Za-z0-9_]*=' | cut -d= -f1); do
+        case "$_secrets " in *" $_var "*) continue ;; esac
         eval "_value=\${$_var}"
         set -- --env "$_var=$_value" "$@"
     done
@@ -485,11 +561,14 @@ _client_start_run() {
     : > "$_log"
     if [ -n "${CLIENT_FOREGROUND:-}" ]; then
         # in front, for a client someone plays: macOS and Qt activate it as a normal launch would
-        open -n -W --stdout "$_log" --stderr "$_log" "$@" &
+        ( for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done
+          exec open -n -W --stdout "$_log" --stderr "$_log" "$@" ) &
     else
-        QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 QT_MAC_SET_RAISE_PROCESS=0 \
-            open -g -n -W --env QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 --env QT_MAC_SET_RAISE_PROCESS=0 \
-                --stdout "$_log" --stderr "$_log" "$@" &
+        ( for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done
+          QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1; QT_MAC_SET_RAISE_PROCESS=0
+          export QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM QT_MAC_SET_RAISE_PROCESS
+          exec open -g -n -W --env QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 --env QT_MAC_SET_RAISE_PROCESS=0 \
+              --stdout "$_log" --stderr "$_log" "$@" ) &
     fi
     _opener=$!
     _cpid=""; _i=0
@@ -512,6 +591,7 @@ _client_start_run() {
     _watch=""
     if [ -n "$_cpid" ]; then
         echo "$_cpid" > "$_log.pid"
+        client_env_line "$_cpid"
         if [ -n "${CLIENT_TIMEOUT:-}" ]; then
             ( _nap=""; trap '[ -z "$_nap" ] || kill "$_nap" 2>/dev/null; exit 0' TERM
               sleep "$CLIENT_TIMEOUT" >/dev/null 2>&1 & _nap=$!; wait "$_nap"; _nap=""

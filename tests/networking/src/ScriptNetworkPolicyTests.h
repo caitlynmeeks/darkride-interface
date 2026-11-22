@@ -40,6 +40,11 @@ private slots:
     void lanWorldAllowListEntries();
     void lanWorldAllowListRefusals();
     void worldAddresses();
+    void worldAddressKindsAreJudgedBeforeTheList();
+    void placesAreOrderedAndKeyed();
+    void onlyThisComputerLiftsTheRule();
+    void aTrustedComputersWorldIsHeldToTheRule();
+    void aTrustedComputersWorldReachesListedComputers();
     void lanWorldAllowListSettingIsProtected();
 };
 

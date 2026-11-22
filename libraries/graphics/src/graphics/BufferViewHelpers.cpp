@@ -78,7 +78,7 @@ const std::array<const char*, 4> ZERO123 = { { "0", "1", "2", "3" } };
  * </table>
  * @typedef {Vec3|vec2} Graphics.BufferType
  */
-QMap<QString,int> ATTRIBUTES{
+const QMap<QString,int> ATTRIBUTES{
     {"position", gpu::Stream::POSITION },
     {"normal", gpu::Stream::NORMAL },
     {"color", gpu::Stream::COLOR },
@@ -579,7 +579,10 @@ namespace mesh {
         auto attributeViews = getAllBufferViews(mesh);
         for (const auto& a : attributeViews) {
             auto& view = a.second;
-            auto slot = ATTRIBUTES[a.first];
+            auto slot = ATTRIBUTES.value(a.first, -1);
+            if (slot < 0) {
+                continue;
+            }
             auto points = buffer_helpers::clone(view);
             if (slot == gpu::Stream::POSITION) {
                 clonedMesh->setVertexBuffer(points);

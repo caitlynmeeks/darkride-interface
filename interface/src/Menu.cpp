@@ -1284,6 +1284,11 @@ void Menu::addMenuItem(const MenuItemProperties& properties) {
                                                            MenuScriptingInterface::getInstance(), SLOT(menuItemTriggered()),
                                                            QAction::NoRole, requestedPosition, properties.grouping);
         }
+        // A script's item keeps no tick in the saved settings: the menus save and record their own items only.
+        // Nothing is lost: the menus load their ticks once, at start, before a script has added an item.
+        if (menuItemAction) {
+            menuItemAction->setProperty(TICK_NOT_SAVED, true);
+        }
         if (shortcut && menuItemAction) {
             connect(shortcut, SIGNAL(activated()), menuItemAction, SLOT(trigger()));
         }

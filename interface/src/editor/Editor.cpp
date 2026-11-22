@@ -24,6 +24,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QHash>
+#include <QtCore/QLocale>
 #include <QtCore/QMimeData>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
@@ -63,6 +64,7 @@
 #include <EntityItem.h>
 #include <EntityScriptingInterface.h>
 #include <EntityTree.h>
+#include <EntitySizeCheck.h>
 #include <EntityTreeElement.h>
 #include <EntityTreeRenderer.h>
 #include <RenderableEntityItem.h>
@@ -91,6 +93,7 @@
 #include "avatar/AvatarManager.h"
 #include "avatar/MyAvatar.h"
 #include "EditorCreate.h"
+#include "SizeNoticeLine.h"
 #include "EditorWorld.h"
 #include "EditorEntityList.h"
 #include "EntityTreeModel.h"
@@ -230,6 +233,30 @@ Editor::Editor() : _selection(this), _undo(this), _terrain(&_undo, this) {
     connect(&_selection, &EditorSelection::changed, this, &Editor::onSelectionChanged);
     connect(&_undo, &EditorUndo::terrainEdited, &_terrain, &EditorTerrain::markChanged);
     connect(&_terrain, &EditorTerrain::status, this, &Editor::setStatus);
+    // an add or edit refused for a value too big to save, made elsewhere than the Inspector (the person's own script,
+    // a paste, an import): said on the status line; a world's own script's refusals stay in the log (servers, #75)
+    connect(EntitySizeNotices::instance(), &EntitySizeNotices::refused, this,
+            [this, lastShown = QString(), sinceShown = QElapsedTimer()](
+                const QUuid& entityID, const QString& property, int, int limit, const QString& sentence,
+                bool byWorldScript) mutable {
+                // what to say, if anything: a world's own script's refusal says nothing here (SizeNoticeLine)
+                const sizenoticeline::Line line = sizenoticeline::forRefusal(entityID.isNull(), property, limit, sentence,
+                                                                             byWorldScript);
+                if (!line.show) {
+                    return;
+                }
+                // a script that retries a refused edit over and over: the line it already shows is left alone, and
+                // set again once per STATUS_CLEAR_MS so it stays while the refusals go on (performance 11-21)
+                if (line.key == lastShown && sinceShown.isValid() && sinceShown.elapsed() < STATUS_CLEAR_MS) {
+                    return;
+                }
+                lastShown = line.key;
+                sinceShown.start();
+                setStatus(line.text, STATUS_CLEAR_MS * 2);
+                if (_statusLabel && !line.tooltip.isEmpty()) {
+                    _statusLabel->setToolTip(line.tooltip);
+                }
+            });
     _undo.setSelectionApplier([this](const QList<QUuid>& ids) {
         ++_historyDepth;
         _selection.set(ids);
@@ -2206,11 +2233,17 @@ void Editor::applyLiveEdit(const QString& key, QVariant value) {
     _liveEditClock.restart();
     _liveEditValue = QVariant();
     auto entities = DependencyManager::get<EntityScriptingInterface>();
+    QVector<EntityItemProperties> edits;
+    for (int i = 0; i < _inspectorEditIds.size(); ++i) {
+        edits << inspectorEdit(key, value, _inspectorNatural[i], _inspectorBefore[i]);
+    }
+    if (refuseTooBig(key, _inspectorEditIds, edits)) {
+        return;   // a live value too big to save goes nowhere either (the commit then refuses it too)
+    }
     QVector<glm::vec3> ratios;
     for (int i = 0; i < _inspectorEditIds.size(); ++i) {
-        EntityItemProperties edit = inspectorEdit(key, value, _inspectorNatural[i], _inspectorBefore[i]);
-        entities->editEntity(_inspectorEditIds[i], edit);
-        ratios << sizeRatio(_inspectorBefore[i].getDimensions(), edit.getDimensions());
+        entities->editEntity(_inspectorEditIds[i], edits[i]);
+        ratios << sizeRatio(_inspectorBefore[i].getDimensions(), edits[i].getDimensions());
     }
     if (!_inspectorChildren.isEmpty()) {
         sendChildScale(_inspectorChildren, childScaleEdits(_inspectorChildren, ratios), true);
@@ -2332,6 +2365,17 @@ void Editor::commitInspectorEdit(const QString& key, const QVariant& value, cons
         after << inspectorEdit(key, value, naturalSizes[i], before[i]);
         ratios << sizeRatio(before[i].getDimensions(), after[i].getDimensions());
     }
+    if (refuseTooBig(key, ids, after)) {
+        // nothing changed, no undo step; the field keeps the person's text, the reason under it. A live edit's
+        // earlier values that did go out are taken back to where it began, as a cancel does
+        if (alreadyApplied) {
+            auto entities = DependencyManager::get<EntityScriptingInterface>();
+            for (int i = 0; i < ids.size(); ++i) {
+                entities->editEntity(ids[i], before[i]);
+            }
+        }
+        return;
+    }
     // the children in the same undo step (sent already when the value went out live)
     QVector<EntityItemProperties> childEdits = childScaleEdits(children, ratios);
     for (int i = 0; i < children.size(); ++i) {
@@ -2412,6 +2456,39 @@ QList<QUuid> Editor::collisionFileFollows(const QString& key, const QList<QUuid>
         }
     }
     return toBake;
+}
+
+bool Editor::refuseTooBig(const QString& key, const QList<QUuid>& ids, const QVector<EntityItemProperties>& after) {
+    // the server's own test, before anything is applied (servers' EntitySizeCheck, #75): a value too big for the world
+    // would show on this builder's screen alone, so it isn't sent, and the Inspector says why under the field
+    auto tree = entityTree();
+    for (int i = 0; i < ids.size() && i < after.size(); ++i) {
+        if (!EntitySizeCheck::mayCarryTooBigValue(after[i])) {
+            continue;   // most edits (every scrub of a number): no lookup, no measuring
+        }
+        EntityTypes::EntityType type = EntityTypes::Unknown;
+        if (tree) {
+            tree->withReadLock([&] {
+                if (auto entity = tree->findEntityByEntityItemID(ids[i])) {
+                    type = entity->getType();
+                }
+            });
+        }
+        const EntitySizeProblem problem = EntitySizeCheck::findProblem(type, after[i]);
+        if (!problem.isEmpty()) {
+            auto spec = PropertySpecs::find(key);
+            // the field's own label when the problem is its property (an entry of User Data names User Data itself)
+            const QString label = spec && spec->key == problem.name ? spec->label : QString();
+            if (_inspector) {
+                _inspector->showSizeNote(key, problem.sentence(label));
+            }
+            return true;
+        }
+    }
+    if (_inspector) {
+        _inspector->showSizeNote(key, QString());
+    }
+    return false;
 }
 
 PickRay Editor::pickRay(const QPoint& viewportPos) const {

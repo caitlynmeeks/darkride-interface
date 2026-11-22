@@ -14,6 +14,9 @@ target_sources(${TARGET_NAME} PRIVATE "${VOLK_INCLUDE_DIRS}/volk.c")
 # Linux) the backend library (gpu-vk) calls through them, so they are exported from this one. Only volk.c reads the
 # define; a static build (Windows) is unchanged by it.
 target_compile_definitions(${TARGET_NAME} PRIVATE VOLK_DEFAULT_VISIBILITY)
+# The test shape (the top CMakeLists' DARKRIDE_VULKAN_SDK_LOADER option), always 0 or 1: which library the Mac opens
+# and whether the VK_ and MVK_ variables are removed at start (src/vk/Loader.cpp, src/vk/Environment.cpp)
+target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_SDK_LOADER=$<BOOL:${DARKRIDE_VULKAN_SDK_LOADER}>)
 if (WIN32)
   target_compile_definitions(${TARGET_NAME} PRIVATE VK_USE_PLATFORM_WIN32_KHR)
 elseif (APPLE)

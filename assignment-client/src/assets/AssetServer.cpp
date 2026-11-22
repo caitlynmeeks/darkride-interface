@@ -59,7 +59,18 @@ AssetServer::AssetServer(ReceivedMessage& message) :
 
     // Queue all requests until the Asset Server is fully setup
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
-    packetReceiver.registerListenerForTypes({ PacketType::AssetGet, PacketType::AssetGetInfo, PacketType::AssetUpload, PacketType::AssetMappingOperation }, this, "queueRequests");
+    packetReceiver.registerListenerForTypes({ PacketType::AssetGet, PacketType::AssetGetInfo }, this, "queueRequests");
+    packetReceiver.registerListener(PacketType::AssetUpload, this, "queueRequests", false, uploadLimit());
+    packetReceiver.registerListener(PacketType::AssetMappingOperation, this, "queueRequests", false,
+                                    MessageLimit::upTo(message_limits::ASSET_MAPPING_OPERATION_BYTES));
+    packetReceiver.setProcessPendingBytesLimit((qint64)_filesizeLimit + message_limits::PROCESS_PENDING_BYTES);
+}
+
+// An upload: only from a node with the right to write here, and no larger than this server's file size limit.
+MessageLimit AssetServer::uploadLimit() {
+    _uploadLimitBytes->store((qint64)_filesizeLimit);
+    auto limit = _uploadLimitBytes;   // held by the listener: no reach into this object from another thread
+    return MessageLimit::fromAssetWriters([limit]() -> qint64 { return limit->load(); });
 }
 
 void AssetServer::aboutToFinish() {
@@ -174,6 +185,7 @@ void AssetServer::completeSetup() {
 
     if (assetsFilesizeLimit != 0 && assetsFilesizeLimit < AssetUtils::MAX_UPLOAD_SIZE) {
         _filesizeLimit = assetsFilesizeLimit * BITS_PER_MEGABITS;
+        _uploadLimitBytes->store((qint64)_filesizeLimit);
     }
 
     PathUtils::removeTemporaryApplicationDirs();
@@ -183,8 +195,10 @@ void AssetServer::completeSetup() {
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
     packetReceiver.registerListener(PacketType::AssetGet, this, "handleAssetGet");
     packetReceiver.registerListener(PacketType::AssetGetInfo, this, "handleAssetGetInfo");
-    packetReceiver.registerListener(PacketType::AssetUpload, this, "handleAssetUpload");
-    packetReceiver.registerListener(PacketType::AssetMappingOperation, this, "handleAssetMappingOperation");
+    packetReceiver.registerListener(PacketType::AssetUpload, this, "handleAssetUpload", false, uploadLimit());
+    packetReceiver.registerListener(PacketType::AssetMappingOperation, this, "handleAssetMappingOperation", false,
+                                    MessageLimit::upTo(message_limits::ASSET_MAPPING_OPERATION_BYTES));
+    packetReceiver.setProcessPendingBytesLimit((qint64)_filesizeLimit + message_limits::PROCESS_PENDING_BYTES);
 
     replayRequests();
 }

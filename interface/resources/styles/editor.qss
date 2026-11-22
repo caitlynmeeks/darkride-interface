@@ -222,6 +222,11 @@ ScrubSpinBox::up-arrow, ScrubSpinBox::down-arrow {
 #EditorInspector QLabel#EditorInspectorNote {
     color: #8f8f8f;
 }
+/* under a text field: why its Return changed nothing, a value too big to save (Editor::refuseTooBig) */
+#EditorInspector QLabel#EditorInspectorSizeNote {
+    color: #ff6b6b;
+    font-size: 11px;
+}
 /* the header (Unity's): Visible and the name, the ticks under them, and why everything is greyed when it's locked */
 #EditorInspector QLabel#EditorInspectorLockNote {
     color: #8f8f8f;

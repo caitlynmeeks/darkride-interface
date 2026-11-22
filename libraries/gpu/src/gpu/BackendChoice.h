@@ -92,6 +92,13 @@ struct BackendChoice {
     // can; the same rule as above for a backend whose path can't (such a snapshot is then answered with a null
     // picture). Read when a snapshot is asked for, never per frame or per draw.
     bool secondCameraPictures { true };
+
+    // Whether this backend builds its drawing pipelines ahead of their first draw (entry 57; gpu/BuildAhead.h).
+    // OpenGL does not (it has none to build); a backend that does sets it true once, on the main thread, after
+    // startBackend has succeeded and before the graphics engine starts. Read when the render tasks are built, when
+    // content that asks ahead is made, and at an arrival; never per frame or per draw. False = no list, no drain
+    // job, no timer, no ask.
+    bool buildsPipelinesAhead { false };
 };
 
 // The process's one record. Empty unless another backend than OpenGL was chosen at start-up.

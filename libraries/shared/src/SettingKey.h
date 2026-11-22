@@ -27,6 +27,11 @@ namespace Setting {
     /// network rule neither (refusedProtected). Matched on the stored form (normalizedKey), in any case.
     bool isProtected(const QString& key);
 
+    /// Makes one more setting protected for as long as the app runs: for a part of the app that keeps what it loads at
+    /// start under names only it knows (a menu keeps each tick under its own title). Called with the key as it is
+    /// read or written, from any thread; naming a key twice is fine.
+    void protectAppKey(const QString& key);
+
     /// Whether a script is refused a protected setting: a world's script (an entity script, on a visitor's client or
     /// on a server) always, whatever its world; any other script only while the network rule holds it.
     bool refusedProtected(bool worldScript, bool heldToNetworkRule);

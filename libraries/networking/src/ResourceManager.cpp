@@ -290,13 +290,13 @@ ResourceRequest* ResourceManager::makeRequest(QObject* parent, const QUrl& url, 
         request = new FileResourceRequest(normalizedURL, isObservable, callerId, extra);
         QMutexLocker locker(&_ruleLock);
         if (!_everyWebRequestRuleOrigin.isEmpty() && !ownerRequest) {
-            request->setNetworkRule(_everyWebRequestRuleOrigin, false);
+            request->setNetworkRule(_everyWebRequestRuleOrigin, ScriptNetworkPolicy::Place::Remote);
         }
     } else if (scheme == HIFI_URL_SCHEME_HTTP || scheme == HIFI_URL_SCHEME_HTTPS || scheme == HIFI_URL_SCHEME_FTP) {
         request = new HTTPResourceRequest(normalizedURL, isObservable, callerId, extra);
         QMutexLocker locker(&_ruleLock);
         if (!_everyWebRequestRuleOrigin.isEmpty() && !ownerRequest) {
-            request->setNetworkRule(_everyWebRequestRuleOrigin, false);
+            request->setNetworkRule(_everyWebRequestRuleOrigin, ScriptNetworkPolicy::Place::Remote);
         }
     } else if (scheme == URL_SCHEME_ATP) {
         if (!_atpSupportEnabled) {

@@ -35,12 +35,18 @@ class QTimer;
 class AvatarThumbnails : public QObject, public Dependency {
     Q_OBJECT
     SINGLETON_DEPENDENCY
+    /// whether a picture can be taken: false while the graphics give no camera pictures (Vulkan, until its read-back
+    /// step), for the launch. Then nothing is taken by itself, capture and take answer at once, and a panel greys out
+    /// its Take Picture (a picture from this computer still works)
+    Q_PROPERTY(bool canTake READ canTake CONSTANT)
 
 public:
     using Done = std::function<void(const QByteArray& jpeg, const QString& error)>;
 
     static const int WIDTH { 640 };
     static const int HEIGHT { 480 };
+
+    bool canTake() const;
 
     /// a picture of you from the front, chest up, once the avatar worn has loaded (at most 20 s), as a JPEG
     void capture(Done done);

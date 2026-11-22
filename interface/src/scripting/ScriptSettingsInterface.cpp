@@ -40,7 +40,7 @@ QString ScriptSettingsInterface::ruledKey(const QString& setting) const {
     }
     const bool worldScript = _engine->holdsWorldRules() || _engine->isEntityServerScript();
     if (!worldScript && (!_engine->isClientSide() ||
-                         !ScriptNetworkPolicy::applies(_engine->currentScriptOrigin(), _engine->worldIsLocal()))) {
+                         !ScriptNetworkPolicy::applies(_engine->currentScriptOrigin(), _engine->worldPlace()))) {
         return setting;
     }
     return Setting::normalizedKey(setting);
@@ -54,7 +54,7 @@ bool ScriptSettingsInterface::refuses(const QString& setting) const {
     // network included); the network rule's exemptions are for what a script may reach, not for these
     const bool worldScript = _engine->holdsWorldRules() || _engine->isEntityServerScript();
     return Setting::refusedProtected(worldScript, !worldScript && _engine->isClientSide() &&
-                                     ScriptNetworkPolicy::applies(_engine->currentScriptOrigin(), _engine->worldIsLocal()));
+                                     ScriptNetworkPolicy::applies(_engine->currentScriptOrigin(), _engine->worldPlace()));
 }
 
 bool ScriptSettingsInterface::refusesRead(const QString& setting) {
@@ -64,10 +64,10 @@ bool ScriptSettingsInterface::refusesRead(const QString& setting) {
     if (!_refusedReads.contains(setting)) {
         _refusedReads.insert(setting);
         const QUrl origin = _engine->currentScriptOrigin();
-        _engine->scriptWarningMessage(QString("%1 may not read the setting \"%2\": a script from the network does not read "
-                                              "what the client runs, where it has been, whose avatar it wears or where its "
-                                              "files are; a script loaded from this machine, or a world served from it or from a "
-                                              "computer of your network you trust, keeps every setting.")
+        _engine->scriptWarningMessage(QString("%1 may not read the setting \"%2\": scripts loaded over the network can't read "
+                                              "what Darkride runs, where you've been, which avatar you wear or where your "
+                                              "files are. Scripts loaded from this computer, or run in a world it serves, "
+                                              "can read every setting.")
                                           .arg(origin.isEmpty() ? QString("a script") : origin.toDisplayString().left(200), setting));
     }
     return true;

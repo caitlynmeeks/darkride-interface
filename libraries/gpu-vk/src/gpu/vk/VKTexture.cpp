@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <set>
@@ -420,10 +421,22 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
     // no texels to read (a texture made in memory, which a saved frame keeps empty; a 3D one): not live, its real
     // shape, all zeros, as OpenGL's replay leaves such a texture's storage (performance, 11-14)
     const auto zeroedOrRefuse = [&](const char* why) -> VKTexture* {
-        if (VKTexture* zeroed = ((before && before->hasImage()) ? nullptr : syncCleared(context, texture))) {
+        bool deferred = false;
+        if (VKTexture* zeroed = ((before && before->hasImage()) ? nullptr : syncCleared(context, texture, &deferred))) {
             ++_storedStats.zeroed;   // ('before', an object with no image, is gone: the zeroed one took its place)
-            qWarning() << "VK stored texture given zeros at its real shape (" << why << "):" << fileNameOnly(texture.source()).c_str();
+            qWarning() << "VK stored texture given zeros at its real shape (" << why << "; a flat one reads the zeros stand-in until it is drawn into):"
+                       << fileNameOnly(texture.source()).c_str();
             return zeroed;
+        }
+        // no zeros now: the ZEROS stand-in answers (not the unbound unit's black), refused for good or waiting
+        if (VKTexture* none = noImageObject()) {
+            none->readsZeros = true;
+            if (deferred) {
+                // this frame's allowance of first-contents copy bytes is used up: asked again at its first bind of
+                // a later frame (wantsSync), as a texture whose texels have not arrived
+                none->askedAtFrame = frameNumber();
+                return nullptr;
+            }
         }
         return refuse(why);
     };
@@ -437,6 +450,7 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
         }
         if (VKTexture* none = noImageObject()) {
             none->refused = true;
+            none->readsZeros = true;   // it was to be zeros: the zeros stand-in answers
         }
         ++_storedStats.refused;
         return nullptr;   // nothing stored (a saved frame keeps no texels for it)
@@ -632,6 +646,7 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
     made->firstMip = first;
     made->checkedAtFrame = frameNumber();
     made->_layerViews.assign(made->layers, VK_NULL_HANDLE);
+    made->written.reset(made->layers);
 
     const SetupWork work = beginSetup(context);
     VkCommandBuffer once = work.commands;
@@ -651,6 +666,7 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
         delete made;
         return refuse("the copy was not carried out");
     }
+    made->written.markAll();   // every kept level of every layer came with the copy
     ++_storedStats.made;
     _storedStats.bytes += total;
     _storedStats.lastBytes = total;
@@ -762,11 +778,203 @@ VKTexture* VKTexture::sync(const vkutil::Context& context, const Texture& textur
     made->cube = isCube;
     made->samples = info.samples;
     made->_layerViews.assign(made->layers, VK_NULL_HANDLE);
+    made->written.reset(made->layers);
     Backend::setGPUObject(texture, made);
     return made;
 }
 
-VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture& texture) {
+// the size of one texel of a plain (not block) format this backend makes; 0 = not one of them
+static uint32_t plainTexelBytes(VkFormat format) {
+    switch (format) {
+        case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_SNORM: return 1;
+        case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R8G8_SNORM: case VK_FORMAT_R16_UNORM: case VK_FORMAT_R16_SFLOAT: return 2;
+        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_R8G8B8A8_UINT:
+        case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB: case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+        case VK_FORMAT_B10G11R11_UFLOAT_PACK32: case VK_FORMAT_E5B9G9R9_UFLOAT_PACK32: case VK_FORMAT_R16G16_UNORM:
+        case VK_FORMAT_R16G16_SFLOAT: case VK_FORMAT_R32_SFLOAT: return 4;
+        case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_SFLOAT: case VK_FORMAT_R32G32_SFLOAT: return 8;
+        case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
+        default: return 0;
+    }
+}
+
+static std::atomic<uint64_t> _firstByPass { 0 }, _firstByCopy { 0 }, _firstCopyBytes { 0 }, _firstRefused { 0 };
+static std::atomic<uint64_t> _firstCopyNsMax { 0 }, _firstDeferred { 0 }, _firstOverCap { 0 }, _layerViewsNotMade { 0 };
+// the shared zero source (VKWritten.h): named by the backend at its start, null at its end
+static std::atomic<VkBuffer> _zeroSource { VK_NULL_HANDLE };
+static std::atomic<uint64_t> _zeroSourceBytes { 0 };
+// first-contents copy bytes recorded in the frame being recorded (the recording thread's alone; live only)
+static uint64_t _firstCopyFrame = 0, _firstCopyFrameBytes = 0;
+
+FirstContentsCounts gpu::vk::firstContentsCounts() {
+    FirstContentsCounts counts;
+    counts.byPass = _firstByPass.load();
+    counts.byCopy = _firstByCopy.load();
+    counts.copyBytes = _firstCopyBytes.load();
+    counts.copyNsMax = _firstCopyNsMax.load();
+    counts.deferred = _firstDeferred.load();
+    counts.refused = _firstRefused.load();
+    counts.overCap = _firstOverCap.load();
+    counts.viewsNotMade = _layerViewsNotMade.load();
+    return counts;
+}
+
+void gpu::vk::setFirstContentsZeroSource(VkBuffer buffer, uint64_t bytes) {
+    _zeroSourceBytes.store(buffer != VK_NULL_HANDLE ? bytes : 0);
+    _zeroSource.store(buffer);
+}
+
+bool gpu::vk::recordFirstContents(const vkutil::Context& context, VkCommandBuffer commands, VkImage image, const VkImageCreateInfo& info,
+                                  VkImageAspectFlags aspect, const FirstFill& fill, VkImageLayout finalLayout, std::function<void()>& after) {
+    const bool attachmentUse = (info.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
+    const bool colour = (aspect & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+    // every level and layer at once; the widest waits, as toLayout's
+    const auto change = [&](VkImageLayout from, VkImageLayout to) {
+        VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        barrier.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        barrier.oldLayout = from;
+        barrier.newLayout = to;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange = { aspect, 0, info.mipLevels, 0, info.arrayLayers };
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr,
+                             1, &barrier);
+    };
+    const VkDevice device = context.device;
+    if (firstWayFor(attachmentUse) == FirstWay::Pass) {
+        if (info.imageType == VK_IMAGE_TYPE_3D) {
+            ++_firstRefused;   // a 3D image is never made with attachment use here; it has no pass form
+            return false;
+        }
+        // the views first, so nothing is recorded when one cannot be made
+        std::vector<VkImageView> views;
+        for (uint32_t level = 0; level < info.mipLevels; ++level) {
+            for (uint32_t layer = 0; layer < info.arrayLayers; ++layer) {
+                VkImageViewCreateInfo viewInfo { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+                viewInfo.image = image;
+                viewInfo.viewType = info.imageType == VK_IMAGE_TYPE_1D ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_2D;
+                viewInfo.format = info.format;
+                viewInfo.subresourceRange = { aspect, level, 1, layer, 1 };
+                VkImageView view = VK_NULL_HANDLE;
+                if (vkCreateImageView(device, &viewInfo, nullptr, &view) != VK_SUCCESS) {
+                    for (VkImageView made : views) {
+                        vkDestroyImageView(device, made, nullptr);
+                    }
+                    ++_firstRefused;
+                    return false;
+                }
+                views.push_back(view);
+            }
+        }
+        const VkImageLayout drawn = colour ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        change(VK_IMAGE_LAYOUT_UNDEFINED, drawn);
+        size_t next = 0;
+        for (uint32_t level = 0; level < info.mipLevels; ++level) {
+            for (uint32_t layer = 0; layer < info.arrayLayers; ++layer) {
+                VkRenderingAttachmentInfo attachment { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+                attachment.imageView = views[next++];
+                attachment.imageLayout = drawn;
+                attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                attachment.clearValue = fill.clear;
+                VkRenderingInfo pass { VK_STRUCTURE_TYPE_RENDERING_INFO };
+                pass.renderArea = { { 0, 0 }, { std::max<uint32_t>(1, info.extent.width >> level), std::max<uint32_t>(1, info.extent.height >> level) } };
+                pass.layerCount = 1;
+                if (colour) {
+                    pass.colorAttachmentCount = 1;
+                    pass.pColorAttachments = &attachment;
+                } else {
+                    pass.pDepthAttachment = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? &attachment : nullptr;
+                    pass.pStencilAttachment = (aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? &attachment : nullptr;
+                }
+                context.beginRendering(commands, &pass);
+                context.endRendering(commands);
+            }
+        }
+        change(drawn, finalLayout);
+        after = [device, views]() {
+            for (VkImageView view : views) {
+                vkDestroyImageView(device, view, nullptr);
+            }
+        };
+        ++_firstByPass;
+        return true;
+    }
+    // The copy. Zeros: regions that each read from offset 0 of the shared zero source (VKWritten.h: nothing made or
+    // filled here; the cut writes every texel exactly once and no region reads past the source's end). A stand-in's
+    // own texel (black with full alpha): a few bytes of its own, one region a level.
+    const uint32_t texelBytes = plainTexelBytes(info.format);
+    if (texelBytes == 0 || !colour || info.samples != VK_SAMPLE_COUNT_1_BIT || (!fill.zeros && texelBytes != 4)) {
+        ++_firstRefused;
+        return false;
+    }
+    const uint64_t total = firstCopyBytes(info.extent.width, info.extent.height, info.extent.depth, info.mipLevels, info.arrayLayers, texelBytes);
+    if (total > FIRST_COPY_REFUSE_BYTES) {
+        ++_firstOverCap;
+        ++_firstRefused;
+        return false;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    std::vector<VkBufferImageCopy> regions;
+    VkBuffer from = VK_NULL_HANDLE;
+    vkutil::Buffer own;
+    if (fill.zeros) {
+        from = _zeroSource.load();
+        const uint64_t sourceBytes = _zeroSourceBytes.load();
+        std::vector<FirstCopyRegion> cut;
+        if (from == VK_NULL_HANDLE
+            || !firstCopyRegions(info.extent.width, info.extent.height, info.extent.depth, info.mipLevels, info.arrayLayers, texelBytes, sourceBytes, cut)) {
+            ++_firstRefused;
+            return false;
+        }
+        regions.resize(cut.size());
+        for (size_t i = 0; i < cut.size(); ++i) {
+            VkBufferImageCopy& region = regions[i];
+            region.bufferOffset = 0;   // every region reads the same zeros (bytes <= the source's size: the cut's check)
+            region.imageSubresource = { aspect, cut[i].level, cut[i].firstLayer, cut[i].layerCount };
+            region.imageOffset = { 0, (int32_t)cut[i].y, (int32_t)cut[i].z };
+            region.imageExtent = { cut[i].width, cut[i].height, cut[i].depth };
+        }
+    } else {
+        // only ever a stand-in: one texel a layer (4 to 24 bytes)
+        static const uint64_t OWN_TEXEL_BYTES_MOST = 4096;
+        if (total > OWN_TEXEL_BYTES_MOST
+            || !vkutil::createBuffer(context, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::BufferAccess::CPU_WRITES, own) || !own.mapped) {
+            vkutil::destroyBuffer(context, own);
+            ++_firstRefused;
+            return false;
+        }
+        for (uint64_t at = 0; at < total; at += 4) {
+            memcpy((uint8_t*)own.mapped + at, fill.texel, 4);
+        }
+        from = own.buffer;
+        regions.resize(info.mipLevels);
+        uint64_t offset = 0;
+        for (uint32_t level = 0; level < info.mipLevels; ++level) {
+            VkBufferImageCopy& region = regions[level];
+            region.bufferOffset = offset;
+            region.imageSubresource = { aspect, level, 0, info.arrayLayers };
+            region.imageExtent = { std::max<uint32_t>(1, info.extent.width >> level), std::max<uint32_t>(1, info.extent.height >> level),
+                                   std::max<uint32_t>(1, info.extent.depth >> level) };
+            offset += (uint64_t)region.imageExtent.width * region.imageExtent.height * region.imageExtent.depth * info.arrayLayers * texelBytes;
+        }
+        const vkutil::Context* owner = &context;
+        after = [owner, own]() mutable { vkutil::destroyBuffer(*owner, own); };
+    }
+    change(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdCopyBufferToImage(commands, from, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)regions.size(), regions.data());
+    change(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, finalLayout);
+    ++_firstByCopy;
+    _firstCopyBytes += total;
+    const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count();
+    uint64_t longest = _firstCopyNsMax.load();
+    while (ns > longest && !_firstCopyNsMax.compare_exchange_weak(longest, ns)) {
+    }
+    return true;
+}
+
+VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture& texture, bool* deferred) {
     if (VKTexture* made = Backend::getGPUObject<VKTexture>(texture)) {
         if (made->hasImage()) {
             return made;
@@ -794,9 +1002,38 @@ VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture&
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     // (a flat one may be a target the frame reads; a cube or a 3D image here is only ever read)
     info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
-        | ((isCube || isVolume) ? 0 : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+        | (noTexelsTextureAttachmentUse(isCube, isVolume) ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0);
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    // A copy's bytes against this frame's allowance (live only: a tool's set-up is waited for outside any frame),
+    // BEFORE anything is made: one that does not fit waits for a later frame. One over the refuse line is not held
+    // back here: recordFirstContents refuses it for good.
+    uint64_t copyBytes = 0;
+    if (!noTexelsTextureAttachmentUse(isCube, isVolume)) {
+        copyBytes = firstCopyBytes(info.extent.width, info.extent.height, info.extent.depth, info.mipLevels, info.arrayLayers, plainTexelBytes(format));
+        if (copyBytes == 0 || copyBytes > FIRST_COPY_REFUSE_BYTES) {
+            // no plain texel size, or over the refuse line: refused HERE, before an image is made for nothing
+            // (the same two tests and counts as recordFirstContents, which such a texture now never reaches)
+            if (copyBytes != 0) {
+                ++_firstOverCap;
+            }
+            ++_firstRefused;
+            return nullptr;
+        }
+        if (isLive()) {
+            if (_firstCopyFrame != frameNumber()) {
+                _firstCopyFrame = frameNumber();
+                _firstCopyFrameBytes = 0;
+            }
+            if (!firstCopyFitsFrame(_firstCopyFrameBytes, copyBytes)) {
+                ++_firstDeferred;
+                if (deferred) {
+                    *deferred = true;
+                }
+                return nullptr;
+            }
+        }
+    }
     VmaAllocationCreateInfo allocationInfo {};
     allocationInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
     VKTexture* made = new VKTexture(context);
@@ -813,16 +1050,38 @@ VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture&
     made->volume = isVolume;
     made->samples = VK_SAMPLE_COUNT_1_BIT;
     made->_layerViews.assign(made->layers, VK_NULL_HANDLE);
+    made->written.reset(made->layers);
+    if (noTexelsTextureAttachmentUse(isCube, isVolume)) {
+        // A flat one can be drawn into: nothing is written now. Its first contents are the clear on load of the first
+        // pass that draws into it (VKBackend::beginRendering); until then its layout stays UNDEFINED, no layer is
+        // written, and a shader that reads it gets the zeros stand-in. As every drawn-into image (sync), a shader's
+        // view shows level 0 alone until generateMips has filled the others: passes write level 0 only.
+        made->readsZeros = true;
+        made->sampledMips = 1;
+        Backend::setGPUObject(texture, made);
+        return made;
+    }
+    // A cube or a 3D image here is only ever read and cannot be drawn into: zeros over every texel by one buffer copy
     const SetupWork work = beginSetup(context);
-    VkCommandBuffer once = work.commands;
-    made->toLayout(once, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    const VkClearColorValue zeros {};
-    const VkImageSubresourceRange whole { VK_IMAGE_ASPECT_COLOR_BIT, 0, made->mips, 0, made->layers };
-    vkCmdClearColorImage(once, made->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeros, 1, &whole);
-    made->toLayout(once, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    if (!endSetup(context, work, WaitedFor::ClearedTexture)) {
+    std::function<void()> after;
+    const bool recorded = recordFirstContents(context, work.commands, made->image, info, VK_IMAGE_ASPECT_COLOR_BIT, FirstFill(),
+                                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, after);
+    const bool ran = endSetup(context, work, WaitedFor::ClearedTexture);
+    if (after) {
+        if (work.waited) {
+            after();
+        } else {
+            destroyLater(after);   // read when the frame runs: it goes with the trash once that frame is done
+        }
+    }
+    if (!recorded || !ran) {
         delete made;
         return nullptr;
+    }
+    made->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    made->written.markAll();   // every texel of every level and layer came with the copy
+    if (isLive()) {
+        _firstCopyFrameBytes += copyBytes;
     }
     Backend::setGPUObject(texture, made);
     return made;
@@ -868,8 +1127,13 @@ VkImageView VKTexture::layerView(uint32_t layer) {
         info.image = image;
         info.viewType = VK_IMAGE_VIEW_TYPE_2D;
         info.format = format;
-        info.subresourceRange = { aspect, 0, 1, layer, 1 };
-        vkCreateImageView(context.device, &info, nullptr, &_layerViews[layer]);
+        info.subresourceRange = { aspect, 0, 1, layer, 1 };   // level 0: the one level a pass draws into
+        VkImageView view = VK_NULL_HANDLE;
+        if (vkCreateImageView(context.device, &info, nullptr, &view) != VK_SUCCESS) {
+            ++_layerViewsNotMade;   // never expected; null is handed back and the view is asked for again next time
+            view = VK_NULL_HANDLE;
+        }
+        _layerViews[layer] = view;
     }
     return _layerViews[layer];
 }
