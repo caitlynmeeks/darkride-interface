@@ -24,6 +24,7 @@
 #include "AudioClient.h"
 #include "ClientOptions.h"
 #include <MainWindow.h>
+#include <gpu/BackendChoice.h>
 #include "ui/Popup.h"   // the corner banner (a headset passed over at start)
 #include "InterfaceLogging.h"
 #include "LODManager.h"
@@ -107,9 +108,20 @@ void Application::setAwayStateWhenFocusLostInVREnabled(bool enabled) {
 // headset plugins are OpenGL ones, left out by the plugin manager with their names kept). When this launch was asked
 // for one of them (the display the last session ended in, or a --display name), say so once, with the way back: the
 // log line, and the window's corner banner (a widget of the window's own, not part of the 2D layer the view draws).
-// Words: team/mary's VULKAN-WORDS, "Headsets with the box on" (2). With OpenGL nothing is left out: one test.
+// Words: team/mary's VULKAN-WORDS, "Headsets with the box on" (2). The log line is written in every such launch;
+// the banner is shown ONCE for as long as that backend stays chosen (a saved flag, set when the banner is shown and
+// cleared by the next launch OpenGL draws: unticking the checkbox takes effect at a start), since the saved headset
+// is kept and the same start would otherwise say it every time. With OpenGL: one test, and one read of the flag.
 // Start-up only, main thread.
 static void noteHeadsetPassedOver() {
+    static const QString BANNER_SHOWN_SETTING_NAME = "headsetPassedOverBannerShown";
+    if (!gpu::backendChoice().makeDisplayPlugins) {
+        Setting::Handle<bool> shown { BANNER_SHOWN_SETTING_NAME, false };
+        if (shown.get()) {
+            shown.set(false);
+        }
+        return;
+    }
     const QStringList& leftOut = PluginManager::getInstance()->getDisplayPluginNamesLeftOut();
     if (leftOut.isEmpty()) {
         return;
@@ -126,6 +138,9 @@ static void noteHeadsetPassedOver() {
             // timer would run while start-up still holds the main thread, and it places itself once from the
             // window's geometry, which the Mac puts back to its saved size up to 3 s into the run. Two sentences
             // stay up longer than the banner's default.
+            if (Setting::Handle<bool>{ BANNER_SHOWN_SETTING_NAME, false }.get()) {
+                return;
+            }
             static const int AFTER_STARTUP_MS = 4000;
             static const int SHOWN_MS = 12000;
             QTimer::singleShot(AFTER_STARTUP_MS, qApp, [] {
@@ -137,6 +152,7 @@ static void noteHeadsetPassedOver() {
                 new popup::Banner(popup::appIcon(), QString(),
                     "Darkride started on the desktop: headsets aren't available with Vulkan yet. To use yours, untick "
                     "Developer > Render > Use Vulkan (experimental) and restart Darkride.", window, SHOWN_MS);
+                Setting::Handle<bool>{ BANNER_SHOWN_SETTING_NAME, false }.set(true);
             });
             return;
         }
