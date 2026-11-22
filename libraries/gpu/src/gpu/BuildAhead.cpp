@@ -1,0 +1,283 @@
+//
+//  BuildAhead.cpp
+//  libraries/gpu/src/gpu
+//
+//  Created by rendering (Darkride) on 2026-11-22.
+//  Copyright 2026 Darkride contributors.
+//
+//  Distributed under the MIT License.
+//
+//  See BuildAhead.h.
+//
+#include "BuildAhead.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "Batch.h"
+#include "GPULogging.h"
+#include "Shader.h"
+
+using namespace gpu;
+using namespace gpu::buildahead;
+
+static_assert(CHANNELS == Batch::BUILD_AHEAD_CHANNELS, "a pair carries a stride for each channel of the command");
+
+bool Pair::sameAs(const Pair& other) const {
+    return pipeline == other.pipeline && format == other.format && shapeKeyBits == other.shapeKeyBits
+        && byShapeKey == other.byShapeKey && primitive == other.primitive && target == other.target
+        && memcmp(strides, other.strides, sizeof(strides)) == 0;
+}
+
+// ---- the budget ----
+
+void Budget::frameBegan(bool presented, int64_t nowNs) {
+    if (!_started) {
+        _started = true;
+        _lastRefillNs = nowNs;
+    }
+    if (nowNs > _lastRefillNs) {
+        // one token back for every whole REFILL_NS gone by; a full bucket banks nothing
+        const int64_t steps = (nowNs - _lastRefillNs) / REFILL_NS;
+        if (steps > 0) {
+            _lastRefillNs += steps * REFILL_NS;
+            _tokens = (uint32_t)std::min<int64_t>((int64_t)BUCKET, (int64_t)_tokens + steps);
+        }
+    }
+    _presented = presented;
+    _builtThisFrame = 0;
+    _spentMsThisFrame = 0.0;
+    _tokensShown.store(_tokens, std::memory_order_relaxed);
+}
+
+bool Budget::mayBuild() const {
+    if (_presented) {
+        return _builtThisFrame == 0 && _tokens > 0;
+    }
+    return _spentMsThisFrame < LOADING_MS_A_FRAME;
+}
+
+void Budget::built(double ms) {
+    ++_builtThisFrame;
+    _spentMsThisFrame += ms;
+    if (_presented && _tokens > 0) {
+        --_tokens;
+        _tokensShown.store(_tokens, std::memory_order_relaxed);
+    }
+}
+
+// ---- the list ----
+
+namespace {
+
+// the shader FILE names of a pair's program, for the one line a visit; never an address, a world or an entity
+std::string shaderNames(const Pair& pair) {
+    if (pair.byShapeKey || !pair.pipeline) {
+        return "a model part's pair (by its shape key)";
+    }
+    const ShaderPointer& program = pair.pipeline->getProgram();
+    if (!program) {
+        return "a pipeline with no program";
+    }
+    const auto& shaders = program->getShaders();
+    return (shaders.size() > 0 && shaders[0] ? shaders[0]->getSource().name : std::string("?")) + " + "
+        + (shaders.size() > 1 && shaders[1] ? shaders[1]->getSource().name : std::string("?"));
+}
+
+}
+
+bool List::knownLocked(const Pair& pair) const {
+    for (const Pair& known : _waiting) {
+        if (known.sameAs(pair)) {
+            return true;
+        }
+    }
+    for (const HandedEntry& entry : _handed) {
+        if (entry.pair.sameAs(pair)) {
+            return true;
+        }
+    }
+    for (const Pair& known : _done) {
+        if (known.sameAs(pair)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+List::Asked List::ask(const Pair& pair) {
+    if (!hasRoom()) {
+        // the ceiling of this visit, or closed: no lock (one atomic read above, one count here)
+        _noRoom.fetch_add(1, std::memory_order_relaxed);
+        if (!_saidNoRoom.exchange(true)) {
+            qCDebug(gpulogging).nospace() << "Pipeline build-ahead: no room for more pairs in this world visit ("
+                << MAX_PAIRS_A_VISIT << " taken); later ones are built at their first draw. The first one refused: "
+                << shaderNames(pair).c_str();
+        }
+        return Asked::NoRoom;
+    }
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (_closed.load(std::memory_order_relaxed) || _added >= MAX_PAIRS_A_VISIT) {
+        // (another thread took the last place, or the list was closed, between the read above and the lock)
+        _noRoom.fetch_add(1, std::memory_order_relaxed);
+        return Asked::NoRoom;
+    }
+    ++_counts.asks;
+    if (knownLocked(pair)) {
+        ++_counts.equal;
+        return Asked::Equal;
+    }
+    _waiting.push_back(pair);
+    ++_added;
+    if (_added >= MAX_PAIRS_A_VISIT) {
+        _room.store(false, std::memory_order_relaxed);
+    }
+    _open.fetch_add(1, std::memory_order_relaxed);
+    return Asked::Added;
+}
+
+size_t List::take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Handed>& out) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    // handed pairs with no answer go back to the front, in the order they were handed
+    if (!_handed.empty()) {
+        const int64_t limitNs = presented() ? NO_ANSWER_NS : NO_ANSWER_LOADING_NS;
+        const uint64_t lastRan = _lastDrainFrameRan;
+        const auto noAnswer = [lastRan, nowNs, limitNs](const HandedEntry& entry) {
+            return entry.drainFrame < lastRan || nowNs - entry.handedNs >= limitNs;
+        };
+        if (std::any_of(_handed.begin(), _handed.end(), noAnswer)) {
+            std::vector<Pair> goingBack;
+            std::vector<HandedEntry> staying;
+            for (HandedEntry& entry : _handed) {
+                if (noAnswer(entry)) {
+                    goingBack.push_back(std::move(entry.pair));
+                } else {
+                    staying.push_back(std::move(entry));
+                }
+            }
+            _handed.swap(staying);   // (staying now holds moved-from entries: no object is let go by its end)
+            _counts.handedAgain += goingBack.size();
+            _waiting.insert(_waiting.begin(), std::make_move_iterator(goingBack.begin()), std::make_move_iterator(goingBack.end()));
+        }
+    }
+    size_t handed = 0;
+    while (handed < max && !_waiting.empty()) {
+        HandedEntry entry;
+        entry.ticket = _nextTicket++;
+        entry.drainFrame = drainFrame;
+        entry.handedNs = nowNs;
+        entry.pair = std::move(_waiting.front());
+        _waiting.pop_front();
+        Handed one;
+        one.ticket = entry.ticket;
+        one.pair = entry.pair;   // a copy: the list keeps holding the pair's objects while it is handed
+        out.push_back(std::move(one));
+        _handed.push_back(std::move(entry));
+        ++handed;
+    }
+    return handed;
+}
+
+void List::noteHeldForARide() {
+    _heldForARide.fetch_add(1, std::memory_order_relaxed);
+}
+
+void List::answer(uint64_t ticket, Result result) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto found = _handed.end();
+    if (ticket != 0) {
+        found = std::find_if(_handed.begin(), _handed.end(), [ticket](const HandedEntry& entry) { return entry.ticket == ticket; });
+    }
+    if (found == _handed.end()) {
+        ++_counts.unknownTickets;   // a late answer, or none of ours: nothing changes
+        return;
+    }
+    _lastDrainFrameRan = std::max(_lastDrainFrameRan, found->drainFrame);
+    if (result == Result::HeldForBudget) {
+        ++_counts.heldForBudget;
+        _waiting.push_front(std::move(found->pair));
+    } else {
+        switch (result) {
+            case Result::Built: ++_counts.built; break;
+            case Result::Found: ++_counts.found; break;
+            default: ++_counts.refused; break;
+        }
+        _done.push_back(std::move(found->pair));   // done, and still held (BuildAhead.h: until newVisit or close)
+        _open.fetch_sub(1, std::memory_order_relaxed);
+    }
+    _handed.erase(found);   // (a moved-from entry: nothing is let go here)
+}
+
+void List::letGo(bool closing) {
+    std::deque<Pair> waiting;
+    std::vector<HandedEntry> handed;
+    std::vector<Pair> done;
+    if (closing) {
+        _room.store(false, std::memory_order_relaxed);
+        _saidNoRoom.store(true, std::memory_order_relaxed);   // a closed list says no line
+    }
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        waiting.swap(_waiting);
+        handed.swap(_handed);
+        done.swap(_done);
+        _added = 0;
+        _open.store(0, std::memory_order_relaxed);
+        if (closing) {
+            _closed.store(true, std::memory_order_relaxed);
+        } else if (!_closed.load(std::memory_order_relaxed)) {
+            ++_counts.visits;
+            _saidNoRoom.store(false, std::memory_order_relaxed);
+            _room.store(true, std::memory_order_relaxed);
+        }
+    }
+    // the three tables end here, outside the lock: every Pipeline, program and format the list held is let go now
+}
+
+void List::newVisit() {
+    letGo(false);
+}
+
+void List::close() {
+    letGo(true);
+}
+
+Counts List::counts() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    Counts counts = _counts;
+    counts.added = _added;
+    counts.waiting = (uint32_t)_waiting.size();
+    counts.handed = (uint32_t)_handed.size();
+    counts.done = (uint32_t)_done.size();
+    counts.noRoom = _noRoom.load(std::memory_order_relaxed);
+    counts.heldForARide = _heldForARide.load(std::memory_order_relaxed);
+    counts.tokens = _budget.tokens();
+    counts.rideInView = rideInView();
+    counts.presented = presented();
+    return counts;
+}
+
+// ---- the process's one list ----
+
+namespace {
+std::atomic<List*> theList { nullptr };
+}
+
+List* gpu::buildahead::list() {
+    return theList.load(std::memory_order_acquire);
+}
+
+List* gpu::buildahead::start() {
+    List* now = theList.load(std::memory_order_acquire);
+    if (!now) {
+        now = new List();   // never deleted (BuildAhead.h, "The end"): closed by end()
+        theList.store(now, std::memory_order_release);
+    }
+    return now;
+}
+
+void gpu::buildahead::end() {
+    if (List* now = theList.load(std::memory_order_acquire)) {
+        now->close();
+    }
+}

@@ -1,0 +1,233 @@
+//
+//  BuildAhead.h
+//  libraries/gpu/src/gpu
+//
+//  Created by rendering (Darkride) on 2026-11-22.
+//  Copyright 2026 Darkride contributors.
+//
+//  Distributed under the MIT License.
+//
+//  The list of drawing pipelines to build ahead of their first draw (entry 57; pipeline precompilation), its budget,
+//  and the "ride in view" and "world presented" flags its drain reads. Plain values and gpu shared pointers only:
+//  no backend type, no render type. It lives here because every side already links this library: the askers
+//  (content, when it is made), the drain (a render job that turns waiting pairs into Batch::buildPipelineAhead
+//  commands) and the backend that builds (and answers each command by its ticket).
+//
+//  The list exists only in a process whose backend builds ahead (BackendChoice::buildsPipelinesAhead; OpenGL does
+//  not): gpu::buildahead::list() answers null otherwise, and then there is no drain job, no timer and no ask.
+//
+//  WHO CALLS WHAT
+//    ask()               any thread (content being made). hasRoom() is read FIRST, before the lock, on every path.
+//    take()              the render thread (the main view's drain job, once a frame at most).
+//    answer()            the backend's handler of the command, on the thread that executes frames. Nobody else.
+//    frameBegan(), mayBuild(), built()    the backend, on that same thread (the budget).
+//    setRideInView()     the main thread's timer only. setPresented(): the main thread, at the arrival gate.
+//    newVisit(), close() the main thread.
+//
+//  THE LOCK is one mutex, held for a few compares and moves. It is never held while a pipeline is built or while a
+//  batch is recorded, and nothing is freed under it or by an answer: a pair that is done keeps its objects until
+//  newVisit() or close(), which swap the tables out under the lock and let go of them outside it.
+//
+//  WHAT THE LIST HOLDS, AND FOR HOW LONG. A pair holds its Pipeline object (and through it the program) and its
+//  vertex format by shared pointer, never by a raw pointer. "An equal pair" is decided by the identity of those
+//  objects plus the plain values, which is sound only because the list holds them: an address cannot be given to a
+//  new object while the list still holds the old one. So a pair asked in a visit keeps its objects until the next
+//  newVisit(): AT MOST MAX_PAIRS_A_VISIT (256) PIPELINES AND FORMATS OUTLIVE THEIR CONTENT UNTIL THEN. Until
+//  newVisit() has a caller (the arrival hold's commit), that is until close() at quit.
+//
+//  THE END. close() is called by a named line of the application's shutdown, before the backend and its device go,
+//  and wherever the start-up record is emptied. It lets go of every held object and refuses every later ask. The
+//  List object itself is never deleted (a thread may be inside ask() or hasRoom()): nothing is left for static
+//  destruction but plain values.
+//
+#ifndef hifi_gpu_BuildAhead_h
+#define hifi_gpu_BuildAhead_h
+
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "Forward.h"
+#include "Pipeline.h"
+#include "Stream.h"
+
+namespace gpu { namespace buildahead {
+
+static const uint32_t CHANNELS = 16;              // = Batch::BUILD_AHEAD_CHANNELS (a static_assert in the .cpp)
+static const uint32_t MAX_PAIRS_A_VISIT = 256;    // pairs added in one world visit; past it asks are refused
+static const size_t TAKE_WHILE_LOADING = 16;      // pairs the drain hands in a frame behind the loading screen
+static const size_t TAKE_WHEN_PRESENTED = 1;      // and in a frame of a presented world (only with a token)
+
+// which framebuffer's formats the pipeline is for: the drain sets that framebuffer before the command
+enum class Target : uint8_t { Forward = 0, Shadow = 1 };
+
+// what the backend did with one command
+enum class Result : uint8_t {
+    Built = 0,           // the pipeline was made now
+    Found,               // it was kept already
+    Refused,             // nothing can be built for it (no program, a key not known, a failed make): never asked again
+    HeldForBudget,       // not built: the budget of this frame or the bucket was spent; the pair waits again
+};
+
+// One combination a draw will need a pipeline for. Either `pipeline` is set, or `byShapeKey` is true and
+// `shapeKeyBits` holds a shape key's bits, which the drain turns into a Pipeline through its own plumber on the
+// render thread, as a draw does (the drain then puts that Pipeline into the pair it hands on).
+struct Pair {
+    PipelinePointer pipeline;
+    Stream::FormatPointer format;
+    uint32_t shapeKeyBits { 0 };
+    uint16_t strides[CHANNELS] {};
+    Primitive primitive { TRIANGLES };
+    Target target { Target::Forward };
+    bool byShapeKey { false };
+
+    // pointers by identity and plain values only: no lookup, no object is read
+    bool sameAs(const Pair& other) const;
+};
+
+struct Handed {
+    uint64_t ticket { 0 };   // never 0, never given twice in a process
+    Pair pair;
+};
+
+// The budget: how many pipelines the backend may build ahead, counted where one is built. Behind the loading screen:
+// LOADING_MS_A_FRAME of builds in one backend frame, the spend looked at before each build (so one build may run
+// past it, and then no more start in that frame). In a presented world: at most one a frame, from a bucket of
+// BUCKET tokens that gets one back every REFILL_NS. Used on the backend's frame thread only, except tokens().
+class Budget {
+public:
+    static constexpr uint32_t BUCKET = 8;
+    static constexpr int64_t REFILL_NS = 2000000000LL;
+    static constexpr double LOADING_MS_A_FRAME = 4.0;
+
+    void frameBegan(bool presented, int64_t nowNs);
+    bool mayBuild() const;
+    void built(double ms);
+    // for the drain (any thread): the bucket as the last frameBegan() or built() left it
+    uint32_t tokens() const { return _tokensShown.load(std::memory_order_relaxed); }
+
+private:
+    bool _presented { false };
+    bool _started { false };
+    int64_t _lastRefillNs { 0 };
+    uint32_t _tokens { BUCKET };
+    uint32_t _builtThisFrame { 0 };
+    double _spentMsThisFrame { 0.0 };
+    std::atomic<uint32_t> _tokensShown { BUCKET };
+};
+
+struct Counts {
+    // this visit
+    uint32_t added { 0 };             // pairs taken into the list (at most MAX_PAIRS_A_VISIT)
+    uint32_t waiting { 0 }, handed { 0 }, done { 0 };
+    // since the start
+    uint64_t asks { 0 };              // asks that reached the lock
+    uint64_t equal { 0 };             // of those: an equal pair was there already (not added)
+    uint64_t noRoom { 0 };            // asks refused before the lock (the ceiling, or closed)
+    uint64_t built { 0 }, found { 0 }, refused { 0 };
+    uint64_t heldForBudget { 0 };     // answers that sent a pair back to wait
+    uint64_t handedAgain { 0 };       // pairs sent back to wait for want of an answer (a frame never executed)
+    uint64_t unknownTickets { 0 };    // answers for a ticket the list does not hold (a late one): nothing changed
+    uint64_t heldForARide { 0 };      // drain frames that took nothing because a ride was in view
+    uint64_t visits { 0 };
+    uint32_t tokens { 0 };
+    bool rideInView { true };
+    bool presented { false };
+};
+
+class List {
+public:
+    enum class Asked : uint8_t { Added = 0, Equal, NoRoom };
+
+    // ---- the askers (any thread) ----
+    // One atomic read. False once MAX_PAIRS_A_VISIT pairs were added in this visit, and after close().
+    bool hasRoom() const { return _room.load(std::memory_order_relaxed); }
+    // Reads hasRoom() first and returns NoRoom without the lock when it is false (the first such ask of a visit
+    // writes one line, with the pair's shader file names only). Otherwise: the lock, a compare against the pairs of
+    // this visit, an append. It takes no number from any object (the backend does that on its own thread).
+    Asked ask(const Pair& pair);
+
+    // ---- the drain (the render thread) ----
+    // Anything waiting or handed? One atomic read: a frame with nothing takes no lock.
+    bool anythingOpen() const { return _open.load(std::memory_order_relaxed) != 0; }
+    // Up to `max` waiting pairs become handed, each with a new ticket, and are appended to `out` (0 = only the
+    // look below). First, handed pairs that got no answer go back to the FRONT of the waiting ones (counted
+    // "handed again"): those of a drain frame earlier than the last one the backend is known to have run, and
+    // those older than the backstop (NO_ANSWER_LOADING_NS behind the loading screen, NO_ANSWER_NS after). Why:
+    // the present thread executes only the newest queued frame, so a recorded command may never run.
+    // `drainFrame` must rise with every call that hands anything. Returns how many were handed.
+    static constexpr int64_t NO_ANSWER_NS = 2000000000LL;
+    static constexpr int64_t NO_ANSWER_LOADING_NS = 250000000LL;
+    size_t take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Handed>& out);
+    void noteHeldForARide();
+
+    // ---- the backend (its frame thread) ----
+    // The one answer to a command. Built / Found / Refused: the pair is done (and keeps its objects, see above).
+    // HeldForBudget: back to the front of the waiting ones. A ticket the list does not hold (0, answered already,
+    // or handed again since): counted, and NOTHING changes; a pair that is done is never moved by any answer.
+    void answer(uint64_t ticket, Result result);
+    // the budget, read with the list's own "presented"
+    void frameBegan(int64_t nowNs) { _budget.frameBegan(presented(), nowNs); }
+    bool mayBuild() const { return _budget.mayBuild(); }
+    void built(double ms) { _budget.built(ms); }
+    uint32_t tokens() const { return _budget.tokens(); }
+
+    // ---- the flags ----
+    // "A ride is in view": starts TRUE. Written only by the main thread's timer; newVisit() does not touch it.
+    void setRideInView(bool inView) { _rideInView.store(inView, std::memory_order_relaxed); }
+    bool rideInView() const { return _rideInView.load(std::memory_order_relaxed); }
+    // "The world is presented" (the loading screen has gone): the ONE source for the drain's take size, the
+    // budget's rule and the ride rule. Written on the main thread where the arrival gate changes.
+    void setPresented(bool presented) { _presented.store(presented, std::memory_order_relaxed); }
+    bool presented() const { return _presented.load(std::memory_order_relaxed); }
+
+    // ---- the main thread ----
+    // A new world visit: every pair is let go (waiting, handed and done) and the visit's count starts again.
+    void newVisit();
+    // The end (see the header's top): as newVisit(), and no ask is taken ever again.
+    void close();
+
+    Counts counts() const;
+
+private:
+    struct HandedEntry {
+        uint64_t ticket { 0 };
+        uint64_t drainFrame { 0 };
+        int64_t handedNs { 0 };
+        Pair pair;
+    };
+    bool knownLocked(const Pair& pair) const;
+    void letGo(bool closing);
+
+    mutable std::mutex _mutex;
+    std::deque<Pair> _waiting;
+    std::vector<HandedEntry> _handed;
+    std::vector<Pair> _done;
+    uint64_t _nextTicket { 1 };
+    uint64_t _lastDrainFrameRan { 0 };   // the newest drain frame an answer came for
+    uint32_t _added { 0 };
+    Counts _counts;
+    std::atomic<bool> _room { true };
+    std::atomic<bool> _closed { false };
+    std::atomic<bool> _saidNoRoom { false };
+    std::atomic<uint32_t> _open { 0 };          // waiting + handed
+    std::atomic<uint64_t> _noRoom { 0 };
+    std::atomic<uint64_t> _heldForARide { 0 };
+    std::atomic<bool> _rideInView { true };
+    std::atomic<bool> _presented { false };
+    Budget _budget;
+};
+
+// The process's one list: null until start() (called once, on the main thread, after the backend that builds
+// ahead has started), the same object from then on. end() closes it (List::close) and is safe to call with no
+// list; list() keeps answering the closed object, which refuses every ask.
+List* list();
+List* start();
+void end();
+
+} }   // namespace gpu::buildahead
+
+#endif // hifi_gpu_BuildAhead_h
