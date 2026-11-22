@@ -16,6 +16,8 @@
 #include <DeferredLightingEffect.h>
 #include <DependencyManager.h>
 #include <FadeEffect.h>
+#include <gpu/BackendChoice.h>
+#include <gpu/BuildAhead.h>
 #include <StencilMaskPass.h>
 #include <ViewFrustum.h>
 #include <shaders/Shaders.h>
@@ -70,6 +72,33 @@ namespace {
             _quadFormat->setAttribute(gpu::Stream::POSITION, 0, gpu::Element(gpu::VEC3, gpu::FLOAT, gpu::XYZ), 0);
         });
     }
+
+    // Pipeline build-ahead (entry 57): the pairs a card's draws will need, asked when a card is made (the main
+    // thread, once a card; never from a draw or an update). Only on a backend that builds ahead (the start-up
+    // record): elsewhere this is one test. The forward pipeline and the shadow pass's, each with the unit
+    // square's format and stride as a strip, as ImpostorCard::render sets them. The shadow pair is asked without
+    // knowing whether this card will cast one (its key bits come after it is made; entities cast by default).
+    // Every card asks: the list keeps one of equal pairs, and a new world visit, which empties the list, is
+    // covered by that visit's first card. Nothing here comes from a script or a file.
+    void askImpostorPipelinesAhead() {
+        if (!gpu::backendChoice().buildsPipelinesAhead) {
+            return;
+        }
+        gpu::buildahead::List* const list = gpu::buildahead::list();
+        if (!list || !list->hasRoom()) {
+            return;
+        }
+        gpu::buildahead::Pair pair;
+        pair.format = _quadFormat;
+        pair.strides[0] = (uint16_t)sizeof(glm::vec3);
+        pair.primitive = gpu::TRIANGLE_STRIP;
+        pair.target = gpu::buildahead::Target::Forward;
+        pair.pipeline = _pipelines[VARIANT_FORWARD];
+        list->ask(pair);
+        pair.target = gpu::buildahead::Target::Shadow;
+        pair.pipeline = _pipelines[VARIANT_SHADOW];
+        list->ask(pair);
+    }
 }
 
 ImpostorEntry ImpostorEntry::parse(const QString& userData) {
@@ -101,6 +130,7 @@ ImpostorEntry ImpostorEntry::parse(const QString& userData) {
 
 ImpostorCard::ImpostorCard() : _switch(std::make_shared<ImpostorSwitch>()) {
     initImpostorPipelines();
+    askImpostorPipelinesAhead();
     _params = std::make_shared<gpu::Buffer>(sizeof(Params), nullptr);
 }
 
