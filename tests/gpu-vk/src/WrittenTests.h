@@ -59,6 +59,9 @@ private slots:
     void testAValueIsMadeOnceForAnObject();
     void testAnotherObjectAtADeadOnesAddressGetsItsOwnValue();
     void testAFullTableDropsTheDeadAndElseKeepsNothing();
+    // seam commit 27 (11-22): an empty pointer; a full table is not walked at every ask
+    void testAnEmptyPointerMakesAndKeepsNothing();
+    void testAFullTableIsWalkedOnceForManyAsks();
 };
 
 #endif // hifi_WrittenTests_h

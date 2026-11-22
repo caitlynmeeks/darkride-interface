@@ -549,10 +549,50 @@ void WrittenTests::testAFullTableDropsTheDeadAndElseKeepsNothing() {
     QCOMPARE(kept.get(fifth, length), 5);
     QCOMPARE(kept.size(), size_t(4));
     QCOMPARE(kept.notKept, uint64_t(1));
-    // two die: the next new object drops them and is kept
+    // two die. The table was just walked and found full, so the next 4 asks ('most') for an unkept object are
+    // answered without a walk; the ask after them walks, drops the two dead and keeps the object
     alive.resize(2);
+    for (int i = 0; i < 4; ++i) {
+        QCOMPARE(kept.get(fifth, length), 5);
+    }
+    QCOMPARE(kept.size(), size_t(4));
+    QCOMPARE(kept.notKept, uint64_t(5));
+    QCOMPARE(kept.walks, uint64_t(1));
     QCOMPARE(kept.get(fifth, length), 5);
     QCOMPARE(kept.size(), size_t(3));
-    QCOMPARE(kept.notKept, uint64_t(1));
+    QCOMPARE(kept.notKept, uint64_t(5));
+    QCOMPARE(kept.walks, uint64_t(2));
     QCOMPARE(kept.made, uint64_t(5));
+}
+
+void WrittenTests::testAnEmptyPointerMakesAndKeepsNothing() {
+    KeptByObject<std::string, int> kept(4);
+    int makes = 0;
+    const auto length = [&](const std::string& value) { ++makes; return (int)value.size(); };
+    QCOMPARE(kept.get(std::shared_ptr<std::string>(), length), 0);
+    QCOMPARE(makes, 0);
+    QCOMPARE(kept.size(), size_t(0));
+    QCOMPARE(kept.made, uint64_t(0));
+    QCOMPARE(kept.notKept, uint64_t(0));
+}
+
+void WrittenTests::testAFullTableIsWalkedOnceForManyAsks() {
+    KeptByObject<std::string, int> kept(8);
+    const auto length = [](const std::string& value) { return (int)value.size(); };
+    std::vector<std::shared_ptr<std::string>> alive;
+    for (int i = 0; i < 8; ++i) {
+        alive.push_back(std::make_shared<std::string>("x"));
+        (void)kept.get(alive.back(), length);
+    }
+    QCOMPARE(kept.walks, uint64_t(0));
+    // 1000 asks for objects the full table cannot keep: a walk, then 8 asks without one, and so on
+    const auto more = std::make_shared<std::string>("more");
+    for (int i = 0; i < 1000; ++i) {
+        QCOMPARE(kept.get(more, length), 4);
+    }
+    QCOMPARE(kept.notKept, uint64_t(1000));
+    QCOMPARE(kept.walks, uint64_t(112));   // 1000 asks in runs of 9 (a walk, then 8 without): 111 whole runs and one more walk
+    // the kept ones are found without a walk, whatever the table's state
+    QCOMPARE(kept.get(alive[3], length), 1);
+    QCOMPARE(kept.walks, uint64_t(112));
 }

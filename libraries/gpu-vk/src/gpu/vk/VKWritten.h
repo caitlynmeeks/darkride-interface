@@ -265,11 +265,16 @@ inline ShadowAtlas shadowAtlasOf(const std::string& framebufferName) {
 // The address alone is not trusted: an entry also holds a weak reference, and an ask answers from the entry only when
 // its reference and the asker's share one owner (no count is touched by that compare). Another object at a dead
 // one's address gets its own value. At 'most' entries the dead ones are dropped; still full = the value is made at
-// each ask and not kept (never expected). One thread's only.
+// each ask and not kept (never expected), and the table is not walked again for the dead until 'most' more such asks
+// have come (security, 11-22: a full table must not be walked at every pass begin). An empty pointer is answered with
+// a default value: nothing is made or kept for it. One thread's only.
 template <typename T, typename V> class KeptByObject {
 public:
     explicit KeptByObject(size_t most) : _most(most) {}
     template <typename Make> V get(const std::shared_ptr<T>& object, Make&& make) {
+        if (!object) {
+            return V();
+        }
         const auto found = _kept.find(object.get());
         if (found != _kept.end()) {
             if (!found->second.first.owner_before(object) && !object.owner_before(found->second.first)) {
@@ -280,10 +285,17 @@ public:
             return found->second.second;
         }
         if (_kept.size() >= _most) {
+            if (_asksUntilWalk > 0) {
+                --_asksUntilWalk;
+                ++notKept;
+                return make(*object);
+            }
+            ++walks;
             for (auto entry = _kept.begin(); entry != _kept.end();) {
                 entry = entry->second.first.expired() ? _kept.erase(entry) : std::next(entry);
             }
             if (_kept.size() >= _most) {
+                _asksUntilWalk = _most;
                 ++notKept;
                 return make(*object);
             }
@@ -294,9 +306,11 @@ public:
     size_t size() const { return _kept.size(); }
     uint64_t made { 0 };      // values made and kept (an allocation each, unless an entry was written again)
     uint64_t notKept { 0 };   // asks answered without keeping: the table was full of living objects (never expected)
+    uint64_t walks { 0 };     // walks of the whole table for its dead entries
 
 private:
     const size_t _most;
+    size_t _asksUntilWalk { 0 };   // after a walk that freed nothing: unkept asks still to answer before the next walk
     std::unordered_map<const T*, std::pair<std::weak_ptr<T>, V>> _kept;
 };
 
