@@ -73,7 +73,10 @@ void exitAfterLoss();
 // job to the list (List::setDrainOwner with the address of the job's config object, found by the job's full path:
 // every view's task carries such a job and only this one may drain) and says so in one line either way; then it starts the "a ride is in view" timer: four times a second
 // the function given is called and its answer stored in the list's flag (the call and one store, no line).
-// worldPresented: the arrival gate, false as well as true (the list's "presented" is the one source of the drain's
+// (Whether the main view draws forward is not said at the start: the switch still holds its built value there.)
+// worldPresented: the arrival gate, false as well as true. On true it also writes ONE line an arrival: the main
+// view draws forward now, or (a warning) it does not, so nothing is built ahead: one read of the switch's branch,
+// fixed words and the branch number only. (The list's "presented" is the one source of the drain's
 // take size, the budget's rule and the ride rule; a second arrival must put it back to false).
 // endBuildAhead: the end, in this order: the timer is stopped and deleted, THEN the list is closed (every Pipeline
 // it holds is let go). Called by the shutdown before the entities go and long before the backend and its device,

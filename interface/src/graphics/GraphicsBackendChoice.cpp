@@ -413,6 +413,9 @@ QString graphics::lines::fellBack(const QString& chosen, const QString& whatHapp
 #if DARKRIDE_VULKAN_BACKEND
 namespace {
 QTimer* rideInViewTimer = nullptr;   // the main thread's alone
+const char* const DRAIN_JOB = "RenderMainView.DeferredForwardSwitch.RenderForwardTask.BuildPipelinesAhead";
+const char* const SWITCH_JOB = "RenderMainView.DeferredForwardSwitch";
+const int FORWARD_BRANCH = 1;   // RenderViewTask.cpp: addBranch<RenderForwardTask>("RenderForwardTask", 1, ...)
 }
 #endif
 
@@ -428,30 +431,20 @@ void graphics::startBuildAhead(bool (*rideInView)()) {
         return;
     }
     // THE MAIN VIEW'S MARK. By the job's full path (the second camera's and the mirrors' tasks carry a job of the
-    // same name, never marked), not by a render mode. The deferred branch has no such job: while the main view
-    // draws deferred, nothing is built ahead, and the line says so.
-    static const char* const DRAIN_JOB = "RenderMainView.DeferredForwardSwitch.RenderForwardTask.BuildPipelinesAhead";
-    static const char* const SWITCH_JOB = "RenderMainView.DeferredForwardSwitch";
+    // same name, never marked), not by a render mode. Whether the main view draws forward is NOT said here: the
+    // switch still holds its built value at this point (the render-method setting reaches it later,
+    // RenderScriptingInterface::setRenderMethod), so that word is said at each arrival (buildAheadWorldPresented).
     bool marked = false;
-    int branch = -1;
     if (const auto engine = qApp->getRenderEngine()) {
-        const auto configuration = engine->getConfiguration();
-        if (QObject* const job = configuration->getConfig(QString::fromLatin1(DRAIN_JOB))) {
+        if (QObject* const job = engine->getConfiguration()->getConfig(QString::fromLatin1(DRAIN_JOB))) {
             marked = list->setDrainOwner(job);   // the job asks the list with this same address (QObject*)
         }
-        if (QObject* const methodSwitch = configuration->getConfig(QString::fromLatin1(SWITCH_JOB))) {
-            branch = methodSwitch->property("branch").toInt();
-        }
     }
-    static const int FORWARD_BRANCH = 1;   // RenderViewTask.cpp: addBranch<RenderForwardTask>("RenderForwardTask", 1, ...)
     if (!marked) {
         qWarning().noquote().nospace() << "Graphics backend: build-ahead: the main view's job was NOT FOUND (" << DRAIN_JOB
                                        << "): nothing will be built ahead; pipelines are made at their first draw";
-    } else if (branch != FORWARD_BRANCH) {
-        qWarning().noquote().nospace() << "Graphics backend: build-ahead: the main view's job is marked, but the main view draws deferred now"
-                                       << " (branch " << branch << "): nothing will be built ahead while it does";
     } else {
-        qInfo().noquote() << "Graphics backend: build-ahead: the main view's job marked (the main view draws forward now)";
+        qInfo().noquote() << "Graphics backend: build-ahead: the main view's job marked";
     }
     // THE RIDE-IN-VIEW TIMER: the callback is the call and one store
     rideInViewTimer = new QTimer();
@@ -467,8 +460,28 @@ void graphics::buildAheadWorldPresented(bool presented) {
 #if !DARKRIDE_VULKAN_BACKEND
     (void)presented;
 #else
-    if (gpu::buildahead::List* const list = gpu::buildahead::list()) {
-        list->setPresented(presented);
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list) {
+        return;
+    }
+    list->setPresented(presented);
+    if (!presented) {
+        return;
+    }
+    // ONE LINE AN ARRIVAL: does the main view draw forward now? Only the forward task carries the drain job; while
+    // the main view draws deferred nothing is built ahead. One read of the switch's branch, here, where the
+    // render-method setting has been applied; nothing a frame.
+    int branch = -1;
+    if (const auto engine = qApp->getRenderEngine()) {
+        if (QObject* const methodSwitch = engine->getConfiguration()->getConfig(QString::fromLatin1(SWITCH_JOB))) {
+            branch = methodSwitch->property("branch").toInt();
+        }
+    }
+    if (branch == FORWARD_BRANCH) {
+        qInfo().noquote() << "Graphics backend: build-ahead: at this arrival the main view draws forward";
+    } else {
+        qWarning().noquote().nospace() << "Graphics backend: build-ahead: at this arrival the main view does not draw forward (branch "
+                                       << branch << "): nothing is built ahead while it does not; pipelines are made at their first draw";
     }
 #endif
 }

@@ -409,14 +409,26 @@ void BuildAheadTests::testTheApplicationNamesTheDrainStartsTheTimerAndEndsBothIn
     const int endEnd = choice.indexOf("\n}\n", end);
     QVERIFY(start > 0 && presented > start && end > presented && endEnd > end);
     const QByteArray startBody = choice.mid(start, presented - start);
-    QVERIFY(startBody.contains("\"RenderMainView.DeferredForwardSwitch.RenderForwardTask.BuildPipelinesAhead\""));
+    QCOMPARE(choice.count("\"RenderMainView.DeferredForwardSwitch.RenderForwardTask.BuildPipelinesAhead\""), 1);
+    QCOMPARE(startBody.count("getConfig(QString::fromLatin1(DRAIN_JOB))"), 1);
     QCOMPARE(startBody.count("list->setDrainOwner(job)"), 1);
     QVERIFY(!startBody.contains("setProperty"));
     QCOMPARE(choice.count("setDrainOwner("), 1);
-    // one line either way
+    // one line either way at the start: marked or NOT FOUND. Whether the main view draws forward is NOT said
+    // there (the switch still holds its built value then: the first seated start's wrong 'draws deferred' line);
+    // it is said once an arrival, from one read of the switch's branch, in fixed words and the branch number only
     QVERIFY(startBody.contains("was NOT FOUND"));
-    QVERIFY(startBody.contains("is marked, but the main view draws deferred now"));
-    QVERIFY(startBody.contains("the main view's job marked (the main view draws forward now)"));
+    QVERIFY(startBody.contains("the main view's job marked\""));
+    QVERIFY(!startBody.contains("property(\"branch\")"));
+    QVERIFY(!startBody.contains("draws forward\"") && !startBody.contains("deferred now"));
+    const QByteArray presentedBody = choice.mid(presented, end - presented);
+    QCOMPARE(presentedBody.count("list->setPresented(presented);"), 1);
+    QCOMPARE(presentedBody.count("property(\"branch\")"), 1);
+    QCOMPARE(choice.count("property(\"branch\")"), 1);
+    QVERIFY(presentedBody.indexOf("if (!presented) {") > presentedBody.indexOf("list->setPresented(presented);"));
+    QVERIFY(presentedBody.indexOf("property(\"branch\")") > presentedBody.indexOf("if (!presented) {"));
+    QVERIFY(presentedBody.contains("at this arrival the main view draws forward\""));
+    QVERIFY(presentedBody.contains("at this arrival the main view does not draw forward (branch \""));
     // the timer: four times a second, and its callback is the call and one store
     QVERIFY(startBody.contains("rideInViewTimer->setInterval(250);"));
     const int callback = startBody.indexOf("[list, rideInView] {");
