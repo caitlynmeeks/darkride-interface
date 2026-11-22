@@ -59,6 +59,9 @@ public:
     /// from a file here or from a web address on this computer (localhost, a loopback address). TrustedLan: served or
     /// loaded from an address on the LAN world allow list. Before the connection is made, and under the strict rule,
     /// Remote. Decided by the address the connection was made to, never by a name in a link.
+    /// For a person's client only: in a server process this would be the server's own link to its domain server (a
+    /// loopback address on one machine), which says nothing about a visitor. A server's engines take Remote from
+    /// ScriptEngine::worldPlace(); no server code asks here.
     static Place worldPlace();
     /// Whether the world the client is in is a world of THIS COMPUTER: worldPlace() == Place::ThisComputer and nothing
     /// wider (a world on a trusted computer of the network is not local). What decides anything that names a file of
