@@ -166,7 +166,22 @@ public:
     void setCauterized(bool cauterized) { _cauterized = cauterized; }
     // the model's impostor switch (Model::setImpostorSwitch): this part draws only in the views where it says the
     // model shows rather than its card
-    void setImpostorSwitch(const std::shared_ptr<ImpostorSwitch>& impostorSwitch) { _impostorSwitch = impostorSwitch; }
+    void setImpostorSwitch(const std::shared_ptr<ImpostorSwitch>& impostorSwitch) {
+        _impostorSwitch = impostorSwitch;
+        _lastAskedKeyBits = NEVER_ASKED;   // the fade twins are asked for a part with a switch: its next update asks
+    }
+
+    // PIPELINE BUILD-AHEAD (entry 57; gpu/BuildAhead.h): called at the end of setShapeKey, its one caller (so
+    // every path that sets a part's key is covered and none of the callers changes). The part asks for the pipelines its draws will need when its shape key is first valid and when
+    // it changes, never at an update that leaves the key as it was. This test reads the part's own members only:
+    // no lock, no atomic, no virtual call, and no call at all unless the key differs from the one last asked.
+    // _asksAhead is fixed when the part is made, from the start-up record (false on a backend that does not build
+    // ahead: one never-taken branch an update). An invalid key asks nothing and does not change "last asked".
+    void askAheadIfKeyChanged() {
+        if (_asksAhead && _shapeKey.isValid() && (uint32_t)_shapeKey._flags.to_ulong() != _lastAskedKeyBits) {
+            askAhead();
+        }
+    }
 
     // automatic LODs (AUTOMATIC-LODS.md 3.3): the part's triangles in full and in each level of its mesh, and the level
     // the main view draws now, 0 for the full mesh (read from the main thread by LODManager.describeEntity)
@@ -209,6 +224,12 @@ private:
     bool _prevUseDualQuaternionSkinning{ false };
     bool _cauterized{ false };
     std::shared_ptr<ImpostorSwitch> _impostorSwitch;
+
+    // pipeline build-ahead: the slow path of askAheadIfKeyChanged, never inlined into the update
+    Q_NEVER_INLINE void askAhead();
+    static const uint32_t NEVER_ASKED { 0xFFFFFFFFu };   // not a shape key's bits (a key has fewer than 32 flags)
+    uint32_t _lastAskedKeyBits { NEVER_ASKED };
+    bool _asksAhead { false };
 
     static const uint32_t INDICES_PER_TRIANGLE { 3 };
     // the level a view draws: the coarsest whose error looks small enough from its camera; the shadow pass takes the

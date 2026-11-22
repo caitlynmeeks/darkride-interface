@@ -472,3 +472,59 @@ void BuildAheadTests::testTheApplicationNamesTheDrainStartsTheTimerAndEndsBothIn
     QCOMPARE(choice.count("list->setPresented(presented);"), 1);
 }
 
+
+// Entry 57 commit 5, part a (the model parts ask). Read from the source: the ask sits at the end of the one function
+// that sets a part's shape key (so all seven callers are covered and none changed), behind a test of the part's own
+// members; the slow path reads the list's room before anything else and gives the list only keys the part computed.
+void BuildAheadTests::testAModelPartAsksOnceAKeyFromTheOnePlaceItsKeyIsSet() {
+    const QByteArray header = sourceText("libraries/render-utils/src/MeshPartPayload.h");
+    const QByteArray payload = sourceText("libraries/render-utils/src/MeshPartPayload.cpp");
+    const QByteArray model = sourceText("libraries/render-utils/src/Model.cpp");
+    const QByteArray cauterized = sourceText("libraries/render-utils/src/CauterizedModel.cpp");
+    // the test: the part's own members only, and the call only when the key differs
+    const int test = header.indexOf("void askAheadIfKeyChanged() {");
+    const int testEnd = header.indexOf("\n    }\n", test);
+    QVERIFY(test > 0 && testEnd > test);
+    const QByteArray testBody = header.mid(test, testEnd - test);
+    QVERIFY(testBody.contains("if (_asksAhead && _shapeKey.isValid() && (uint32_t)_shapeKey._flags.to_ulong() != _lastAskedKeyBits) {"));
+    QCOMPARE(testBody.count("askAhead();"), 1);
+    QVERIFY(!testBody.contains("gpu::") && !testBody.contains("lock") && !testBody.contains("atomic"));
+    QVERIFY(header.contains("Q_NEVER_INLINE void askAhead();"));
+    QVERIFY(header.contains("bool _asksAhead { false };"));
+    // one caller of the test: the end of setShapeKey; the models' files do not name it
+    QCOMPARE(payload.count("askAheadIfKeyChanged();"), 1);
+    QCOMPARE(model.count("askAhead") + cauterized.count("askAhead"), 0);
+    const int set = payload.indexOf("void ModelMeshPartPayload::setShapeKey(");
+    const int setEnd = payload.indexOf("\n}\n", set);
+    const int called = payload.indexOf("askAheadIfKeyChanged();");
+    QVERIFY(set > 0 && called > set && called < setEnd);
+    QVERIFY(setEnd - called < 40);   // the last statement
+    // an invalidated key returns before it
+    const int invalid = payload.indexOf("_shapeKey = ShapeKey::Builder::invalid();", set);
+    QVERIFY(invalid > set && invalid < called && payload.indexOf("return;", invalid) < called);
+    // the flag is fixed when the part is made, from the start-up record
+    QCOMPARE(payload.count("_asksAhead = gpu::backendChoice().buildsPipelinesAhead;"), 1);
+    QCOMPARE(payload.count("_asksAhead ="), 1);
+    // the slow path: last-asked first (once a key whatever the list answers), then the room before any pair is made
+    const int slow = payload.indexOf("void ModelMeshPartPayload::askAhead() {");
+    const int slowEnd = payload.indexOf("\n}\n", slow);
+    QVERIFY(slow > 0 && slowEnd > slow);
+    const QByteArray slowBody = payload.mid(slow, slowEnd - slow);
+    const int last = slowBody.indexOf("_lastAskedKeyBits = (uint32_t)_shapeKey._flags.to_ulong();");
+    const int room = slowBody.indexOf("if (!list || !list->hasRoom() || !_drawMesh) {");
+    const int firstAsk = slowBody.indexOf("list->ask(pair);");
+    QVERIFY(last > 0 && room > last && firstAsk > room);
+    QCOMPARE(slowBody.count("list->ask(pair);"), 4);   // forward, its fade twin, shadow, its fade twin
+    QCOMPARE(payload.count("list->ask("), 4);
+    // every key given comes from the part's own key: no number from anywhere else is put into shapeKeyBits
+    QCOMPARE(slowBody.count("pair.shapeKeyBits = "), 4);
+    QVERIFY(slowBody.contains("const ShapeKey key = _shapeKey.hasOwnPipeline() ? _plainShapeKey : _shapeKey;"));
+    QVERIFY(slowBody.contains("pair.shapeKeyBits = (uint32_t)key._flags.to_ulong();"));
+    QVERIFY(slowBody.contains("pair.shapeKeyBits = (uint32_t)ShapeKey::Builder(key).withFade().build()._flags.to_ulong();"));
+    QVERIFY(slowBody.contains("pair.shapeKeyBits = (uint32_t)shadow.build()._flags.to_ulong();"));
+    QVERIFY(slowBody.contains("pair.shapeKeyBits = (uint32_t)ShapeKey::Builder(shadow).withFade().build()._flags.to_ulong();"));
+    QVERIFY(slowBody.contains("pair.byShapeKey = true;") && !slowBody.contains("pair.pipeline"));
+    // the shadow pairs only for a shadow caster, the fade twins only with an impostor switch
+    QCOMPARE(slowBody.count("if (_itemKey.isShadowCaster()) {"), 1);
+    QCOMPARE(slowBody.count("if (_impostorSwitch) {"), 2);
+}
