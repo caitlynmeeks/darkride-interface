@@ -1457,7 +1457,7 @@ QVector<QUuid> Overlays::findOverlays(const glm::vec3& center, float radius) {
  * @property {Color} color=255,255,255 - The color of the text. Synonym: <code>textColor</code>. <em>Write-only.</em>
  * @property {number} alpha=1.0 - The opacity of the overlay, <code>0.0</code> &ndash; <code>1.0</code>. <em>Write-only.</em>
  * @property {Color} backgroundColor=0,0,0 - The color of the background rectangle. <em>Write-only.</em>
- * @property {number} backgroundAlpha=0.7 - The opacity of the background rectangle, <code>0.0</code> &ndash; <code>1.0</code>. 
+ * @property {number} backgroundAlpha=1.0 - The opacity of the background rectangle, <code>0.0</code> &ndash; <code>1.0</code>. 
  *     <em>Write-only.</em>
  */
 

@@ -148,7 +148,10 @@ NodeList::NodeList(char newOwnerType, int socketListenPort, int dtlsListenPort) 
     packetReceiver.registerListener(PacketType::DomainServerAddedNode, this, "processDomainServerAddedNode");
     packetReceiver.registerListener(PacketType::DomainServerConnectionToken, this, "processDomainServerConnectionTokenPacket");
     packetReceiver.registerListener(PacketType::DomainConnectionDenied, &_domainHandler, "processDomainServerConnectionDeniedPacket");
-    packetReceiver.registerListener(PacketType::DomainSettings, &_domainHandler, "processSettingsPacketList");
+    // from the domain server's own address only, judged at the first part
+    packetReceiver.registerListener(PacketType::DomainSettings, &_domainHandler, "processSettingsPacketList", false,
+                                    MessageLimit::fromAddress([this] { return _domainHandler.getSockAddr(); },
+                                                              message_limits::DOMAIN_SETTINGS_BYTES));
     packetReceiver.registerListener(PacketType::ICEServerPeerInformation, &_domainHandler, "processICEResponsePacket");
     packetReceiver.registerListener(PacketType::DomainServerRequireDTLS, &_domainHandler, "processDTLSRequirementPacket");
     packetReceiver.registerListener(PacketType::ICEPingReply, &_domainHandler, "processICEPingReplyPacket");
@@ -273,6 +276,9 @@ void NodeList::reset(QString reason, bool skipDomainHandlerReset) {
                                   Q_ARG(bool, skipDomainHandlerReset));
         return;
     }
+    // the connection has ended before its nodes are removed (what removing them starts belongs to no connection),
+    // also when the domain handler itself isn't reset here
+    _domainHandler.endConnection();
     LimitedNodeList::reset(reason);
 
     // lock and clear our set of ignored IDs
@@ -793,6 +799,10 @@ void NodeList::processDomainServerList(QSharedPointer<ReceivedMessage> message) 
 
     setSessionLocalID(newLocalID);
     setSessionUUID(newUUID);
+
+    // the domain connection's copy, before anything hears of a connection (also when the handler was already marked
+    // connected for a world file, such as the error world)
+    _domainHandler.takeDomainList();
 
     // if this was the first domain-server list from this domain, we've now connected
     if (!_domainHandler.isConnected()) {

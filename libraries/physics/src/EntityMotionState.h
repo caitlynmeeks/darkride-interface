@@ -202,6 +202,10 @@ protected:
     uint8_t _region { workload::Region::INVALID };
 
     mutable bool _trackDriven { false }; // the entity has a trackID (refreshed with its motion type)
+    // a child carried by a moving entity ancestor (refreshed with its motion type): kinematic because an entity
+    // above it moves, with no avatar above it, and not a wheel
+    mutable bool _carried { false };
+    bool carryWithParent(float stepDt, float dt);
     TrackSimulation* _tracks { nullptr };
     uint32_t _lastTrackUpdateStep { 0 }; // the substep an owned car last sent an update at
     bool trackCarOutOfSync(uint32_t simulationStep);
@@ -218,6 +222,13 @@ protected:
     bool isServerlessMode();
     // the simulation changed the entity's parent (a frame crossing, round 8): the next update carries the parent too
     void setParentChanged() { _parentChanged = true; }
+
+    // A carried child's body (carryWithParent): the place last asked of it, and whether it was stopped there.
+    // Kept after everything else, so that no other member moves.
+    mutable bool _carriedPoseValid { false };
+    bool _carriedStill { false };
+    glm::vec3 _carriedPosition { 0.0f };
+    glm::quat _carriedRotation;
 };
 
 #endif // hifi_EntityMotionState_h

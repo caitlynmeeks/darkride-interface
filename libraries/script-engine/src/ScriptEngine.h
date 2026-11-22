@@ -152,14 +152,24 @@ public:
     virtual QUrl verifiedScriptOrigin(const QString& claimed) const { Q_UNUSED(claimed); return currentScriptOrigin(); }
     /// Whether this engine's entity scripts may count as local: an entities engine on a client whose world is local
     /// (ScriptNetworkPolicy::isWorldLocal: this computer, a file here, or a computer of the network the person
-    /// trusts), with the strict switch off. Held one way: once the engine has served a world
-    /// that isn't local, it never counts local again (an engine serves one world; the next world gets a new engine).
+    /// trusts), with the strict switch off. Answered once for the engine's life (an engine serves one world; the next
+    /// world gets a new engine): at its first ask while its world is known, and "no" from then on once its world was
+    /// left or its connection ended. Before its world is known the answer is "no", and nothing is kept.
     bool entityScriptsMayBeLocal() const;
     /// Whether the world this engine's scripts are judged in is local, for the network rule: a client's entities engine
     /// goes by its own world, held one way (entityScriptsMayBeLocal); an engine that runs an avatar's scripts is in no
     /// local world, whatever world the wearer is in (runsWornScripts); any other engine goes by the world the client
     /// is in now.
     bool worldIsLocal() const;
+    /// Why this engine's own script didn't load, as one fixed word (the reason ScriptEngines::scriptLoadError gives):
+    /// "signed-out", "not-found", "refused", "no-answer", "not-a-script" or "other". Set just before
+    /// errorLoadingScript is emitted; empty until then.
+    QString loadFailureReason() const { return _loadFailureReason; }
+    /// The word for a fetch of `url` that failed with `status` (the script cache's status text).
+    static QString loadFailureReason(const QUrl& url, const QString& status);
+    /// A script's address as the log shows it: a My Files script by its name ("https://<files host>/f/…/name.js"),
+    /// any other address whole.
+    static QString addressForLog(const QString& address);
     /// The app's say, before the engine runs: its scripts are judged as in a world served from elsewhere, whatever world
     /// the client is in (no file:, no address of this machine or its network). For an engine of the app's own that does
     /// what a request steers (Make's building tools; security). Never a script's to call.
@@ -189,6 +199,11 @@ public:
     bool networkRuled() const {
         return isClientSide() || _context == ENTITY_SERVER_SCRIPT || (_context == AGENT_SCRIPT && !_agentScriptIsLocal);
     }
+    /// Whether this engine's scripts get the objects that act on the machine the engine runs on (File: unzipping into
+    /// its temporary folders; Resources: mapping addresses): a person's client, and an agent running its operator's
+    /// own script. A script that came from the network to run on a server (the entity script server's, an agent's
+    /// assigned from elsewhere) gets neither.
+    bool getsMachineObjects() const { return isClientSide() || (_context == AGENT_SCRIPT && _agentScriptIsLocal); }
     /// The origin the rule judges by. A server's engine's scripts count as from the network, whatever their own
     /// address: a local one is no origin there. An avatar's scripts likewise (about:avatar), wherever the avatar's
     /// files are: on the web, on this machine or on its network. Elsewhere the origin itself.
@@ -517,6 +532,11 @@ public:
     void clearDebugLogWindow();
     int getNumRunningEntityScripts() const;
     bool getEntityScriptDetails(const EntityItemID& entityID, EntityScriptDetails &details) const;
+
+    /// The longest error text an entity script's details keep, in characters; a longer one is cut and ends in "…"
+    static const int MAX_ENTITY_SCRIPT_ERROR_INFO;
+    /// An error text as the details keep it: whole when it fits, else its beginning (never half a character) and "…"
+    static QString entityScriptErrorInfo(const QString& errorInfo);
     bool hasEntityScriptDetails(const EntityItemID& entityID) const;
 
     void setScriptEngines(QSharedPointer<ScriptEngines>& scriptEngines) { _scriptEngines = scriptEngines; }
@@ -741,8 +761,18 @@ protected:
     bool _isInitialized { false };
     mutable QReadWriteLock _entityScriptsLock { QReadWriteLock::Recursive };
     QHash<EntityItemID, EntityScriptDetails> _entityScripts;
-    mutable std::atomic<bool> _servedNonLocalWorld { false };   // entityScriptsMayBeLocal's one-way answer
+    // entityScriptsMayBeLocal's answer, given once: the engine belongs to the connections' epoch it was made in, and to
+    // the first connection it asks under
+    // Lock order: _worldPlaceLock first, then (inside ScriptNetworkPolicy::world) the domain handler's connection lock;
+    // never take _worldPlaceLock while holding the handler's.
+    enum class WorldPlace { NotJudged, Local, NotLocal };
+    mutable QMutex _worldPlaceLock;
+    mutable WorldPlace _worldPlace { WorldPlace::NotJudged };
+    mutable quint64 _worldConnection { 0 };
+    bool _worldEpochRead { false };
+    quint64 _worldEpoch { 0 };
     std::atomic<bool> _heldToNetworkWorld { false };   // holdToNetworkWorldRules
+    QString _loadFailureReason;   // loadFailureReason
 
     bool _isThreaded { false };
     qint64 _lastUpdate;

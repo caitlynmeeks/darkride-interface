@@ -26,8 +26,14 @@
 #                                    shell is brought to the front by macOS at launch and by Qt when it has launched,
 #                                    and takes the keyboard. open passes on only the environment it's given, so the
 #                                    TIVOLI_, HIFI_, DARKRIDE_, QT_, QSG_, XDG_, DYLD_ and CFFIXED_ variables are handed
-#                                    over; the client's exit status isn't, so once it has gone the system log's
-#                                    record of its end is read instead (client_exit_line).
+#                                    over; the client's exit status isn't, so the system log's record of its end is
+#                                    read instead (client_exit_line). That record stays in the log's memory for a few
+#                                    seconds only, so a `log stream` started just before the launch catches it as it
+#                                    happens, in <log>.ends (mode 600, the stream's pid in <log>.ends.pid; both deleted
+#                                    after, and the client's own record is in the end line; see client_start's body for
+#                                    a run killed before its end). CLIENT_END_STREAM=0 leaves the stream out.
+#                                    A caller's set -e is switched off for the call and put back after it: one grep
+#                                    finding nothing would otherwise end the caller before the end lines (11-18).
 #                                    A release build (bundle id com.tivolicloud.interface: 1.0.x, PRODUCTION builds)
 #                                    shares the installed Darkride's "Tivoli Cloud VR" folders, and 1.0.x writes its
 #                                    log, QML cache and web data there whatever XDG_CONFIG_HOME and TIVOLI_APP_DATA_DIR
@@ -70,14 +76,16 @@
 #                                    the test, and CLIENT_BIG=1 lifts it for a background one (on Caity's word only).
 #                                    Caity's own clients (label "Darkride - Caity - ...") aren't checked.
 #   window_asked                     the size check alone: prints the rects asked, or why not (status 1)
-#   stop_client_helpers <pid> <since>
+#   stop_client_helpers <pid> <since> [<ends>]
 #                                    stops the VT decoder and encoder services and the Safari helper whose own logs
-#                                    name client <pid> since <since> ("YYYY-mm-dd HH:MM:SS"), and nothing else
+#                                    name client <pid> since <since> ("YYYY-mm-dd HH:MM:SS"), and nothing else; <ends>,
+#                                    client_start's live capture, is read beside the system log
 #   client_exit_line <pid> <log> [<since>]
 #                                    one line when client <pid> has gone (macOS): when, how it ended (its exit status,
-#                                    or the signal that ended it, from launchd's record in the system log since <since>,
-#                                    "YYYY-mm-dd HH:MM:SS", or the last 2 minutes) and when its log last wrote; printed,
-#                                    and added to the end of <log>
+#                                    or the signal that ended it, from launchd's record: client_start's live capture in
+#                                    <log>.ends, else the system log since <since>, "YYYY-mm-dd HH:MM:SS", or the last 2
+#                                    minutes) and when its log last wrote; printed, and added to the end of <log>. With
+#                                    no record it says so, and whether the client's own log ends "Normal exit."
 #   lock_take [purpose] [minutes] [--quiet]   (LOCK_FLAGS=--quiet or --front in the environment asks the same for every
 #                                             take of the run, client_start's included)
 #                                    waits for the machine lock and holds it until this runner exits (or lock_give):
@@ -110,7 +118,14 @@ MACHINE_LOCK=${MACHINE_LOCK:-$HOME/git/tivolicloud/machine-lock.sh}         # da
 [ -n "${SESSION:-}" ] || echo "harness.sh: SESSION not set, so titles and the machine lock say \"physics\" (set SESSION=<your session>)" >&2
 SESSION=${SESSION:-physics}
 CLIENT_WINDOW=${CLIENT_WINDOW:-@Rect(1110 470 800 600)}
-export HIFI_METAVERSE_URL=${HIFI_METAVERSE_URL:-https://vr.darkride.ai}
+# a walled client names no live host (security, 11-18): signed out, it would send a key to the live metaverse and look
+# names up there. Test worlds are files or local sandboxes. A kit that needs the live metaverse (signed in, a place name,
+# a lookup) sets HIFI_METAVERSE_URL=https://vr.darkride.ai itself, also for an app it opens on its own (this export
+# reaches that app through `open`), AND checks the app's 'AccountManager URL ...' log line before anyone types
+# (security 11-19; qa-darkside156's run.sh is the pattern)
+[ -n "${HIFI_METAVERSE_URL:-}" ] ||
+    echo "harness.sh: HIFI_METAVERSE_URL not set, so clients get http://127.0.0.1:9 (no metaverse; set https://vr.darkride.ai for the live one)" >&2
+export HIFI_METAVERSE_URL=${HIFI_METAVERSE_URL:-http://127.0.0.1:9}
 
 wall() {
     mkdir -p "$R/$1-home/data" "$R/$1-home/snaps"
@@ -145,10 +160,12 @@ lock_give() {
 # MTLCompilerService (13-54 MB, left by a client that compiled shaders; performance, 10-25).
 # Each logs "invalidated because the client process (pid N) ... exited" and stays alive. Only the helpers whose own log
 # names this client are stopped, by pid, after checking the pid is still that service: never another app's.
+# <ends> (client_start's live capture) holds those lines too, for any the system log kept in memory only (11-19).
 stop_client_helpers() {
-    _helpers=$(/usr/bin/log show --start "$2" --style compact --predicate \
+    _helpers=$( { [ -z "${3:-}" ] || grep -a "client process (pid $1)" "$3" 2>/dev/null
+                  /usr/bin/log show --start "$2" --style compact --predicate \
         "(process == \"VTDecoderXPCService\" OR process == \"VTEncoderXPCService\" OR process == \"com.apple.SafariPlatformSupport.Helper\" OR process == \"MTLCompilerService\") AND eventMessage CONTAINS \"client process (pid $1)\"" \
-        2>/dev/null |
+        2>/dev/null; } |
         grep -oE '(VTDecoderXPCService|VTEncoderXPCService|com\.apple\.SafariPlatformSupport\.Helper|MTLCompilerService)\[[0-9]+' | sort -u)
     [ -n "$_helpers" ] || return 0
     # SIGTERM, then after 3 s SIGKILL for any that's still alive and still that service (social's fallback)
@@ -160,10 +177,11 @@ stop_client_helpers() {
             # a service can serve several processes (an MTLCompilerService serves WindowServer too): kept while any
             # peer of its own, other than this client, is still alive (performance's check, 10-25)
             if [ "$_signal" = TERM ]; then
-                _started=$(date -j -f "%a %b %d %T %Y" "$(ps -o lstart= -p "$_hpid")" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
+                # (each "|| :": a caller's set -e must not end the run when a lookup finds nothing)
+                _started=$(date -j -f "%a %b %d %T %Y" "$(ps -o lstart= -p "$_hpid")" '+%Y-%m-%d %H:%M:%S' 2>/dev/null) || :
                 _others=$(/usr/bin/log show --start "${_started:-$2}" --style compact \
                     --predicate "processID == $_hpid AND eventMessage CONTAINS \"peer[\"" 2>/dev/null |
-                    grep -oE 'peer\[[0-9]+' | grep -oE '[0-9]+' | sort -u | grep -vx "$1")
+                    grep -oE 'peer\[[0-9]+' | grep -oE '[0-9]+' | sort -u | grep -vx "$1") || :
                 _busy=""
                 for _peer in $(printf '%s\n' "$_others"); do
                     # ps, not kill -0: a peer can be another user's (WindowServer), which kill -0 can't signal
@@ -184,9 +202,22 @@ stop_client_helpers() {
 # "[app<...>:<pid>] termination reported by launchd (<namespace>, <code>, <wait status>)": namespace 0 is the app's own
 # exit (the status as wait gives it), 2 a signal (code = its number), 15 RunningBoard's own kill. Two clients that
 # vanished with no crash report on 10-28 were SIGSEGV there.
+# That line lives in the system log's memory for a few seconds and is never written to disk: `log show` after the
+# client had gone missed it about one run in three under load (11-18/19: "no record of its end", the client's log
+# ending "Normal exit."). client_start's `log stream` catches it live in <log>.ends, read first; `log show` stays as
+# the fallback (a caller of this function alone, or a stream that didn't start).
 client_exit_line() {
     _gone=$(date '+%H:%M:%S')
     _entry=""; _try=0
+    if [ -f "$2.ends" ]; then
+        # it can come a moment after open -W returns: up to 5 s
+        while [ -z "$_entry" ] && [ "$_try" -lt 20 ]; do
+            [ "$_try" = 0 ] || sleep 0.25
+            _entry=$(grep -aE ":$1\] termination reported by launchd \([0-9-]+, [0-9-]+, [0-9-]+\)" "$2.ends" 2>/dev/null | tail -1)
+            _try=$((_try + 1))
+        done
+        _try=0
+    fi
     while [ -z "$_entry" ] && [ "$_try" -lt 5 ]; do
         [ "$_try" = 0 ] || sleep 1
         _entry=$(/usr/bin/log show --style compact --start "${3:-$(date -v-2M '+%Y-%m-%d %H:%M:%S')}" --predicate \
@@ -196,9 +227,15 @@ client_exit_line() {
     done
     # the record's own time (compact style: "YYYY-mm-dd HH:MM:SS.mmm ..."), and its three numbers
     [ -z "$_entry" ] || _gone=$(printf '%s\n' "$_entry" | cut -c12-23)
-    _record=$(printf '%s\n' "$_entry" | grep -oE 'launchd \([0-9-]+, [0-9-]+, [0-9-]+\)' | grep -oE '[0-9-]+, [0-9-]+, [0-9-]+')
+    _record=$(printf '%s\n' "$_entry" | grep -oE 'launchd \([0-9-]+, [0-9-]+, [0-9-]+\)' | grep -oE '[0-9-]+, [0-9-]+, [0-9-]+') || :
     if [ -z "$_record" ]; then
-        _how="no record of its end in the system log"
+        # never "exited with status 0" without the record; the client's own last line says whether it got to its end
+        # (main.cpp's "Normal exit.", after which only Qt's shutdown warnings follow)
+        if tail -n 20 "$2" 2>/dev/null | grep -aq '\] Normal exit\.$'; then
+            _how="no record of its end in the system log; its own log ends \"Normal exit.\""
+        else
+            _how="no record of its end in the system log, and no \"Normal exit.\" at the end of its own log"
+        fi
     else
         _ns=${_record%%,*}; _rest=${_record#*, }; _code=${_rest%%,*}; _wait=${_rest#*, }
         _sig=$((_wait & 127))
@@ -317,7 +354,81 @@ EOF
     return 1
 }
 
+# Names that look like keys, tokens or passwords, and AI tools' session variables: never handed to a test client
+# (security's finding, 2026-11-21: clients and their web helpers inherited the launching shell's whole environment;
+# macOS open hands the app the caller's exports as well as its --env pairs). Matched against the NAME only, case
+# blind. The client reads none of them (no getenv of such a name in interface/ or libraries/). Set here, not by the
+# caller.
+HARNESS_SECRET_NAMES='^(GH|AWS|HF)_|CLAUDE|ANTHROPIC|OPENAI|OPENROUTER|DEEPINFRA|HCLOUD|GITHUB|AZURE|GEMINI|HUGGING|KEY|TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|COOKIE|AUTH|PRIVATE'
+
+# Exceptions: whole names (exact, case and all, space between) that match HARNESS_SECRET_NAMES but are test settings a
+# client must get. Each one is security's to add. TIVOLI_LAB_HOLD_KEY: the key a Vulkan lab build holds down in a
+# forced-loss run (rendering's lab, p3-waiter.sh), a key name like W, not a secret. Set here, not by the caller.
+HARNESS_PASS_NAMES='TIVOLI_LAB_HOLD_KEY'
+
+# secret_env_names: the names in this shell's environment that match HARNESS_SECRET_NAMES and are not in
+# HARNESS_PASS_NAMES, one a line. Every place below that keeps names from the client asks this function, so they all
+# agree. A value with a line break can add a line that only reads as a name: unsetting that does nothing, and
+# client_start then refuses (closed when unsure). An empty HARNESS_PASS_NAMES lets nothing through. Called through
+# $(...) so zsh splits the result as sh does.
+secret_env_names() {
+    env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -i -E "$HARNESS_SECRET_NAMES" | sort -u | drop_pass_names
+    return 0
+}
+
+# drop_pass_names: copies the names on its input, one a line, leaving out each one in HARNESS_PASS_NAMES (the whole
+# name, exactly). A function of its own because macOS's /bin/sh (bash 3.2) can't parse a case inside $(...)
+drop_pass_names() {
+    while IFS= read -r _sn; do
+        case " $HARNESS_PASS_NAMES " in *" $_sn "*) ;; *) echo "$_sn" ;; esac
+    done
+    return 0
+}
+
+# client_env_line <pid>: one line naming how many variables the running client <pid> holds and which of them look
+# like keys or tokens (HARNESS_SECRET_NAMES less HARNESS_PASS_NAMES), names only, never a value (security's proof,
+# 11-21). From ps eww, which prints a process's environment after its command line; a value with a space can split
+# into a word that is no name, which is not counted. "unreadable" when ps shows no environment (a system program's).
+# A key-like name that launchd's own environment holds (launchctl getenv; SSH_AUTH_SOCK, the ssh agent's socket, for
+# every app) reaches every app opened on this Mac whatever the runner does: it is named apart, not counted as the
+# runner's. The runner's own value of such a name is still removed.
+client_env_line() {
+    _envwords=$(ps eww -o command= -p "$1" 2>/dev/null | tr ' ' '\n' | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u)
+    if [ -z "$_envwords" ]; then
+        echo "client_start: client environment: unreadable (pid $1)" >&2
+        return 0
+    fi
+    _envn=$(echo "$_envwords" | wc -l | tr -d ' ')
+    _envkeys=""; _envlaunchd=""
+    for _sn in $(echo "$_envwords" | grep -i -E "$HARNESS_SECRET_NAMES" | drop_pass_names); do
+        if [ -n "$(launchctl getenv "$_sn" 2>/dev/null)" ]; then
+            _envlaunchd="$_envlaunchd $_sn"
+        else
+            _envkeys="$_envkeys $_sn"
+        fi
+    done
+    _envnote=""
+    [ -z "$_envlaunchd" ] || _envnote="; launchd's own, in every app:$_envlaunchd"
+    if [ -z "$_envkeys" ]; then
+        echo "client_start: client environment: $_envn names, 0 key-like from the runner$_envnote"
+    else
+        echo "client_start: client environment: $_envn names, KEY-LIKE from the runner:$_envkeys (names only)$_envnote" >&2
+    fi
+    return 0
+}
+
+# A caller's set -e (sh's errexit, zsh's ERR_EXIT) is switched off for the call and put back after it: in a client
+# started in the background by such a runner, a grep that found nothing in the end path (status 1) ended it before the
+# end lines, the helper stop and the walled-off check, and left <log>.started behind (scripting's run-client.sh, 11-18)
 client_start() {
+    case $- in *e*) _cs_errexit=1; set +e ;; *) _cs_errexit="" ;; esac
+    _client_start_run "$@"
+    _cs_status=$?
+    [ -z "$_cs_errexit" ] || set -e
+    return $_cs_status
+}
+
+_client_start_run() {
     _log=$1; shift
     case "$BIN" in
         */Contents/MacOS/*) _app=${BIN%/Contents/MacOS/*} ;;
@@ -350,6 +461,18 @@ client_start() {
             return 1
         }
     fi
+    # no key-like name reaches the client (HARNESS_SECRET_NAMES): each launch below removes them all in its own
+    # subshell first; here, before anything starts, the same removal is tried and the client refused if a name is left.
+    # The last line must be the end word: zsh ends the whole subshell at an unset it can't do (a read-only variable),
+    # which would otherwise look like "nothing left"
+    _left=$( (for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done; secret_env_names; echo "names-removed") )
+    if [ "$_left" != names-removed ]; then
+        echo "client_start: REFUSED: names that look like keys or tokens can't be taken out of the environment, so no client starts: $(echo "$_left" | grep -v -x names-removed | tr '\n' ' ')(the removal itself stops at a read-only one)" >&2
+        return 1
+    fi
+    # the names kept from this client, once, never their values
+    _secrets=" $(secret_env_names | tr '\n' ' ')"
+    [ "$_secrets" = " " ] || echo "client_start: not passed to the client (names only):$_secrets"
     # --noAudioInput: the client opens no microphone, so a rebuilt (ad-hoc signed) build raises no macOS microphone
     # prompt in front of the test; CLIENT_MIC=1 for a test that needs the microphone. Older builds list the option as
     # unknown and go on
@@ -371,7 +494,7 @@ client_start() {
     fi
     [ -z "$_wallhome${CFFIXED_USER_HOME:-}" ] || : > "$_log.started"
     if [ -z "$_app" ] || [ "$(uname)" != Darwin ]; then
-        "$BIN" "$@" > "$_log" 2>&1 &
+        ( for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done; exec "$BIN" "$@" ) > "$_log" 2>&1 &
         _cpid=$!
         wait $_cpid
         _status=$?
@@ -392,18 +515,60 @@ client_start() {
     [ -z "${CLIENT_OPEN_URL:-}" ] || set -- "$CLIENT_OPEN_URL" "$@"
     set -- -a "$_app" "$@"
     for _var in $(env | grep -E '^(TIVOLI|HIFI|DARKRIDE|QT|QSG|XDG|DYLD|CFFIXED)_[A-Za-z0-9_]*=' | cut -d= -f1); do
+        case "$_secrets " in *" $_var "*) continue ;; esac
         eval "_value=\${$_var}"
         set -- --env "$_var=$_value" "$@"
     done
     [ -z "$_wallhome" ] || set -- --env "CFFIXED_USER_HOME=$_wallhome" "$@"
+    # RunningBoard's record of the client's end, and its helpers' lines, as they happen (see client_exit_line): every
+    # app's end record goes in, as the client's pid isn't known yet; the file is deleted once read. Started before the
+    # launch, and the launch waits (up to 3 s) for its first line, so even a client that quits at once is caught.
+    # Bounded for a runner killed before its end step (security, 11-19): the file is the user's alone (mode 600), the
+    # stream ends by itself 2 minutes after CLIENT_TIMEOUT (60 minutes without one, performance's MUST; a longer
+    # client's record then comes from `log show`), and the next client_start in the same folder stops a stream whose
+    # shell has gone (re-parented to launchd, pid 1) and removes its file; a live one (another client of the same run)
+    # is left alone. CLIENT_END_STREAM=0: no stream and no file, the record from `log show` alone (performance, to take
+    # it out of one side of a pair without a code change)
+    find "$(dirname "$_log")" -maxdepth 1 -name '*.ends.pid' 2>/dev/null | while IFS= read -r _old; do
+        _opid=$(cat "$_old" 2>/dev/null) || :
+        if [ -n "$_opid" ] && ps -ww -o command= -p "$_opid" 2>/dev/null | grep -q '^/usr/bin/log stream .*termination reported by launchd'; then
+            [ "$(ps -o ppid= -p "$_opid" 2>/dev/null | tr -d ' ')" = 1 ] || continue
+            kill "$_opid" 2>/dev/null && echo "client_start: stopped log stream $_opid, left running by an earlier client_start killed before its end step" >&2
+        fi
+        rm -f "${_old%.pid}" "$_old" && echo "client_start: removed ${_old%.pid}, left by an earlier client_start killed before its end step" >&2
+    done
+    _streamer=""; _streamwatch=""
+    if [ "${CLIENT_END_STREAM:-1}" != 0 ]; then
+        (umask 077 && : > "$_log.ends")
+        /usr/bin/log stream --style compact --timeout "$(( ${CLIENT_TIMEOUT:-3480} + 120 ))s" --predicate \
+            '(process == "runningboardd" AND eventMessage CONTAINS "termination reported by launchd") OR ((process == "VTDecoderXPCService" OR process == "VTEncoderXPCService" OR process == "com.apple.SafariPlatformSupport.Helper" OR process == "MTLCompilerService") AND eventMessage CONTAINS "client process (pid ")' \
+            > "$_log.ends" 2>/dev/null &
+        _streamer=$!
+        echo "$_streamer" > "$_log.ends.pid"
+        # a runner stopped while its client runs must not leave the stream behind until its timeout (qa, 11-19: a
+        # `client ... &` whose shell went with the runner's TERM): a watcher ends it and removes its files once the
+        # shell running this function has gone (its pid: a child that execs sh has it as its parent; $$ would be the
+        # runner's). It looks every 5 s (performance: few process starts beside a timing ride), stops the pid only while
+        # it is still a `log` (security: never a reused pid), and its sleeps write nowhere (see the client's watcher)
+        _shell=$(exec sh -c 'echo $PPID')
+        ( while kill -0 "$_shell" 2>/dev/null && kill -0 "$_streamer" 2>/dev/null; do sleep 5; done
+          case "$(ps -o comm= -p "$_streamer" 2>/dev/null)" in */log|log) kill "$_streamer" 2>/dev/null ;; *) exit 0 ;; esac
+          rm -f "$_log.ends" "$_log.ends.pid" ) >/dev/null 2>&1 &
+        _streamwatch=$!
+        _i=0
+        while [ ! -s "$_log.ends" ] && [ "$_i" -lt 30 ] && kill -0 "$_streamer" 2>/dev/null; do _i=$((_i + 1)); sleep 0.1; done
+    fi
     : > "$_log"
     if [ -n "${CLIENT_FOREGROUND:-}" ]; then
         # in front, for a client someone plays: macOS and Qt activate it as a normal launch would
-        open -n -W --stdout "$_log" --stderr "$_log" "$@" &
+        ( for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done
+          exec open -n -W --stdout "$_log" --stderr "$_log" "$@" ) &
     else
-        QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 QT_MAC_SET_RAISE_PROCESS=0 \
-            open -g -n -W --env QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 --env QT_MAC_SET_RAISE_PROCESS=0 \
-                --stdout "$_log" --stderr "$_log" "$@" &
+        ( for _n in $(secret_env_names); do unset "$_n" 2>/dev/null; done
+          QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1; QT_MAC_SET_RAISE_PROCESS=0
+          export QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM QT_MAC_SET_RAISE_PROCESS
+          exec open -g -n -W --env QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 --env QT_MAC_SET_RAISE_PROCESS=0 \
+              --stdout "$_log" --stderr "$_log" "$@" ) &
     fi
     _opener=$!
     _cpid=""; _i=0
@@ -426,6 +591,7 @@ client_start() {
     _watch=""
     if [ -n "$_cpid" ]; then
         echo "$_cpid" > "$_log.pid"
+        client_env_line "$_cpid"
         if [ -n "${CLIENT_TIMEOUT:-}" ]; then
             ( _nap=""; trap '[ -z "$_nap" ] || kill "$_nap" 2>/dev/null; exit 0' TERM
               sleep "$CLIENT_TIMEOUT" >/dev/null 2>&1 & _nap=$!; wait "$_nap"; _nap=""
@@ -440,7 +606,12 @@ client_start() {
     _status=$?
     [ -z "$_watch" ] || kill "$_watch" 2>/dev/null
     [ -z "$_cpid" ] || client_exit_line "$_cpid" "$_log" "$_since"
-    [ -z "$_cpid" ] || stop_client_helpers "$_cpid" "$_since"
+    [ -z "$_cpid" ] || stop_client_helpers "$_cpid" "$_since" "$_log.ends"
+    if [ -n "$_streamer" ]; then
+        kill "$_streamwatch" 2>/dev/null
+        kill "$_streamer" 2>/dev/null; wait "$_streamer" 2>/dev/null
+        rm -f "$_log.ends" "$_log.ends.pid"
+    fi
     if [ -z "$_cpid" ]; then
         echo "client_start: no client started from $_app (open's status $_status); see above and $_log" >&2
         [ "$_status" != 0 ] || _status=1

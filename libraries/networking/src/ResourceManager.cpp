@@ -61,6 +61,15 @@ static bool isLocalAddress(const QString& address) {
 }
 
 void ResourceManager::setUrlPrefixOverride(const QString& prefix, const QString& replacement) {
+    // a process held to the script network rule (ruleEveryWebRequest or ruleWorldContent) maps no address: each is
+    // fetched as written
+    {
+        QMutexLocker locker(&_ruleLock);
+        if (!_everyWebRequestRuleOrigin.isEmpty() && !replacement.isEmpty()) {
+            qCWarning(networking) << "Not mapping addresses in a process held to the script network rule:" << prefix.left(200);
+            return;
+        }
+    }
     // what is on this machine is never served from elsewhere
     if (!replacement.isEmpty() && isLocalAddress(prefix) && !isLocalAddress(replacement)) {
         qCWarning(networking) << "Not mapping addresses on this machine elsewhere:" << prefix.left(200) << replacement.left(200);
@@ -227,6 +236,22 @@ bool ResourceManager::isWorldContentScheme(const QString& scheme) {
         scheme == URL_SCHEME_QRC;
 }
 
+QUrl ResourceManager::settledURL(const QUrl& url) {
+    // the maps applied until the address no longer changes: what a download of it finally asks for, whichever of
+    // its callers applies them and however many times. An address that keeps changing settles nowhere
+    static const int MOST_ROUNDS = 8;
+    QUrl settled = url;
+    for (int round = 0; round < MOST_ROUNDS; ++round) {
+        const QUrl next = normalizeURL(settled);
+        if (next == settled) {
+            return settled;
+        }
+        settled = next;
+    }
+    qCWarning(networking) << "An address whose mapped prefixes never settle:" << url.toDisplayString().left(200);
+    return QUrl();
+}
+
 ResourceRequest* ResourceManager::createResourceRequest(
     QObject* parent,
     const QUrl& url,
@@ -263,6 +288,10 @@ ResourceRequest* ResourceManager::makeRequest(QObject* parent, const QUrl& url, 
 
     if (scheme == HIFI_URL_SCHEME_FILE || scheme == URL_SCHEME_QRC) {
         request = new FileResourceRequest(normalizedURL, isObservable, callerId, extra);
+        QMutexLocker locker(&_ruleLock);
+        if (!_everyWebRequestRuleOrigin.isEmpty() && !ownerRequest) {
+            request->setNetworkRule(_everyWebRequestRuleOrigin, false);
+        }
     } else if (scheme == HIFI_URL_SCHEME_HTTP || scheme == HIFI_URL_SCHEME_HTTPS || scheme == HIFI_URL_SCHEME_FTP) {
         request = new HTTPResourceRequest(normalizedURL, isObservable, callerId, extra);
         QMutexLocker locker(&_ruleLock);

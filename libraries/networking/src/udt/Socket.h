@@ -44,8 +44,15 @@ using ConnectionCreationFilterOperator = std::function<bool(const HifiSockAddr&)
 
 using BasePacketHandler = std::function<void(std::unique_ptr<BasePacket>)>;
 using PacketHandler = std::function<void(std::unique_ptr<Packet>)>;
-using MessageHandler = std::function<void(std::unique_ptr<Packet>)>;
-using MessageFailureHandler = std::function<void(HifiSockAddr, udt::Packet::MessageNumber)>;
+// false = the receiver takes no more of this message (refused, or never started): the connection drops its later parts
+using MessageHandler = std::function<bool(std::unique_ptr<Packet>)>;
+// refusal: why the connection gave the message up (counted and logged by the receiver), or null when it simply failed
+using MessageFailureHandler = std::function<void(HifiSockAddr, udt::Packet::MessageNumber, const char* refusal)>;
+// parts that arrived ahead of a late one: the most one sender may have held (asked now and then, kept by its
+// connection), and the process's budget for them (bytes > 0 asks to hold that many more, false = refused; bytes < 0
+// lets them go)
+using MessageAllowanceOperator = std::function<qint64(const HifiSockAddr& from)>;
+using MessageHoldOperator = std::function<bool(qint64 bytes)>;
 
 class Socket : public QObject {
     Q_OBJECT
@@ -76,6 +83,8 @@ public:
     void setPacketHandler(PacketHandler handler) { _packetHandler = handler; }
     void setMessageHandler(MessageHandler handler) { _messageHandler = handler; }
     void setMessageFailureHandler(MessageFailureHandler handler) { _messageFailureHandler = handler; }
+    void setMessageHoldOperators(MessageAllowanceOperator allowanceOperator, MessageHoldOperator holdOperator)
+        { _messageAllowanceOperator = allowanceOperator; _messageHoldOperator = holdOperator; }
     void setConnectionCreationFilterOperator(ConnectionCreationFilterOperator filterOperator)
         { _connectionCreationFilterOperator = filterOperator; }
     
@@ -85,8 +94,10 @@ public:
     void setCongestionControlFactory(std::unique_ptr<CongestionControlVirtualFactory> ccFactory);
     void setConnectionMaxBandwidth(int maxBandwidth);
 
-    void messageReceived(std::unique_ptr<Packet> packet);
-    void messageFailed(Connection* connection, Packet::MessageNumber messageNumber);
+    bool messageReceived(std::unique_ptr<Packet> packet);
+    void messageFailed(Connection* connection, Packet::MessageNumber messageNumber, const char* refusal = nullptr);
+    qint64 messageAllowance(const HifiSockAddr& from);
+    bool holdMessageBytes(qint64 bytes);
     
     StatsVector sampleStatsForAllConnections();
 
@@ -129,6 +140,8 @@ private:
     PacketHandler _packetHandler;
     MessageHandler _messageHandler;
     MessageFailureHandler _messageFailureHandler;
+    MessageAllowanceOperator _messageAllowanceOperator;
+    MessageHoldOperator _messageHoldOperator;
     ConnectionCreationFilterOperator _connectionCreationFilterOperator;
 
     Mutex _unreliableSequenceNumbersMutex;

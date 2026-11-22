@@ -35,6 +35,8 @@ Item {
     property bool punctuationMode: false
 
     property string errorString: errorString
+    // what was typed in the name field before a sign-in that failed: put back, so only the password is typed again
+    property string typedName: ""
     property bool lostFocus: false
 
     readonly property bool loginDialogPoppedUp: loginDialog.getLoginDialogPoppedUp()
@@ -57,7 +59,7 @@ Item {
             // showed, and nothing could be clicked). The headset's page (OverlayLoginDialog.qml) fills its surface the
             // same way, and fitting it cut it short: the form loads before the page has a size, so the fit made it
             // 480 x 134 and the surface's own size then only stretched it to ~218 tall, the rest of the surface left
-            // white over the password and Log In (Caity's VR sitting, 10-29). Only the tablet's dialog fits its content,
+            // white over the password and Sign In (Caity's VR sitting, 10-29). Only the tablet's dialog fits its content,
             // at once and once: root's change calls back here, and is let go.
             if (!root.isTablet || resizing) {
                 return;
@@ -80,7 +82,8 @@ Item {
 
     function login() {
         loginDialog.login(emailField.text, passwordField.text);
-        bodyLoader.setSource("LoggingInBody.qml", { "loginDialog": loginDialog, "root": root, "bodyLoader": bodyLoader });
+        bodyLoader.setSource("LoggingInBody.qml", { "loginDialog": loginDialog, "root": root, "bodyLoader": bodyLoader,
+            "typedName": emailField.text });
     }
 
     function init() {
@@ -97,15 +100,14 @@ Item {
         // going to/from sign in/up dialog.
         loginErrorMessage.text = linkAccountBody.errorString;
         loginErrorMessage.visible = (linkAccountBody.errorString  !== "");
-        if (loginErrorMessageTextMetrics.width > emailField.width) {
-            loginErrorMessage.wrapMode = Text.WordWrap;
-            errorContainer.height = (loginErrorMessageTextMetrics.width / emailField.width) * loginErrorMessageTextMetrics.height;
-        }
-        loginButton.text = "Log In";
+        loginButton.text = "Sign In";
         loginButton.color = hifi.buttons.blue;
         emailField.placeholderText = "Username or Email";
         var savedUsername = Settings.getValue("keepMeLoggedIn/savedUsername", "");
         emailField.text = keepMeLoggedInCheckbox.checked ? savedUsername === "Unknown user" ? "" : savedUsername : "";
+        if (typedName !== "") {
+            emailField.text = typedName;
+        }
         if (emailField.text === "" && endedName !== "") {
             emailField.text = endedName;
         }
@@ -133,7 +135,9 @@ Item {
                 keepMeLoggedInCheckbox.height + loginButton.height + createAccountButton.height + cantAccessTextMetrics.height
             anchors {
                 top: parent.top
-                topMargin: root.bannerHeight + 0.25 * parent.height
+                // 16 px lower than a quarter of the height: a three-line failure sentence above the fields keeps air
+                // under the wordmark's tagline. The same number in ContinueBody.qml, so the two stay in line
+                topMargin: root.bannerHeight + 0.25 * parent.height + 16
                 left: parent.left
                 leftMargin: (parent.width - emailField.width) / 2
             }
@@ -141,7 +145,10 @@ Item {
             Item {
                 id: errorContainer
                 width: parent.width
-                height: loginErrorMessageTextMetrics.height
+                // no room of its own: the sentence sits on the fields' top edge and grows upward into the gap under
+                // the wordmark (three lines fit), so the fields are in the same place with or without a failure
+                // (a line's room that only appeared with the sentence moved them 18 px: 11-19's pictures)
+                height: 0
                 anchors {
                     bottom: emailField.top;
                     bottomMargin: hifi.dimensions.contentSpacing.y;
@@ -154,12 +161,19 @@ Item {
                 }
                 Text {
                     id: loginErrorMessage;
-                    color: "red";
+                    // the form's own text colour and weight: no red in front of visitors (ERROR-MESSAGES.md); it
+                    // reads as a failure because it is the one sentence here. Plain text only, as wide as the
+                    // fields, so a long sentence wraps under itself and never runs off the window
+                    textFormat: Text.PlainText
+                    color: "#f4f6f8";
+                    width: emailField.width
+                    wrapMode: Text.WordWrap
+                    anchors.bottom: parent.bottom
                     font.family: linkAccountBody.fontFamily
                     font.pixelSize: linkAccountBody.textFieldFontSize
-                    font.bold: linkAccountBody.fontBold
+                    font.bold: false
                     verticalAlignment: Text.AlignVCenter
-                    horizontalAlignment: Text.AlignHCenter
+                    horizontalAlignment: Text.AlignLeft
                     text: ""
                     visible: false
                 }
@@ -309,7 +323,7 @@ Item {
                 id: loginButton
                 width: passwordField.width
                 height: d.minHeightButton
-                text: qsTr("Log In")
+                text: qsTr("Sign In")
                 fontFamily: linkAccountBody.fontFamily
                 fontSize: linkAccountBody.fontSize
                 fontBold: linkAccountBody.fontBold
@@ -321,7 +335,7 @@ Item {
                     linkAccountBody.login();
                 }
             }
-            // making an account is on the website, in the browser. Right under Log In, so it shows wherever Log In does:
+            // making an account is on the website, in the browser. Right under Sign In, so it shows wherever Log In does:
             // a row of its own further down fell off the bottom of a short window (on the desktop the tablet's window,
             // where a world's sign-in request opens this, is taller than a 600 px app window; 10-30)
             HifiControlsUit.Button {
@@ -384,6 +398,12 @@ Item {
 
     Connections {
         target: loginDialog
+        // a sign-in this form had given up waiting for (LoggingInBody's limit) came through after all: on to the
+        // result, not left here under a "couldn't reach" line while signed in
+        function onHandleLoginCompleted() {
+            bodyLoader.setSource("LoggingInBody.qml", { "loginDialog": loginDialog, "root": root, "bodyLoader": bodyLoader,
+                "alreadySignedIn": true });
+        }
         function onFocusEnabled() {
             if (!linkAccountBody.lostFocus) {
                 Qt.callLater(function() {

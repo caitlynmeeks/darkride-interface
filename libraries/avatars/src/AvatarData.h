@@ -36,6 +36,7 @@
 
 #include <AvatarConstants.h>
 #include <JointData.h>
+#include <MessageLimits.h>
 #include <NLPacket.h>
 #include <Node.h>
 #include <NumericalConstants.h>
@@ -179,6 +180,11 @@ namespace AvatarSkeletonTrait {
         int parentIndex;
         QString jointName;
     };
+
+    /// Why this skeleton trait can't be read, or empty when it reads whole: the header inside the data, the joints and
+    /// the name table inside the data, and every joint's name inside the table as unpackSkeletonData reads it. The avatar
+    /// mixer checks what an app sends with it, and an app what a world's avatar mixer sends.
+    QString refusal(const QByteArray& data);
 }
 
 namespace AvatarDataPacket {
@@ -1871,6 +1877,7 @@ protected:
     // the additional flags' changes (markAdditionalFlagsChanged); the version the last packet built from them had, and
     // the version the last packet sent with them had (the sending thread's own)
     std::atomic<uint32_t> _additionalFlagsVersion { 1 };  // 1: a sender's first packet carries them
+    mutable std::atomic<quint64> _skeletonRefusedWarnedAt { 0 };  // unpackSkeletonData's warning, at most once a minute
     uint32_t _additionalFlagsVersionBuilt { 0 };
     uint32_t _additionalFlagsVersionSent { 0 };
 
@@ -1937,6 +1944,7 @@ protected:
 
     mutable ReadWriteLockable _avatarSkeletonDataLock;
     std::vector<AvatarSkeletonTrait::UnpackedJointData> _avatarSkeletonData;
+    mutable std::atomic<quint64> _skeletonTooLargeWarnedAt { 0 };  // packSkeletonData's warning, at most once a minute
 
     // used to transform any sensor into world space, including the _hmdSensorMat, or hand controllers.
     ThreadSafeValueCache<glm::mat4> _sensorToLocalMatrixCache { glm::mat4() };
@@ -2084,5 +2092,19 @@ const int FARGRAB_MOUSE_INDEX = 65526; // -10
 const int LOWEST_PSEUDO_JOINT_INDEX = 65526;
 
 const int MAX_NUM_AVATAR_GRABS = 6;
+
+// An honest set of traits at full size fits under the receivers' limits (a trait's header is under 64 bytes)
+static_assert(AvatarTraits::SET_AVATAR_TRAITS_BYTES >=
+              (1 + MAX_NUM_AVATAR_ENTITIES + MAX_NUM_AVATAR_GRABS) * (AvatarTraits::MAXIMUM_TRAIT_SIZE + 64),
+              "SetAvatarTraits limit under one avatar's full traits");
+static_assert(AvatarTraits::BULK_AVATAR_TRAITS_BYTES >=
+              2 * (1 + MAX_NUM_AVATAR_ENTITIES + MAX_NUM_AVATAR_GRABS) * (AvatarTraits::MAXIMUM_TRAIT_SIZE + 64),
+              "BulkAvatarTraits limit under twice one avatar's full traits");
+// One sender's budget at the avatar mixer holds two full sets in progress at once (the first, and an outfit swap behind
+// it), each with a message's overhead
+static_assert(AvatarTraits::SET_AVATAR_TRAITS_SENDER_BYTES >=
+              2 * ((1 + MAX_NUM_AVATAR_ENTITIES + MAX_NUM_AVATAR_GRABS) * (AvatarTraits::MAXIMUM_TRAIT_SIZE + 64) +
+                   message_limits::MESSAGE_OVERHEAD_BYTES),
+              "SetAvatarTraits sender budget under two full sets");
 
 #endif // hifi_AvatarData_h

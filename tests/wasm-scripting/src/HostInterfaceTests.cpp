@@ -102,6 +102,7 @@ struct Fixture {
     ObjectTable objects;
     ValueCodec codec { &objects };
     SignalRelay relay;
+    SignalRelay* sharedRelay { nullptr };   // another fixture's, as the instances of one engine share theirs
     std::unique_ptr<HostInterface> host;
     Probe probe;
     QStringList logged;
@@ -114,7 +115,7 @@ struct Fixture {
             return false;
         }
         instance = std::make_unique<WasmInstance>(module);
-        host = std::make_unique<HostInterface>(*instance, objects, codec, relay);
+        host = std::make_unique<HostInterface>(*instance, objects, codec, sharedRelay ? *sharedRelay : relay);
         host->setLogger([this](int level, const QString& text) { logged.append(QString("%1:%2").arg(level).arg(text)); });
         host->setFailureHandler([this](const QString& entry, const QString& failure) { failures.append(entry + ": " + failure); });
         host->install();
@@ -447,6 +448,48 @@ void HostInterfaceTests::testSignals() {
     QCOMPARE(f.host->statistics().signalsDelivered, uint64_t(2));
 }
 
+void HostInterfaceTests::testConnectionsAreAnInstancesOwn() {
+    // two instances on one relay, as an engine's instances are: each ends and disconnects its own connections only
+    Fixture first;
+    QString error;
+    QVERIFY2(first.start(error), qPrintable(error));
+    const int32_t firstProbe = first.probeHandle();
+    const int32_t firstConnection = first.connect(firstProbe, "countChanged");
+    QVERIFY(firstConnection > 0);
+    {
+        Fixture second;
+        second.sharedRelay = &first.relay;
+        QVERIFY2(second.start(error), qPrintable(error));
+        const int32_t secondProbe = second.probeHandle();
+        const int32_t secondConnection = second.connect(secondProbe, "countChanged");
+        QVERIFY(secondConnection > 0);
+        QVERIFY(secondConnection != firstConnection);
+        QCOMPARE(first.relay.connectionCount(), 2);
+        // the other instance's connection, by its number: not this instance's to end
+        std::vector<WasmValue> results;
+        QVERIFY(second.instance->call("disconnect", { firstConnection }, results, error));
+        QVERIFY(!second.host->disconnect(firstConnection));
+        QCOMPARE(first.relay.connectionCount(), 2);
+        first.probe.setCount(1);
+        QCOMPARE(first.i32("events"), 1);
+        // control: its own
+        second.probe.setCount(1);
+        QCOMPARE(second.i32("events"), 1);
+        QVERIFY(second.host->disconnect(secondConnection));
+        QVERIFY(!second.host->disconnect(secondConnection));
+        QCOMPARE(first.relay.connectionCount(), 1);
+        second.probe.setCount(2);
+        QCOMPARE(second.i32("events"), 1);
+        QVERIFY(second.connect(secondProbe, "countChanged") > 0);
+        QCOMPARE(first.relay.connectionCount(), 2);
+    }
+    // the second instance is gone with its connection; the first's still delivers
+    QCOMPARE(first.relay.connectionCount(), 1);
+    first.probe.setCount(2);
+    QCOMPARE(first.i32("events"), 2);
+    QCOMPARE(first.i32("last_id"), firstConnection);
+}
+
 void HostInterfaceTests::testCallbacksAndFailures() {
     Fixture f;
     QString error;
@@ -549,6 +592,25 @@ void HostInterfaceTests::testCheckedDeliveries() {
     QVERIFY(f.connect(probe, "positionChanged(glm::vec3)") > 0);
     f.probe.setPosition(glm::vec3(13.0f));
     QCOMPARE(f.i32("events"), 3);
+    // a checked signal the gate delivers bare: it arrives, without its arguments; one it holds back still doesn't
+    gate.deliversBare = [](const QMetaObject*, const QByteArray& name) { return name == "countChanged"; };
+    f.host->setMemberGate(gate);
+    QVERIFY(f.instance->call("disconnect", { bySignature }, results, error));
+    QVERIFY(f.connect(probe, "countChanged") > 0);
+    f.probe.setCount(6);
+    QCOMPARE(f.i32("events"), 4);
+    QCOMPARE(f.lastArguments().toList(), QVariantList {});
+    f.probe.setCount(13);
+    QCOMPARE(f.i32("events"), 4);
+    // a read the gate answers itself, and one it leaves to the object
+    gate.deniesPropertyRead = [](const QMetaObject*, const QByteArray&) { return false; };
+    gate.readsInstead = [](QObject*, const QMetaObject*, const QByteArray& name, QVariant& value) {
+        value = 99;
+        return name == "count";
+    };
+    f.host->setMemberGate(gate);
+    QCOMPARE(f.get(probe, "count"), QVariant(99));
+    QCOMPARE(f.get(probe, "label"), QVariant(f.probe.label()));
 }
 
 void HostInterfaceTests::testCallNote() {
@@ -593,6 +655,44 @@ void HostInterfaceTests::testCallNote() {
     QCOMPARE(gated.call(gatedProbe, "echo", { "text" }), QVariant("text"));
     QCOMPARE(noted.size(), 2);
     QCOMPARE(noted[1].method, QByteArray("echo"));
+}
+
+void HostInterfaceTests::testCallingHost() {
+    // what a call runs can ask which host's script is calling: that host for the call's own length, an inner call's
+    // host while it runs and the outer one's after it, none outside a call
+    Fixture outer;
+    Fixture inner;
+    QString error;
+    QVERIFY2(outer.start(error), qPrintable(error));
+    QVERIFY2(inner.start(error), qPrintable(error));
+    const int32_t outerProbe = outer.probeHandle();
+    const int32_t innerProbe = inner.probeHandle();
+    QVERIFY(!HostInterface::calling());
+    QVector<HostInterface*> seen;
+    inner.probe.onPoke = [&] { seen.append(HostInterface::calling()); };
+    outer.probe.onPoke = [&] {
+        seen.append(HostInterface::calling());
+        inner.call(innerProbe, "poke", {});
+        seen.append(HostInterface::calling());
+    };
+    outer.call(outerProbe, "poke", {});
+    QCOMPARE(seen.size(), 3);
+    QCOMPARE(seen[0], outer.host.get());
+    QCOMPARE(seen[1], inner.host.get());
+    QCOMPARE(seen[2], outer.host.get());
+    QVERIFY(!HostInterface::calling());
+    // a property read, a write and a signal connection are marked as a call is
+    seen.clear();
+    outer.probe.onRead = [&] { seen.append(HostInterface::calling()); };
+    outer.host->get(outerProbe, "count", error);
+    QVERIFY(outer.host->set(outerProbe, "count", 3, error));
+    QCOMPARE(seen.size(), 2);
+    QCOMPARE(seen[0], outer.host.get());
+    QCOMPARE(seen[1], outer.host.get());
+    QVERIFY(!HostInterface::calling());
+    // a call that fails leaves none behind either
+    QVERIFY(HostInterface::isErrorRecord(outer.call(outerProbe, "noSuchMethod", {})));
+    QVERIFY(!HostInterface::calling());
 }
 
 void HostInterfaceTests::testMemberGate() {
@@ -713,6 +813,34 @@ void HostInterfaceTests::testWorldLeft() {
         QVERIFY(f.connect(probe, "countChanged") != 0);
     }
     Q_UNUSED(self);
+}
+
+// A script asks the application to quit from its own thread: the call returns at once, the quit runs on the object's
+// thread, and asking again does nothing. Any other method of the object runs where the script called it.
+void HostInterfaceTests::testAQuitIsDeliveredOnItsObjectsThreadOnce() {
+    Fixture f;
+    QString error;
+    QVERIFY2(f.start(error), qPrintable(error));
+    TestScriptingInterface test;
+    QThread objectsThread;
+    test.moveToThread(&objectsThread);
+    f.objects.registerGlobal("Test", &test);
+    const int32_t testHandle = f.objects.global("Test");
+
+    // the object's thread isn't serving calls yet: both calls return all the same, and nothing has run
+    QVERIFY(!HostInterface::isErrorRecord(f.call(testHandle, "quit", {})));
+    QVERIFY(!HostInterface::isErrorRecord(f.call(testHandle, "quit", {})));
+    QCOMPARE(test.quits.load(), 0);
+    f.call(testHandle, "other", {});
+    QCOMPARE(test.others.load(), 1);  // run here, on the caller's thread, as every other call is
+
+    objectsThread.start();
+    QTRY_COMPARE(test.quits.load(), 1);
+    QVERIFY(test.onObjectsThread.load());
+    f.call(testHandle, "quit", {});
+    objectsThread.quit();
+    QVERIFY(objectsThread.wait());
+    QCOMPARE(test.quits.load(), 1);  // asked three times, run once
 }
 
 void HostInterfaceTests::testDeliveryCost() {

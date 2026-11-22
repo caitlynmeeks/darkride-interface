@@ -36,14 +36,20 @@ bool SnapshotRequests::take(std::queue<Operator>& snapshotOperators) {
 void SnapshotRequests::takeSnapshot(bool notify, bool includeAnimated, float aspectRatio, const QString& filename) {
     add(std::make_tuple([notify, includeAnimated, aspectRatio, filename](const QImage& snapshot) {
         qApp->postLambdaEvent([snapshot, notify, includeAnimated, aspectRatio, filename] {
-            QString path = DependencyManager::get<Snapshot>()->saveSnapshot(snapshot, filename, TestScriptingInterface::getInstance()->getTestResultsLocation());
+            snapshotwords::Failure why = snapshotwords::Failure::None;
+            QString path = DependencyManager::get<Snapshot>()->saveSnapshot(snapshot, filename, TestScriptingInterface::getInstance()->getTestResultsLocation(), &why);
 
+            if (path.isEmpty()) {
+                // no snapshot: the person is told why, and whoever waits for it hears stillSnapshotTaken with no
+                // path (an animated one too: nothing is recorded after a still that failed)
+                Snapshot::sayFailed(why);
+                emit DependencyManager::get<WindowScriptingInterface>()->stillSnapshotTaken(QString(), notify);
+                return;
+            }
             // If we're not doing an animated snapshot as well...
             if (!includeAnimated) {
-                if (!path.isEmpty()) {
-                    // Tell the dependency manager that the capture of the still snapshot has taken place.
-                    emit DependencyManager::get<WindowScriptingInterface>()->stillSnapshotTaken(path, notify);
-                }
+                // Tell the dependency manager that the capture of the still snapshot has taken place.
+                emit DependencyManager::get<WindowScriptingInterface>()->stillSnapshotTaken(path, notify);
             } else if (!SnapshotAnimated::isAlreadyTakingSnapshotAnimated()) {
                 // Get an animated GIF snapshot and save it
                 SnapshotAnimated::saveSnapshotAnimated(path, aspectRatio, DependencyManager::get<WindowScriptingInterface>());
@@ -55,7 +61,13 @@ void SnapshotRequests::takeSnapshot(bool notify, bool includeAnimated, float asp
 void SnapshotRequests::takeSecondaryCameraSnapshot(const bool& notify, const QString& filename) {
     add(std::make_tuple([notify, filename](const QImage& snapshot) {
         qApp->postLambdaEvent([snapshot, notify, filename] {
-            QString snapshotPath = DependencyManager::get<Snapshot>()->saveSnapshot(snapshot, filename, TestScriptingInterface::getInstance()->getTestResultsLocation());
+            snapshotwords::Failure why = snapshotwords::Failure::None;
+            QString snapshotPath = DependencyManager::get<Snapshot>()->saveSnapshot(snapshot, filename, TestScriptingInterface::getInstance()->getTestResultsLocation(), &why);
+            // a second camera with no picture where the graphics in use give it none: "not available", not "try again"
+            if (why == snapshotwords::Failure::NoPicture && !Snapshot::secondCameraHasPictures()) {
+                why = snapshotwords::Failure::NoSecondCamera;
+            }
+            Snapshot::sayFailed(why);
 
             emit DependencyManager::get<WindowScriptingInterface>()->stillSnapshotTaken(snapshotPath, notify);
         });

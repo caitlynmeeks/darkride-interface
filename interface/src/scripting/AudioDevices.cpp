@@ -68,6 +68,10 @@ static QString getTargetDevice(bool hmd, QAudio::Mode mode) {
     return deviceName;
 }
 
+QString scripting::savedAudioDeviceName(bool contextIsHMD, QAudio::Mode mode) {
+    return getTargetDevice(contextIsHMD, mode);
+}
+
 static void checkHmdDefaultsChange(QAudio::Mode mode) {
     QString name;
     foreach(DisplayPluginPointer displayPlugin, PluginManager::getInstance()->getAllDisplayPlugins()) {
@@ -134,18 +138,9 @@ AudioDeviceList::AudioDeviceList(QAudio::Mode mode) : _mode(mode) {
 }
 
 AudioDeviceList::~AudioDeviceList() {
-    //save all selected devices
-    auto& settingHMD = getSetting(true, _mode);
-    auto& settingDesktop = getSetting(false, _mode);
-    // store the selected device
-    foreach(std::shared_ptr<AudioDevice> adevice, _devices) {
-        if (adevice->selectedDesktop) {
-            settingDesktop.set(adevice->info.deviceName());
-        }
-        if (adevice->selectedHMD) {
-            settingHMD.set(adevice->info.deviceName());
-        }
-    }
+    // nothing saved here: the person's choice is saved when they make it (AudioDevices::onDeviceSelected). Saving the
+    // device in use at quit wrote a fallback over it (#247: saved headphones missing at start, the speakers saved at
+    // quit, so the headphones were never used again)
 }
 
 QVariant AudioDeviceList::data(const QModelIndex& index, int role) const {
@@ -456,7 +451,9 @@ void AudioDevices::onDeviceSelected(QAudio::Mode mode, const HifiAudioDeviceInfo
 
 void AudioDevices::onDeviceChanged(QAudio::Mode mode, const HifiAudioDeviceInfo& device) {
     if (mode == QAudio::AudioInput) {
-        if (_requestedInputDevice == device) {
+        // an empty request never matches: the dummy input (a missing saved microphone) is a null device too, and
+        // matching it saved an empty name over the person's choice (security, #247)
+        if (!_requestedInputDevice.getDevice().isNull() && _requestedInputDevice == device) {
             onDeviceSelected(QAudio::AudioInput, device,
                              _contextIsHMD ? _inputs._selectedHMDDevice : _inputs._selectedDesktopDevice,
                              _contextIsHMD);
@@ -464,7 +461,8 @@ void AudioDevices::onDeviceChanged(QAudio::Mode mode, const HifiAudioDeviceInfo&
         }
         _inputs.onDeviceChanged(device, _contextIsHMD);
     } else { // if (mode == QAudio::AudioOutput)
-        if (_requestedOutputDevice == device) {
+        // an empty request never matches (as for the input: a null device must never save an empty name)
+        if (!_requestedOutputDevice.getDevice().isNull() && _requestedOutputDevice == device) {
             onDeviceSelected(QAudio::AudioOutput, device,
                              _contextIsHMD ? _outputs._selectedHMDDevice : _outputs._selectedDesktopDevice,
                              _contextIsHMD);
@@ -493,32 +491,43 @@ void AudioDevices::onDevicesChanged(QAudio::Mode mode, const QList<HifiAudioDevi
 
         static std::once_flag onceAfterInputDevicesChanged;
         std::call_once(onceAfterInputDevicesChanged, [&] { // we only want 'selectedDevicePlugged' signal to be handled after initial list of input devices was populated
-            connect(&_inputs, &AudioDeviceList::selectedDevicePlugged, this, &AudioDevices::chooseInputDevice);
+            // the app's own switch: not saved as the person's choice
+            connect(&_inputs, &AudioDeviceList::selectedDevicePlugged, this, [this](const HifiAudioDeviceInfo& device, bool isHMD) {
+                chooseInputDevice(device, isHMD, false);
+            });
         });
     } else { // if (mode == QAudio::AudioOutput)
         _outputs.onDevicesChanged(mode, devices);
 
         static std::once_flag onceAfterOutputDevicesChanged;
         std::call_once(onceAfterOutputDevicesChanged, [&] { // we only want 'selectedDevicePlugged' signal to be handled after initial list of output devices was populated
-            connect(&_outputs, &AudioDeviceList::selectedDevicePlugged, this, &AudioDevices::chooseOutputDevice);
+            // the app's own switch: not saved as the person's choice
+            connect(&_outputs, &AudioDeviceList::selectedDevicePlugged, this, [this](const HifiAudioDeviceInfo& device, bool isHMD) {
+                chooseOutputDevice(device, isHMD, false);
+            });
         });
     }
 }
 
 
-void AudioDevices::chooseInputDevice(const HifiAudioDeviceInfo& device, bool isHMD) {
+void AudioDevices::chooseInputDevice(const HifiAudioDeviceInfo& device, bool isHMD, bool personsChoice) {
     //check if current context equals device to change
     if (_contextIsHMD == isHMD) {
         auto client = DependencyManager::get<AudioClient>().data();
-        _requestedInputDevice = device;
+        // only the person's request is saved when it opens (onDeviceChanged); the app's own switch leaves it alone
+        if (personsChoice) {
+            _requestedInputDevice = device;
+        }
         QMetaObject::invokeMethod(client, "switchAudioDevice",
                                   Q_ARG(QAudio::Mode, QAudio::AudioInput),
                                   Q_ARG(const HifiAudioDeviceInfo&, device));
     } else {
-        //context is different. just save device in settings
-        onDeviceSelected(QAudio::AudioInput, device,
-                         isHMD ? _inputs._selectedHMDDevice : _inputs._selectedDesktopDevice,
-                         isHMD);
+        //context is different. just save device in settings (the person's choice only)
+        if (personsChoice) {
+            onDeviceSelected(QAudio::AudioInput, device,
+                             isHMD ? _inputs._selectedHMDDevice : _inputs._selectedDesktopDevice,
+                             isHMD);
+        }
         _inputs.onDeviceChanged(device, isHMD);
     }
 }
@@ -537,19 +546,24 @@ void AudioDevices::chooseInputDevice(const HifiAudioDeviceInfo& device, bool isH
 //}
 
 
-void AudioDevices::chooseOutputDevice(const HifiAudioDeviceInfo& device, bool isHMD) {
+void AudioDevices::chooseOutputDevice(const HifiAudioDeviceInfo& device, bool isHMD, bool personsChoice) {
     //check if current context equals device to change
     if (_contextIsHMD == isHMD) {
         auto client = DependencyManager::get<AudioClient>().data();
-        _requestedOutputDevice = device;
+        // only the person's request is saved when it opens (onDeviceChanged); the app's own switch leaves it alone
+        if (personsChoice) {
+            _requestedOutputDevice = device;
+        }
         QMetaObject::invokeMethod(client, "switchAudioDevice",
                                   Q_ARG(QAudio::Mode, QAudio::AudioOutput),
                                   Q_ARG(const HifiAudioDeviceInfo&, device));
     } else {
-        //context is different. just save device in settings
-        onDeviceSelected(QAudio::AudioOutput, device,
-                         isHMD ? _outputs._selectedHMDDevice : _outputs._selectedDesktopDevice,
-                         isHMD);
+        //context is different. just save device in settings (the person's choice only)
+        if (personsChoice) {
+            onDeviceSelected(QAudio::AudioOutput, device,
+                             isHMD ? _outputs._selectedHMDDevice : _outputs._selectedDesktopDevice,
+                             isHMD);
+        }
         _outputs.onDeviceChanged(device, isHMD);
     }
 }

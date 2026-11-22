@@ -58,6 +58,9 @@ public:
     virtual void terminating() override;
 
 public slots:
+    /// The node is gone: its count goes. Its packets still waiting in the queue go too only when the subclass asked
+    /// for that (setDropsGoneNodesPackets); by default they are processed as before (a server applies what a node
+    /// sent before it went). A batch already taken out of the queue for processing is not reached here either way.
     void nodeKilled(SharedNodePointer node);
 
 protected:
@@ -65,6 +68,20 @@ protected:
     /// \param SharedNodePointer& sendingNode the node that sent this packet
     /// \param QByteArray& the packet to be processed
     virtual void processPacket(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode) = 0;
+
+    /// A number a subclass takes as each packet is queued, on the thread that receives it, handed back with the packet
+    /// to processStampedPacket. 0 by default (unused).
+    virtual quint64 stampOnReceipt() const { return 0; }
+
+    /// Processes a packet with the stamp it was queued with. Default: processPacket, the stamp unused.
+    virtual void processStampedPacket(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode,
+                                      quint64 stamp) {
+        Q_UNUSED(stamp);
+        processPacket(message, sendingNode);
+    }
+
+    /// Whether nodeKilled also throws away the gone node's packets still waiting in the queue. Off by default.
+    void setDropsGoneNodesPackets(bool drops) { _dropsGoneNodesPackets = drops; }
 
     /// Implements generic processing behavior for this thread.
     virtual bool process() override;
@@ -82,8 +99,14 @@ protected:
     virtual void postProcess() { }
 
 protected:
-    std::list<NodeSharedReceivedMessagePair> _packets;
+    struct QueuedPacket {
+        SharedNodePointer node;
+        QSharedPointer<ReceivedMessage> message;
+        quint64 stamp { 0 };  // stampOnReceipt() when it was queued
+    };
+    std::list<QueuedPacket> _packets;
     QHash<QUuid, int> _nodePacketCounts;
+    bool _dropsGoneNodesPackets { false };  // set before the thread starts
 
     QWaitCondition _hasPackets;
     QMutex _waitingOnPacketsMutex;

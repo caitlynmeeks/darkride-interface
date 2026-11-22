@@ -36,6 +36,7 @@
 #include <SettingHandle.h>
 #include <Application.h>
 #include <OffscreenUi.h>
+#include <PathUtils.h>
 #include <avatar/AvatarManager.h>
 #include <EntityItemID.h>
 #include <EntityTree.h>
@@ -217,10 +218,11 @@ void AvatarBookmarks::updateAvatarEntities(const QVariantList &avatarEntities) {
             if (propertiesItr != avatarEntityVariantMap.end()) {
                 EntityItemID id = idItr.value().toUuid();
                 newAvatarEntities.insert(id);
-                myAvatar->updateAvatarEntity(
-                    id, 
-                    propertiesItr.value().toJsonDocument().toJson(QJsonDocument::Compact)
-                );
+                // the properties come from a script or a bookmark as a map; a JSON document is taken as it is
+                const QVariant& properties = propertiesItr.value();
+                const QJsonDocument propertiesDocument = properties.userType() == QMetaType::QJsonDocument
+                    ? properties.toJsonDocument() : QJsonDocument::fromVariant(properties);
+                myAvatar->updateAvatarEntity(id, propertiesDocument.toJson(QJsonDocument::Compact));
             }
         }
     }
@@ -439,7 +441,7 @@ void AvatarBookmarks::useStableLinks() {
 
 void AvatarBookmarks::readFromFile() {
     // migrate old avatarbookmarks.json, used to be in 'local' folder on windows
-    QString oldConfigPath = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/" + AVATARBOOKMARKS_FILENAME;
+    QString oldConfigPath = PathUtils::getAppLocalDataPath() + AVATARBOOKMARKS_FILENAME;
     QFile oldConfig(oldConfigPath);
 
     // I imagine that in a year from now, this code for migrating (as well as the two lines above)

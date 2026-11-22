@@ -33,6 +33,7 @@
 #include <PerfStat.h>
 #include <PathUtils.h>
 #include <Gzip.h>
+#include <MessageLimits.h>
 
 #include "OctreeLogging.h"
 #include "OctreeUtils.h"
@@ -66,7 +67,12 @@ void OctreePersistThread::start() {
     cleanupOldReplacementBackups();
 
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
-    packetReceiver.registerListener(PacketType::OctreeDataFileReply, this, "handleOctreeDataFileReply");
+    // the world file comes from the domain server's own address only, judged at its first part; the handler
+    // checks it again whole
+    packetReceiver.registerListener(PacketType::OctreeDataFileReply, this, "handleOctreeDataFileReply", false,
+                                    MessageLimit::fromAddress([] {
+        return DependencyManager::get<NodeList>()->getDomainHandler().getSockAddr();
+    }, message_limits::WORLD_FILE_BYTES));
 
     auto nodeList = DependencyManager::get<NodeList>();
     const DomainHandler& domainHandler = nodeList->getDomainHandler();
@@ -100,10 +106,28 @@ void OctreePersistThread::start() {
     }
 
     qCDebug(octree) << "Sending OctreeDataFileRequest to DS";
-    nodeList->sendPacket(std::move(packet), domainHandler.getSockAddr());
+    _dataFileRequestedFrom = domainHandler.getSockAddr();
+    nodeList->sendPacket(std::move(packet), _dataFileRequestedFrom);
+}
+
+static void logDataFileReplyRefused() {
+    static int refused = 0;
+    ++refused;
+    if (refused <= 10 || refused % 1000 == 0) {
+        qCWarning(octree) << "Ignored an OctreeDataFileReply that didn't come from the domain server this entity server"
+                          << "asked (" << refused << "so far)";
+    }
 }
 
 void OctreePersistThread::handleOctreeDataFileReply(QSharedPointer<ReceivedMessage> message) {
+    // the world comes only from the address start() sent its request to (the domain server's, IP and port, as it was
+    // then). A message's parts are put together per sender address, so that address is every part's. Any other reply
+    // is ignored before it touches the file or the tree; the domain server's own reply is still taken when it comes
+    if (_dataFileRequestedFrom.isNull() || message->getSenderSockAddr() != _dataFileRequestedFrom) {
+        logDataFileReplyRefused();
+        return;
+    }
+
     if (_initialLoadComplete) {
         qCWarning(octree) << "Received OctreeDataFileReply after initial load had completed";
         return;
@@ -334,6 +358,28 @@ void OctreePersistThread::sendLatestEntityDataToDS() {
 
     QByteArray data;
     if (_tree->toJSON(&data, nullptr, true)) {
+        // Past the size a world can be, the domain server would refuse it: it isn't sent, so the domain's copy and its
+        // backups stay at the last save that fit, and the domain's admin pages say so (OctreeServer's stats). This
+        // server's own file keeps every save.
+        if (data.size() > message_limits::WORLD_FILE_BYTES) {
+            static const auto REFUSED_SAVE_LINE_INTERVAL = std::chrono::minutes(10);
+            auto now = std::chrono::steady_clock::now();
+            if (_refusedSaveBytes == 0 || now - _lastRefusedSaveLine >= REFUSED_SAVE_LINE_INTERVAL) {
+                _lastRefusedSaveLine = now;
+                qCWarning(octree) << "The world file is" << data.size() << "bytes gzipped, over the"
+                                  << message_limits::WORLD_FILE_BYTES << "bytes a world can be: it isn't sent to the"
+                                  << "domain server, so its backups stop at the last save that fit."
+                                  << "Make the world smaller to back it up again.";
+            }
+            _refusedSaveBytes = data.size();
+            _refusedSaveAt = QDateTime::currentMSecsSinceEpoch();
+            return;
+        }
+        if (_refusedSaveBytes != 0) {
+            qCInfo(octree) << "The world file fits again (" << data.size() << "bytes gzipped): backed up again";
+            _refusedSaveBytes = 0;
+            _refusedSaveAt = 0;
+        }
         auto message = NLPacketList::create(PacketType::OctreeDataPersist, QByteArray(), true, true);
         message->write(data);
         nodeList->sendPacketList(std::move(message), domainHandler.getSockAddr());

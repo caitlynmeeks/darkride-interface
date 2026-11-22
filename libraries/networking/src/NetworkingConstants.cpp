@@ -32,11 +32,17 @@ namespace NetworkingConstants {
             url.port() == metaverse.port() && url.host().compare(METAVERSE_FILES_HOST(), Qt::CaseInsensitive) == 0;
     }
 
-    bool isOurContentHost(const QUrl& url) {
-        if (isMetaverseFilesHost(url)) {
-            return true;
-        }
+    // https on its default port, no user name, exactly this host
+    static bool isHttpsHost(const QUrl& url, const QString& host) {
         return url.isValid() && url.userInfo().isEmpty() && url.scheme().compare("https", Qt::CaseInsensitive) == 0 &&
-            (url.port() == -1 || url.port() == 443) && url.host().compare(CDN_HOST, Qt::CaseInsensitive) == 0;
+            (url.port() == -1 || url.port() == 443) && url.host().compare(host, Qt::CaseInsensitive) == 0;
+    }
+
+    bool isBuildersContentHost(const QUrl& url) {
+        return isHttpsHost(url, BUILDERS_CONTENT_HOST);
+    }
+
+    bool isOurContentHost(const QUrl& url) {
+        return isMetaverseFilesHost(url) || isHttpsHost(url, CDN_HOST) || isBuildersContentHost(url);
     }
 }

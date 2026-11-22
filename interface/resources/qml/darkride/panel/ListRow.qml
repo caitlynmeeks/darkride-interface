@@ -212,7 +212,7 @@ Item {
                     text: row.label
                     textFormat: Text.PlainText
                     color: row.action ? (row.destructive ? Theme.destructive : Theme.tint) : Theme.text
-                    opacity: row.enabled ? 1 : 0.4
+                    opacity: row.enabled ? 1 : Theme.dimmed   // the label only: a reason under it stays readable
                     font.pixelSize: row.large ? Theme.headlineSize : Theme.bodySize
                     font.bold: row.large
                     wrapMode: row.wrapLabel ? Text.Wrap : Text.NoWrap

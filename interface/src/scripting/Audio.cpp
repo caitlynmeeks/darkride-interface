@@ -43,6 +43,11 @@ Audio::Audio() : _devices(_contextIsHMD) {
     connect(client, &AudioClient::warnWhenMutedChanged, this, &Audio::enableWarnWhenMuted);
     connect(client, &AudioClient::acousticEchoCancellationChanged, this, &Audio::enableAcousticEchoCancellation);
     connect(client, &AudioClient::inputLoudnessChanged, this, &Audio::onInputLoudnessChanged);
+    // the gate's state as a property, so a page that loads after the last open or close still reads it (the mic pill:
+    // in a quiet room the gate may close once, before the page is there, and stay closed); connected before the read
+    connect(client, &AudioClient::noiseGateOpened, this, [this] { setNoiseGateOpen(true); });
+    connect(client, &AudioClient::noiseGateClosed, this, [this] { setNoiseGateOpen(false); });
+    setNoiseGateOpen(client->getNoiseGateOpen());
     connect(client, &AudioClient::inputVolumeChanged, this, &Audio::setInputVolume);
     connect(this, &Audio::contextChanged, &_devices, &AudioDevices::onContextChanged);
     connect(this, &Audio::pushingToTalkChanged, this, &Audio::handlePushedToTalk);
@@ -50,6 +55,10 @@ Audio::Audio() : _devices(_contextIsHMD) {
     enableWarnWhenMuted(enableWarnWhenMutedSetting.get());
     enableAcousticEchoCancellation(enableAcousticEchoCancellationSetting.get());
     onContextChanged();
+    // a recording's sound going out from your avatar (the mic button shows it, even when muted); the client's signal
+    // comes from the audio thread and lands here on this thread; connected before the read, for a page loaded later
+    connect(client, &AudioClient::sendingRecordedAudioChanged, this, &Audio::setPlayingRecording);
+    setPlayingRecording(client->getSendingRecordedAudio());
 }
 
 bool Audio::startRecording(const QString& filepath) {
@@ -367,6 +376,25 @@ bool Audio::isClipping() const {
     });
 }
 
+bool Audio::isNoiseGateOpen() const {
+    return resultWithReadLock<bool>([&] {
+        return _noiseGateOpen;
+    });
+}
+
+void Audio::setNoiseGateOpen(bool open) {
+    bool changed = resultWithWriteLock<bool>([&] {
+        if (_noiseGateOpen == open) {
+            return false;
+        }
+        _noiseGateOpen = open;
+        return true;
+    });
+    if (changed) {
+        emit noiseGateOpenChanged(open);
+    }
+}
+
 void Audio::onInputLoudnessChanged(float loudness, bool isClipping) {
     float level = loudnessToLevel(loudness);
     bool levelChanged = false;
@@ -443,13 +471,13 @@ void Audio::handlePushedToTalk(bool enabled) {
 
 void Audio::setInputDevice(const HifiAudioDeviceInfo& device, bool isHMD) {
     withWriteLock([&] {
-        _devices.chooseInputDevice(device, isHMD);
+        _devices.chooseInputDevice(device, isHMD, true);
     });
 }
 
 void Audio::setOutputDevice(const HifiAudioDeviceInfo& device, bool isHMD) {
     withWriteLock([&] {
-        _devices.chooseOutputDevice(device, isHMD);
+        _devices.chooseOutputDevice(device, isHMD, true);
     });
 }
 
@@ -590,4 +618,23 @@ void Audio::setPushingToTalkOutputGainDesktop(float gain) {
 
 float Audio::getPushingToTalkOutputGainDesktop() {
     return resultWithReadLock<float>([&] { return _pttOutputGainDesktop; });
+}
+
+bool Audio::isPlayingRecording() const {
+    return resultWithReadLock<bool>([&] {
+        return _playingRecording;
+    });
+}
+
+void Audio::setPlayingRecording(bool playing) {
+    bool changed = resultWithWriteLock<bool>([&] {
+        if (_playingRecording == playing) {
+            return false;
+        }
+        _playingRecording = playing;
+        return true;
+    });
+    if (changed) {
+        emit playingRecordingChanged(playing);
+    }
 }

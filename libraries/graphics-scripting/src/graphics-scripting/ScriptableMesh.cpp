@@ -16,6 +16,7 @@
 #include <graphics/GpuHelpers.h>
 #include <graphics/Geometry.h>
 #include <RegisteredMetaTypes.h>
+#include <ModelScriptingInterface.h>
 
 #include "Forward.h"
 #include "ScriptableMeshPart.h"
@@ -107,6 +108,18 @@ QVariantMap scriptable::ScriptableMesh::getVertexAttributes(glm::uint32 vertexIn
         return QVariantMap();
     }
     return buffer_helpers::mesh::getVertexAttributes(getMeshPointer(), vertexIndex).toMap();
+}
+
+bool scriptable::ScriptableMesh::partInRange(glm::uint32 firstIndex, glm::uint32 numIndices, glm::uint32 baseVertex) const {
+    return ModelScriptingInterface::meshPartInRange(getMeshPointer(), firstIndex, numIndices, baseVertex);
+}
+
+bool scriptable::ScriptableMesh::partsInRange() const {
+    return ModelScriptingInterface::meshPartsInRange(getMeshPointer());
+}
+
+bool scriptable::ScriptableMesh::boundsReadable() const {
+    return partsInRange() && ModelScriptingInterface::meshIndicesAre32Bit(getMeshPointer());
 }
 
 bool scriptable::ScriptableMesh::setVertexAttributes(glm::uint32 vertexIndex, const QVariantMap& attributes) {
@@ -211,7 +224,8 @@ glm::uint32 scriptable::ScriptableMesh::fillAttribute(const QString& attributeNa
 
 QVariantMap scriptable::ScriptableMesh::getMeshExtents() const {
     auto mesh = getMeshPointer();
-    auto box = mesh ? mesh->evalPartsBound(0, (int)mesh->getNumParts()) : AABox();
+    // the bounds are read through the parts' indices: only for parts that stay inside the mesh's buffers
+    auto box = (mesh && boundsReadable()) ? mesh->evalPartsBound(0, (int)mesh->getNumParts()) : AABox();
     return scriptable::toVariant(box).toMap();
 }
 
@@ -260,8 +274,9 @@ bool scriptable::ScriptableMesh::isValidIndex(glm::uint32 vertexIndex, const QSt
     if (!isValid()) {
         return false;
     }
-    const auto last = getNumVertices() - 1;
-    if (vertexIndex > last) {
+    const auto numVertices = getNumVertices();
+    const auto last = numVertices - 1;
+    if (numVertices == 0 || vertexIndex > last) {
                     scriptable::reportError(QString("vertexIndex=%1 out of range (firstVertexIndex=%2, lastVertexIndex=%3)").arg(vertexIndex).arg(0).arg(last));
         return false;
     }

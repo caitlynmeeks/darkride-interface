@@ -31,6 +31,25 @@ class TabletProxy : public QObject {
     Q_OBJECT
 };
 
+// the app's statistics object, by name (the test does not link the app): the one property a world may not read, and
+// one it may
+class Stats : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QStringList downloadUrls READ downloadUrls CONSTANT)
+    Q_PROPERTY(int downloads READ downloads CONSTANT)
+public:
+    QStringList downloadUrls() const { return {}; }
+    int downloads() const { return 0; }
+};
+
+// the app's chat object, by name (the test does not link the app): the signal a world's script hears public lines on
+class ChatScriptingInterface : public QObject {
+    Q_OBJECT
+signals:
+    void messageReceived(QVariantMap data, QUuid senderID);
+    void messageSent(QString message);
+};
+
 class SelectionScriptingInterface : public QObject {
     Q_OBJECT
 };
@@ -45,6 +64,7 @@ private slots:
     void initTestCase();
     void testClaims();
     void testClientEngineIgnoresClaims();
+    void testAModuleNamesNoOrigin();
     void testInclude();
     void testRequire();
     void testFetch();
@@ -66,6 +86,8 @@ private slots:
     void testSelectionChangesOnlyForTheirWorld();
     void testAnimationOverridesAreNotedWithTheirWorld();
     void testAvatarMenuParametersAreNotAWorlds();
+    void testReadsNotForWorlds();
+    void testWorldReadsItsOwnAddress();
     void testWorldScriptStartsNoScript();
     void testWorldScriptKeepsTheScriptLog();
     void testServerEnginesAreRuled();
@@ -74,6 +96,7 @@ private slots:
     void testLanWorlds();
     void testWorldScriptReadsNoFiles();
     void testStrictWinsOverTheAllowList();
+    void testAnEntityScriptsErrorTextIsKeptShort();
 
 private:
     QTemporaryDir _dir;

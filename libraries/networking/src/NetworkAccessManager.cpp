@@ -72,24 +72,52 @@ LockedNetworkCache::~LockedNetworkCache() {
     }
 }
 
+// An address being written (prepare() done, insert() or remove() not yet) is a miss for every read, whichever manager
+// asks, as prepare() already keeps one write per address: the disk cache is read for it again once the write is in.
+// Only under diskCacheMutex.
+static bool isBeingWritten(const QUrl& url) {
+    return writesInProgress().contains(url);
+}
+
 QNetworkCacheMetaData LockedNetworkCache::metaData(const QUrl& url) {
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
+    if (isBeingWritten(url)) {
+        return QNetworkCacheMetaData();
+    }
     return _diskCache->metaData(url);
 }
 
 void LockedNetworkCache::updateMetaData(const QNetworkCacheMetaData& metaData) {
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
+    if (isBeingWritten(metaData.url())) {
+        return;
+    }
     _diskCache->updateMetaData(metaData);
 }
 
 QIODevice* LockedNetworkCache::data(const QUrl& url) {
     // the disk cache reads the item through the one item it keeps open and hands back a copy the caller owns
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
+    if (isBeingWritten(url)) {
+        return nullptr;
+    }
     return _diskCache->data(url);
 }
 
 bool LockedNetworkCache::remove(const QUrl& url) {
     QMutexLocker locker(&diskCacheMutex());
+    if (!_declinedUrl.isEmpty()) {
+        const bool declined = url == _declinedUrl;
+        endDecline();
+        if (declined) {
+            // the remove() Qt's reply sends straight after prepare() declined this address (QNetworkReplyHttpImpl): that
+            // load has no write here, and the write in progress belongs to another load, which goes on
+            return false;
+        }
+    }
     auto& writes = writesInProgress();
     auto write = writes.find(url);
     if (write != writes.end()) {
@@ -107,6 +135,7 @@ bool LockedNetworkCache::remove(const QUrl& url) {
 qint64 LockedNetworkCache::cacheSize() const {
     // the first call counts the files on disk and can remove the oldest
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
     return _diskCache->cacheSize();
 }
 
@@ -115,8 +144,11 @@ QIODevice* LockedNetworkCache::prepare(const QNetworkCacheMetaData& metaData) {
     // outside the lock. One write per address at a time: a second one (another thread loading the same address) just
     // isn't cached, as when the disk cache declines an item
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
     auto& writes = writesInProgress();
     if (writes.contains(metaData.url())) {
+        // Qt's reply answers a declined prepare() with remove() of the address at once: that one is passed over
+        _declinedUrl = metaData.url();
         return nullptr;
     }
     QIODevice* device = _diskCache->prepare(metaData);
@@ -129,6 +161,7 @@ QIODevice* LockedNetworkCache::prepare(const QNetworkCacheMetaData& metaData) {
 void LockedNetworkCache::insert(QIODevice* device) {
     // can remove the oldest items when the cache is past its size
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
     auto& writes = writesInProgress();
     for (auto it = writes.begin(); it != writes.end(); ++it) {
         if (it->device == device) {
@@ -139,28 +172,42 @@ void LockedNetworkCache::insert(QIODevice* device) {
     _diskCache->insert(device);
 }
 
+bool LockedNetworkCache::removeStoredCopy(const QUrl& url) {
+    QMutexLocker locker(&diskCacheMutex());
+    endDecline();
+    if (isBeingWritten(url)) {
+        return false;
+    }
+    return _diskCache->remove(url);
+}
+
 void LockedNetworkCache::clear() {
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
     _diskCache->clear();
 }
 
 QString LockedNetworkCache::cacheDirectory() const {
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
     return _diskCache->cacheDirectory();
 }
 
 void LockedNetworkCache::setCacheDirectory(const QString& cacheDirectory) {
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
     _diskCache->setCacheDirectory(cacheDirectory);
 }
 
 qint64 LockedNetworkCache::maximumCacheSize() const {
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
     return _diskCache->maximumCacheSize();
 }
 
 void LockedNetworkCache::setMaximumCacheSize(qint64 size) {
     QMutexLocker locker(&diskCacheMutex());
+    endDecline();
     _diskCache->setMaximumCacheSize(size);
 }
 

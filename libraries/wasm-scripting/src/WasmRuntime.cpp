@@ -281,6 +281,7 @@ struct WasmInstance::Impl {
     std::chrono::milliseconds callWarning { 0 };
     bool warningReported { false };  // and the warning once per outermost call
     std::function<void(std::chrono::milliseconds)> warningHandler;
+    std::function<void()> checkpoint;  // setCheckpointHandler's
     wasmtime_guestprofiler_t* profiler { nullptr };
     std::chrono::steady_clock::time_point lastSample;
     QString interruptionReason; // why a cooperative module was last told to stop, until taken
@@ -474,7 +475,15 @@ wasm_trap_t* hostFunctionTrampoline(void* env, wasmtime_caller_t* caller, const 
     // module (the guest's alloc, a callback) and its memory accesses go through it, as wasmtime requires.
     WasmInstance::Impl& impl = entry->instance->impl();
     impl.leaveGuest();
-    QString error = impl.withCallerContext(caller, [&] { return entry->function(*entry->instance, in, out); });
+    QString error = impl.withCallerContext(caller, [&] {
+        if (impl.checkpoint) {
+            impl.checkpoint();
+            if (entry->instance->isStopRequested()) {
+                return QStringLiteral("the script was stopped");
+            }
+        }
+        return entry->function(*entry->instance, in, out);
+    });
     impl.enterGuest();
     if (!error.isEmpty()) {
         QByteArray utf8 = error.toUtf8();
@@ -639,6 +648,9 @@ bool WasmInstance::call(const QString& name, const std::vector<WasmValue>& args,
     if (--_impl->callDepth == 0) {
         _impl->inCall.store(false, std::memory_order_release);
     }
+    if (_impl->checkpoint) {
+        _impl->checkpoint();
+    }
     if (result) {
         error = takeErrorText(result);
         return false;
@@ -697,6 +709,10 @@ bool WasmInstance::isStopRequested() const {
     return _impl->stopDue();
 }
 
+bool WasmInstance::isStopAsked() const {
+    return _impl->stopDue() || _impl->closed.load();
+}
+
 void WasmInstance::resumeAfterStop() {
     _impl->closed = false;
     // the deadline was for the call the stop found running: a module out of that call whole is not held to it (one
@@ -734,6 +750,10 @@ bool WasmInstance::interruptRequested() {
 
 void WasmInstance::setCallWarningHandler(std::function<void(std::chrono::milliseconds elapsed)> handler) {
     _impl->warningHandler = std::move(handler);
+}
+
+void WasmInstance::setCheckpointHandler(std::function<void()> handler) {
+    _impl->checkpoint = std::move(handler);
 }
 
 QString WasmInstance::takeInterruptionReason() {

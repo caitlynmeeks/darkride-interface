@@ -85,6 +85,7 @@ protected: // only called by EntitySimulation
     void removeEntityFromInternalLists(EntityItemPointer entity) override;
     void processChangedEntity(const EntityItemPointer& entity) override;
     void processDeadEntities() override;
+    bool keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) override;
 
     void removeOwnershipData(EntityMotionState* motionState);
     void clearOwnershipData();
@@ -106,6 +107,9 @@ public:
     TrackSimulation* getTrackSimulation() const { return _trackSimulation.get(); }
     // the driven vehicles (PHYSICS.md round 6); the physics server hands it the drivers' inputs
     VehicleSimulation* getVehicleSimulation() const { return _vehicleSimulation.get(); }
+    // the cars on tracks that have a body, as the last pass over the changed motion states counted them: every such
+    // car, whether or not anything drives or owns it yet
+    uint32_t getNumTrackCars() const { return _numTrackCars; }
 
     void addOwnershipBid(EntityMotionState* motionState);
     void addOwnership(EntityMotionState* motionState);
@@ -159,6 +163,7 @@ private:
     std::unique_ptr<VehicleSimulation> _vehicleSimulation; // the driven vehicles (PHYSICS.md round 6)
     uint64_t _nextBidExpiry;
     uint32_t _lastStepSendPackets { 0 };
+    uint32_t _numTrackCars { 0 };   // see getNumTrackCars
     bool _streamListenersRegistered { false };
 
     uint32_t _lastWorkDeliveryCount { 0 };

@@ -72,6 +72,10 @@ ChatScriptingInterface::ChatScriptingInterface() {
             if (localOnly == false && object.find("local")->isUndefined() == false) {
                 object.remove("local");
             }
+            // every line for the visitor alone carries the mark, whoever made it (social's OK, 2026-11-12)
+            if (localOnly) {
+                object["local"] = true;
+            }
 
             emit messageReceived(object.toVariantMap(), senderID);           
         }

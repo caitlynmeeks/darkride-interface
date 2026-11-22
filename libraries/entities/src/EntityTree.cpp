@@ -10,6 +10,7 @@
 //
 
 #include "EntityTree.h"
+#include "ActionDataCheck.h"
 #include "EntityContentAddresses.h"
 #include "EntityReferences.h"
 #include <QtCore/QDateTime>
@@ -47,6 +48,24 @@
 static const quint64 DELETED_ENTITIES_EXTRA_USECS_TO_CONSIDER = USECS_PER_MSEC * 50;
 const float EntityTree::DEFAULT_MAX_TMP_ENTITY_LIFETIME = 60 * 60; // 1 hour
 static const QString DOMAIN_UNLIMITED = "domainUnlimited";
+
+static thread_local bool addingCopyOfWorldEntity = false;
+
+EntityTree::CopyOfWorldEntity::CopyOfWorldEntity(bool isCopyOfWorldEntity) : _previous(addingCopyOfWorldEntity) {
+    addingCopyOfWorldEntity = isCopyOfWorldEntity;
+}
+
+EntityTree::CopyOfWorldEntity::~CopyOfWorldEntity() {
+    addingCopyOfWorldEntity = _previous;
+}
+
+bool EntityTree::CopyOfWorldEntity::isActive() {
+    return addingCopyOfWorldEntity;
+}
+
+bool EntityTree::CopyOfWorldEntity::originIsWorlds(const EntityItemPointer& original) {
+    return !original || !original->isVisitorsOwn();
+}
 
 EntityTree::EntityTree(bool shouldReaverage) :
     Octree(shouldReaverage)
@@ -245,6 +264,25 @@ void EntityTree::warnRefusedAddresses(const EntityItemID& entityID, const QStrin
     }
 }
 
+void EntityTree::warnNotWorldEntityData(const EntityItemID& entityID) {
+    // one line per id, for the first few hundred ids; then one line saying the rest go unlogged
+    const int MAX_IDS_WARNED = 256;
+    QMutexLocker locker(&_refusedAddressesWarnedLock);
+    if (_notWorldEntityDataWarned.size() > MAX_IDS_WARNED || _notWorldEntityDataWarned.contains(entityID)) {
+        return;
+    }
+    if (_notWorldEntityDataWarned.size() == MAX_IDS_WARNED) {
+        _notWorldEntityDataWarned.insert(EntityItemID());   // the set's one entry past the limit: logged once
+        qCWarning(entities) << "Entity data from the entity server for" << MAX_IDS_WARNED
+                            << "ids held here by entities that aren't world entities was not applied; more such ids"
+                            << "are not applied and not logged";
+        return;
+    }
+    _notWorldEntityDataWarned.insert(entityID);
+    qCWarning(entities) << "Entity data from the entity server for" << entityID
+                        << "is not applied: that id is held here by an entity that isn't a world entity";
+}
+
 int EntityTree::readEntityDataFromBuffer(const unsigned char* data, int bytesLeftToRead, ReadBitstreamToTreeParams& args) {
     const unsigned char* dataAt = data;
     int bytesRead = 0;
@@ -269,7 +307,25 @@ int EntityTree::readEntityDataFromBuffer(const unsigned char* data, int bytesLef
                 EntityItemID entityItemID = EntityItemID::readEntityItemIDFromBuffer(dataAt, bytesLeftToRead);
                 EntityItemPointer entity = findEntityByEntityItemID(entityItemID);
 
-                if (entity) {
+                if (entity && !entity->isDomainEntity()) {
+                    // the entity server sends world entities only: data under the id of an entity worn by an avatar
+                    // or local to this computer is read into a throwaway item of the packet's type, so the next
+                    // entity's data is found where it starts, and the entity here is left as it is. The throwaway
+                    // applies none of it (readPastOnly): it never takes a parent, so nothing outside it knows it.
+                    EntityItemPointer throwaway = EntityTypes::constructEntityItem(dataAt, bytesLeftToRead);
+                    if (throwaway) {
+                        args.readPastOnly = true;
+                        bytesForThisEntity = throwaway->readEntityDataFromBuffer(dataAt, bytesLeftToRead, args);
+                        args.readPastOnly = false;
+                        args.refusedAddresses.clear();
+                    }
+                    warnNotWorldEntityData(entityItemID);
+                    if (bytesForThisEntity <= 0 || args.readFailed) {
+                        // where the next entity's data starts isn't known: the rest of the packet is dropped
+                        bytesRead += bytesLeftToRead;
+                        break;
+                    }
+                } else if (entity) {
                     // the scripts to run, "" while they're off: turning them off or on is a change of script
                     QString entityScriptBefore = entity->getScriptToRun();
                     QUuid parentIDBefore = entity->getParentID();
@@ -581,7 +637,8 @@ bool takeSendBack(const QUuid& sender, quint64 now) {
 //     the time alone a sender standing still got its copy back only if something else near it was edited later.
 //   - Each visitor has a budget of send-backs (takeSendBack); beyond it the edit is refused without one. The
 //     domain's own script server and physics server have none.
-void EntityTree::sendBackRefusedEdit(const EntityItemPointer& entity, const EntityItemProperties& refused,
+// True when the entity was marked for sending.
+bool EntityTree::sendBackRefusedEdit(const EntityItemPointer& entity, const EntityItemProperties& refused,
                                      const SharedNodePointer& senderNode) {
     if (getIsServer()) {
         const quint64 now = usecTimestampNow();
@@ -590,7 +647,7 @@ void EntityTree::sendBackRefusedEdit(const EntityItemPointer& entity, const Enti
                                                  senderNode->getType() == NodeType::PhysicsServer);
         if (senderNode && !domainServer && !takeSendBack(senderNode->getUUID(), now)) {
             _sendBacksSkipped++;
-            return;
+            return false;
         }
         entity->setLastEdited(std::max(now, std::min(refused.getLastEdited(), now) + 1));
         entity->markAsChangedOnServer();
@@ -598,7 +655,9 @@ void EntityTree::sendBackRefusedEdit(const EntityItemPointer& entity, const Enti
             DirtyOctreeElementOperator op(element);
             recurseTreeWithOperator(&op);
         }
+        return true;
     }
+    return false;
 }
 
 // The same for an edit refused because a value is too big to stream, made to reach a sender who stands still:
@@ -703,6 +762,60 @@ bool EntityTree::updateEntity(EntityItemPointer entity, const EntityItemProperti
         }
     } else {
         if (getIsServer()) {
+            // An entity parked at the world's bounds (EntitySimulation::parkEntityAtBounds) keeps its place when a
+            // sender who may move the world's entities but not change them gives it a place at or beyond the
+            // bounds: the update's simulation part (place, rotation, speeds, acceleration, simulator, query cube)
+            // is not taken, whatever the update says of its simulator and whatever else it carries, and the entity
+            // is sent to the sender as it is, at most once a second (EntitySimulation::parkedMoveNotTaken). A place
+            // inside the bounds is taken as ever. An update that names another parent passes whole: the parent
+            // rules below decide that one. The tests that read only the update come first, the sender's rights
+            // next, the entity last: an update without a place, or with a place inside the bounds, leaves at the
+            // first two lines.
+            if (properties.positionChanged()
+                    && glm::any(glm::greaterThanEqual(glm::abs(properties.getPosition()), glm::vec3((float)HALF_TREE_SCALE)))
+                    && !allowAnyRez && senderNode && _simulation && entity->isDomainEntity()
+                    && !(properties.parentIDChanged() && properties.getParentID() != entity->getParentID())
+                    && EntitySimulation::isParkedAtBounds(entity)
+                    && (entity->getGrabProperties().getGrabbable() || entity->getGrabProperties().getEquippable())) {
+                if (_simulation->parkedMoveNotTaken(entity->getID(), usecTimestampNow())
+                        && sendBackRefusedEdit(entity, properties, senderNode)) {
+                    _simulation->parkedMoveAnswered();
+                }
+                // what such a sender may change besides (below: the simulation properties and the parent's joint)
+                if (!properties.parentJointIndexChanged()
+                        || properties.getParentJointIndex() == entity->getParentJointIndex()) {
+                    return false;
+                }
+                properties.clearSimulationRestrictedProperties();
+                properties.setParentJointIndexChanged(true);
+                properties.setSimulationOwnerChanged(false);
+                properties.setQueryAACubeChanged(false);
+            }
+            // For a sender who may change the entity, it stays as it is when a simulator's update would only park
+            // it again where it stands (a park costs a walk of the tree and a change for every viewer, and a
+            // simulator repeats its update many times a second): the update's simulation part is dropped here,
+            // before anything of it is filed, taken or sent on. Only an update that names its sender as the
+            // simulator; an ordinary edit, and any place inside the bounds, pass as ever. This rule reads what the
+            // update says of itself, which is enough only because it changes no outcome (the entity would be parked
+            // at the very place it stands at) and holds only for a sender who may change the entity anyway: it is
+            // not to be widened to other senders or other outcomes. The tests that read only the update come first:
+            // an ordinary edit leaves at the first line, a simulator's update inside the bounds at the second.
+            if (properties.simulationOwnerChanged() && properties.positionChanged()
+                    && glm::any(glm::greaterThanEqual(glm::abs(properties.getPosition()), glm::vec3((float)HALF_TREE_SCALE)))
+                    && allowAnyRez && !entity->getDynamic() && entity->isDomainEntity() && !senderID.isNull()
+                    && properties.getSimulationOwner().getID() == senderID
+                    && _simulation && _simulation->wouldOnlyParkAgain(entity, properties.getPosition())) {
+                bool parentChanged = properties.parentIDChanged();
+                bool parentJointChanged = properties.parentJointIndexChanged();
+                properties.clearSimulationRestrictedProperties();
+                properties.setParentIDChanged(parentChanged);
+                properties.setParentJointIndexChanged(parentJointChanged);
+                properties.setSimulationOwnerChanged(false);
+                properties.setQueryAACubeChanged(false);
+                if (properties.getChangedProperties().isEmpty()) {
+                    return false;
+                }
+            }
             bool simulationBlocked = !entity->getSimulatorID().isNull();
             if (properties.simulationOwnerChanged()) {
                 QUuid submittedID = properties.getSimulationOwner().getID();
@@ -1016,11 +1129,12 @@ EntityItemPointer EntityTree::addEntity(const EntityItemID& entityID, const Enti
         if (recordCreationTime) {
             result->recordCreationTime();
         }
+        // who made it, before anything else can see it: a world's script (the guards mark its calls on its own thread),
+        // or a copy of a world's entity, is the world; otherwise the visitor's side (the app, the visitor's own scripts)
+        const bool madeByWorld = ScriptCaller::isWorld() || CopyOfWorldEntity::isActive();
         if (result->isLocalEntity()) {
-            // who made it, before anything else can see it: a world's script (the guards mark its calls on its own
-            // thread) or the visitor's side (the app, the visitor's own scripts)
-            result->setLocalOwner(ScriptCaller::isWorld() ? entity::LocalOwner::WORLD : entity::LocalOwner::VISITOR);
-        } else if (result->isMyAvatarEntity() && ScriptCaller::isWorld()) {
+            result->setLocalOwner(madeByWorld ? entity::LocalOwner::WORLD : entity::LocalOwner::VISITOR);
+        } else if (result->isMyAvatarEntity() && madeByWorld) {
             // an avatar entity a world's script made (a hat the world hands out) is the world's: it may change it
             // while the visitor is there, and it is never saved with the visitor's avatar (MyAvatar)
             result->setLocalOwner(entity::LocalOwner::WORLD);
@@ -2199,6 +2313,7 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
             // properties are the original's, copied here.
             bool suppressScriptsOfVisitor = false;
             bool suppressParentOfVisitor = false;
+            bool suppressActionData = false;
             bool onlyTemporaryRights = !isClone && senderNode && !senderNode->isAllowedEditor() &&
                 !senderNode->getCanRez() && !senderNode->getCanRezCertified();
 
@@ -2258,6 +2373,26 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
                                 suppressParentOfVisitor = true;
                             }
                         }
+                    }
+                }
+            }
+
+            // An add, an edit or a simulation update carrying action data (an entity's actions and constraints) that
+            // isn't sound (ActionDataCheck.h) changes nothing of the entity's actions: an add is made without, an edit
+            // keeps the entity's own (and goes back out later than the sender's, so its app drops what it tried); the
+            // rest is taken. Only what an edit carries is judged: a world's load, and an edit carrying none, never meet
+            // this (an entity loaded with older bytes keeps them, and its other edits are taken).
+            if (validEditPacket && properties.actionDataChanged() && !properties.getActionData().isEmpty()) {
+                QString why;
+                if (!actionDataIsSound(properties.getActionData(), &why)) {
+                    HIFI_FCDEBUG(entities(), "User [" << (senderNode ? senderNode->getUUID() : QUuid())
+                        << "] sent action data that isn't sound (" << why << ") for" << entityItemID
+                        << (isAdd ? "; added without it" : "; kept its own"));
+                    if (isAdd) {
+                        properties.setActionData(QByteArray());
+                        bumpTimestamp(properties);
+                    } else {
+                        suppressActionData = true;
                     }
                 }
             }
@@ -2377,6 +2512,12 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
                         bumpTimestamp(properties);
                         properties.setParentID(existingEntity->getParentID());
                         properties.setParentJointIndex(existingEntity->getParentJointIndex());
+                    }
+
+                    if (suppressActionData) {
+                        // the property left out of the edit: the entity's own actions stay, unread again
+                        bumpTimestamp(properties);
+                        properties.setActionDataChanged(false);
                     }
 
                     // if the EntityItem exists, then update it
@@ -3060,11 +3201,13 @@ QByteArray EntityTree::remapActionDataIDs(QByteArray actionData, QHash<EntityIte
     if (actionData.isEmpty()) {
         return actionData;
     }
+    if (!actionDataIsSound(actionData)) {
+        // a paste or an import doesn't carry action data that isn't sound
+        return QByteArray();
+    }
 
-    QDataStream serializedActionsStream(actionData);
-    hifi::stream::pin(serializedActionsStream);
     QVector<QByteArray> serializedActions;
-    serializedActionsStream >> serializedActions;
+    readActionDataEntries(actionData, serializedActions);
 
     auto actionFactory = DependencyManager::get<EntityDynamicFactoryInterface>();
 

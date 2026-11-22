@@ -49,6 +49,7 @@
 #include <Transform.h>
 
 #include "AudioClientLogging.h"
+#include "AudioDeviceChoice.h"
 #include "AudioLogging.h"
 #include "AudioHelpers.h"
 
@@ -447,7 +448,13 @@ void AudioClient::setAudioPaused(bool pause) {
     if (_audioPaused != pause) {
         _audioPaused = pause;
 
-        if (!_audioPaused) {
+        if (_audioPaused) {
+            // nothing goes out while paused (the loading screen), so the gate reads closed, and a mic pill on screen
+            // doesn't show sending; the first block after resuming opens it again if the visitor is speaking
+            if (_audioGateOpen.exchange(false)) {
+                emit noiseGateClosed();
+            }
+        } else {
             negotiateAudioFormat();
         }
     }
@@ -654,6 +661,32 @@ QString defaultAudioDeviceName(QAudio::Mode mode) {
    return deviceName;
 }
 
+// The device to open for a device saved by name: the saved one when present; a missing output falls back to the
+// headset's or the computer's default output, a missing input to none (AudioDeviceChoice.h). Called on a device switch
+// only (start, the first device list, a context change), never per frame.
+static HifiAudioDeviceInfo savedAudioDeviceForMode(QAudio::Mode mode, const QString& savedName, const QString& hmdName, bool isHmd) {
+    QList<HifiAudioDeviceInfo> devices = getAvailableDevices(mode, hmdName);
+    QList<hifi::audio::NamedDevice> named;
+    for (const HifiAudioDeviceInfo& device : devices) {
+        named.push_back({ device.deviceName(), device.isDefault(), device.getDeviceType() });
+    }
+    // the saved device first; the default name (a system query: COM on Windows) only when it is missing, for an output
+    // (indexForSavedDevice gives the same answer as this first step whenever the saved device is present)
+    int index = hifi::audio::indexOfNamedDevice(named, savedName, isHmd);
+    if (index < 0 && mode == QAudio::AudioOutput) {
+        index = hifi::audio::indexForSavedDevice(mode, named, savedName, defaultAudioDeviceName(mode), isHmd);
+    }
+    if (index < 0) {
+        return HifiAudioDeviceInfo();
+    }
+    if (mode == QAudio::AudioOutput && !savedName.trimmed().isEmpty() &&
+        named.at(index).name.trimmed() != savedName.trimmed()) {
+        qCDebug(audioclient) << "The saved audio output device" << savedName << "is not present; opening"
+                             << named.at(index).name << ":" << hifi::audio::deviceName(devices.at(index).getDevice()) << "instead.";
+    }
+    return devices.at(index);
+}
+
 bool AudioClient::getNamedAudioDeviceForModeExists(QAudio::Mode mode, const QString& deviceName) {
     QReadLocker readLock(&_hmdNameLock);
     QString hmdName = mode == QAudio::AudioInput ? _hmdInputName : _hmdOutputName;
@@ -824,7 +857,10 @@ void AudioClient::start() {
     
     //initialize input to the dummy device to prevent starves
     switchInputToAudioDevice(HifiAudioDeviceInfo());
-    switchOutputToAudioDevice(defaultAudioDeviceForMode(QAudio::AudioOutput, QString())); 
+    // the person's saved output from the first sound (#246): the saved devices are applied again when the first device
+    // list arrives, which can be half a minute into start-up's loading; opening the computer's default output here
+    // played a headset wearer's world and voices out loud until then
+    switchOutputToAudioDevice(savedAudioDeviceForMode(QAudio::AudioOutput, _startOutputDeviceName, QString(), false));
 
 #if defined(Q_OS_ANDROID)
     connect(&_checkInputTimer, &QTimer::timeout, this, &AudioClient::checkInputTimeout);
@@ -1053,7 +1089,25 @@ bool AudioClient::switchAudioDevice(QAudio::Mode mode, const QString& deviceName
         QReadLocker readLock(&_hmdNameLock);
         hmdName = mode == QAudio::AudioInput ? _hmdInputName : _hmdOutputName;
     }
-    return switchAudioDevice(mode, getNamedAudioDeviceForMode(mode, deviceName, hmdName, isHmd));
+    HifiAudioDeviceInfo device = savedAudioDeviceForMode(mode, deviceName, hmdName, isHmd);
+    if (mode == QAudio::AudioOutput && !device.getDevice().isNull()) {
+        // already playing on it (the first device list applies again the output start-up opened; a context change can
+        // name the same device): no close and reopen, which can click (qa, #247); the settings still hear which
+        // device is in use
+        HifiAudioDeviceInfo current;
+        bool open = false;
+        {
+            Lock lock(_deviceMutex);
+            current = _outputDeviceInfo;
+            open = _audioOutput != nullptr;
+        }
+        if (open && device == current) {
+            qCDebug(audioclient) << "The audio output device" << device.deviceName() << "is already open.";
+            emit deviceChanged(QAudio::AudioOutput, current);
+            return true;
+        }
+    }
+    return switchAudioDevice(mode, device);
 }
 
 void AudioClient::configureReverb() {
@@ -1388,9 +1442,9 @@ void AudioClient::handleAudioInput(QByteArray& audioBuffer) {
         _lastInputLoudness = (_muted || !audioGateOpen) ? 0.0f : _lastRawInputLoudness;
 
         // detect gate opening and closing
-        bool openedInLastBlock = !_audioGateOpen && audioGateOpen;  // the gate just opened
-        bool closedInLastBlock = _audioGateOpen && !audioGateOpen;  // the gate just closed
-        _audioGateOpen = audioGateOpen;
+        bool wasOpen = _audioGateOpen.exchange(audioGateOpen);  // exchange: a close on pause is seen once, not twice
+        bool openedInLastBlock = !wasOpen && audioGateOpen;  // the gate just opened
+        bool closedInLastBlock = wasOpen && !audioGateOpen;  // the gate just closed
 
         if (openedInLastBlock) {
             emit noiseGateOpened();
@@ -1505,6 +1559,14 @@ void AudioClient::handleMicAudioInput() {
 }
 
 void AudioClient::handleDummyAudioInput() {
+    // A recording on your own avatar is sending (handleRecordedAudioInput): no silent frames between its own. A
+    // recording with no audio frames (avatar motion only) therefore sends nothing for its whole length, as a client
+    // with a microphone already does during playback (handleMicAudioInput); the mixer treats the gap like any pause in
+    // a voice (the last frame fades out, the stream goes inactive until frames come again).
+    if (_isPlayingBackRecording) {
+        return;
+    }
+
     const int numNetworkBytes = _isStereoInput
         ? AudioConstants::NETWORK_FRAME_BYTES_STEREO
         : AudioConstants::NETWORK_FRAME_BYTES_PER_CHANNEL;
@@ -1513,9 +1575,92 @@ void AudioClient::handleDummyAudioInput() {
     handleAudioInput(audioBuffer);
 }
 
+// MyAvatar calls this on the main thread when a recording starts, pauses or ends on your own avatar. The microphone and
+// the silent dummy frames stand aside at once. The "sending" state (Audio.playingRecording, the mic button's) turns on
+// at the first audio frame of the playback now on (sendRecordedAudio); every start, pause or end begins a new playback
+// number and clears the state, queued behind the frames already handed to the audio thread. Frames of an earlier
+// playback (its last few, even when it is stopped and another started in the same pass) still go out but can't turn
+// the state on, so a motion-only recording never shows it. While a playback runs, the noise gate reads closed (as on
+// pause): nothing of the live microphone goes out. The close is queued on the audio thread too, behind any microphone
+// block already in flight, so that block can't open the gate again after it; the first block after the playback ends
+// opens it again if the visitor is speaking.
+void AudioClient::setIsPlayingBackRecording(bool isPlayingBackRecording) {
+    if (_isPlayingBackRecording.exchange(isPlayingBackRecording) == isPlayingBackRecording) {
+        return;
+    }
+    _recordingPlayback++;
+    QMetaObject::invokeMethod(this, [this, isPlayingBackRecording] {
+        setSendingRecordedAudio(false);
+        if (isPlayingBackRecording && _audioGateOpen.exchange(false)) {
+            emit noiseGateClosed();
+        }
+    }, Qt::QueuedConnection);
+}
+
+// on the audio thread only; a signal on a change only, never per frame
+void AudioClient::setSendingRecordedAudio(bool sending) {
+    if (_sendingRecordedAudio.exchange(sending) != sending) {
+        emit sendingRecordedAudioChanged(sending);
+    }
+}
+
+// A recording playing on your own avatar (the Recording API's player takes your avatar over). Its audio was recorded
+// after the noise gate, and playing it is your choice, not your live microphone, so mute and the gate don't apply to
+// it; it's sent with echo, so you hear your recording as others do (GitHub #3). The player calls this on the main
+// thread: the frames are handed to the audio thread, in order, so they never race the live input's encoder and
+// sequence numbers; meanwhile the microphone and the silent dummy frames stand aside (_isPlayingBackRecording).
 void AudioClient::handleRecordedAudioInput(const QByteArray& audio) {
+    const uint32_t playback = _recordingPlayback.load();  // the playback this frame belongs to, taken at hand-over
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, [this, audio, playback] { sendRecordedAudio(audio, playback); },
+                                  Qt::QueuedConnection);
+        return;
+    }
+    sendRecordedAudio(audio, playback);
+}
+
+// on the audio thread
+void AudioClient::sendRecordedAudio(const QByteArray& audio, uint32_t playback) {
+    if (audio.isEmpty()) {
+        return;
+    }
+    if (_audioPaused) {
+        setSendingRecordedAudio(false);  // nothing of it goes out while audio is paused for a world change
+        return;
+    }
+    if (_isPlayingBackRecording && playback == _recordingPlayback.load()) {
+        setSendingRecordedAudio(true);
+    }
+
     QByteArray audioBuffer(audio);
-    handleAudioInput(audioBuffer);
+    emit inputReceived(audioBuffer);
+
+    // the avatar's mouth follows the recording's voice (MyAvatar reads this every frame); the live path sets it again
+    // once the playback ends
+    const int16_t* samples = reinterpret_cast<const int16_t*>(audioBuffer.constData());
+    const int numSamples = audioBuffer.size() / AudioConstants::SAMPLE_SIZE;
+    int64_t sum = 0;
+    for (int i = 0; i < numSamples; i++) {
+        sum += std::abs((int32_t)samples[i]);
+    }
+    _lastInputLoudness = numSamples ? (float)sum / numSamples : 0.0f;
+
+    Transform audioTransform;
+    audioTransform.setTranslation(_positionGetter());
+    audioTransform.setRotation(_orientationGetter());
+
+    QByteArray encodedBuffer;
+    if (_encoder) {
+        _encoder->encode(audioBuffer, encodedBuffer);
+    } else {
+        encodedBuffer = audioBuffer;
+    }
+
+    _audioOutbound.increment();
+    emitAudioPacket(encodedBuffer.data(), encodedBuffer.size(), _outgoingAvatarAudioSequenceNumber, _isStereoInput,
+                    audioTransform, avatarBoundingBoxCorner, avatarBoundingBoxScale,
+                    PacketType::MicrophoneAudioWithEcho, _selectedCodecName);
+    _stats.sentPacket();
 }
 
 void AudioClient::prepareLocalAudioInjectors(std::unique_ptr<Lock> localAudioLock) {

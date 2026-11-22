@@ -9,6 +9,7 @@
 //  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
 //
 
+#include <cmath>
 #include "AccountManager.h"
 
 #include <memory>
@@ -35,6 +36,7 @@
 
 #include "NetworkLogging.h"
 #include "NodeList.h"
+#include "PrivateFileCache.h"
 #include "udt/PacketHeaders.h"
 #include "RSAKeypairGenerator.h"
 #include "SharedUtil.h"
@@ -128,6 +130,10 @@ void AccountManager::logout() {
     _numPullRetries = 0;
     _refreshAfterRefusal = false;
     _tokenFromRefusalRefresh.clear();
+
+    // the account's private files kept on this computer go with the sign-in (its own sign-out, or the metaverse ending
+    // it: endSignIn), and no download uses them until the next profile answer
+    PrivateFileCache::signedOut();
 
     // a logout means we want to delete the DataServerAccountInfo we currently have for this URL, in-memory and in file
     _accountInfo = DataServerAccountInfo();
@@ -579,6 +585,7 @@ void AccountManager::setTemporaryDomain(const QUuid& domainID, const QString& ke
 }
 
 void AccountManager::requestAccessToken(const QString& login, const QString& password) {
+    _loginRetryAfterSeconds = 0;
 
     QNetworkAccessManager& networkAccessManager = NetworkAccessManager::getInstance();
 
@@ -597,6 +604,7 @@ void AccountManager::requestAccessToken(const QString& login, const QString& pas
 
     request.setUrl(grantURL);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    request.setTransferTimeout(SIGN_IN_TIMEOUT_MS);   // no answer by then counts as none (CantReach)
 
     QNetworkReply* requestReply = networkAccessManager.post(request, postData);
     connect(requestReply, &QNetworkReply::finished, this, &AccountManager::requestAccessTokenFinished);
@@ -608,6 +616,7 @@ void AccountManager::requestAccessToken(const QString& login, const QString& pas
 // this login is written to AccountInfo.bin: every resident process in one data directory would
 // overwrite the same file, and a key should leave nothing on disk but the env file it came from.
 void AccountManager::requestAccessTokenWithKey(const QString& username, const QString& key) {
+    _loginRetryAfterSeconds = 0;
     _keyLogin = true;
 
     QNetworkAccessManager& networkAccessManager = NetworkAccessManager::getInstance();
@@ -627,12 +636,14 @@ void AccountManager::requestAccessTokenWithKey(const QString& username, const QS
 
     request.setUrl(grantURL);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    request.setTransferTimeout(SIGN_IN_TIMEOUT_MS);   // no answer by then counts as none (CantReach)
 
     QNetworkReply* requestReply = networkAccessManager.post(request, postData);
     connect(requestReply, &QNetworkReply::finished, this, &AccountManager::requestAccessTokenFinished);
 }
 
 void AccountManager::requestAccessTokenWithAuthCode(const QString& authCode, const QString& clientId, const QString& clientSecret, const QString& redirectUri) {
+    _loginRetryAfterSeconds = 0;
     QNetworkAccessManager& networkAccessManager = NetworkAccessManager::getInstance();
 
     QNetworkRequest request;
@@ -651,6 +662,7 @@ void AccountManager::requestAccessTokenWithAuthCode(const QString& authCode, con
 
     request.setUrl(grantURL);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    request.setTransferTimeout(SIGN_IN_TIMEOUT_MS);   // no answer by then counts as none (CantReach)
 
     QNetworkReply* requestReply = networkAccessManager.post(request, postData);
     connect(requestReply, &QNetworkReply::finished, this, &AccountManager::requestAccessTokenFinished);
@@ -703,8 +715,9 @@ void AccountManager::setAccessTokens(const QString& response) {
 
         if (!rootObject.contains("access_token") || !rootObject.contains("expires_in")
             || !rootObject.contains("token_type")) {
-            // TODO: error handling - malformed token response
-            qCDebug(networking) << "Received a response for password grant that is missing one or more expected values.";
+            // tokens given at launch (--tokens), not a sign-in: "{}" means start signed out with no sign-in screen
+            // (the test harnesses), so nothing failed and no failure is said (#187)
+            qCDebug(networking) << "Tokens given at launch are missing one or more expected values: not signed in.";
         } else {
             // clear the path from the response URL so we have the right root URL for this access token
             QUrl rootURL = rootObject.contains("url") ? rootObject["url"].toString() : _authURL;
@@ -720,25 +733,70 @@ void AccountManager::setAccessTokens(const QString& response) {
             requestProfile();
         }
     } else {
-        // TODO: error handling
-        qCDebug(networking) << "Error in response for password grant -" << rootObject["error_description"].toString();
-        emit loginFailed();
+        failSignIn(rootObject["error"].toString() == "invalid_grant" ? WrongNameOrPassword : ServerTrouble,
+                   "an error in the answer to the grant: " + rootObject["error_description"].toString());
     }
+}
+
+void AccountManager::failSignIn(LoginFailure reason, const QString& detail, int retryAfterSeconds) {
+    // the detail is text the answering server chose: kept short in the log
+    const int MAX_DETAIL = 200;
+    qCDebug(networking) << "Sign-in failed (reason" << (int)reason << "):" << detail.left(MAX_DETAIL);
+    _loginRetryAfterSeconds = retryAfterSeconds;
+    emit loginFailedBecause(reason);
+    emit loginFailed();
 }
 
 void AccountManager::requestAccessTokenFinished() {
     QNetworkReply* requestReply = reinterpret_cast<QNetworkReply*>(sender());
 
+    const int status = requestReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     QJsonDocument jsonResponse = QJsonDocument::fromJson(requestReply->readAll());
     const QJsonObject& rootObject = jsonResponse.object();
+
+    // every failure says why first (loginFailedBecause), so the sign-in form never shows the wrong sentence
+    if (status == 0) {
+        // no answer: no network, nothing answering at the address, a refused secure connection, or none in time
+        failSignIn(CantReach, requestReply->errorString());
+        return;
+    }
+    // the wait an answer asks: only a JSON answer's whole number of seconds, at most MAX_RETRY_AFTER_SECONDS; else none
+    auto retryAfterAsked = [&]() {
+        const QJsonValue asked = rootObject["retry_after"];
+        if (jsonResponse.isObject() && asked.isDouble()) {
+            const double seconds = asked.toDouble();
+            if (seconds >= 1.0 && seconds == std::floor(seconds)) {
+                return (int)std::min(seconds, (double)MAX_RETRY_AFTER_SECONDS);
+            }
+        }
+        return 0;
+    };
+    if ((status == 429 || status >= 500) && jsonResponse.isObject() && rootObject["reason"].toString() == "busy") {
+        // the sign-in server busy for a moment, as it says itself: nothing about the caller or the account
+        failSignIn(Busy, QString("HTTP %1, busy").arg(status), retryAfterAsked());
+        return;
+    }
+    if (status == 429) {
+        // a limiter's answer, whatever its body (one in front of the server may not send JSON)
+        failSignIn(TooManyTries, "HTTP 429", retryAfterAsked());
+        return;
+    }
+    if (!jsonResponse.isObject()) {
+        // an answer, but not a sign-in server's: a web page (a hotel's sign-in page, a wrong address) or a proxy's
+        failSignIn(status >= 500 ? ServerTrouble : NotDarkride, QString("HTTP %1 without a sign-in answer").arg(status));
+        return;
+    }
 
     if (!rootObject.contains("error")) {
         // construct an OAuthAccessToken from the json object
 
-        if (!rootObject.contains("access_token") || !rootObject.contains("expires_in")
+        if (status >= 500) {
+            failSignIn(ServerTrouble, QString("HTTP %1").arg(status));
+        } else if (status == 400 || status == 401) {
+            failSignIn(WrongNameOrPassword, QString("HTTP %1: ").arg(status) + rootObject["message"].toString());
+        } else if (!rootObject.contains("access_token") || !rootObject.contains("expires_in")
             || !rootObject.contains("token_type")) {
-            // TODO: error handling - malformed token response
-            qCDebug(networking) << "Received a response for password grant that is missing one or more expected values.";
+            failSignIn(NotDarkride, "a token answer missing one or more expected values");
         } else {
             // clear the path from the response URL so we have the right root URL for this access token
             QUrl rootURL = requestReply->url();
@@ -756,9 +814,9 @@ void AccountManager::requestAccessTokenFinished() {
             requestProfile();
         }
     } else {
-        // TODO: error handling
-        qCDebug(networking) <<  "Error in response for password grant -" << rootObject["error_description"].toString();
-        emit loginFailed();
+        const bool refused = rootObject["error"].toString() == "invalid_grant" || status == 400 || status == 401;
+        failSignIn(refused && status < 500 ? WrongNameOrPassword : ServerTrouble,
+                   "an error in the answer to the grant: " + rootObject["error_description"].toString());
     }
 }
 
@@ -806,6 +864,11 @@ void AccountManager::refreshAccessTokenFinished() {
                 _isWaitingForTokenRefresh = false;
                 requestProfile();
                 return;
+            }
+            if (_isAgent) {
+                // the app: the account is named again for the new token (PrivateFileCache keys its folder by the
+                // metaverse's answer for the token in use)
+                requestProfile();
             }
         }
     } else {
@@ -935,6 +998,13 @@ void AccountManager::requestProfileFinished() {
         _accountInfo.setProfileInfoFromJSON(rootObject);
         // the token stands: a later 401 for it gets its own refresh again (not the end at once)
         _tokenFromRefusalRefresh.clear();
+
+        // the account this login is (the metaverse's answer for the token in use, never a typed name): its private
+        // files are kept in its own folder (PrivateFileCache). Only for the login this request carried, if still in use
+        if (carriesCurrentToken(profileReply)) {
+            PrivateFileCache::accountAnswered(rootObject["data"].toObject()["user"].toObject()["id"].toString(),
+                                              profileReply->request().rawHeader(ACCESS_TOKEN_AUTHORIZATION_HEADER));
+        }
 
         emit profileChanged();
 

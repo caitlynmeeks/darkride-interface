@@ -23,6 +23,7 @@
 #include <plugins/DisplayPlugin.h>
 
 #include "Snapshot.h"
+#include "SnapshotFrames.h"
 
 QTimer* SnapshotAnimated::snapshotAnimatedTimer = NULL;
 qint64 SnapshotAnimated::snapshotAnimatedTimestamp = 0;
@@ -121,8 +122,23 @@ void SnapshotAnimated::clearTempVariables() {
 }
 
 void SnapshotAnimated::processFrames() {
-    uint32_t width = SnapshotAnimated::snapshotAnimatedFrameVector[0].width();
-    uint32_t height = SnapshotAnimated::snapshotAnimatedFrameVector[0].height();
+    // every frame written has the first one's size; a frame of another size or with no picture is left out
+    QSize size;
+    const QVector<int> frames = snapshotframes::usable(SnapshotAnimated::snapshotAnimatedFrameVector, size);
+    if (frames.isEmpty()) {
+        SnapshotAnimated::clearTempVariables();
+        qDebug() << "Animated snapshot has no frame with a picture - no GIF written.";
+        // the wait for the GIF ends: said, and processingGifCompleted with no path
+        Snapshot::sayFailed(snapshotwords::Failure::NoGifFrames);
+        emit SnapshotAnimated::snapshotAnimatedDM->processingGifCompleted(QString());
+        return;
+    }
+    if (frames.size() != SnapshotAnimated::snapshotAnimatedFrameVector.size()) {
+        qDebug() << "Animated snapshot:" << (SnapshotAnimated::snapshotAnimatedFrameVector.size() - frames.size())
+                 << "frame(s) left out (no picture, or another size than the first)";
+    }
+    const uint32_t width = size.width();
+    const uint32_t height = size.height();
 
     GifWriter snapshotAnimatedGifWriter;
 
@@ -135,22 +151,21 @@ void SnapshotAnimated::processFrames() {
         height,
         1)) { // "1" means "yes there is a delay" with this gif.h library.
 
-        // We should never, ever get here. If we do, that means that writing a still JPG to the filesystem
-        // has succeeded, but that writing the tiny header to a GIF file in the same directory failed.
-        // If that happens, we _could_ throw up the "Folder Chooser" dialog like we do for still JPG images,
-        // but I have no way of testing whether or not that'll work or get properly exercised,
-        // so I'm not going to bother for now.
         SnapshotAnimated::clearTempVariables();
         qDebug() << "Animated snapshot header failed to write - aborting GIF processing.";
+        Snapshot::sayFailed(snapshotwords::Failure::NotSaved);
+        emit SnapshotAnimated::snapshotAnimatedDM->processingGifCompleted(QString());
         return;
     }
-    for (int itr = 0; itr < SnapshotAnimated::snapshotAnimatedFrameVector.size(); itr++) {
-        // Write each frame to the GIF
-        GifWriteFrame(&(snapshotAnimatedGifWriter),
-            (uint8_t*)SnapshotAnimated::snapshotAnimatedFrameVector[itr].convertToFormat(QImage::Format_RGBA8888).bits(),
-            width,
-            height,
-            SnapshotAnimated::snapshotAnimatedFrameDelayVector[itr]);
+    for (const int itr : frames) {
+        // the converted picture is kept until its frame is written
+        const QImage pixels = SnapshotAnimated::snapshotAnimatedFrameVector[itr].convertToFormat(QImage::Format_RGBA8888);
+        if (pixels.isNull() || pixels.size() != size) {
+            continue;
+        }
+        const uint32_t delay = itr < SnapshotAnimated::snapshotAnimatedFrameDelayVector.size()
+            ? SnapshotAnimated::snapshotAnimatedFrameDelayVector[itr] : 0;
+        GifWriteFrame(&(snapshotAnimatedGifWriter), (uint8_t*)pixels.constBits(), width, height, delay);
     }
     // Write out the end of the GIF
     GifEnd(&(snapshotAnimatedGifWriter));

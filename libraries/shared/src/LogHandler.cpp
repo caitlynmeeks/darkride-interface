@@ -36,6 +36,12 @@ LogHandler& LogHandler::getInstance() {
     return staticInstance;
 }
 
+// DARKRIDE_LOG_MILLISECONDS=1 (for test runs that subtract two log lines' times): every log line's time carries its
+// milliseconds. Read once, when the handler is first used; unset or any other value leaves today's format.
+LogHandler::LogHandler() :
+    _shouldDisplayMilliseconds(qEnvironmentVariable("DARKRIDE_LOG_MILLISECONDS") == QLatin1String("1")) {
+}
+
 const char* stringForLogType(LogMsgType msgType) {
     switch (msgType) {
         case LogInfo:

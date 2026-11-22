@@ -20,6 +20,8 @@
 #include "QVariantGLM.h"
 
 #include "EntityTree.h"
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <shared/WireStream.h>
 #include "PhysicsLogging.h"
 
@@ -400,41 +402,62 @@ QByteArray ObjectConstraintSlider::serialize() const {
     return serializedConstraintArguments;
 }
 
-void ObjectConstraintSlider::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool ObjectConstraintSlider::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType());
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
-    assert(id == getID());
+    reader >> id;
+
+    if (type != getType() || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion != ObjectConstraintSlider::constraintVersion) {
         assert(false);
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    quint64 serverExpires;
+    QString tag;
+    glm::vec3 pointInA;
+    glm::vec3 axisInA;
+    QUuid otherID;
+    glm::vec3 pointInB;
+    glm::vec3 axisInB;
+    float linearLow;
+    float linearHigh;
+    float angularLow;
+    float angularHigh;
+    reader >> serverExpires >> tag >> pointInA >> axisInA >> otherID >> pointInB >> axisInB;
+    reader >> linearLow >> linearHigh >> angularLow >> angularHigh;
+    if (!reader.allFinite()) {
+        return dataNotTaken();
     }
 
     withWriteLock([&] {
-        quint64 serverExpires;
-        dataStream >> serverExpires;
         _expires = serverTimeToLocalTime(serverExpires);
-        dataStream >> _tag;
+        _tag = tag;
 
-        dataStream >> _pointInA;
-        dataStream >> _axisInA;
-        dataStream >> _otherID;
-        dataStream >> _pointInB;
-        dataStream >> _axisInB;
-        dataStream >> _linearLow;
-        dataStream >> _linearHigh;
-        dataStream >> _angularLow;
-        dataStream >> _angularHigh;
+        _pointInA = pointInA;
+        _axisInA = axisInA;
+        _otherID = otherID;
+        _pointInB = pointInB;
+        _axisInB = axisInB;
+        _linearLow = linearLow;
+        _linearHigh = linearHigh;
+        _angularLow = angularLow;
+        _angularHigh = angularHigh;
 
         _active = true;
     });
+    return true;
 }

@@ -192,8 +192,10 @@ void PhysicsServer::step() {
         dynamic->prepareForPhysicsSimulation();
     });
     // with no train, no vehicle and nothing awake, the step is skipped (round 9): a world of resting things costs nothing
+    // A car on a track is always stepped, so its train can start: a train exists only once a step has driven its car.
     _physicsEngine->setIdleWhenStill(idleSkipAllowed() && _entitySimulation->getTrackSimulation()->getNumTrains() == 0
-                                     && _entitySimulation->getVehicleSimulation()->getNumVehicles() == 0);
+                                     && _entitySimulation->getVehicleSimulation()->getNumVehicles() == 0
+                                     && _entitySimulation->getNumTrackCars() == 0);
     if (_holdingForGround) {
         // The start of the world: three passes of the ground's update in a row with the first scene in, nothing
         // fetching or reading and no mesh on a worker, and the hold ends; or the time limit does it.

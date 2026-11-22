@@ -68,16 +68,90 @@ Item {
         }
     }
 
+    // The wait has an end (#168): when the sign-in server can't be reached the account manager may never answer, and
+    // this page sat on its spinner for good. After this long with no answer the form comes back, saying so.
+    Timer {
+        id: noAnswerTimer
+        interval: 20000
+        running: false
+        repeat: false
+        onTriggered: loggingInBody.backToTheForm(loggingInBody.failureWords("cantReach"))
+    }
+    // a long wait says what it's waiting for
+    Timer {
+        id: stillWaitingTimer
+        interval: 10000
+        running: false
+        repeat: false
+        onTriggered: loggingInText.text = "Still waiting for Darkride's sign-in server…"
+    }
+    // opened by the form when a sign-in it had given up on came through after all: straight to the result
+    property bool alreadySignedIn: false
+    // the name as typed, kept for the form should the sign-in fail (the password is never kept)
+    property string typedName: ""
+
+    // The form's sentence for each reason a sign-in failed (mary's words, ERROR-MESSAGES.md: what happened, why, what
+    // to do next). Only these sentences are shown: nothing a server sent.
+    //   "refused": the server answered and refused the name or the password
+    //   "cantReach": no connection, the server not found, or no answer in time
+    //   "notDarkride": something in between answered in the server's place (a network's own sign-in page, a proxy)
+    //   "serverTrouble": the server answered with an error of its own
+    //   "tooManyTries": the server is refusing sign-ins for a while after too many in a short time; waitMinutes is
+    //       the wait it asked (LoginDialog.failureWaitMinutes: 1 to 15), 0 or left out when it said none
+    //   "busy": the sign-in server is busy for a moment and asks for another try shortly; waitMinutes as above,
+    //       where 0 or left out means under half a minute
+    function failureWords(reason, waitMinutes) {
+        switch (reason) {
+            case "cantReach":
+                return "Couldn't reach Darkride to sign in. Check your internet connection, then try again.";
+            case "notDarkride":
+                return "Couldn't sign in: this network answered instead of Darkride. If it's a hotel or café network, "
+                    + "open your browser and join it first, then try again.";
+            case "serverTrouble":
+                return "Couldn't sign in: Darkride's server had a problem on its side. Try again in a minute. If it "
+                    + "happens again, ask for help on the Darkride Discord.";
+            case "tooManyTries":
+                // the website's own sentence, so a person reads one message wherever they sign in; it says nothing
+                // of whether the password was right. The number is the dialog's own whole number, never text
+                var minutes = Math.floor(Number(waitMinutes));
+                var wait = !(minutes >= 1) ? "Wait a few minutes"
+                    : minutes === 1 ? "Wait a minute" : "Wait " + Math.min(minutes, 15) + " minutes";
+                return "Couldn't sign in: too many tries in a short time. " + wait
+                    + ", then try again, or reset your password from darkride.ai.";
+            case "busy":
+                // nothing wrong with the name or password, and nothing to fix: only a short wait
+                var busyMinutes = Math.floor(Number(waitMinutes));
+                var busyWait = !(busyMinutes >= 1) ? "Wait a few seconds"
+                    : busyMinutes === 1 ? "Wait a minute" : "Wait " + Math.min(busyMinutes, 15) + " minutes";
+                return "Couldn't sign in: Darkride's sign-in is busy right now. " + busyWait + ", then try again.";
+            default:
+                return "Username or password is incorrect.";
+        }
+    }
+
+    function backToTheForm(words) {
+        noAnswerTimer.stop();
+        stillWaitingTimer.stop();
+        loggingInSpinner.visible = false;
+        bodyLoader.setSource("LinkAccountBody.qml", { "loginDialog": loginDialog, "root": root, "bodyLoader": bodyLoader,
+            "errorString": words, "typedName": typedName });
+    }
+
     function init() {
         // For the process of logging in.
+        noAnswerTimer.restart();
+        stillWaitingTimer.restart();
         loggingInText.wrapMode = Text.NoWrap;
-        loggingInText.text = "Logging in…";
+        loggingInText.text = "Signing in…";
         loggingInText.anchors.centerIn = loggingInHeader;
         loggingInSpinner.visible = true;
     }
     function loadingSuccess() {
+        noAnswerTimer.stop();
+        stillWaitingTimer.stop();
         loggingInSpinner.visible = false;
-        loggingInText.text = "You are now logged in!";
+        // no success message: in progress, then the result (mary's voice guide). The name while the page closes
+        loggingInText.text = Account.username ? "Signed in as " + Account.username + "." : "Signed in.";
         // the avatar's name is the account's username, set by the viewer when the username arrives (Application)
         successTimer.start();
     }
@@ -109,6 +183,8 @@ Item {
                 }
                 Text {
                     id: loggingInText;
+                    // plain text only: this line can show the account's name, which a server sends
+                    textFormat: Text.PlainText
                     width: loggingInTextMetrics.width
                     anchors.verticalCenter: parent.verticalCenter
                     // the sign-in form's type: Roboto, as the website and chat set it
@@ -119,7 +195,7 @@ Item {
                     wrapMode: Text.NoWrap
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: Text.AlignHCenter
-                    text: "Logging in…"
+                    text: "Signing in…"
                 }
             }
             Item {
@@ -147,6 +223,9 @@ Item {
     Component.onCompleted: {
         d.resize();
         loggingInBody.init();
+        if (alreadySignedIn) {
+            loggingInBody.loadingSuccess();
+        }
     }
 
     Connections {
@@ -158,10 +237,13 @@ Item {
         }
 
         function onHandleLoginFailed() {
-            console.log("Login Failed")
-            loggingInSpinner.visible = false;
-            bodyLoader.setSource("LinkAccountBody.qml", { "loginDialog": loginDialog, "root": root, "bodyLoader": bodyLoader,
-                "errorString": "Username or password is incorrect." });
+            // why, where the dialog knows it (LoginDialog.failureReason, set from the account manager's reason before
+            // this signal); a dialog that doesn't say is a refusal, as before
+            var reason = typeof loginDialog.failureReason === "string" && loginDialog.failureReason !== ""
+                ? loginDialog.failureReason : "refused";
+            console.log("Login Failed:", reason)
+            var waitMinutes = typeof loginDialog.failureWaitMinutes === "number" ? loginDialog.failureWaitMinutes : 0;
+            loggingInBody.backToTheForm(loggingInBody.failureWords(reason, waitMinutes));
         }
     }
 }

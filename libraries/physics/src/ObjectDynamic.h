@@ -48,7 +48,7 @@ public:
     virtual QVariantMap getArguments() override;
 
     virtual QByteArray serialize() const override = 0;
-    virtual void deserialize(QByteArray serializedArguments) override = 0;
+    virtual bool deserialize(QByteArray serializedArguments) override = 0;
 
     virtual bool lifetimeIsOver() override;
     virtual quint64 getExpires() override { return _expires; }
@@ -72,6 +72,10 @@ protected:
     EntityItemPointer getEntityByID(EntityItemID entityID) const;
     virtual void activateBody(bool forceActivation = false);
     virtual void forceBodyNonStatic();
+
+    // what a deserialize returns when its bytes aren't sound (ActionDataCheck.h): one line in the log (not one per
+    // packet), and false (refused). The action has taken nothing from those bytes.
+    bool dataNotTaken() const;
 
     EntityItemWeakPointer _ownerEntity;
     QString _tag;

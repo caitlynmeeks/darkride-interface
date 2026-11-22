@@ -46,6 +46,9 @@ public:
         const QString& title);
     // fresh values for the same selection; fields being edited are left alone
     void refreshValues(const QVector<EntityItemProperties>& snapshots);
+    /// Under a text field: why the person's Return changed nothing (EntitySizeCheck's sentence), or "" to hide it.
+    /// While it shows, the field keeps what the person typed; a new selection, or a Return that saves, clears it.
+    void showSizeNote(const QString& key, const QString& sentence);
     // the world cannot be edited: fields greyed out, with a note at the top saying why
     void setReadOnly(bool readOnly, const QString& reason);
     // whether this player may lock and unlock here (the world's Lock / Unlock right): without it Locked greys out and
@@ -94,6 +97,7 @@ private:
         const PropertySpec* spec { nullptr };
         QWidget* label { nullptr };   // none in the header: a tick's name is beside its box
         PropertyEditor* editor { nullptr };
+        QLabel* note { nullptr };     // a text field's: why its last Return changed nothing (a value too big to save)
     };
 
     void rebuild(const QStringList& sections);

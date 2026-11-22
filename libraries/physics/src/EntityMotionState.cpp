@@ -233,6 +233,8 @@ void EntityMotionState::handleEasyChanges(uint32_t& flags) {
 
 
 PhysicsMotionType EntityMotionState::computePhysicsMotionType() const {
+    bool wasCarried = _carried;
+    _carried = false;
     if (!_entity) {
         return MOTION_TYPE_STATIC;
     }
@@ -259,10 +261,19 @@ PhysicsMotionType EntityMotionState::computePhysicsMotionType() const {
         }
         return MOTION_TYPE_DYNAMIC;
     }
+    // A child that an entity ancestor moves is carried (carryWithParent): the answer is kept here, so the step
+    // walks no ancestors. Not a wheel (its vehicle places it), and nothing with an avatar above it (worn or held).
+    bool avatarAbove = _entity->hasAncestorOfType(NestableType::Avatar);
+    bool movingEntityAbove = !avatarAbove && hasMovingEntityAncestor(_entity);
+    bool carried = movingEntityAbove && !_entity->isWheel();
+    if (carried && !wasCarried) {
+        _carriedPoseValid = false;   // newly carried: the body is asked for its place afresh
+    }
+    _carried = carried;
     if (_entity->hasActions() ||
         _entity->isMovingRelativeToParent() ||
-        _entity->hasAncestorOfType(NestableType::Avatar) ||
-        hasMovingEntityAncestor(_entity)) {
+        avatarAbove ||
+        movingEntityAbove) {
         return MOTION_TYPE_KINEMATIC;
     }
     return MOTION_TYPE_STATIC;
@@ -453,6 +464,58 @@ glm::vec3 EntityMotionState::getObjectAngularVelocity() const {
     return _entity->getWorldAngularVelocity();
 }
 
+// A child carried by a moving entity ancestor keeps its place on its parent: the entity's local transform is the
+// truth and the body follows it. Called before a substep for a body whose _carried is set. Not carried, and stepped
+// by the caller as any keyframed body (false): something held by an action or a grab, whose body is the truth, and
+// a child in a reference frame's own world, which is written back from its body after the step.
+// The entity is written only when the child has speeds of its own (it spins or slides on its parent). The body is
+// moved only when the place it should have differs from the one last asked of it: beside a parent at rest a
+// substep costs the two held-tests, the reads of the entity's and the parent's transforms, the compose and a
+// compare, with no call into the physics engine, and the body is free to sleep.
+bool EntityMotionState::carryWithParent(float stepDt, float dt) {
+    if (_entity->hasActions() || _entity->hasGrabs()) {
+        _carriedPoseValid = false;
+        return false;
+    }
+    Transform parent;
+    glm::vec3 parentVelocity, parentAngularVelocity;
+    if (getParentTransformInFrame(parent, parentVelocity, parentAngularVelocity, true)) {
+        _carriedPoseValid = false;
+        return false;
+    }
+    bool success = false;
+    parent = _entity->getParentTransform(success);
+    if (!success) {
+        _carriedPoseValid = false;
+        return false;
+    }
+    Transform local = _entity->getLocalTransform();
+    glm::vec3 linearVelocity = _entity->getLocalVelocity();
+    glm::vec3 angularVelocity = _entity->getLocalAngularVelocity();
+    if (stepDt > 0.0f && (linearVelocity != Vectors::ZERO || angularVelocity != Vectors::ZERO)) {
+        _entity->integrateKinematicMotion(local, linearVelocity, angularVelocity, stepDt);
+        // (this setter compares the transform before it tells anyone, and does not flag the entity for the physics)
+        _entity->setLocalTransformAndVelocities(local, linearVelocity, angularVelocity);
+    }
+    // the body's place in the world, less the world's offset (as localToBodyPose has it for a child outside a frame)
+    glm::vec3 bodyPosition = parent.transform(local.getTranslation()) - ObjectMotionState::getWorldOffset();
+    glm::quat bodyRotation = glm::normalize(parent.getRotation() * local.getRotation());
+    if (_carriedPoseValid && bodyPosition == _carriedPosition && bodyRotation == _carriedRotation) {
+        // the same place as last substep: the body arrived there at the end of it; it is stopped once and left
+        if (!_carriedStill) {
+            bodyInterface()->SetLinearAndAngularVelocity(_body->GetID(), JPH::Vec3::sZero(), JPH::Vec3::sZero());
+            _carriedStill = true;
+        }
+        return true;
+    }
+    _carriedPosition = bodyPosition;
+    _carriedRotation = bodyRotation;
+    _carriedPoseValid = true;
+    _carriedStill = false;
+    bodyInterface()->MoveKinematic(_body->GetID(), glmToJoltR(bodyPosition), glmToJolt(bodyRotation), dt);
+    return true;
+}
+
 // Called by the engine before every substep. Kinematic entities integrate their keyframed motion here and
 // move their body toward the result over the substep, so whatever they touch is pushed properly.
 void EntityMotionState::pushTransformToBody(float dt) {
@@ -504,19 +567,21 @@ void EntityMotionState::pushTransformToBody(float dt) {
         _entity->setAcceleration(_entity->getGravity());
         float stepDt = (thisStep - _lastKinematicStep) * PHYSICS_ENGINE_FIXED_SUBSTEP;
         _lastKinematicStep = thisStep;
-        Transform local;
-        bodyPoseAsLocal(local);
-        glm::vec3 linearVelocity = _entity->getLocalVelocity();
-        glm::vec3 angularVelocity = _entity->getLocalAngularVelocity();
-        if (stepDt > 0.0f) {
-            _entity->integrateKinematicMotion(local, linearVelocity, angularVelocity, stepDt);
-            _entity->setLocalVelocity(linearVelocity);
-            _entity->setLocalAngularVelocity(angularVelocity);
+        if (!_carried || !carryWithParent(stepDt, dt)) {
+            Transform local;
+            bodyPoseAsLocal(local);
+            glm::vec3 linearVelocity = _entity->getLocalVelocity();
+            glm::vec3 angularVelocity = _entity->getLocalAngularVelocity();
+            if (stepDt > 0.0f) {
+                _entity->integrateKinematicMotion(local, linearVelocity, angularVelocity, stepDt);
+                _entity->setLocalVelocity(linearVelocity);
+                _entity->setLocalAngularVelocity(angularVelocity);
+            }
+            glm::vec3 bodyPosition;
+            glm::quat bodyRotation;
+            localToBodyPose(local, bodyPosition, bodyRotation);
+            bodyInterface()->MoveKinematic(_body->GetID(), glmToJoltR(bodyPosition), glmToJolt(bodyRotation), dt);
         }
-        glm::vec3 bodyPosition;
-        glm::quat bodyRotation;
-        localToBodyPose(local, bodyPosition, bodyRotation);
-        bodyInterface()->MoveKinematic(_body->GetID(), glmToJoltR(bodyPosition), glmToJolt(bodyRotation), dt);
     }
 
     // and set the acceleration-matches-gravity count high so that if we send an update
@@ -612,6 +677,11 @@ void EntityMotionState::pullTransformFromBody() {
     position += ObjectMotionState::getWorldOffset();
 
     if (_body->IsKinematic()) {
+        if (_carried && !_entity->hasActions() && !_entity->hasGrabs()) {
+            // a child carried by its parent: its place on the parent is the truth, set before the substep
+            // (carryWithParent); nothing is written back
+            return;
+        }
         // A keyframed body moved by an action: the body is authoritative, only its transform is taken; the
         // entity's own velocity stays the truth and the body's must not be written back.
         uint32_t kinematicFlags = _entity->getDirtyFlags() & Simulation::DIRTY_TRANSFORM;
@@ -1220,6 +1290,7 @@ bool EntityMotionState::shouldBeInPhysicsSimulation() const {
 // virtual
 void EntityMotionState::setMotionType(PhysicsMotionType motionType) {
     ObjectMotionState::setMotionType(motionType);
+    _carriedPoseValid = false;
     resetMeasuredBodyAcceleration();
 }
 
@@ -1252,6 +1323,7 @@ bool EntityMotionState::shouldSendBid() const {
 
 void EntityMotionState::setBody(JPH::Body* body, PhysicsWorld* world) {
     ObjectMotionState::setBody(body, world);
+    _carriedPoseValid = false;   // another body, or none: nothing was asked of it yet
     if (_body) {
         _entity->markSpecialFlags(Simulation::SPECIAL_FLAG_IN_PHYSICS_SIMULATION);
     } else {

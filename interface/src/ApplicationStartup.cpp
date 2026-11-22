@@ -62,6 +62,7 @@
 #include <OffscreenUi.h>
 #include <ui/OffscreenQmlSurfaceCache.h>
 #include <PathUtils.h>
+#include <PrivateFileCache.h>
 #include <PhysicsEngine.h>
 #include <plugins/PluginManager.h>
 #include <RecordingScriptingInterface.h>
@@ -86,6 +87,7 @@
 #include "DiscoverabilityManager.h"
 #include "GLCanvas.h"
 #include "scripting/Audio.h"
+#include "scripting/AudioDevices.h"
 #include "scripting/TestScriptingInterface.h"
 #include "scripting/HMDScriptingInterface.h"
 #include "scripting/ControllerScriptingInterface.h"
@@ -559,6 +561,10 @@ void Application::startServices() {
 
     // set the account manager's root URL and trigger a login request if we don't have the access token
     int authStep = StartupProfiler::begin("account manager: auth URL, saved account, profile request");
+    // the player's private files are kept for each account in a folder of its own, used only on the files host's "not
+    // modified". Before the profile request below, whose answer names the account; nothing is read or
+    // made on disk here
+    PrivateFileCache::enable(PathUtils::getAppLocalDataPath() + "private-files");
     accountManager->setIsAgent(true);
     // a saved sign-in the metaverse refuses (signed out everywhere, a password change) brings back the sign-in screen
     accountManager->setEndsRefusedSignIn(true);
@@ -632,6 +638,9 @@ void Application::startServices() {
             }
         });
         audioIO->setNoAudioInput(ClientOptions::get().noAudioInput);
+        // the display plug-ins start later, so the app is in its desktop context here; a headset's saved output
+        // applies when its context starts
+        audioIO->setStartOutputDeviceName(scripting::savedAudioDeviceName(false, QAudio::AudioOutput));
         audioIO->startThread();
     }
 
@@ -1694,7 +1703,7 @@ void Application::finishStartup() {
     // Preload Tablet sounds
     DependencyManager::get<EntityScriptingInterface>()->setEntityTree(qApp->getEntities()->getTree());
     DependencyManager::get<TabletScriptingInterface>()->preloadSounds();
-    DependencyManager::get<Keyboard>()->createKeyboard();
+    DependencyManager::get<Keyboard>()->reset();
 
     FileDialogHelper::setOpenDirectoryOperator([this](const QString& path) { openDirectory(path); });
     QDesktopServices::setUrlHandler("file", this, "showUrlHandler");

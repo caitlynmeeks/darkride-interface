@@ -130,7 +130,7 @@ public:
     void selectAudioFormat(const QString& selectedCodecName);
 
     Q_INVOKABLE QString getSelectedAudioFormat() const { return _selectedCodecName; }
-    Q_INVOKABLE bool getNoiseGateOpen() const { return _audioGateOpen; }
+    Q_INVOKABLE bool getNoiseGateOpen() const { return _audioGateOpen.load(); }
     Q_INVOKABLE float getSilentInboundPPS() const { return _silentInbound.rate(); }
     Q_INVOKABLE float getAudioInboundPPS() const { return _audioInbound.rate(); }
     Q_INVOKABLE float getSilentOutboundPPS() const { return _silentOutbound.rate(); }
@@ -162,10 +162,15 @@ public:
     void setPositionGetter(AudioPositionGetter positionGetter) { _positionGetter = positionGetter; }
     void setOrientationGetter(AudioOrientationGetter orientationGetter) { _orientationGetter = orientationGetter; }
 
-    void setIsPlayingBackRecording(bool isPlayingBackRecording) { _isPlayingBackRecording = isPlayingBackRecording; }
+    void setIsPlayingBackRecording(bool isPlayingBackRecording);
+    // true while a recording playing on your own avatar is sending its sound (from its first audio frame; never for a
+    // motion-only recording); sendingRecordedAudioChanged says when it changes
+    bool getSendingRecordedAudio() const { return _sendingRecordedAudio.load(); }
 
     // before startThread(): no input device is ever opened, the dummy input stands in (test clients: no permission prompt)
     void setNoAudioInput(bool noAudioInput) { _noAudioInput = noAudioInput; }
+    // before startThread(): the output device the person saved (its name in the settings), opened at start when present
+    void setStartOutputDeviceName(const QString& name) { _startOutputDeviceName = name; }
 
     Q_INVOKABLE void setAvatarBoundingBoxParameters(glm::vec3 corner, glm::vec3 scale);
 
@@ -285,6 +290,7 @@ signals:
     void inputBytesFromNetwork(int numBytes);
     void noiseGateOpened();
     void noiseGateClosed();
+    void sendingRecordedAudioChanged(bool sending);  // emitted on the audio thread, on a change only
 
     void changeDevice(const HifiAudioDeviceInfo& outputDeviceInfo);
 
@@ -412,6 +418,7 @@ private:
 
     bool _muted{ false };
     bool _noAudioInput { false };
+    QString _startOutputDeviceName;
     bool _shouldEchoLocally{ false };
     bool _shouldEchoToServer{ false };
     bool _isNoiseGateEnabled{ true };
@@ -485,7 +492,7 @@ private:
     AudioIOStats _stats{ &_receivedAudioStream };
 
     AudioGate* _audioGate { nullptr };
-    bool _audioGateOpen { true };
+    std::atomic<bool> _audioGateOpen { true };  // written on the audio thread, read and closed (on pause) on others
 
     AudioPositionGetter _positionGetter{ DEFAULT_POSITION_GETTER };
     AudioOrientationGetter _orientationGetter{ DEFAULT_ORIENTATION_GETTER };
@@ -508,7 +515,11 @@ private:
 
     QVector<AudioInjectorPointer> _activeLocalAudioInjectors;
 
-    bool _isPlayingBackRecording { false };
+    std::atomic<bool> _isPlayingBackRecording { false };  // set on the main thread (MyAvatar), read on the audio thread
+    std::atomic<bool> _sendingRecordedAudio { false };    // written on the audio thread only; read anywhere
+    std::atomic<uint32_t> _recordingPlayback { 0 };        // a new number at each start, pause or end (main thread)
+    void setSendingRecordedAudio(bool sending);
+    void sendRecordedAudio(const QByteArray& audio, uint32_t playback);
     bool _audioPaused { false };
 
     CodecPluginPointer _codec;

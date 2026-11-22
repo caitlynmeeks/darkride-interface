@@ -23,11 +23,27 @@ OctreePacketProcessor::OctreePacketProcessor():
     _safeLanding(new SafeLanding())
 {
     setObjectName("Octree Packet Processor");
+    // a gone entity server's packets still waiting are of a world being left: they go with it
+    setDropsGoneNodesPackets(true);
 
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
     const PacketReceiver::PacketTypeList octreePackets =
         { PacketType::OctreeStats, PacketType::EntityData, PacketType::EntityErase, PacketType::EntityQueryInitialResultsComplete };
     packetReceiver.registerDirectListenerForTypes(octreePackets, this, "handleOctreePacket");
+
+    // The world's entity server changing (gone, or a new one) moves the stamp at once, on NodeList's thread as the node
+    // list changes (a direct connection). NodeList's thread is also the one that receives these packets and stamps
+    // them (the socket belongs to the node list), so a packet is stamped either before the change or after it; and the
+    // world's clear that follows a lost entity server runs later, on the main thread (DomainSession::nodeKilled, a
+    // queued connection), under the tree's write lock.
+    auto nodeList = DependencyManager::get<NodeList>();
+    auto countEntityServerChange = [this](SharedNodePointer node) {
+        if (node && node->getType() == NodeType::EntityServer) {
+            _entityServerChanges.fetch_add(1, std::memory_order_acq_rel);
+        }
+    };
+    connect(nodeList.data(), &LimitedNodeList::nodeKilled, this, countEntityServerChange, Qt::DirectConnection);
+    connect(nodeList.data(), &LimitedNodeList::nodeAdded, this, countEntityServerChange, Qt::DirectConnection);
 }
 
 OctreePacketProcessor::~OctreePacketProcessor() { }
@@ -36,9 +52,74 @@ void OctreePacketProcessor::handleOctreePacket(QSharedPointer<ReceivedMessage> m
     queueReceivedPacket(message, senderNode);
 }
 
+void OctreePacketProcessor::countDropped(quint64& counter) {
+    counter++;
+    // said at most once a second, outside any lock
+    quint64 now = usecTimestampNow();
+    if (now - _lastDropReport >= USECS_PER_SECOND) {
+        _lastDropReport = now;
+        qDebug() << "OctreePacketProcessor: entity packets dropped so far:" << _droppedFromEarlierStream
+                 << "queued before the world's connection or entity server changed," << _droppedMultiPacket
+                 << "that came as a message of several packets";
+    }
+}
+
+template <typename F> void OctreePacketProcessor::readUnlessStale(quint64 stamp, F&& read) {
+    auto renderer = qApp->getEntities();  // looked up before the hold: nothing under it takes another lock
+    if (!renderer) {
+        return;
+    }
+    auto tree = renderer->getTree();
+    if (!tree) {
+        read(*renderer);  // no tree yet: read as before (the renderer makes its tree first), with no hold of ours
+        return;
+    }
+    bool stale = false;
+    quint64 startLock = usecTimestampNow();
+    quint64 locked = startLock;
+    // The test and the read are one hold of the tree's write lock, the lock the world's clear takes for its erase, so
+    // a packet of the stream before is either read before that clear (which then erases it) or dropped here. The lock
+    // is recursive: the reader's own write lock inside this one is taken at once. No read lock of the tree may be
+    // taken under this hold (Qt can't take a read lock on a thread that holds the write lock).
+    tree->withWriteLock([&] {
+        locked = usecTimestampNow();
+        if (stamp != currentStamp()) {
+            stale = true;
+            return;
+        }
+        read(*renderer);
+    });
+    _waitLockPerPacket.updateAverage(locked - startLock);
+    if (stale) {
+        countDropped(_droppedFromEarlierStream);
+    }
+}
+
 void OctreePacketProcessor::processPacket(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode) {
+    // a packet given here without its queue stamp counts as the stream's now
+    processStampedPacket(message, sendingNode, currentStamp());
+}
+
+void OctreePacketProcessor::processStampedPacket(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode,
+                                                 quint64 stamp) {
     PerformanceWarning warn(Menu::getInstance()->isOptionChecked(MenuOption::PipelineWarnings),
                             "OctreePacketProcessor::processPacket()");
+
+    // These types are read only as single packets: a message of several packets is dropped whole, before anything of
+    // it is read and before any lock. It is the received message that is tested, before a stats packet's piggyback is
+    // copied out of it below.
+    if (message->getNumPackets() > 1) {
+        countDropped(_droppedMultiPacket);
+        return;
+    }
+
+    // A packet queued before the world's connection or its entity server changed belongs to the stream before: it is
+    // dropped before anything of it is read (its stats, its sequence number, the landing's tracking). This early test
+    // only saves work; the test that decides for the tree is made again under the tree's lock (readUnlessStale).
+    if (stamp != currentStamp()) {
+        countDropped(_droppedFromEarlierStream);
+        return;
+    }
 
 #ifndef Q_OS_ANDROID
     const int WAY_BEHIND = 300;
@@ -137,19 +218,17 @@ void OctreePacketProcessor::processPacket(QSharedPointer<ReceivedMessage> messag
     switch(packetType) {
         case PacketType::EntityErase: {
             if (DependencyManager::get<SceneScriptingInterface>()->shouldRenderEntities()) {
-                auto renderer = qApp->getEntities();
-                if (renderer) {
-                    renderer->processEraseMessage(*message, sendingNode);
-                }
+                readUnlessStale(stamp, [&](EntityTreeRenderer& renderer) {
+                    renderer.processEraseMessage(*message, sendingNode);
+                });
             }
         } break;
 
         case PacketType::EntityData: {
             if (DependencyManager::get<SceneScriptingInterface>()->shouldRenderEntities()) {
-                auto renderer = qApp->getEntities();
-                if (renderer) {
-                    renderer->processDatagram(*message, sendingNode);
-                }
+                readUnlessStale(stamp, [&](EntityTreeRenderer& renderer) {
+                    renderer.processDatagram(*message, sendingNode);
+                });
             }
         } break;
 

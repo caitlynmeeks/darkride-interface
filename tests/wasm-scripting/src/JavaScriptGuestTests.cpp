@@ -62,6 +62,7 @@ struct Guest {
     QHash<QString, QObject*> extraGlobals;  // more host globals, by name, registered before the script starts
     std::chrono::milliseconds callTimeout { 10000 };
     bool nameTimeLimits { false }; // with a time-limit handler, a limit is not a failure
+    std::function<void(HostInterface&)> beforeStart;  // e.g. a member gate, set before any call as an engine sets it
 
     bool start(const QString& source, QString& error) {
         QFile file(guestModulePath());
@@ -89,6 +90,9 @@ struct Guest {
             host->setTimeLimitHandler([this](const QString& entry, const QString& entity, const QString& reason) {
                 timeLimits << entry + " " + entity + " " + reason;
             });
+        }
+        if (beforeStart) {
+            beforeStart(*host);
         }
         host->install();
         instance->enableWasi();
@@ -373,6 +377,11 @@ void JavaScriptGuestTests::testEntityScripts() {
     QVERIFY(guest.host->callWithPayload("entity_call", payload("{aaaaaaaa-0000-0000-0000-000000000002}", "secret", QVariantList(), "{cccccccc-0000-0000-0000-000000000003}"), result, error));
     QCOMPARE(guest.carried.size(), 3);  // not called
     QVERIFY(guest.logged.last().contains("not remotely callable"));
+    // the name in that line is the caller's text: printed as one line, nothing invisible, at most 80 characters
+    const QString longName = QString("se\ncr\tet") + QChar(0x202e) + QChar(0x200b) + QString(100, 'x');
+    QVERIFY(guest.host->callWithPayload("entity_call", payload("{aaaaaaaa-0000-0000-0000-000000000002}", longName, QVariantList(), "{cccccccc-0000-0000-0000-000000000003}"), result, error));
+    QCOMPARE(guest.carried.size(), 3);
+    QVERIFY2(guest.logged.last().endsWith("Method [ se cr et" + QString(72, 'x') + " ] not remotely callable."), qPrintable(guest.logged.last()));
     // a local call of it is fine
     QVERIFY(guest.host->callWithPayload("entity_call", payload("{aaaaaaaa-0000-0000-0000-000000000002}", "secret", QVariantList()), result, error));
     QCOMPARE(guest.carried.last().toString(), QString("secret {aaaaaaaa-0000-0000-0000-000000000002}"));
@@ -544,6 +553,83 @@ void JavaScriptGuestTests::testScopedCallbacks() {
 // handler asks the host whether to stop: the call ends soon after its time limit or a stop, the reason is the
 // host's to report (the guest logs the interruption at the debug level only), and after a time limit the script
 // runs on.
+void JavaScriptGuestTests::testHandAddedMembersFollowTheDescription() {
+    // the methods the guest adds by hand (the Assets forms with a scope, QtScript's names for some host methods) are
+    // there only when the host's description lists the host method each one calls
+    HMDScriptingInterface hmd;
+    const QString source = R"(
+        Probe.carry([typeof Assets.saveToCache, typeof Assets.getAsset, typeof Assets.uploadData,
+                     typeof HMD.getHUDLookAtPosition2D, typeof HMD.getHUDLookAtPosition3D, HMD.getHUDLookAtPosition3D(),
+                     Object.keys(Assets).indexOf("saveToCache"), Object.keys(HMD).indexOf("getHUDLookAtPosition2D")]);
+        Assets.getAsset("atp:/a.txt", function () {});
+    )";
+    {
+        // every member allowed: all of them are functions
+        Guest open;
+        open.extraGlobals["HMD"] = &hmd;
+        START_OR_SKIP(open, source);
+        QVERIFY2(open.errors.isEmpty(), qPrintable(open.errors.join(" | ")));
+        const QVariantList seen = open.carried.value(0).toList();
+        QCOMPARE(seen.size(), 8);
+        for (int i = 0; i < 5; ++i) {
+            QCOMPARE(seen[i].toString(), QString("function"));
+        }
+        QVERIFY(seen[6].toInt() >= 0);
+        QVERIFY(seen[7].toInt() >= 0);
+        QCOMPARE(open.assets.requests.size(), 1);
+    }
+    // an engine held to a gate that keeps two host methods back
+    Guest guest;
+    guest.extraGlobals["HMD"] = &hmd;
+    guest.beforeStart = [](HostInterface& host) {
+        HostInterface::MemberGate gate;
+        gate.allowsClass = [](const QMetaObject*) { return true; };
+        gate.deniesMethod = [](const QMetaObject*, const QByteArray& name) {
+            return name == "saveToCache" || name == "getHUDLookAtPosition2DValue";
+        };
+        gate.deniesPropertyWrite = [](const QMetaObject*, const QByteArray&) { return false; };
+        gate.deniesPropertyRead = [](const QMetaObject*, const QByteArray&) { return false; };
+        host.setMemberGate(gate);
+    };
+    START_OR_SKIP(guest, source);
+    QVERIFY2(guest.errors.isEmpty(), qPrintable(guest.errors.join(" | ")));
+    const QVariantList seen = guest.carried.value(0).toList();
+    QCOMPARE(seen.size(), 8);
+    QCOMPARE(seen[0].toString(), QString("undefined"));   // kept back: absent, like any member the description leaves out
+    QCOMPARE(seen[1].toString(), QString("function"));    // allowed: still there
+    QCOMPARE(seen[2].toString(), QString("function"));
+    QCOMPARE(seen[3].toString(), QString("undefined"));   // QtScript's name for a kept-back host method
+    QCOMPARE(seen[4].toString(), QString("function"));
+    QCOMPARE(seen[5].toInt(), 3);
+    QCOMPARE(seen[6].toInt(), -1);
+    QCOMPARE(seen[7].toInt(), -1);
+    // the allowed one works as before
+    QCOMPARE(guest.assets.requests.size(), 1);
+    QCOMPARE(guest.assets.requests[0].method, QString("getAsset"));
+    QVERIFY(guest.assets.requests[0].callback.isValid());
+    // and the host still answers a call of the kept-back name itself, however it is made, with its refusal line
+    QString error;
+    const int linesBefore = guest.logged.size();
+    guest.host->call(guest.objects.global("Assets"), "saveToCache", { QVariantMap(), QVariant() }, error);
+    QVERIFY2(error.contains("saveToCache"), qPrintable(error));
+    QCOMPARE(guest.logged.size(), linesBefore + 1);
+    QVERIFY2(guest.logged.last().contains("AssetScriptingInterface.saveToCache is not available to this script"), qPrintable(guest.logged.last()));
+    QCOMPARE(guest.assets.requests.size(), 1);
+}
+
+void JavaScriptGuestTests::testARefusedSourceIsAQuietStart() {
+    // the host answers scriptSource with nothing when the script's world was left as it began: the start ends there,
+    // with no error of the guest's own
+    Guest guest;
+    guest.script.sourceRefused = true;
+    START_OR_SKIP(guest, "Probe.carry('ran');");
+    QVERIFY2(guest.errors.isEmpty(), qPrintable(guest.errors.join(" | ")));
+    QVERIFY2(guest.failures.isEmpty(), qPrintable(guest.failures.join(" | ")));
+    QVERIFY(guest.carried.isEmpty());
+    guest.stop();
+    QVERIFY2(guest.errors.isEmpty(), qPrintable(guest.errors.join(" | ")));
+}
+
 void JavaScriptGuestTests::testRunawayLoopIsInterrupted() {
     {
         Guest guest;

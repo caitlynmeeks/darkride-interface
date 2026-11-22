@@ -13,13 +13,28 @@
 #ifndef hifi_TestObjects_h
 #define hifi_TestObjects_h
 
+#include <atomic>
+#include <functional>
+
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
+#include <QtCore/QThread>
 #include <QtCore/QUuid>
 #include <QtCore/QVariant>
 
 #include <RegisteredMetaTypes.h>
+
+/// Stands in for the application's object of this name: its quit() is delivered on the object's own thread.
+class TestScriptingInterface : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE void quit() { ++quits; onObjectsThread = QThread::currentThread() == thread(); }
+    Q_INVOKABLE void other() { ++others; }
+    std::atomic<int> quits { 0 };
+    std::atomic<int> others { 0 };
+    std::atomic<bool> onObjectsThread { false };
+};
 
 /// Another class, for the checks that a handle of one class is not accepted as another, and for the objects a
 /// method makes new for each call (counted, so a test can tell they are deleted).
@@ -49,7 +64,7 @@ public:
 
     explicit Probe(QObject* parent = nullptr) : QObject(parent) {}
 
-    int count() const { return _count; }
+    int count() const { if (onRead) { onRead(); } return _count; }
     QString label() const { return "probe"; }
     Mode mode() const { return _mode; }
     void setMode(Mode mode) { _mode = mode; }
@@ -59,6 +74,9 @@ public:
     Q_INVOKABLE QString add(const QString& a, const QString& b) { return a + b; }
     Q_INVOKABLE glm::vec3 scale(const glm::vec3& v, float by) { return v * by; }
     Q_INVOKABLE QObject* self() { return this; }
+    std::function<void()> onPoke;   // what a test runs inside a call
+    std::function<void()> onRead;   // and inside a read or a write of count
+    Q_INVOKABLE void poke() { if (onPoke) { onPoke(); } }
     Q_INVOKABLE QVariant echo(const QVariant& value) { return value; }
     Q_INVOKABLE QStringList join(const QStringList& names, const QString& extra) { return QStringList(names) << extra; }
     Q_INVOKABLE QUuid uuidOf(const QString& text) { return QUuid(text); }
@@ -77,6 +95,7 @@ public slots:
         emit positionChanged(position);
     }
     void setCount(int count) {
+        if (onRead) { onRead(); }
         _count = count;
         emit countChanged(count);
     }

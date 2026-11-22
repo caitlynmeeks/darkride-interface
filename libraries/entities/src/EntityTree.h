@@ -127,6 +127,19 @@ public:
 
     EntityItemPointer addEntity(const EntityItemID& entityID, const EntityItemProperties& properties, bool isClone = false, const bool isImport = false);
 
+    // While one lives on a thread, the avatar and local entities that thread adds are copies of something that isn't
+    // the visitor's own, and the world's, whoever asked for the copy (EntityScriptingInterface::cloneEntity).
+    class CopyOfWorldEntity {
+    public:
+        explicit CopyOfWorldEntity(bool isCopyOfWorldEntity);
+        ~CopyOfWorldEntity();
+        static bool isActive();
+        // whether a copy of this original is the world's: anything but the visitor's own, or none found (fail closed)
+        static bool originIsWorlds(const EntityItemPointer& original);
+    private:
+        bool _previous;
+    };
+
     // use this method if you only know the entityID
     // isPhysics: the edit is a simulation owner's update (PacketType::EntityPhysics), not an explicit edit (round 7)
     bool updateEntity(const EntityItemID& entityID, const EntityItemProperties& properties, const SharedNodePointer& senderNode = SharedNodePointer(nullptr),
@@ -328,7 +341,7 @@ protected:
     static std::atomic<uint64_t> _streamChecksRun;
 
     void recursivelyFilterAndCollectForDelete(const EntityItemPointer& entity, std::vector<EntityItemPointer>& entitiesToDelete, bool force) const;
-    void sendBackRefusedEdit(const EntityItemPointer& entity, const EntityItemProperties& refused,
+    bool sendBackRefusedEdit(const EntityItemPointer& entity, const EntityItemProperties& refused,
                              const SharedNodePointer& senderNode);
     void sendBackRefusedTooBigEdit(const EntityItemPointer& entity, const EntityItemProperties& refused);
     void warnTooBigToStream(const EntityItem& probe, const EntityPropertyFlags& tooBig, const EntityItemID& entityID,
@@ -447,6 +460,10 @@ private:
     std::atomic<int> _refusedAddressesCount { 0 };
     QMutex _refusedAddressesWarnedLock;
     QSet<QString> _refusedAddressesWarned;   // "<entity id>/<property>"
+    // one line per id for entity-server data not applied to a worn or local entity (readEntityDataFromBuffer), for
+    // the first 256 ids, then one line for the rest; under _refusedAddressesWarnedLock
+    void warnNotWorldEntityData(const EntityItemID& entityID);
+    QSet<EntityItemID> _notWorldEntityDataWarned;
 
     std::map<QString, QString> _namedPaths;
 

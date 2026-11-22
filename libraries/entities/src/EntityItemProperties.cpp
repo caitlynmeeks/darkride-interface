@@ -3715,6 +3715,33 @@ OctreeElement::AppendState EntityItemProperties::encodeEntityEditPacket(PacketTy
     return appendState;
 }
 
+namespace {
+// a PolyLine's packed normals and colours, as packNormals and packStrokeColors make them: the count in the first byte,
+// then that many items of a fixed number of bytes
+const int PACKED_NORMAL_BYTES = 6;   // packFloatVec3ToSignedTwoByteFixed
+const int PACKED_COLOR_BYTES = 3;
+bool isPackedAsMade(const QByteArray& packed, int bytesEach) {
+    return !packed.isEmpty() && packed.size() == 1 + (int)(uint8_t)packed[0] * bytesEach;
+}
+}
+
+// The edit decoder's read of a packed list: as the packer makes it, or the edit isn't readable (refused, as for a field
+// that claims more bytes than the edit holds)
+#define READ_PACKED_LIST_TO_PROPERTIES(P,O,BYTES_EACH)                             \
+        if (propertyFlags.getHasProperty(P)) {                                     \
+            QByteArray fromBuffer;                                                 \
+            if (!OctreePacketData::fits(dataAt, bytesToRead - processedBytes, fromBuffer)) { \
+                return false;                                                      \
+            }                                                                      \
+            int bytes = OctreePacketData::unpackDataFromBytes(dataAt, fromBuffer); \
+            dataAt += bytes;                                                       \
+            processedBytes += bytes;                                               \
+            if (!isPackedAsMade(fromBuffer, BYTES_EACH)) {                         \
+                return false;                                                      \
+            }                                                                      \
+            properties.O(fromBuffer);                                              \
+        }
+
 QByteArray EntityItemProperties::getPackedNormals() const {
     return packNormals(getNormals());
 }
@@ -4141,8 +4168,8 @@ bool EntityItemProperties::decodeEntityEditPacket(const unsigned char* data, int
 
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_LINE_POINTS, QVector<vec3>, setLinePoints);
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_STROKE_WIDTHS, QVector<float>, setStrokeWidths);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_STROKE_NORMALS, QByteArray, setPackedNormals);
-        READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_STROKE_COLORS, QByteArray, setPackedStrokeColors);
+        READ_PACKED_LIST_TO_PROPERTIES(PROP_STROKE_NORMALS, setPackedNormals, PACKED_NORMAL_BYTES);
+        READ_PACKED_LIST_TO_PROPERTIES(PROP_STROKE_COLORS, setPackedStrokeColors, PACKED_COLOR_BYTES);
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_IS_UV_MODE_STRETCH, bool, setIsUVModeStretch);
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_LINE_GLOW, bool, setGlow);
         READ_ENTITY_PROPERTY_TO_PROPERTIES(PROP_LINE_FACE_CAMERA, bool, setFaceCamera);
@@ -4229,20 +4256,16 @@ void EntityItemProperties::setPackedNormals(const QByteArray& value) {
 }
 
 QVector<vec3> EntityItemProperties::unpackNormals(const QByteArray& normals) {
-    // the size of the vector is packed first
-    QVector<vec3> unpackedNormals = QVector<vec3>((int)normals[0]);
-
-    if ((int)normals[0] == normals.size() / 6) {
-        int j = 0;
-        for (int i = 1; i < normals.size();) {
-            vec3 aux = vec3();
-            i += unpackFloatVec3FromSignedTwoByteFixed((unsigned char*)normals.data() + i, aux, 15);
-            unpackedNormals[j] = aux;
-            j++;
-        }
-    } else {
-        qCDebug(entities) << "WARNING - Expected received size for normals does not match. Expected: " << (int)normals[0]
-                          << " Received: " << (normals.size() / 6);
+    // as packNormals makes it, or no normals
+    if (!isPackedAsMade(normals, PACKED_NORMAL_BYTES)) {
+        qCDebug(entities) << "packed normals not as packNormals makes them: none taken";
+        return QVector<vec3>();
+    }
+    const int count = (uint8_t)normals[0];
+    QVector<vec3> unpackedNormals(count);
+    for (int j = 0; j < count; j++) {
+        unpackFloatVec3FromSignedTwoByteFixed((const unsigned char*)normals.constData() + 1 + PACKED_NORMAL_BYTES * j,
+                                              unpackedNormals[j], 15);
     }
     return unpackedNormals;
 }
@@ -4252,23 +4275,18 @@ void EntityItemProperties::setPackedStrokeColors(const QByteArray& value) {
 }
 
 QVector<vec3> EntityItemProperties::unpackStrokeColors(const QByteArray& strokeColors) {
-    // the size of the vector is packed first
-    QVector<vec3> unpackedStrokeColors = QVector<vec3>((int)strokeColors[0]);
-
-    if ((int)strokeColors[0] == strokeColors.size() / 3) {
-        int j = 0;
-        for (int i = 1; i < strokeColors.size();) {
-
-            float r = (uint8_t)strokeColors[i++] / 255.0f;
-            float g = (uint8_t)strokeColors[i++] / 255.0f;
-            float b = (uint8_t)strokeColors[i++] / 255.0f;
-            unpackedStrokeColors[j++] = vec3(r, g, b);
-        }
-    } else {
-        qCDebug(entities) << "WARNING - Expected received size for stroke colors does not match. Expected: "
-            << (int)strokeColors[0] << " Received: " << (strokeColors.size() / 3);
+    // as packStrokeColors makes it, or no colours
+    if (!isPackedAsMade(strokeColors, PACKED_COLOR_BYTES)) {
+        qCDebug(entities) << "packed stroke colours not as packStrokeColors makes them: none taken";
+        return QVector<vec3>();
     }
-
+    const int count = (uint8_t)strokeColors[0];
+    QVector<vec3> unpackedStrokeColors(count);
+    for (int j = 0; j < count; j++) {
+        const int at = 1 + PACKED_COLOR_BYTES * j;
+        unpackedStrokeColors[j] = vec3((uint8_t)strokeColors[at] / 255.0f, (uint8_t)strokeColors[at + 1] / 255.0f,
+                                       (uint8_t)strokeColors[at + 2] / 255.0f);
+    }
     return unpackedStrokeColors;
 }
 

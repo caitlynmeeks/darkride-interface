@@ -37,8 +37,29 @@ namespace {
 
     void applyProperties(EditorUndo* undo, const QList<QUuid>& ids, const QVector<EntityItemProperties>& properties) {
         auto entities = DependencyManager::get<EntityScriptingInterface>();
+        const auto& references = EntityReferences::all();   // parentID, trackID...: the properties that name another entity
         for (int i = 0; i < ids.size() && i < properties.size(); ++i) {
-            entities->editEntity(undo->resolve(ids[i]), properties[i]);
+            // The entities a stored change names are found as the target is, through the stack's map of entities made
+            // again: a change kept "back on parent P" named P's ID as it was, and after P was deleted and brought back
+            // by undo (with a new ID) undoing the reparent put the entity on a parent no one has (#175). Only a
+            // reference that is set and whose target was made again is touched; the stored change itself stays as it was
+            EntityItemProperties edit;
+            bool changed = false;
+            for (const EntityReference& reference : references) {
+                const QUuid target = reference.get(properties[i]);
+                if (target.isNull()) {
+                    continue;
+                }
+                const QUuid current = undo->resolve(target);
+                if (current != target) {
+                    if (!changed) {
+                        edit = properties[i];   // a copy only for a change that names an entity made again
+                        changed = true;
+                    }
+                    reference.set(edit, current);
+                }
+            }
+            entities->editEntity(undo->resolve(ids[i]), changed ? edit : properties[i]);
         }
     }
 

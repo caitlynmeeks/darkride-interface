@@ -38,10 +38,12 @@ QByteArray AssignmentDynamic::serialize() const {
     return result;
 }
 
-void AssignmentDynamic::deserialize(QByteArray serializedArguments) {
+bool AssignmentDynamic::deserialize(QByteArray serializedArguments) {
+    // the bytes are kept as they are and never unpacked here
     withWriteLock([&]{
         _data = serializedArguments;
     });
+    return true;
 }
 
 bool AssignmentDynamic::updateArguments(QVariantMap arguments) {

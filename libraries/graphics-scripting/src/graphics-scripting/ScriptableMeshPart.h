@@ -313,7 +313,7 @@ namespace scriptable {
         bool setBaseVertexIndex(glm::uint32 vertexIndex);
         glm::uint32 getBaseVertexIndex() const { return isValid() ? getMeshPart()._baseVertex : 0; }
 
-        glm::uint32 getNumFaces() const { return getNumIndices() / getTopologyLength(); }
+        glm::uint32 getNumFaces() const { auto length = getTopologyLength(); return length ? getNumIndices() / length : 0; }
         QVector<QString> getAttributeNames() const { return isValid() ? parentMesh->getAttributeNames() : QVector<QString>(); }
         QVariantMap getPartExtents() const;
     };

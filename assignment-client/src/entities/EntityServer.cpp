@@ -56,14 +56,21 @@ EntityServer::EntityServer(ReceivedMessage& message) :
     DependencyManager::set<ModelCache>();
 
     auto& packetReceiver = DependencyManager::get<NodeList>()->getPacketReceiver();
-    packetReceiver.registerListenerForTypes({ PacketType::EntityAdd,
-        PacketType::EntityClone,
+    // EntityAdd is the only edit sent in several packets (one entity each, up to 14,410 bytes; a paste sends many)
+    packetReceiver.registerListener(PacketType::EntityAdd, this, "handleEntityPacket", false,
+                                    MessageLimit::upTo(message_limits::ENTITY_ADD_BYTES,
+                                                       message_limits::ENTITY_ADD_SENDER_BYTES));
+    packetReceiver.registerListenerForTypes({ PacketType::EntityClone,
         PacketType::EntityEdit,
         PacketType::EntityErase,
         PacketType::EntityPhysics },
         this,
         "handleEntityPacket");
-    packetReceiver.registerListener(PacketType::MessagesData, this, "handleMessagesPacket");
+    // the native editor's entity list ask: a request number, from an app only
+    packetReceiver.registerListener(PacketType::MessagesData, this, "handleMessagesPacket", false,
+                                    MessageLimit::bySender([](const HifiSockAddr&, const Node* node) -> qint64 {
+        return node && node->getType() == NodeType::Agent ? message_limits::SMALL_MESSAGE_BYTES : 0;
+    }));
 }
 
 EntityServer::~EntityServer() {

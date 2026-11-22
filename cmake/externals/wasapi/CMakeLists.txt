@@ -1,4 +1,5 @@
-if (WIN32)
+# Qt 5's Windows audio plug-in only: Qt 6 has no audio plug-in folder, so a Qt 6 build neither fetches nor ships it
+if (WIN32 AND QT_VERSION_MAJOR EQUAL 5)
 
   set(EXTERNAL_NAME wasapi)
   string(TOUPPER ${EXTERNAL_NAME} EXTERNAL_NAME_UPPER)
@@ -7,8 +8,9 @@ if (WIN32)
   ExternalProject_Add(
     ${EXTERNAL_NAME}
     # Tivoli's CDN is gone; Overte hosts the same file (its MD5 checked against this one on 2026-10-14)
+    # The download is pinned by its SHA256 (2026-11-20).
     URL https://build-deps.overte.org/dependencies/qtaudio_wasapi13.zip
-    URL_MD5 aa56a45f19c18caee13d29a40d1d7d28
+    URL_HASH SHA256=161473d5b52b6e39a966f4031d9198b524931d181438257693b14d4a395678da
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""
     INSTALL_COMMAND ""

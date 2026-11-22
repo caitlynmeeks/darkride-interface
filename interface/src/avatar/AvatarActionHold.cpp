@@ -13,6 +13,8 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <QVariantGLM.h>
 #include <shared/WireStream.h>
 
@@ -322,8 +324,12 @@ void AvatarActionHold::doKinematicUpdate(float deltaTimeStep) {
                                           // - 3  // 3 because of the 3 we skipped, above
                                           );
 
-            motionState->setBodyLinearVelocity(measuredLinearVelocity);
-            motionState->setBodyAngularVelocity(_angularVelocityTarget);
+            if (finiteForBody(measuredLinearVelocity) && finiteForBody(_angularVelocityTarget)) {
+                motionState->setBodyLinearVelocity(measuredLinearVelocity);
+                motionState->setBodyAngularVelocity(_angularVelocityTarget);
+            } else {
+                bodyLeftAsItIs();
+            }
         } else if (body->IsKinematic()) {
             // Bullet measured a kinematic body's velocity from how far it had been moved (saveKinematicState); Jolt
             // keeps whatever velocity the body last had, so measure it here from this substep's move.
@@ -337,8 +343,12 @@ void AvatarActionHold::doKinematicUpdate(float deltaTimeStep) {
                 }
                 angularVelocity = (glm::angle(deltaRotation) / deltaTimeStep) * glm::axis(deltaRotation);
             }
-            motionState->setBodyLinearVelocity(linearVelocity);
-            motionState->setBodyAngularVelocity(angularVelocity);
+            if (finiteForBody(linearVelocity) && finiteForBody(angularVelocity)) {
+                motionState->setBodyLinearVelocity(linearVelocity);
+                motionState->setBodyAngularVelocity(angularVelocity);
+            } else {
+                bodyLeftAsItIs();
+            }
         }
 
         // Bullet left the body where an action put it; Jolt carries it on by its velocity over the substep (a
@@ -352,7 +362,11 @@ void AvatarActionHold::doKinematicUpdate(float deltaTimeStep) {
         if (angle > EPSILON) {
             rotation = glm::normalize(glm::angleAxis(-angle, angularVelocity / glm::length(angularVelocity)) * rotation);
         }
-        motionState->setBodyTransform(position, rotation, false);
+        if (finiteForBody(position) && finiteForBody(rotation)) {
+            motionState->setBodyTransform(position, rotation, false);
+        } else {
+            bodyLeftAsItIs();
+        }
 
         motionState->dirtyInternalKinematicChanges();
 
@@ -532,39 +546,57 @@ QByteArray AvatarActionHold::serialize() const {
     return serializedActionArguments;
 }
 
-void AvatarActionHold::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool AvatarActionHold::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType());
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
-    assert(id == getID());
+    reader >> id;
+
+    if (type != getType() || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion != AvatarActionHold::holdVersion) {
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    QUuid holderID;
+    glm::vec3 relativePosition;
+    glm::quat relativeRotation;
+    float linearTimeScale;
+    QString hand;
+    quint64 serverExpires;
+    QString tag;
+    bool kinematic;
+    bool kinematicSetVelocity;
+    reader >> holderID >> relativePosition >> relativeRotation >> linearTimeScale >> hand;
+    reader >> serverExpires >> tag >> kinematic >> kinematicSetVelocity;
+    if (!reader.allFinite()) {
+        return dataNotTaken();
     }
 
     withWriteLock([&]{
-        dataStream >> _holderID;
-        dataStream >> _relativePosition;
-        dataStream >> _relativeRotation;
-        dataStream >> _linearTimeScale;
+        _holderID = holderID;
+        _relativePosition = relativePosition;
+        _relativeRotation = relativeRotation;
+        _linearTimeScale = linearTimeScale;
         _angularTimeScale = _linearTimeScale;
-        dataStream >> _hand;
+        _hand = hand;
 
-        quint64 serverExpires;
-        dataStream >> serverExpires;
         _expires = serverTimeToLocalTime(serverExpires);
 
-        dataStream >> _tag;
-        dataStream >> _kinematic;
-        dataStream >> _kinematicSetVelocity;
+        _tag = tag;
+        _kinematic = kinematic;
+        _kinematicSetVelocity = kinematicSetVelocity;
 
         #if WANT_DEBUG
         qDebug() << "deserialize AvatarActionHold: " << _holderID
@@ -576,6 +608,7 @@ void AvatarActionHold::deserialize(QByteArray serializedArguments) {
     });
 
     forceBodyNonStatic();
+    return true;
 }
 
 void AvatarActionHold::lateAvatarUpdate(const AnimPose& prePhysicsRoomPose, const AnimPose& postAvatarUpdateRoomPose) {
@@ -606,6 +639,11 @@ void AvatarActionHold::lateAvatarUpdate(const AnimPose& prePhysicsRoomPose, cons
     // transform the body transform into sensor space with the prePhysics sensor-to-world matrix.
     // then transform it back into world uisng the postAvatarUpdate sensor-to-world matrix.
     AnimPose newWorldBodyPose = postAvatarUpdateRoomPose * prePhysicsRoomPose.inverse() * worldBodyPose;
+    if (!finiteForBody(newWorldBodyPose.trans()) || !finiteForBody(newWorldBodyPose.rot())) {
+        // the room poses gave a place that isn't finite: neither the body nor the entity takes it
+        bodyLeftAsItIs();
+        return;
+    }
 
     motionState->setBodyTransform(newWorldBodyPose.trans(), newWorldBodyPose.rot(), false);
 

@@ -91,8 +91,11 @@ variables.  These argument variables are used by the code which is run when bull
 
 #include "EntityDynamicInterface.h"
 
+#include <cmath>
+
 #include <shared/WireStream.h>
 
+#include "ActionDataCheck.h"
 #include "EntityItem.h"
 
 /**jsdoc
@@ -248,8 +251,14 @@ glm::vec3 EntityDynamicInterface::extractVec3Argument(QString objectName, QVaria
         return glm::vec3(0.0f);
     }
 
-    if (x != x || y != y || z != z) {
-        // at least one of the values is NaN
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+        // at least one of the values is NaN or infinite
+        ok = false;
+        return glm::vec3(0.0f);
+    }
+
+    if (std::abs(x) > MAX_ACTION_DATA_LENGTH || std::abs(y) > MAX_ACTION_DATA_LENGTH || std::abs(z) > MAX_ACTION_DATA_LENGTH) {
+        // larger than any vector in action data may be (ActionDataCheck.h): not taken, as a value that isn't finite
         ok = false;
         return glm::vec3(0.0f);
     }
@@ -301,13 +310,20 @@ glm::quat EntityDynamicInterface::extractQuatArgument(QString objectName, QVaria
         return glm::quat();
     }
 
-    if (x != x || y != y || z != z || w != w) {
-        // at least one of the components is NaN!
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w)) {
+        // at least one of the components is NaN or infinite
         ok = false;
         return glm::quat();
     }
 
-    return glm::normalize(glm::quat(w, x, y, z));
+    // a rotation of unit length, or none: components too large to normalize don't come out as one
+    const glm::quat rotation = glm::normalize(glm::quat(w, x, y, z));
+    const float UNIT_LENGTH_TOLERANCE = 1.0e-3f;
+    if (!(std::abs(glm::dot(rotation, rotation) - 1.0f) <= UNIT_LENGTH_TOLERANCE)) {
+        ok = false;
+        return glm::quat();
+    }
+    return rotation;
 }
 
 float EntityDynamicInterface::extractFloatArgument(QString objectName, QVariantMap arguments,
@@ -324,7 +340,7 @@ float EntityDynamicInterface::extractFloatArgument(QString objectName, QVariantM
     bool variantOk = true;
     float value = variant.toFloat(&variantOk);
 
-    if (!variantOk || std::isnan(value)) {
+    if (!variantOk || !std::isfinite(value)) {
         ok = false;
         return 0.0f;
     }
@@ -385,7 +401,24 @@ QDataStream& operator<<(QDataStream& stream, const EntityDynamicType& entityDyna
 QDataStream& operator>>(QDataStream& stream, EntityDynamicType& entityDynamicType) {
     quint16 dynamicTypeAsInt;
     stream >> dynamicTypeAsInt;
-    entityDynamicType = (EntityDynamicType)dynamicTypeAsInt;
+    // the number is only a number in the bytes: it becomes a type when it is one of the types, and no type otherwise
+    switch (dynamicTypeAsInt) {
+        case DYNAMIC_TYPE_OFFSET:
+        case DYNAMIC_TYPE_SPRING:
+        case DYNAMIC_TYPE_TRACTOR:
+        case DYNAMIC_TYPE_HOLD:
+        case DYNAMIC_TYPE_TRAVEL_ORIENTED:
+        case DYNAMIC_TYPE_HINGE:
+        case DYNAMIC_TYPE_FAR_GRAB:
+        case DYNAMIC_TYPE_SLIDER:
+        case DYNAMIC_TYPE_BALL_SOCKET:
+        case DYNAMIC_TYPE_CONE_TWIST:
+            entityDynamicType = (EntityDynamicType)dynamicTypeAsInt;
+            break;
+        default:
+            entityDynamicType = DYNAMIC_TYPE_NONE;
+            break;
+    }
     return stream;
 }
 
@@ -393,10 +426,11 @@ QString serializedDynamicsToDebugString(QByteArray data) {
     if (data.size() == 0) {
         return QString();
     }
+    if (!actionDataIsSound(data)) {
+        return QString("(action data that isn't sound) ");
+    }
     QVector<QByteArray> serializedDynamics;
-    QDataStream serializedDynamicsStream(data);
-    hifi::stream::pin(serializedDynamicsStream);
-    serializedDynamicsStream >> serializedDynamics;
+    readActionDataEntries(data, serializedDynamics);
 
     QString result;
     foreach(QByteArray serializedDynamic, serializedDynamics) {

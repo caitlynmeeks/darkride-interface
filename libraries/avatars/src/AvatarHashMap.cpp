@@ -11,6 +11,8 @@
 
 #include "AvatarHashMap.h"
 
+#include <algorithm>
+
 #include <QtCore/QDataStream>
 
 #include <NodeList.h>
@@ -124,8 +126,10 @@ AvatarHashMap::AvatarHashMap() {
     auto& packetReceiver = nodeList->getPacketReceiver();
     packetReceiver.registerListener(PacketType::BulkAvatarData, this, "processAvatarDataPacket");
     packetReceiver.registerListener(PacketType::KillAvatar, this, "processKillAvatar");
-    packetReceiver.registerListener(PacketType::AvatarIdentity, this, "processAvatarIdentityPacket");
-    packetReceiver.registerListener(PacketType::BulkAvatarTraits, this, "processBulkAvatarTraits");
+    packetReceiver.registerListener(PacketType::AvatarIdentity, this, "processAvatarIdentityPacket", false,
+                                    MessageLimit::fromNodeType(NodeType::AvatarMixer, AvatarTraits::AVATAR_IDENTITY_BYTES));
+    packetReceiver.registerListener(PacketType::BulkAvatarTraits, this, "processBulkAvatarTraits", false,
+                                    MessageLimit::fromNodeType(NodeType::AvatarMixer, AvatarTraits::BULK_AVATAR_TRAITS_BYTES));
 
     connect(nodeList.data(), &NodeList::uuidChanged, this, &AvatarHashMap::sessionUUIDChanged);
 
@@ -242,12 +246,21 @@ void AvatarHashMap::processAvatarDataPacket(QSharedPointer<ReceivedMessage> mess
     PerformanceTimer perfTimer("receiveAvatar");
     // enumerate over all of the avatars in this packet
     // only add them if mixerWeakPointer points to something (meaning that mixer is still around)
-    while (message->getBytesLeftToRead()) {
-        parseAvatarData(message, sendingNode);
+    // this session's own id, read once a packet
+    auto nodeList = DependencyManager::get<NodeList>();
+    const QUuid ownSessionID = nodeList ? nodeList->getSessionUUID() : QUuid();
+    while (message->getBytesLeftToRead() > 0) {
+        parseAvatarData(message, sendingNode, ownSessionID);
     }
 }
 
-AvatarSharedPointer AvatarHashMap::parseAvatarData(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode) {
+AvatarSharedPointer AvatarHashMap::parseAvatarData(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode,
+                                                   const QUuid& ownSessionID) {
+    if (message->getBytesLeftToRead() < NUM_BYTES_RFC4122_UUID) {
+        // too short for an avatar
+        message->seek(message->getSize());
+        return std::make_shared<AvatarData>();
+    }
     QUuid sessionUUID = QUuid::fromRfc4122(message->readWithoutCopy(NUM_BYTES_RFC4122_UUID));
 
     int positionBeforeRead = message->getPosition();
@@ -257,7 +270,7 @@ AvatarSharedPointer AvatarHashMap::parseAvatarData(QSharedPointer<ReceivedMessag
     // make sure this isn't our own avatar data or for a previously ignored node
     auto nodeList = DependencyManager::get<NodeList>();
     bool isNewAvatar;
-    if (sessionUUID != _lastOwnerSessionUUID && (!nodeList->isIgnoringNode(sessionUUID) || nodeList->getRequestsDomainListData())) {
+    if (isOtherAvatarID(sessionUUID, ownSessionID) && (!nodeList->isIgnoringNode(sessionUUID) || nodeList->getRequestsDomainListData())) {
         auto avatar = newOrExistingAvatar(sessionUUID, sendingNode, isNewAvatar);
 
         if (isNewAvatar) {
@@ -272,7 +285,7 @@ AvatarSharedPointer AvatarHashMap::parseAvatarData(QSharedPointer<ReceivedMessag
         } 
         
         // have the matching (or new) avatar parse the data from the packet
-        int bytesRead = avatar->parseDataFromBuffer(byteArray);
+        int bytesRead = std::min(avatar->parseDataFromBuffer(byteArray), (int)byteArray.size());
         message->seek(positionBeforeRead + bytesRead);
         _replicas.parseDataFromBuffer(sessionUUID, byteArray);
         
@@ -285,7 +298,7 @@ AvatarSharedPointer AvatarHashMap::parseAvatarData(QSharedPointer<ReceivedMessag
 
         // create a dummy AvatarData class to throw this data on the ground
         AvatarData dummyData;
-        int bytesRead = dummyData.parseDataFromBuffer(byteArray);
+        int bytesRead = std::min(dummyData.parseDataFromBuffer(byteArray), (int)byteArray.size());
         message->seek(positionBeforeRead + bytesRead);
         return std::make_shared<AvatarData>();
     }
@@ -352,6 +365,17 @@ void AvatarHashMap::processAvatarIdentityPacket(QSharedPointer<ReceivedMessage> 
             // In this case, the "sendingNode" is the Avatar Mixer.
             avatar->processAvatarIdentity(avatarIdentityStream, identityChanged, displayNameChanged, skeletonModelURLChanged);
             _replicas.processAvatarIdentity(identityUUID, message->getMessage(), identityChanged, displayNameChanged, skeletonModelURLChanged);
+        } else {
+            // an ignored avatar's identity is read past, so the next one is found where it starts
+            QUuid sessionID;
+            udt::SequenceNumber::Type sequenceNumber;
+            AvatarData::Identity identity;
+            AvatarData::readIdentity(avatarIdentityStream, sessionID, sequenceNumber, identity);
+        }
+        if (avatarIdentityStream.status() != QDataStream::Ok) {
+            // an identity that doesn't read whole: where the next one starts isn't known, so the rest of the packet
+            // is dropped
+            return;
         }
     }
 }
@@ -388,16 +412,19 @@ void AvatarHashMap::processBulkAvatarTraits(QSharedPointer<ReceivedMessage> mess
         // read the avatar ID to figure out which avatar this is for
         auto avatarID = QUuid::fromRfc4122(message->readWithoutCopy(NUM_BYTES_RFC4122_UUID));
 
-        // grab the avatar so we can ask it to process trait data
-        bool isNewAvatar;
-        auto avatar = newOrExistingAvatar(avatarID, sendingNode, isNewAvatar);
+        // grab the avatar so we can ask it to process trait data: only another avatar's traits are kept, and the rest
+        // of the message is read either way
+        const bool isOtherAvatar = isOtherAvatarID(avatarID);
+        bool isNewAvatar = false;
+        auto avatar = isOtherAvatar ? newOrExistingAvatar(avatarID, sendingNode, isNewAvatar) : std::make_shared<AvatarData>();
 
         // read the first trait type for this avatar
         AvatarTraits::TraitType traitType;
         message->readPrimitive(&traitType);
 
         // grab the last trait versions for this avatar
-        auto& lastProcessedVersions = _processedTraitVersions[avatarID];
+        AvatarTraits::TraitVersions throwawayVersions;
+        auto& lastProcessedVersions = isOtherAvatar ? _processedTraitVersions[avatarID] : throwawayVersions;
 
         while (traitType != AvatarTraits::NullTrait && message->getBytesLeftToRead() > 0) {
             // Trying to read more bytes than available, bail
@@ -431,7 +458,9 @@ void AvatarHashMap::processBulkAvatarTraits(QSharedPointer<ReceivedMessage> mess
                 if (packetTraitVersion > lastProcessedVersions[traitType]) {
                     auto traitData = message->read(traitBinarySize);
                     avatar->processTrait(traitType, traitData);
-                    _replicas.processTrait(avatarID, traitType, traitData);
+                    if (isOtherAvatar) {
+                        _replicas.processTrait(avatarID, traitType, traitData);
+                    }
                     lastProcessedVersions[traitType] = packetTraitVersion;
                 } else {
                     skipBinaryTrait = true;
@@ -459,11 +488,15 @@ void AvatarHashMap::processBulkAvatarTraits(QSharedPointer<ReceivedMessage> mess
                 if (packetTraitVersion > processedInstanceVersion) {
                     if (traitBinarySize == AvatarTraits::DELETED_TRAIT_SIZE) {
                         avatar->processDeletedTraitInstance(traitType, traitInstanceID);
-                        _replicas.processDeletedTraitInstance(avatarID, traitType, traitInstanceID);
+                        if (isOtherAvatar) {
+                            _replicas.processDeletedTraitInstance(avatarID, traitType, traitInstanceID);
+                        }
                     } else {
                         auto traitData = message->read(traitBinarySize);
                         avatar->processTraitInstance(traitType, traitInstanceID, traitData);
-                        _replicas.processTraitInstance(avatarID, traitType, traitInstanceID, traitData);
+                        if (isOtherAvatar) {
+                            _replicas.processTraitInstance(avatarID, traitType, traitInstanceID, traitData);
+                        }
                     }
                     processedInstanceVersion = packetTraitVersion;
                 } else {
@@ -483,11 +516,17 @@ void AvatarHashMap::processBulkAvatarTraits(QSharedPointer<ReceivedMessage> mess
 }
 
 void AvatarHashMap::processKillAvatar(QSharedPointer<ReceivedMessage> message, SharedNodePointer sendingNode) {
+    if (message->getBytesLeftToRead() < qint64(NUM_BYTES_RFC4122_UUID + sizeof(KillAvatarReason))) {
+        return;
+    }
     // read the node id
     QUuid sessionUUID = QUuid::fromRfc4122(message->readWithoutCopy(NUM_BYTES_RFC4122_UUID));
 
     KillAvatarReason reason;
     message->readPrimitive(&reason);
+    if (!isOtherAvatarID(sessionUUID)) {
+        return;
+    }
     removeAvatar(sessionUUID, reason);
     auto replicaIDs = _replicas.getReplicaIDs(sessionUUID);
     for (auto id : replicaIDs) {
@@ -533,6 +572,16 @@ void AvatarHashMap::handleRemovedAvatar(const AvatarSharedPointer& removedAvatar
 void AvatarHashMap::sessionUUIDChanged(const QUuid& sessionUUID, const QUuid& oldUUID) {
     _lastOwnerSessionUUID = oldUUID;
     emit avatarSessionChangedEvent(sessionUUID, oldUUID);
+}
+
+// Another avatar's id.
+bool AvatarHashMap::isOtherAvatarID(const QUuid& id) const {
+    auto nodeList = DependencyManager::get<NodeList>();
+    return isOtherAvatarID(id, nodeList ? nodeList->getSessionUUID() : QUuid());
+}
+
+bool AvatarHashMap::isOtherAvatarID(const QUuid& id, const QUuid& ownSessionID) const {
+    return !id.isNull() && id != _lastOwnerSessionUUID && id != ownSessionID;
 }
 
 void AvatarHashMap::clearOtherAvatars() {

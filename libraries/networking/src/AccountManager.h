@@ -111,7 +111,27 @@ public:
 
     void removeAccountFromFile();
 
+    // tokens given at launch (--tokens): signs in with a whole token answer; anything short of one (e.g. the test
+    // harnesses' "{}") leaves the app signed out and says no failure. An answer with an "error" still fails.
     void setAccessTokens(const QString& response);
+
+    // Why a sign-in failed, as loginFailedBecause says it just before loginFailed: the sign-in form has words for each
+    // (LoginDialog). The numbers are the form's: never change one.
+    enum LoginFailure {
+        WrongNameOrPassword = 1,  // the sign-in server answered that these aren't an account's name and password
+        CantReach = 2,            // no answer: no network, nothing answers at the address, or none within SIGN_IN_TIMEOUT_MS
+        NotDarkride = 3,          // an answer, but not a sign-in server's (a web page, or a token answer missing its parts)
+        ServerTrouble = 4,        // the sign-in server answered with trouble of its own
+        TooManyTries = 5,         // the sign-in server asks the caller to wait (HTTP 429): about the caller, not the account
+        Busy = 6                  // the sign-in server is busy for a moment (a 429 or 5xx answer whose "reason" is "busy")
+    };
+    // how long a sign-in request may take before it counts as no answer
+    static const int SIGN_IN_TIMEOUT_MS = 15000;
+    // With TooManyTries or Busy: how many seconds the sign-in server asks the caller to wait (its JSON answer's whole number
+    // "retry_after", at most MAX_RETRY_AFTER_SECONDS), or 0 when it said none. Set just before loginFailedBecause; 0
+    // after any other failure and from each new try. Only the number is kept, never the server's text.
+    int loginRetryAfterSeconds() const { return _loginRetryAfterSeconds; }
+    static const int MAX_RETRY_AFTER_SECONDS = 900;
 
     AccountSettings& getAccountSettings() { return _settings; }
 
@@ -140,6 +160,8 @@ signals:
     void usernameChanged(const QString& username);
     void profileChanged();
     void loginComplete(const QUrl& authURL);
+    /// Why a sign-in failed (a LoginFailure); always just before loginFailed(), on the same thread.
+    void loginFailedBecause(int reason);
     void loginFailed();
     void logoutComplete();
     /// The metaverse ended this sign-in (setEndsRefusedSignIn); emitted just before the logout() that follows it.
@@ -168,6 +190,9 @@ private:
     void operator=(AccountManager const& other) = delete;
 
     void persistAccountToFile();
+    // a sign-in that failed: why (with the wait asked, for TooManyTries), then loginFailed, back to back
+    void failSignIn(LoginFailure reason, const QString& detail, int retryAfterSeconds = 0);
+    int _loginRetryAfterSeconds { 0 };
 
     void passSuccessToCallback(QNetworkReply* reply);
     void passErrorToCallback(QNetworkReply* reply);

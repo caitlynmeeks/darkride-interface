@@ -23,7 +23,8 @@ class Extents;
 class AABox;
 
 namespace buffer_helpers {
-    extern QMap<QString,int> ATTRIBUTES;
+    // the attribute names a script may use, each with its slot; read with .value(name, -1): never written
+    extern const QMap<QString,int> ATTRIBUTES;
     extern const std::array<const char*, 4> XYZW;
     extern const std::array<const char*, 4> ZERO123;
 

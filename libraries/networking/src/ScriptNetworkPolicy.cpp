@@ -84,31 +84,28 @@ struct WorldPlace {
     QHostAddress untrustedLan;
 };
 
-WorldPlace placeOfWorld() {
+// Judged from the copy the domain handler keeps of its connection (DomainHandler::currentConnection: what the
+// connection was made to), never from the handler's address now; while no world is known, nothing is local.
+WorldPlace placeOfWorld(const DomainHandler::Connection& connection) {
     WorldPlace place;
     if (ScriptNetworkPolicy::isStrict()) {
         return place;   // every world counts as remote; nothing loosens it
     }
-    auto nodeList = DependencyManager::get<NodeList>();
-    if (!nodeList) {
-        return place;
+    if (connection.id == 0) {
+        return place;   // before a server answers, an address in a link is only what the link says
     }
-    const DomainHandler& domain = nodeList->getDomainHandler();
     QHostAddress address;
-    if (domain.isServerless()) {
+    if (connection.serverless) {
         // a world loaded from a file here has no host; one from a web address is judged by the address in the link (a
         // name other than localhost is no address of this computer and none the person chose)
-        const QString host = domain.getHostname().toLower();
+        const QString host = connection.url.host().toLower();
         if (host.isEmpty() || host == "localhost") {
             place.local = true;
             return place;
         }
         address = QHostAddress(host);
     } else {
-        if (!domain.isConnected()) {
-            return place;   // before a server answers, an address in a link is only what the link says
-        }
-        address = domain.getIP();
+        address = connection.address;
     }
     if (address.isNull()) {
         return place;
@@ -126,6 +123,14 @@ WorldPlace placeOfWorld() {
         place.untrustedLan = plain;
     }
     return place;
+}
+
+WorldPlace placeOfWorld() {
+    auto nodeList = DependencyManager::get<NodeList>();
+    if (!nodeList) {
+        return WorldPlace();
+    }
+    return placeOfWorld(*nodeList->getDomainHandler().currentConnection());
 }
 
 // A line for the log once per text, however often the list is read.
@@ -211,6 +216,21 @@ bool ScriptNetworkPolicy::isLocalOrigin(const QUrl& scriptUrl) {
 
 bool ScriptNetworkPolicy::isWorldLocal() {
     return placeOfWorld().local;
+}
+
+ScriptNetworkPolicy::World ScriptNetworkPolicy::world() {
+    World world;
+    auto nodeList = DependencyManager::get<NodeList>();
+    if (!nodeList) {
+        return world;
+    }
+    // one copy: the three values belong to one moment
+    const auto connection = nodeList->getDomainHandler().currentConnection();
+    world.readable = true;
+    world.epoch = connection->epoch;
+    world.connection = connection->id;
+    world.local = placeOfWorld(*connection).local;
+    return world;
 }
 
 bool ScriptNetworkPolicy::isWorldAddressLocal(const QHostAddress& address, const QList<QHostAddress>& allowList) {

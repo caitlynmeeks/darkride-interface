@@ -31,13 +31,18 @@ namespace NetworkingConstants {
 
     // Darkride's own content hosts. The files host is files.<metaverse host> (a private file's login goes there and
     // nowhere else); the CDN is where the files host's public files are served from (it answers them with a redirect
-    // there) and where the app's own avatars live. Code that asks "is this one of our hosts" uses isOurContentHost,
-    // and a host is added here only.
+    // there) and where the app's own avatars live; the builders' content host serves builders' public files, in a
+    // domain of its own (the files host answers them with a redirect there). Code that asks "is this one of our
+    // hosts" uses isOurContentHost, and a host is added here only.
     QString METAVERSE_FILES_HOST();
     const QString CDN_HOST { "cdn.darkride.ai" };
+    const QString BUILDERS_CONTENT_HOST { "files.darkrideusercontent.com" };
     // the files host alone (the metaverse's scheme and port, no user name): the only host a private file's login goes to
     bool isMetaverseFilesHost(const QUrl& url);
-    // the files host or the CDN (https, its default port, no user name)
+    // the builders' content host alone (https, its default port, no user name, its exact name): public files only,
+    // never sent a login
+    bool isBuildersContentHost(const QUrl& url);
+    // the files host, the CDN or the builders' content host (the last two: https, the default port, no user name)
     bool isOurContentHost(const QUrl& url);
 }
 

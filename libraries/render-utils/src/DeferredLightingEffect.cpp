@@ -715,8 +715,12 @@ void RenderDeferred::run(const RenderContextPointer& renderContext, const Inputs
 void DefaultLightingSetup::run(const RenderContextPointer& renderContext) {
 
     if (!_defaultLight || !_defaultBackground) {
-        auto defaultSkyboxURL = PathUtils::resourcesUrl() + "images/aurorasky/aurorasky.texmeta.json";
-        auto defaultAmbientURL = PathUtils::resourcesUrl() + "images/aurorasky/aurorasky.texmeta.json";
+        // The default sky (1.1.5): Darkride's star chart, a still picture, and beside it a plain gradient that lights
+        // worlds with no zone of their own (the chart's lower half would tint them). Both are ours (CC0): see the
+        // pictures' folder. An equirectangular sky's centre column lands on +Z and its two edges meet on -Z.
+        // (the two addresses are kept in one place, with the answer for a world that names the former default sky)
+        auto defaultSkyboxURL = TextureCache::defaultSkyUrl();
+        auto defaultAmbientURL = TextureCache::defaultAmbientUrl();
 
         if (!_defaultSkyboxNetworkTexture) {
             PROFILE_RANGE(render, "Process Default Skybox");

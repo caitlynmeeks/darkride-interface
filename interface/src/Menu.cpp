@@ -33,6 +33,7 @@
 #include <ui/TabletScriptingInterface.h>
 #include <display-plugins/DisplayPlugin.h>
 #include <PathUtils.h>
+#include <PrivateFileCache.h>
 #include <SettingHandle.h>
 #include <VrMenu.h>
 #include <ScriptEngines.h>
@@ -1042,6 +1043,8 @@ Menu::Menu() {
     connect(action, &QAction::triggered, [] {
         // The following caches are cleared immediately
         DependencyManager::get<AssetClient>()->clearCache();
+        // and every account's private files kept on this computer
+        PrivateFileCache::clearAll();
 #ifndef Q_OS_ANDROID
         FileTypeProfile::clearCache();
         TivoliWebEngineProfile::clearCache();
@@ -1273,6 +1276,11 @@ void Menu::addMenuItem(const MenuItemProperties& properties) {
             menuItemAction = addActionToQMenuAndActionHash(menuObj, properties.menuItemName, properties.shortcutKeySequence,
                                                            MenuScriptingInterface::getInstance(), SLOT(menuItemTriggered()),
                                                            QAction::NoRole, requestedPosition, properties.grouping);
+        }
+        // A script's item keeps no tick in the saved settings: the menus save and record their own items only.
+        // Nothing is lost: the menus load their ticks once, at start, before a script has added an item.
+        if (menuItemAction) {
+            menuItemAction->setProperty(TICK_NOT_SAVED, true);
         }
         if (shortcut && menuItemAction) {
             connect(shortcut, SIGNAL(activated()), menuItemAction, SLOT(trigger()));

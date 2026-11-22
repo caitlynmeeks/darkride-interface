@@ -795,8 +795,11 @@ signals:
     /**jsdoc
      * Triggered when a still snapshot has been taken by calling {@link Window.takeSnapshot|takeSnapshot} with 
      *     <code>includeAnimated = false</code> or {@link Window.takeSecondaryCameraSnapshot|takeSecondaryCameraSnapshot}.
+     *     Also triggered, with an empty path, when a snapshot asked of {@link Window.takeSnapshot|takeSnapshot} couldn't
+     *     be taken or saved, whatever <code>includeAnimated</code> was (no GIF is recorded then).
      * @function Window.stillSnapshotTaken
-     * @param {string} pathStillSnapshot - The path and name of the snapshot image file.
+     * @param {string} pathStillSnapshot - The path and name of the snapshot image file. Empty when the snapshot couldn't
+     *     be taken or saved.
      * @param {boolean} notify - The value of the <code>notify</code> parameter that {@link Window.takeSnapshot|takeSnapshot}
      *     was called with.
      * @returns {Signal}
@@ -807,7 +810,8 @@ signals:
     * Triggered when a still 360&deg; snapshot has been taken by calling 
     *     {@link Window.takeSecondaryCamera360Snapshot|takeSecondaryCamera360Snapshot}.
     * @function Window.snapshot360Taken
-    * @param {string} pathStillSnapshot - The path and name of the snapshot image file.
+    * @param {string} pathStillSnapshot - The path and name of the snapshot image file. Empty when the snapshot couldn't
+    *     be taken or saved.
     * @param {boolean} notify - The value of the <code>notify</code> parameter that {@link Window.takeSecondaryCamera360Snapshot|takeSecondaryCamera360Snapshot}
     *     was called with.
     * @returns {Signal}
@@ -837,7 +841,8 @@ signals:
     /**jsdoc
      * Triggered when a GIF has been prepared of the snapshot images captured by {@link Window.takeSnapshot|takeSnapshot}.
      * @function Window.processingGifCompleted
-     * @param {string} pathAnimatedSnapshot - The path and name of the moving snapshot GIF file.
+     * @param {string} pathAnimatedSnapshot - The path and name of the moving snapshot GIF file. Empty when no GIF could
+     *     be made.
      * @returns {Signal}
      */
     void processingGifCompleted(const QString& pathAnimatedSnapshot);

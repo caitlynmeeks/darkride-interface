@@ -14,8 +14,11 @@
 #ifndef hifi_OctreePersistThread_h
 #define hifi_OctreePersistThread_h
 
+#include <atomic>
+
 #include <QString>
 #include <GenericThread.h>
+#include <HifiSockAddr.h>
 #include "Octree.h"
 
 class OctreePersistThread : public QObject {
@@ -47,6 +50,11 @@ public:
 
     void aboutToFinish(); /// call this to inform the persist thread that the owner is about to finish to support final persist
 
+    // While the world file is too big to send to the domain server: its gzipped size, and when it was last refused
+    // (milliseconds since the epoch, UTC). Both 0 once a save goes through. Read from any thread.
+    qint64 getRefusedSaveBytes() const { return _refusedSaveBytes; }
+    qint64 getRefusedSaveAt() const { return _refusedSaveAt; }
+
 public slots:
     void start();
 
@@ -65,6 +73,9 @@ protected:
     void replaceData(QByteArray data);
     void sendLatestEntityDataToDS();
 
+    // where start() sent its world file request: the reply is taken only from there (the domain server)
+    HifiSockAddr _dataFileRequestedFrom;
+
 private:
     OctreePointer _tree;
     QString _filename;
@@ -79,6 +90,10 @@ private:
 
     QString _persistAsFileType;
     QByteArray _cachedJSONData;
+
+    std::atomic<qint64> _refusedSaveBytes { 0 };
+    std::atomic<qint64> _refusedSaveAt { 0 };
+    std::chrono::steady_clock::time_point _lastRefusedSaveLine;   // this thread only
 };
 
 #endif // hifi_OctreePersistThread_h

@@ -264,6 +264,16 @@ void PhysicalEntitySimulation::processChangedEntity(const EntityItemPointer& ent
     }
 }
 
+// Only in a world without a server does this simulation have the last word on the world's entities and park the
+// one that left the bounds. With a server, the entity server does, and the entity is left as it is here.
+bool PhysicalEntitySimulation::keepEntityAtBounds(const EntityItemPointer& entity, const AACube& domainBounds) {
+    EntityTreePointer tree = getEntityTree();
+    if (!tree || !tree->isServerlessMode()) {
+        return false;
+    }
+    return parkEntityAtBounds(entity, domainBounds);
+}
+
 void PhysicalEntitySimulation::processDeadEntities() {
     // Note: this override is a complete rewite of the base class's method because we cannot assume all entities
     // are domain entities, and the consequence of trying to delete a domain-entity in this case is very different.
@@ -843,9 +853,14 @@ void PhysicalEntitySimulation::handleChangedMotionStates(const VectorOfMotionSta
     // is not among the changed states above): whoever is near and finds it unowned bids for it (PHYSICS.md 4.8).
     // Likewise a vehicle the physics server holds while it sleeps (a car parked on its pad): it goes on the owned list,
     // whose keep-alive holds it, rather than waiting to move (round 7).
+    // The cars on tracks are counted on the way: every one with a body, whoever owns it (getNumTrackCars).
+    uint32_t numTrackCars = 0;
     for (ObjectMotionState* state : _physicalObjects) {
         if (state->getType() == MOTIONSTATE_TYPE_ENTITY) {
             EntityMotionState* entityState = static_cast<EntityMotionState*>(state);
+            if (entityState->getBody() && entityState->isTrackDriven()) {
+                ++numTrackCars;
+            }
             if (!entityState->getBody() || entityState->getOwnershipState() != EntityMotionState::OwnershipState::NotLocallyOwned) {
                 continue;
             }
@@ -856,6 +871,7 @@ void PhysicalEntitySimulation::handleChangedMotionStates(const VectorOfMotionSta
             }
         }
     }
+    _numTrackCars = numTrackCars;
 
     updateFrameMembership(motionStates);
 

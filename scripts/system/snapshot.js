@@ -528,10 +528,11 @@ function takeSnapshot(target) {
     }
 
     var includeAnimated = Settings.getValue("alsoTakeAnimatedSnapshot", true);
+    // stillSnapshotTaken with no path: the Snap couldn't be taken (said by the app, in the window's corner); with
+    // a GIF asked for, a still that worked is told by processingGifStarted instead
+    Window.stillSnapshotTaken.connect(stillSnapshotTaken);
     if (includeAnimated) {
         Window.processingGifStarted.connect(processingGifStarted);
-    } else {
-        Window.stillSnapshotTaken.connect(stillSnapshotTaken);
     }
 
     // hide overlays if they are on
@@ -579,7 +580,33 @@ function isDomainOpen(id, callback) {
     callback(false);
 }
 
+// The Snap couldn't be taken or saved, and the app has said why: everything it hid comes back, nothing is shown
+// for a picture that doesn't exist.
+function snapNotTaken() {
+    snapStopWaiting();
+    isUploadingPrintableStill = false;
+    updatePrintPermissions();
+    if (captureTarget === "camera") {
+        cameraStopWatching();
+        camera.busy = false;
+        cameraShowWindows(camera.open);
+        cameraUpdate();
+        return;
+    }
+    ui.sendMessage({
+        type: "snapshot",
+        action: "showPreviousImages",
+        options: snapshotOptions,
+        image_data: [],
+        canShare: false
+    });
+}
+
 function stillSnapshotTaken(pathStillSnapshot, notify) {
+    if (!pathStillSnapshot) {
+        snapNotTaken();
+        return;
+    }
     isLoggedIn = Account.isLoggedIn();
     // show hud
     Reticle.visible = reticleVisible;
@@ -634,8 +661,11 @@ function snapshotDirChanged(snapshotPath) {
     }
 }
 
+var gifStillPath = "";   // the still of the GIF being made, as it was taken
 function processingGifStarted(pathStillSnapshot) {
     Window.processingGifStarted.disconnect(processingGifStarted);
+    Window.stillSnapshotTaken.disconnect(stillSnapshotTaken);   // the still worked: this was waiting for a failure
+    gifStillPath = pathStillSnapshot;
     Window.processingGifCompleted.connect(processingGifCompleted);
     isLoggedIn = Account.isLoggedIn();
     // show hud
@@ -679,6 +709,24 @@ function processingGifCompleted(pathAnimatedSnapshot) {
     isLoggedIn = Account.isLoggedIn();
     Window.processingGifCompleted.disconnect(processingGifCompleted);
 
+    if (!pathAnimatedSnapshot) {
+        // no GIF could be made (the app has said why): the still stays, the wait for the GIF ends
+        if (captureTarget === "camera") {
+            cameraStopWatching();
+            camera.busy = false;
+            cameraUpdate();
+            return;
+        }
+        var stillPath = gifStillPath;
+        ui.sendMessage({ type: "snapshot", action: "clearPreviousImages" });
+        ui.sendMessage({
+            type: "snapshot",
+            action: "addImages",
+            options: { containsGif: false, processingGif: false, canShare: false, isLoggedIn: isLoggedIn },
+            image_data: stillPath ? [snapImageData(stillPath)] : []
+        });
+        return;
+    }
     Settings.setValue("previousAnimatedSnapPath", storedLocation(pathAnimatedSnapshot));
 
     if (captureTarget === "camera") {
@@ -1132,8 +1180,8 @@ function cameraStopWatching() {
     }
 }
 
-// No word from the Snap (it couldn't be saved): everything it hid comes back, and the camera says so.
-function cameraCaptureFailed() {
+// The wait for a Snap's signals ends, and everything the Snap hid comes back.
+function snapStopWaiting() {
     [[Window.stillSnapshotTaken, stillSnapshotTaken], [Window.processingGifStarted, processingGifStarted],
         [Window.processingGifCompleted, processingGifCompleted]].forEach(function (pair) {
         try {
@@ -1150,6 +1198,11 @@ function cameraCaptureFailed() {
     if (resetNametags) {
         Render.setNametagsEnabled(true);
     }
+}
+
+// No word from the Snap at all (a failure the app said itself goes through snapNotTaken): the camera says so.
+function cameraCaptureFailed() {
+    snapStopWaiting();
     camera.busy = false;
     cameraToast({ kind: "local", text: "That Snap didn't save", detail: "try again" }, CAMERA_TOAST_LONG_MS);
     cameraShowWindows(camera.open);

@@ -8,6 +8,8 @@
 
 #include "HostInterface.h"
 
+#include <atomic>
+
 #include <ScriptCaller.h>
 #include <QtCore/QCborValue>
 #include <QtCore/QDebug>
@@ -16,6 +18,7 @@
 #include <QtCore/QMetaObject>
 #include <QtCore/QMetaProperty>
 #include <QtCore/QObject>
+#include <QtCore/QThread>
 
 #include "MetaObjectDescription.h"
 #include "SignalRelay.h"
@@ -32,6 +35,19 @@ const QString FREE_EXPORT = QStringLiteral("free");
 const QString CALL_CALLBACK_EXPORT = QStringLiteral("call_callback");
 const QString INTERRUPTED_ENTITY_EXPORT = QStringLiteral("interrupted_entity");
 const int MAX_INVOKE_ARGUMENTS = 10;  // QMetaMethod::invoke's limit
+
+// HostInterface::calling: the host of the method call running on this thread
+thread_local HostInterface* callingHost = nullptr;
+
+class CallingScope {
+public:
+    explicit CallingScope(HostInterface* host) : _outer(callingHost) { callingHost = host; }
+    ~CallingScope() { callingHost = _outer; }
+    CallingScope(const CallingScope&) = delete;
+    CallingScope& operator=(const CallingScope&) = delete;
+private:
+    HostInterface* _outer;
+};
 
 int64_t pack(int32_t pointer, int32_t length) {
     return (int64_t(uint32_t(pointer)) << 32) | int64_t(uint32_t(length));
@@ -114,7 +130,15 @@ HostInterface::HostInterface(WasmInstance& instance, ObjectTable& objects, Value
 }
 
 HostInterface::~HostInterface() {
-    _relay.disconnectAll();
+    // its own connections: the relay is shared by every script instance of the engine, which keep theirs
+    const QSet<int> own = _connections;
+    for (int connection : own) {
+        _relay.disconnect(connection);
+    }
+}
+
+HostInterface* HostInterface::calling() {
+    return callingHost;
 }
 
 QVariantMap HostInterface::errorRecord(const QString& type, const QString& message) {
@@ -206,7 +230,7 @@ int64_t HostInterface::writeResult(const QVariant& value) {
     int64_t packed = writeToGuest(value, error);
     if (packed == 0 && !error.isEmpty()) {
         // a stop requested while the module was inside a call makes its alloc trap: expected, not an error
-        log(error.contains("was stopped") ? Debug : Error, "cannot return a value to the module: " + error);
+        log(_instance.isStopAsked() ? Debug : Error, "cannot return a value to the module: " + error);
     }
     return packed;
 }
@@ -738,6 +762,22 @@ bool isFloatingType(int type) {
 
 const int SURPLUS_ARGUMENT_COST = 3;  // an argument an overload ignores costs as much as the worst coercion
 
+// The methods delivered on their object's own thread, as a queued call, when a script calls them from its thread:
+// asking the application to quit belongs to the main thread, and is asked once.
+bool isDeliveredOnItsObjectsThread(const QMetaObject* meta, const QMetaMethod& method) {
+    if (method.name() != "quit") {
+        return false;
+    }
+    for (; meta; meta = meta->superClass()) {
+        if (qstrcmp(meta->className(), "TestScriptingInterface") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::atomic<bool> quitAskedByAScript { false };
+
 // How far a value is from a parameter's type: 0 for the type itself or its family, more for a coercion.
 // With overloads, the one whose arguments cost least is called, as QtScript scores its candidates.
 int conversionCost(int from, int type) {
@@ -857,7 +897,17 @@ QVariant HostInterface::invoke(QObject* object, int methodIndex, const QVector<i
     const int returnType = returnTypeOf(method);
     bool invoked = false;
     QVariant result;
-    if (returnType == QMetaType::Void) {
+    if (returnType == QMetaType::Void && count == 0 && object->thread() != QThread::currentThread()
+            && isDeliveredOnItsObjectsThread(meta, method)) {
+        // returns to the script at once; a quit asked again while the first is under way does nothing
+        invoked = true;
+        if (!quitAskedByAScript.exchange(true)) {
+            invoked = method.invoke(object, Qt::QueuedConnection);
+            if (!invoked) {
+                quitAskedByAScript = false;  // nothing was posted: a later quit is delivered
+            }
+        }
+    } else if (returnType == QMetaType::Void) {
         invoked = method.invoke(object, Qt::DirectConnection, generic[0], generic[1], generic[2], generic[3], generic[4],
                                 generic[5], generic[6], generic[7], generic[8], generic[9]);
     } else if (returnType == QMetaType::UnknownType) {
@@ -894,6 +944,7 @@ QVariant HostInterface::callWithCbor(ObjectTable::Handle handle, const QByteArra
     ++_statistics.calls;
     // a gated host is a world's script's: what the call runs knows it (ScriptCaller)
     ScriptCaller::WorldScope caller(hasMemberGate());
+    CallingScope calling(this);
     // a failure is a TypeError unless every candidate wanted more arguments than were given: QtScript's
     // "too few arguments in call to ..." is a SyntaxError
     _callErrorType = QStringLiteral("TypeError");
@@ -1003,6 +1054,7 @@ QVariant HostInterface::get(ObjectTable::Handle handle, const QString& propertyN
 }
 
 QVariant HostInterface::getByName(ObjectTable::Handle handle, const QByteArray& propertyName, QString& error) const {
+    CallingScope calling(const_cast<HostInterface*>(this));
     ++const_cast<HostInterface*>(this)->_statistics.gets;
     QObject* object = _objects.object(handle);
     if (!object) {
@@ -1027,6 +1079,12 @@ QVariant HostInterface::getByName(ObjectTable::Handle handle, const QByteArray& 
     if (refusedAfterWorldLeft(meta, propertyName)) {
         return QVariant();
     }
+    if (gated(meta) && _gate.readsInstead) {
+        QVariant value;
+        if (_gate.readsInstead(object, meta, propertyName, value)) {
+            return value;
+        }
+    }
     return property.read(object);
 }
 
@@ -1035,6 +1093,7 @@ bool HostInterface::set(ObjectTable::Handle handle, const QString& propertyName,
 }
 
 bool HostInterface::setWithCbor(ObjectTable::Handle handle, const QByteArray& name, const QCborValue& value, QString& error) {
+    CallingScope calling(this);
     ++_statistics.sets;
     QObject* object = _objects.object(handle);
     if (!object) {
@@ -1107,6 +1166,7 @@ bool HostInterface::setWithCbor(ObjectTable::Handle handle, const QByteArray& na
 }
 
 int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QString& error) {
+    CallingScope calling(this);
     QObject* object = _objects.object(handle);
     if (!object) {
         error = QString("unknown or dead object handle %1").arg(handle);
@@ -1138,12 +1198,13 @@ int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QS
     }
     // a signal the gate checks at each delivery (one about an entity the world may not see doesn't arrive)
     const bool checkEach = gated(meta) && _gate.checksDelivery && _gate.holdsBackDelivery && _gate.checksDelivery(meta, name);
+    const bool bare = checkEach && _gate.deliversBare && _gate.deliversBare(meta, name);
     // a world that was left hears only the few signals its ending code needs (its timers are callbacks, not signals). Both answers are fixed here, at the
     // connection; a delivery reads only whether its world was left. It runs on the script's own thread, which carries
     // the world's mark (ScriptCaller::markThreadAsWorld), so the read is this script's world's
     const bool endsWithWorld = gated(meta) &&
         !(_gate.keepsDeliveryAfterWorldLeft && _gate.keepsDeliveryAfterWorldLeft(meta, name));
-    return _relay.connect(object, signal, [this, checkEach, endsWithWorld, meta, name](int connection, const QVariantList& arguments) {
+    const int connection = _relay.connect(object, signal, [this, checkEach, bare, endsWithWorld, meta, name](int connection, const QVariantList& arguments) {
         if (endsWithWorld && ScriptCaller::isRetired()) {
             return;
         }
@@ -1151,11 +1212,19 @@ int HostInterface::connect(ObjectTable::Handle handle, const QString& signal, QS
             return;
         }
         QString deliveryError;
-        deliverSignal(connection, arguments, deliveryError);
+        deliverSignal(connection, bare ? QVariantList() : arguments, deliveryError);
     }, error);
+    if (connection > 0) {
+        _connections.insert(connection);
+    }
+    return connection;
 }
 
 bool HostInterface::disconnect(int connection) {
+    // only a connection this instance made: the relay's ids run through every instance of the engine
+    if (!_connections.remove(connection)) {
+        return false;
+    }
     return _relay.disconnect(connection);
 }
 

@@ -56,6 +56,8 @@ class Audio : public AudioScriptingInterface, protected ReadWriteLockable {
      * @property {number} inputLevel - The loudness of the audio input, range <code>0.0</code> (no sound) &ndash;
      *     <code>1.0</code> (the onset of clipping). <em>Read-only.</em>
      * @property {boolean} clipping - <code>true</code> if the audio input is clipping, otherwise <code>false</code>.
+     * @property {boolean} noiseGateOpen - <code>true</code> while the noise gate lets the microphone's sound through to
+     *     the world (unmuted and loud enough), otherwise <code>false</code>. <em>Read-only.</em> Not available to a world's scripts.
      * @property {string} context - The current context of the audio: either <code>"Desktop"</code> or <code>"HMD"</code>.
      *     <em>Read-only.</em>
      * @property {object} devices - <em>Read-only.</em>
@@ -80,6 +82,10 @@ class Audio : public AudioScriptingInterface, protected ReadWriteLockable {
      * @property {boolean} acousticEchoCancellation - <code>true</code> if acoustic echo cancellation is enabled, otherwise
      *     <code>false</code>. When enabled, sound from the audio output is suppressed when it echos back to the input audio 
      *     signal.
+     * @property {boolean} playingRecording - <code>true</code> while a recording playing on your own avatar (see
+     *     {@link Recording.startPlaying}) is sending its sound to the world, even when your microphone is muted;
+     *     <code>false</code> once it pauses or ends, and for a recording with no sound. <em>Read-only.</em> Not available
+     *     to a world's scripts.
      *
      * @comment The following properties are from AudioScriptingInterface.h.
      * @property {boolean} isStereoInput - <code>true</code> if the input audio is being used in stereo, otherwise
@@ -98,6 +104,7 @@ class Audio : public AudioScriptingInterface, protected ReadWriteLockable {
     Q_PROPERTY(float inputVolume READ getInputVolume WRITE setInputVolume NOTIFY inputVolumeChanged)
     Q_PROPERTY(float inputLevel READ getInputLevel NOTIFY inputLevelChanged)
     Q_PROPERTY(bool clipping READ isClipping NOTIFY clippingChanged)
+    Q_PROPERTY(bool noiseGateOpen READ isNoiseGateOpen NOTIFY noiseGateOpenChanged)
     Q_PROPERTY(QString context READ getContext NOTIFY contextChanged)
     Q_PROPERTY(AudioDevices* devices READ getDevices NOTIFY nop)
     Q_PROPERTY(bool mutedDesktop READ getMutedDesktop WRITE setMutedDesktop NOTIFY mutedDesktopChanged)
@@ -112,6 +119,7 @@ class Audio : public AudioScriptingInterface, protected ReadWriteLockable {
     Q_PROPERTY(float localInjectorGain READ getLocalInjectorGain WRITE setLocalInjectorGain NOTIFY localInjectorGainChanged)
     Q_PROPERTY(float serverInjectorGain READ getInjectorGain WRITE setInjectorGain NOTIFY serverInjectorGainChanged)
     Q_PROPERTY(float systemInjectorGain READ getSystemInjectorGain WRITE setSystemInjectorGain NOTIFY systemInjectorGainChanged)
+    Q_PROPERTY(bool playingRecording READ isPlayingRecording NOTIFY playingRecordingChanged)
 
 public:
     static QString AUDIO;
@@ -129,6 +137,7 @@ public:
     float getInputVolume() const;
     float getInputLevel() const;
     bool isClipping() const;
+    bool isNoiseGateOpen() const;
     QString getContext() const;
 
     void showMicMeter(bool show);
@@ -138,6 +147,9 @@ public:
     bool getMutedDesktop() const;
     void setMutedHMD(bool isMuted);
     bool getMutedHMD() const;
+
+    bool isPlayingRecording() const;
+
     void setPTT(bool enabled);
     bool getPTT();
     void setPushingToTalk(bool pushingToTalk);
@@ -444,6 +456,14 @@ signals:
     void clippingChanged(bool isClipping);
 
     /**jsdoc
+     * Triggered when the noise gate opens or closes: the state of <code>noiseGateOpen</code>, which a page reads at load.
+     * @function Audio.noiseGateOpenChanged
+     * @param {boolean} open - <code>true</code> if the microphone's sound now goes through, otherwise <code>false</code>.
+     * @returns {Signal}
+     */
+    void noiseGateOpenChanged(bool open);
+
+    /**jsdoc
      * Triggered when the current context of the audio changes.
      * @function Audio.contextChanged
      * @param {string} context - The current context of the audio: either <code>"Desktop"</code> or <code>"HMD"</code>.
@@ -499,6 +519,17 @@ signals:
      */
     void pushingToTalkOutputGainDesktopChanged(float gain);
 
+    /**jsdoc
+     * Triggered when a recording playing on your own avatar starts or stops sending its sound: the state of
+     * <code>playingRecording</code>, which a page reads at load. Not available to a world's scripts.
+     * @function Audio.playingRecordingChanged
+     * @param {boolean} playing - <code>true</code> if a recording's sound now goes out from your avatar, otherwise
+     *     <code>false</code>.
+     * @returns {Signal}
+     * @hifi-interface
+     */
+    void playingRecordingChanged(bool playing);
+
 public slots:
 
     /**jsdoc
@@ -511,11 +542,13 @@ public slots:
 
 private slots:
     void setMuted(bool muted);
+    void setPlayingRecording(bool playing);
     void enableNoiseReduction(bool enable);
     void enableWarnWhenMuted(bool enable);
     void enableAcousticEchoCancellation(bool enable);
     void setInputVolume(float volume);
     void onInputLoudnessChanged(float loudness, bool isClipping);
+    void setNoiseGateOpen(bool open);
 
 protected:
     // Audio must live on a separate thread from AudioClient to avoid deadlocks
@@ -534,10 +567,12 @@ private:
     float _systemInjectorGain { 0.0f };     // in dB
     float _pttOutputGainDesktop { 0.0f };   // in dB
     bool _isClipping { false };
+    bool _noiseGateOpen { true };  // AudioClient::_audioGateOpen's start; read from the client at construction
     bool _enableNoiseReduction { true };  // Match default value of AudioClient::_isNoiseGateEnabled.
     bool _enableWarnWhenMuted { true };
     bool _enableAcousticEchoCancellation { true }; // AudioClient::_isAECEnabled
     bool _contextIsHMD { false };
+    bool _playingRecording { false };  // AudioClient's sending state, mirrored on this (the main) thread
     AudioDevices* getDevices() { return &_devices; }
     AudioDevices _devices;
     Setting::Handle<bool> _mutedDesktopSetting{ QStringList { Audio::AUDIO, "mutedDesktop" }, true };

@@ -36,6 +36,9 @@ public:
     void setUrlPrefixOverride(const QString& prefix, const QString& replacement);
     QString normalizeURL(const QString& urlString);
     QUrl normalizeURL(const QUrl& url);
+    /// The address with the mapped prefixes applied until it no longer changes: the one a download of it ends at,
+    /// and so the one to judge. Empty when it never settles.
+    QUrl settledURL(const QUrl& url);
 
     ResourceRequest* createResourceRequest(
         QObject* parent,
@@ -63,8 +66,9 @@ public:
     // adjust where we persist the cache
     void setCacheDir(const QString& cacheDir);
 
-    /// Every http, https and ftp request made from now on is held to the script network rule, judged as from `origin`
-    /// (ResourceRequest::setNetworkRule: each hop judged, then sent to the address judged), for a process whose web
+    /// Every http, https, ftp and file request made from now on is held to the script network rule, judged as from
+    /// `origin` (ResourceRequest::setNetworkRule: each web hop judged, then sent to the address judged; a file of this
+    /// machine refused unless it is one of the app's own scripts), and no prefix is mapped, for a process whose
     /// requests are all its scripts' (the entity script server: its scripts, their includes, the sounds they load).
     /// Set once, at the process's start.
     void ruleEveryWebRequest(const QUrl& origin);

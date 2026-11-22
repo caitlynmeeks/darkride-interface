@@ -166,6 +166,30 @@ public:
     Q_INVOKABLE QVariantList getRunning();
 
     /**jsdoc
+     * Information on a saved script that isn't running because it couldn't be loaded.
+     * @typedef {object} ScriptDiscoveryService.NotRunningScript
+     * @property {string} name - The script's file name.
+     * @property {string} url - The full URL of the script.
+     * @property {string} reason - Why it couldn't be loaded: <code>"signed-out"</code>, <code>"not-found"</code>,
+     *     <code>"refused"</code>, <code>"no-answer"</code>, <code>"not-a-script"</code> or <code>"other"</code>.
+     */
+    /**jsdoc
+     * Gets the saved scripts that aren't running because they couldn't be loaded, at start-up or on a reload. They stay
+     * saved: load one again with {@link ScriptDiscoveryService.loadScript|loadScript}, or take it off the saved list
+     * with {@link ScriptDiscoveryService.forgetScript|forgetScript}.
+     * @function ScriptDiscoveryService.getNotRunning
+     * @returns {ScriptDiscoveryService.NotRunningScript[]} The saved scripts that couldn't be loaded.
+     */
+    Q_INVOKABLE QVariantList getNotRunning();
+
+    /**jsdoc
+     * Takes a saved script that couldn't be loaded off the saved list.
+     * @function ScriptDiscoveryService.forgetScript
+     * @param {string} url - The script's URL, as {@link ScriptDiscoveryService.getNotRunning|getNotRunning} gives it.
+     */
+    Q_INVOKABLE void forgetScript(const QString& url);
+
+    /**jsdoc
      * Gets a list of all script files that are in the default scripts directory of the Interface installation.
      * @function ScriptDiscoveryService.getPublic
      * @returns {ScriptDiscoveryService.PublicScript[]} All scripts in the "scripts" directory of the Interface 
@@ -225,10 +249,19 @@ signals:
      * Triggered when a script could not be loaded.
      * @function ScriptDiscoveryService.scriptLoadError
      * @param {string} url - The path and name of the script that could not be loaded.
-     * @param {string} error - <code>""</code> always.
+     * @param {string} error - Why: <code>"signed-out"</code> (a private file of Darkride's files, and nobody is signed
+     *     in), <code>"not-found"</code>, <code>"refused"</code>, <code>"no-answer"</code>, <code>"not-a-script"</code>
+     *     (the file name doesn't end as a script's does) or <code>"other"</code>.
      * @returns {Signal}
      */
     void scriptLoadError(const QString& filename, const QString& error);
+
+    /**jsdoc
+     * Triggered when the list of saved scripts that couldn't be loaded changes.
+     * @function ScriptDiscoveryService.notRunningChanged
+     * @returns {Signal}
+     */
+    void notRunningChanged();
 
     /**jsdoc
      * Triggered when any script prints a message to the program log via {@link  print}, {@link Script.print},
@@ -381,6 +414,25 @@ protected:
     // If an override is set, this will be true if defaultScripts.js was previously running.
     bool _defaultScriptsWasRunning { false };
     QStringList _heldForReview;   // saved scripts from the network, not started until the visitor's review
+
+    // A saved script that fails to load stays saved when its address stays the person's own (keepsWhenItFails); any
+    // other drops off the saved list. _expectedBack: saved scripts whose load is under way (the start-up list, a
+    // reload); _notRunning: those whose load failed and are kept, with the reason word. Both by normalized URL.
+    void expectBack(const QUrl& scriptFilename);
+    /// Whether a saved script at this address stays saved, and is listed as not running, when its load fails: a file
+    /// of this computer (not one on another computer's share), one of the app's own scripts, or one of Darkride's files. A script anywhere else drops off the
+    /// saved list when it fails, as it always did.
+    static bool keepsWhenItFails(const QUrl& script);
+    /// A script's load failed for this reason: a saved one is kept and listed, or dropped (keepsWhenItFails), and the
+    /// saved list is written again. Whether it is listed now. onScriptEngineError's work.
+    bool noteLoadFailure(const QUrl& script, const QString& reason);
+    /// The saved list as saveScripts writes it.
+    QVariantList scriptsToSave();
+    friend class ScriptLoadFailureTests;
+    void retrySignedOut();
+    mutable QMutex _notRunningMutex;
+    QSet<QUrl> _expectedBack;
+    QHash<QUrl, QString> _notRunning;
 };
 
 QUrl normalizeScriptURL(const QUrl& rawScriptURL);

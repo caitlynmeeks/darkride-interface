@@ -25,9 +25,11 @@
 
 #include "WasmScriptEngine.h"
 
+#include <AccountManager.h>
 #include <DebugDraw.h>
 #include <EntityScriptingInterface.h>
 #include <MessagesClient.h>
+#include <NetworkingConstants.h>
 #include <PathUtils.h>
 #include <ResourceManager.h>
 #include <ResourceScriptingInterface.h>
@@ -75,6 +77,12 @@ ScriptEngine::ScriptEngine(Context context, const QString& scriptContents, const
     _consoleScriptingInterface(new ConsoleScriptingInterface(this)),
     _assetScriptingInterface(new AssetScriptingInterface(this))
 {
+    if (_context == ENTITY_CLIENT_SCRIPT) {
+        // the engine belongs to the world that comes next in this epoch of the client's connections
+        const ScriptNetworkPolicy::World world = ScriptNetworkPolicy::world();
+        _worldEpochRead = world.readable;
+        _worldEpoch = world.epoch;
+    }
     // held for the engine's life: what the agent's scripts include later never changes it
     _agentScriptIsLocal = _context == AGENT_SCRIPT &&
                           (fileNameString.isEmpty() || ScriptNetworkPolicy::isLocalOrigin(QUrl(fileNameString)));
@@ -205,7 +213,9 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
 
     // Check that script has a supported file extension
     if (!hasValidScriptSuffix(_fileNameString)) {
-        scriptErrorMessage("File extension of file: " + _fileNameString + " is not a currently supported script type");
+        scriptErrorMessage("File extension of file: " + addressForLog(_fileNameString) +
+                           " is not a currently supported script type");
+        _loadFailureReason = "not-a-script";
         emit errorLoadingScript(_fileNameString);
         return;
     }
@@ -213,9 +223,10 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
     const auto maxRetries = 0; // for consistency with previous scriptCache->getScript() behavior
     auto scriptCache = DependencyManager::get<ScriptCache>();
     scriptCache->getScriptContents(url.toString(), [this](const QString& url, const QString& scriptContents, bool isURL, bool success, const QString&status) {
-        qCDebug(scriptengine) << "loadURL" << url << status << QThread::currentThread();
+        qCDebug(scriptengine) << "loadURL" << addressForLog(url) << status << QThread::currentThread();
         if (!success) {
-            scriptErrorMessage("ERROR Loading file (" + status + "):" + url);
+            scriptErrorMessage("ERROR Loading file (" + status + "):" + addressForLog(url));
+            _loadFailureReason = loadFailureReason(QUrl(url), status);
             emit errorLoadingScript(_fileNameString);
             return;
         }
@@ -223,6 +234,29 @@ void ScriptEngine::loadURL(const QUrl& scriptURL, bool reload) {
         _scriptContents = scriptContents;
         emit scriptLoaded(url);
     }, reload, maxRetries);
+}
+
+QString ScriptEngine::addressForLog(const QString& address) {
+    const QUrl url(address);
+    if (!NetworkingConstants::isMetaverseFilesHost(url) || !url.path().startsWith("/f/")) {
+        return address;
+    }
+    return url.scheme() + "://" + url.host() + "/f/" + QString(QChar(0x2026)) + "/" + url.fileName();
+}
+
+QString ScriptEngine::loadFailureReason(const QUrl& url, const QString& status) {
+    if (status == "NotFound") {
+        return "not-found";
+    }
+    if (status == "AccessDenied") {
+        // our files host refuses a private file to a client that isn't signed in; signed in, the file is someone else's
+        const bool signedIn = DependencyManager::isSet<AccountManager>() && DependencyManager::get<AccountManager>()->isLoggedIn();
+        return NetworkingConstants::isMetaverseFilesHost(url) && !signedIn ? "signed-out" : "refused";
+    }
+    if (status == "Timeout" || status == "ServerUnavailable" || status == "HostNotFound") {
+        return "no-answer";
+    }
+    return "other";
 }
 
 QUrl ScriptEngine::currentScriptOrigin() const {
@@ -234,15 +268,29 @@ QUrl ScriptEngine::currentScriptOrigin() const {
 }
 
 bool ScriptEngine::entityScriptsMayBeLocal() const {
-    if (_context != ENTITY_CLIENT_SCRIPT || _servedNonLocalWorld) {
+    if (_context != ENTITY_CLIENT_SCRIPT) {
         return false;
     }
     // decided by the world the engine serves, never by anything a script passes
-    if (ScriptNetworkPolicy::isStrict() || !ScriptNetworkPolicy::isWorldLocal()) {
-        _servedNonLocalWorld = true;
+    QMutexLocker locker(&_worldPlaceLock);
+    if (_worldPlace == WorldPlace::NotLocal) {
         return false;
     }
-    return true;
+    const ScriptNetworkPolicy::World world = ScriptNetworkPolicy::world();
+    if (worldWasLeft() || !_worldEpochRead || !world.readable || world.epoch != _worldEpoch) {
+        _worldPlace = WorldPlace::NotLocal;   // its world is over: for good
+        return false;
+    }
+    if (world.connection == 0) {
+        return false;   // no world known yet: nothing is kept
+    }
+    if (_worldPlace == WorldPlace::NotJudged) {
+        _worldConnection = world.connection;
+        _worldPlace = world.local ? WorldPlace::Local : WorldPlace::NotLocal;
+    } else if (world.connection != _worldConnection) {
+        _worldPlace = WorldPlace::NotLocal;   // another connection than the one it was judged under
+    }
+    return _worldPlace == WorldPlace::Local;
 }
 
 bool ScriptEngine::worldIsLocal() const {
@@ -278,9 +326,19 @@ QString ScriptEngine::entityScriptRefusal(const QString& entityScript) const {
     if (ScriptCache::isInlineScript(entityScript) || QUrl(entityScript).scheme().toLower() == "javascript") {
         return QString();
     }
-    const QUrl url = DependencyManager::get<ResourceManager>()->normalizeURL(QUrl(entityScript));
+    // the address its download ends at, the mapped prefixes applied until it settles
+    const QUrl url = DependencyManager::get<ResourceManager>()->settledURL(QUrl(entityScript));
+    if (url.isEmpty()) {
+        return "an address whose mapped prefixes never settle";
+    }
     if (!url.isLocalFile() || ScriptNetworkPolicy::isAppScript(url)) {
         return QString();
+    }
+    if (ScriptNetworkPolicy::isWorldLocal()) {
+        // only the words are chosen here (the script is refused either way): the client is in a local world now, so
+        // the sentence below would be wrong, and reloading is what helps
+        return "this world reconnected after its scripts started, so its files on this machine weren't loaded. Reload "
+               "the world's content (or visit it again) to run them.";
     }
     const QString hint = ScriptNetworkPolicy::untrustedLanWorldHint();
     return QString("a file of this machine, in a world that isn't served from it or from a computer of your network you "
@@ -291,7 +349,11 @@ QString ScriptEngine::ruleEntityScriptFetch(const QString& entityScript) {
     if (!networkRuled() || ScriptCache::isInlineScript(entityScript) || QUrl(entityScript).scheme().toLower() == "javascript") {
         return QString();
     }
-    const QUrl url = DependencyManager::get<ResourceManager>()->normalizeURL(QUrl(entityScript));
+    // judged by the address its download ends at, the mapped prefixes applied until it settles
+    const QUrl url = DependencyManager::get<ResourceManager>()->settledURL(QUrl(entityScript));
+    if (url.isEmpty()) {
+        return "an address whose mapped prefixes never settle";
+    }
     if (ScriptNetworkPolicy::isAppScript(url)) {
         return QString();   // one of the app's own scripts (qrc, or a file in its scripts folder) is no request
     }
@@ -346,11 +408,14 @@ void ScriptEngine::registerStandardGlobals() {
     // a world's scripts get their own Messages: the world's send path, the app's channels refused (WorldMessages)
     registerGlobalObject("Messages", holdsWorldRules() ? static_cast<QObject*>(new WorldMessages(this))
                                                        : DependencyManager::get<MessagesClient>().data());
-    registerGlobalObject("File", new FileScriptingInterface(this));
     registerGlobalObject("console", _consoleScriptingInterface);
 
     registerGlobalObject("Assets", _assetScriptingInterface);
-    registerGlobalObject("Resources", DependencyManager::get<ResourceScriptingInterface>().data());
+    // File and Resources act on the machine the engine runs on (getsMachineObjects)
+    if (getsMachineObjects()) {
+        registerGlobalObject("File", new FileScriptingInterface(this));
+        registerGlobalObject("Resources", DependencyManager::get<ResourceScriptingInterface>().data());
+    }
 
     registerGlobalObject("DebugDraw", &DebugDraw::getInstance());
 
@@ -448,10 +513,27 @@ int ScriptEngine::getNumRunningEntityScripts() const {
     return sum;
 }
 
+// An error text is a sentence or two; the details are read by the app, sent on request and kept for as long as the
+// entity is known, so a longer one is kept by its beginning.
+const int ScriptEngine::MAX_ENTITY_SCRIPT_ERROR_INFO = 4096;
+
+QString ScriptEngine::entityScriptErrorInfo(const QString& errorInfo) {
+    if (errorInfo.size() <= MAX_ENTITY_SCRIPT_ERROR_INFO) {
+        return errorInfo;
+    }
+    int keep = MAX_ENTITY_SCRIPT_ERROR_INFO - 1;
+    if (errorInfo.at(keep - 1).isHighSurrogate()) {
+        --keep;   // the first half of a pair is not kept alone
+    }
+    return errorInfo.left(keep) + QChar(0x2026);
+}
+
 void ScriptEngine::setEntityScriptDetails(const EntityItemID& entityID, const EntityScriptDetails& details) {
     {
         QWriteLocker locker { &_entityScriptsLock };
-        _entityScripts[entityID] = details;
+        EntityScriptDetails& kept = _entityScripts[entityID];
+        kept = details;
+        kept.errorInfo = entityScriptErrorInfo(details.errorInfo);
     }
     emit entityScriptDetailsUpdated();
 }
@@ -461,7 +543,7 @@ void ScriptEngine::updateEntityScriptStatus(const EntityItemID& entityID, const 
         QWriteLocker locker { &_entityScriptsLock };
         EntityScriptDetails& details = _entityScripts[entityID];
         details.status = status;
-        details.errorInfo = errorInfo;
+        details.errorInfo = entityScriptErrorInfo(errorInfo);
     }
     emit entityScriptDetailsUpdated();
 }

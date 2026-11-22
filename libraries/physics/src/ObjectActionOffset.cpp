@@ -13,6 +13,8 @@
 
 #include "QVariantGLM.h"
 
+#include <ActionDataCheck.h>
+#include <ActionDataReader.h>
 #include <shared/WireStream.h>
 #include "PhysicsLogging.h"
 
@@ -79,7 +81,12 @@ void ObjectActionOffset::updateActionWorker(float deltaTimeStep) {
                 if (blend > 1.0f) {
                     blend = 1.0f;
                 }
-                motionState->setBodyLinearVelocity(currentVelocity + blend * (targetVelocity - parallelVelocity));
+                const glm::vec3 newVelocity = currentVelocity + blend * (targetVelocity - parallelVelocity);
+                if (finiteForBody(newVelocity)) {
+                    motionState->setBodyLinearVelocity(newVelocity);
+                } else {
+                    bodyLeftAsItIs();
+                }
             }
         }
     });
@@ -107,12 +114,17 @@ bool ObjectActionOffset::updateArguments(QVariantMap arguments) {
             EntityDynamicInterface::extractFloatArgument("offset action", arguments, "linearTimeScale", ok, false);
         if (!ok) {
             linearTimeScale = _linearTimeScale;
+        } else {
+            // the step divides by the time scale: held to the limit the tractor holds its own to (ActionDataCheck.h)
+            const float MIN_LINEAR_TIMESCALE = 0.1f;
+            linearTimeScale = glm::max(MIN_LINEAR_TIMESCALE, glm::abs(linearTimeScale));
         }
 
         ok = true;
         linearDistance =
             EntityDynamicInterface::extractFloatArgument("offset action", arguments, "linearDistance", ok, false);
-        if (!ok) {
+        if (!ok || glm::abs(linearDistance) > MAX_ACTION_DATA_LENGTH) {
+            // not given, not a finite number, or larger than a length in action data may be: the one held stays
             linearDistance = _linearDistance;
         }
 
@@ -188,35 +200,48 @@ QByteArray ObjectActionOffset::serialize() const {
     return ba;
 }
 
-void ObjectActionOffset::deserialize(QByteArray serializedArguments) {
-    QDataStream dataStream(serializedArguments);
-    hifi::stream::pin(dataStream);
+bool ObjectActionOffset::deserialize(QByteArray serializedArguments) {
+    if (!actionEntryIsSound(serializedArguments)) {
+        return dataNotTaken();
+    }
+
+    ActionDataReader reader(serializedArguments);
 
     EntityDynamicType type;
-    dataStream >> type;
-    assert(type == getType());
+    reader >> type;
 
     QUuid id;
-    dataStream >> id;
-    assert(id == getID());
+    reader >> id;
+
+    if (type != getType() || id != getID()) {
+        return true; // another action's bytes: left unread
+    }
 
     uint16_t serializationVersion;
-    dataStream >> serializationVersion;
+    reader >> serializationVersion;
     if (serializationVersion != ObjectActionOffset::offsetVersion) {
-        return;
+        return true; // bytes this reader doesn't read: left unread, as before
+    }
+
+    glm::vec3 pointToOffsetFrom;
+    float linearDistance;
+    float linearTimeScale;
+    bool positionalTargetSet;
+    quint64 serverExpires;
+    QString tag;
+    reader >> pointToOffsetFrom >> linearDistance >> linearTimeScale >> positionalTargetSet >> serverExpires >> tag;
+    if (!reader.allFinite()) {
+        return dataNotTaken();
     }
 
     withWriteLock([&] {
-        dataStream >> _pointToOffsetFrom;
-        dataStream >> _linearDistance;
-        dataStream >> _linearTimeScale;
-        dataStream >> _positionalTargetSet;
-
-        quint64 serverExpires;
-        dataStream >> serverExpires;
+        _pointToOffsetFrom = pointToOffsetFrom;
+        _linearDistance = linearDistance;
+        _linearTimeScale = linearTimeScale;
+        _positionalTargetSet = positionalTargetSet;
         _expires = serverTimeToLocalTime(serverExpires);
-
-        dataStream >> _tag;
+        _tag = tag;
         _active = true;
     });
+    return true;
 }
