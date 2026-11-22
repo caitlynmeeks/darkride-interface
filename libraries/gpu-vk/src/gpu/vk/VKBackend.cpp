@@ -307,6 +307,7 @@ ShadowAtlas VKBackend::atlasOf(const Framebuffer& framebuffer) {
     if (!held) {
         FramebufferNote* const made = new FramebufferNote(shadowAtlasOf(framebuffer.getName()));
         Backend::setGPUObject(framebuffer, made);
+        ++_firstContents.framebufferNotesMade;
         return made->atlas;
     }
     const FramebufferNote* const mine = dynamic_cast<const FramebufferNote*>(held);

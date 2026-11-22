@@ -175,6 +175,10 @@ public:
         // depth copies whose destination is the working shadow atlas = light tiles redrawn starting from their
         // static tile ("layered"), and the most in one frame
         CountWithMostAFrame layeredTilesRedrawn;
+        // notes made by atlasOf: one small allocation for each framebuffer OBJECT first met at a pass begin or a
+        // depth copy. A steady view makes none (performance, 11-22: a count that rises in every 10 s line means some
+        // code makes framebuffer objects anew every frame, and then the note must live in storage the object has).
+        uint64_t framebufferNotesMade { 0 };
         std::vector<std::string> standInNames;   // the first 8 textures fed a stand-in by their layers, file name alone
     };
     const FirstContents& getFirstContents() const { return _firstContents; }

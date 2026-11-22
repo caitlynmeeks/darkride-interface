@@ -1480,6 +1480,7 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << " (the first 8 each have a 'pass split' line), passes begun on the lights' shadow atlases: working " << first.shadowAtlasPasses
         << ", static " << first.shadowStaticAtlasPasses << ", layered tiles redrawn (depth copies into the working atlas) "
         << first.layeredTilesRedrawn.total << " (" << first.layeredTilesRedrawn.mostAFrame << " at most in one frame)"
+        << ", framebuffer notes made " << first.framebufferNotesMade
         << ", same-layout barriers added before a blit or resolve " << first.sameLayoutBarriersAdded << " (never more than blits + resolves)"
         << "; never expected: layers not marked written because their view could not be made " << first.marksWithheldNoView
         << ", layer views not made " << firstWhole.viewsNotMade << ", whole new images over the byte cap " << firstWhole.overCap
@@ -1990,6 +1991,8 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
     firstBefore.shadowAtlasPasses = firstNow.shadowAtlasPasses;
     firstBefore.shadowStaticAtlasPasses = firstNow.shadowStaticAtlasPasses;
     firstBefore.layeredTilesRedrawn.total = firstNow.layeredTilesRedrawn.total;
+    const uint64_t framebufferNotes10 = firstNow.framebufferNotesMade - firstBefore.framebufferNotesMade;
+    firstBefore.framebufferNotesMade = firstNow.framebufferNotesMade;
     const uint64_t sameLayout10 = firstNow.sameLayoutBarriersAdded - firstBefore.sameLayoutBarriersAdded;
     firstBefore.sameLayoutBarriersAdded = firstNow.sameLayoutBarriersAdded;
     static uint64_t firstCopyBytesBefore = 0;
@@ -2020,7 +2023,7 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
         << ", passes ended and begun again so a texture could be read " << passRestarts10
         << ", passes begun on the lights' shadow atlases: working " << atlasPasses10 << ", static " << staticAtlasPasses10
         << ", layered tiles redrawn " << layeredTiles10 << " (" << firstNow.layeredTilesRedrawn.mostAFrame
-        << " at most in one frame since the start)"
+        << " at most in one frame since the start), framebuffer notes made " << framebufferNotes10
         << ", samples left out of this line " << diag.waitMs.leftOut;
     {
         const gpu::vk::LiveCounts live = gpu::vk::takeLiveCounts();
