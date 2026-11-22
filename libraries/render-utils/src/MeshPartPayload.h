@@ -223,13 +223,15 @@ private:
     render::ShapeKey _plainShapeKey{ render::ShapeKey::Builder::invalid() };   // _shapeKey without the shader's own pipeline (bindPlainPipeline)
     bool _prevUseDualQuaternionSkinning{ false };
     bool _cauterized{ false };
+    // pipeline build-ahead (askAheadIfKeyChanged). Both sit in the six bytes that were padding between the two bools
+    // above and the pointer below: the part does not grow and no other member moves.
+    bool _asksAhead { false };
+    static const uint32_t NEVER_ASKED { 0xFFFFFFFFu };   // not a shape key's bits (a key has fewer than 32 flags)
+    uint32_t _lastAskedKeyBits { NEVER_ASKED };
     std::shared_ptr<ImpostorSwitch> _impostorSwitch;
 
     // pipeline build-ahead: the slow path of askAheadIfKeyChanged, never inlined into the update
     Q_NEVER_INLINE void askAhead();
-    static const uint32_t NEVER_ASKED { 0xFFFFFFFFu };   // not a shape key's bits (a key has fewer than 32 flags)
-    uint32_t _lastAskedKeyBits { NEVER_ASKED };
-    bool _asksAhead { false };
 
     static const uint32_t INDICES_PER_TRIANGLE { 3 };
     // the level a view draws: the coarsest whose error looks small enough from its camera; the shadow pass takes the
