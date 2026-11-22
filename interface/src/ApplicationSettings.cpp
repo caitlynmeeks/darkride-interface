@@ -129,9 +129,14 @@ static void noteHeadsetPassedOver() {
             static const int AFTER_STARTUP_MS = 4000;
             static const int SHOWN_MS = 12000;
             QTimer::singleShot(AFTER_STARTUP_MS, qApp, [] {
+                // (a run that is already closing by then, a test's quick quit or a start that failed: no banner)
+                auto window = qApp->getWindow();
+                if (qApp->isAboutToQuit() || !window || !window->isVisible()) {
+                    return;
+                }
                 new popup::Banner(popup::appIcon(), QString(),
                     "Darkride started on the desktop: headsets aren't available with Vulkan yet. To use yours, untick "
-                    "Developer > Render > Use Vulkan (experimental) and restart Darkride.", qApp->getWindow(), SHOWN_MS);
+                    "Developer > Render > Use Vulkan (experimental) and restart Darkride.", window, SHOWN_MS);
             });
             return;
         }
