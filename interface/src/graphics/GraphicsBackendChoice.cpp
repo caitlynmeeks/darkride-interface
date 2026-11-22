@@ -489,6 +489,25 @@ void graphics::buildAheadWorldPresented(bool presented) {
 #endif
 }
 
+#if DARKRIDE_VULKAN_BACKEND
+namespace {
+// Asks the hold and writes its ONE line when this call ended it. passedOver: the gate was passed without asking the
+// hold (Show me now, the loading time limit, no loading screen); the line then says so.
+bool askArrivalHold(const gpu::buildahead::List& list, bool ceilingPassed, bool passedOver) {
+    const bool endedBefore = arrivalHold.ended();
+    const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const bool ready = arrivalHold.ready(list, ceilingPassed, nowNs);
+    if (ready && !endedBefore && arrivalHold.ended()) {
+        const gpu::buildahead::ArrivalHold::Summary& held = arrivalHold.summary();
+        qInfo().noquote().nospace() << "Graphics backend: build-ahead held the arrival " << QString::number(held.ms, 'f', 1)
+            << " ms, " << held.built << " built, " << held.left << " left at the ceiling, asked after the hold began "
+            << held.askedAfter << (passedOver ? "; ended by the gate, which was passed without it" : "");
+    }
+    return ready;
+}
+}
+#endif
+
 bool graphics::buildAheadArrivalReady(bool gateCeilingPassed) {
 #if !DARKRIDE_VULKAN_BACKEND
     (void)gateCeilingPassed;
@@ -498,16 +517,16 @@ bool graphics::buildAheadArrivalReady(bool gateCeilingPassed) {
     if (!list) {
         return true;   // OpenGL: nothing is built ahead
     }
-    const bool endedBefore = arrivalHold.ended();
-    const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    const bool ready = arrivalHold.ready(*list, gateCeilingPassed, nowNs);
-    if (ready && !endedBefore && arrivalHold.ended()) {
-        const gpu::buildahead::ArrivalHold::Summary& held = arrivalHold.summary();
-        qInfo().noquote().nospace() << "Graphics backend: build-ahead held the arrival " << QString::number(held.ms, 'f', 1)
-            << " ms, " << held.built << " built, " << held.left << " left at the ceiling, asked after the hold began "
-            << held.askedAfter;
+    return askArrivalHold(*list, gateCeilingPassed, false);
+#endif
+}
+
+void graphics::buildAheadArrivalPassedOver() {
+#if DARKRIDE_VULKAN_BACKEND
+    const gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (list && arrivalHold.began() && !arrivalHold.ended()) {
+        askArrivalHold(*list, true, true);   // a passed ceiling ends a hold that has begun: its line is written now
     }
-    return ready;
 #endif
 }
 

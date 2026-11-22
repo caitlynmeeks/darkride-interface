@@ -937,6 +937,9 @@ void DomainSession::tryToEnablePhysics(bool skipTextureCheck) {
     if (skipTextureCheck || !enableInterstitial ||
         ((graphics::buildAheadHolding() || gpuTextureMemSizeStable()) &&
          graphics::buildAheadArrivalReady(_textureGateCeiling.isValid() && _textureGateCeiling.hasExpired(TEXTURE_GATE_CEILING_MS)))) {
+        if (skipTextureCheck || !enableInterstitial) {
+            graphics::buildAheadArrivalPassedOver();   // a hold begun earlier in this arrival ends here, with its line
+        }
         _fullSceneCounterAtLastPhysicsCheck = _fullSceneReceivedCounter;
         _lastQueriedViews.clear();  // Force new view.
         // process octree stats packets are sent in between full sends of a scene (this isn't currently true).

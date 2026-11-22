@@ -97,7 +97,11 @@ void endBuildAhead();
 // it FIRST and, while it is true, does not run its texture test again (servers, 11-22): that test keeps state on
 // every call, so the texture gate opens once, its reason and counters stay as they were when it opened, and the
 // hold alone decides from there, bounded by its own 5 s and the gate's ceiling.
+// arrivalPassedOver: the gate was passed WITHOUT asking the hold (Show me now, the loading time limit, no loading
+// screen). A hold that has begun and not ended ends here and its one line is written, with "; ended by the gate,
+// which was passed without it" (performance, 11-22). With OpenGL, or no hold begun: one pointer read, nothing more.
 bool buildAheadArrivalReady(bool gateCeilingPassed);
+void buildAheadArrivalPassedOver();
 bool buildAheadHolding();
 void buildAheadNewWorld();
 QString buildAheadTraceText();
