@@ -11,6 +11,9 @@
 # opens that one file by absolute path when Vulkan is chosen (libraries/vk/src/vk/Loader.cpp), with no Vulkan loader
 # in between, so no driver file and no layer is ever searched for. Only in a build that can run Vulkan
 # (DARKRIDE_VULKAN_BACKEND=ON): a build without it holds no code that opens a Vulkan library and ships no MoltenVK.
+# Changed by release on 2026-11-22: a build without it also removes a libMoltenVK.dylib left in the app's Frameworks
+# by an earlier build of the same folder with the option on (nothing else removed it, and the package step refuses
+# an app without Vulkan that holds one); that one file, in this app's own Frameworks folder only.
 #
 # The file is the Vulkan SDK 1.4.363.1's libMoltenVK.dylib (MoltenVK 1.4.2, built from MoltenVK
 # db66022459ffb663aa2b50f6b018bc2e124f5edf), checked by its SHA-256 while configuring. After the app links, the copy
@@ -76,6 +79,13 @@ macro(TARGET_MOLTENVK)
                     -P "${_MOLTENVK_MACRO_DIR}/../externals/moltenvk/CheckFileSha256.cmake"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_MOLTENVK_LICENSE_FILES} "${_MOLTENVK_LICENSES}"
             COMMENT "MoltenVK ${MOLTENVK_PINNED_VERSION} (arm64) into the app's Frameworks, its licences into Resources"
+            VERBATIM)
+    elseif (APPLE)
+        # a build that can't run Vulkan ships no MoltenVK: one left by an earlier build of this folder with the
+        # option on goes (this app's own Frameworks folder, that one name), before macdeployqt and any signing
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E rm -f "$<TARGET_FILE_DIR:${TARGET_NAME}>/../Frameworks/libMoltenVK.dylib"
+            COMMENT "No MoltenVK in an app that can't run Vulkan"
             VERBATIM)
     endif ()
 endmacro()
