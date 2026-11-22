@@ -195,7 +195,7 @@ void BuildAheadTests::testTheHandlerAnswersTheListOnceAndTheBudgetIsAskedInOnePl
     QCOMPARE(draw.count("if (data.ticket != 0) {"), 1);
     QCOMPARE(draw.count("answer(buildahead::Result::Refused);"), 1);
     // and on its early way out (no frame being recorded): the pair waits again instead of meeting the backstop
-    QCOMPARE(draw.count("answer(buildahead::Result::HeldForBudget);"), 1);
+    QCOMPARE(draw.count("answer(buildahead::Result::HeldNoFrame);"), 1);
     const int handler = draw.indexOf("bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {");
     const int handlerEnd = draw.indexOf("bool VKBackend::issueDraw(", handler);
     QVERIFY(handler > 0 && handlerEnd > handler);
@@ -251,3 +251,134 @@ void BuildAheadTests::testTheBudgetsFrameBeginsOnlyWithSomethingOpen() {
     QVERIFY(test > 0 && call > test && call - test < 200);
     QCOMPARE(cache.count("steady_clock::now()"), cache.mid(0, test).count("steady_clock::now()") + cache.mid(call).count("steady_clock::now()"));
 }
+
+void BuildAheadTests::testTheDrainJobSitsBetweenTheFramebufferAndItsFirstClearOnlyWhereTheBackendBuildsAhead() {
+    const QByteArray forward = sourceText("libraries/render-utils/src/RenderForwardTask.cpp");
+    const QByteArray deferred = sourceText("libraries/render-utils/src/RenderDeferredTask.cpp");
+    if (forward.isEmpty() || deferred.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    const int made = forward.indexOf("task.addJob<PreparePrimaryFramebufferMSAA>(\"PreparePrimaryBufferForward\")");
+    const int lighting = forward.indexOf("task.addJob<SetFrameLighting>(");
+    const int test = forward.indexOf("if (gpu::backendChoice().buildsPipelinesAhead) {");
+    const int job = forward.indexOf("task.addJob<BuildPipelinesAhead>(\"BuildPipelinesAhead\", scaledPrimaryFramebuffer, shapePlumber, buildAheadShadowPlumber);");
+    const int closed = forward.indexOf("\n    }\n", test);
+    const int clear = forward.indexOf("task.addJob<PrepareForward>(");
+    const int stencil = forward.indexOf("task.addJob<PrepareStencil>(");
+    const int firstDraw = forward.indexOf("task.addJob<DrawForward>(");
+    QVERIFY(made > 0 && lighting > made && test > lighting && job > test && closed > job && clear > closed);
+    QVERIFY(stencil > clear && firstDraw > stencil);
+    QCOMPARE(forward.count("addJob<BuildPipelinesAhead>"), 1);
+    // no job is added between the drain and the job that sets and clears the frame's framebuffer
+    QCOMPARE(forward.mid(job + 10, clear - job - 10).count("addJob<"), 0);
+    // the deferred task carries none: while the main view runs the deferred branch nothing drains, and the
+    // display's end line says so ("the main view's drain job ran NO")
+    QCOMPARE(deferred.count("BuildPipelinesAhead"), 0);
+}
+
+void BuildAheadTests::testTheDrainJobLooksBeforeItLocksAndNeverSetsAPipeline() {
+    const QByteArray common = sourceText("libraries/render-utils/src/RenderCommonTask.cpp");
+    const QByteArray header = sourceText("libraries/render-utils/src/RenderCommonTask.h");
+    if (common.isEmpty() || header.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    const int run = common.indexOf("void BuildPipelinesAhead::run(");
+    const int end = common.indexOf("DrawLayered3D::DrawLayered3D(bool opaque)", run);
+    QVERIFY(run > 0 && end > run);
+    const QByteArray body = common.mid(run, end - run);
+    const int mark = body.indexOf("if (!_drains) {");
+    const int list = body.indexOf("gpu::buildahead::list()");
+    const int step = body.indexOf("gpu::buildahead::drainStep(*list, max)");
+    const int clock = body.indexOf("steady_clock::now()");
+    const int take = body.indexOf("list->take(max, ++_drainFrame, nowNs, _handed);");
+    const int batch = body.indexOf("gpu::doInBatch(");
+    QVERIFY(mark > 0 && list > mark && step > list && clock > step && take > clock && batch > take);
+    QCOMPARE(body.count("steady_clock::now()"), 1);
+    QCOMPARE(body.count("->take("), 1);
+    QCOMPARE(body.count("gpu::doInBatch("), 1);
+    // a ride in view: counted and nothing taken; the mark is the config's, false by default, never the render mode
+    QVERIFY(body.indexOf("list->noteHeldForARide();") > step && body.indexOf("list->noteHeldForARide();") < clock);
+    QVERIFY(!body.contains("_renderMode"));
+    QVERIFY(header.contains("bool drains { false };"));
+    QVERIFY(header.contains("void configure(const Config& config) { _drains = config.drains; }"));
+    // a shape key becomes a Pipeline by a lookup: pickPipeline would set it in the batch and bind its resources
+    QCOMPARE(body.count("->findPipeline("), 1);
+    QVERIFY(!body.contains("pickPipeline"));
+    QVERIFY(!body.contains("setPipeline"));
+    QCOMPARE(body.count("batch.buildPipelineAhead("), 1);
+    QCOMPARE(body.count("batch.setFramebuffer("), 1);
+}
+
+void BuildAheadTests::testAnswerAndRefuseHaveOneCallerEach() {
+    const char* const others[] = {
+        "libraries/gpu-vk/src/gpu/vk/VKPipeline.cpp", "libraries/gpu-vk/src/gpu/vk/VKBackend.cpp",
+        "libraries/display-plugins-vk/src/display-plugins-vk/VulkanDisplayPlugin.cpp",
+        "libraries/render-utils/src/RenderForwardTask.cpp", "libraries/render-utils/src/RenderDeferredTask.cpp",
+        "libraries/render-utils/src/RenderShadowTask.cpp", "libraries/render-utils/src/RenderLocalShadowTask.cpp",
+        "libraries/gpu/src/gpu/Batch.cpp", "libraries/gpu/src/gpu/Context.cpp" };
+    const QByteArray draw = sourceText("libraries/gpu-vk/src/gpu/vk/VKBackendDraw.cpp");
+    const QByteArray common = sourceText("libraries/render-utils/src/RenderCommonTask.cpp");
+    if (draw.isEmpty() || common.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // answer(): the backend's handler alone. refuse(): the drain job alone.
+    QCOMPARE(draw.count("->answer("), 1);
+    QCOMPARE(draw.count("->refuse(") + draw.count(".refuse("), 0);   // (the file has a local function of that name)
+    QCOMPARE(common.count("->refuse("), 1);
+    QCOMPARE(common.count("list->refuse(one.ticket);"), 1);
+    QCOMPARE(common.count("answer("), 0);
+    for (const char* path : others) {
+        const QByteArray text = sourceText(path);
+        QVERIFY2(!text.isEmpty(), path);
+        QVERIFY2(text.count("->answer(") + text.count("->refuse(") + text.count(".answer(") + text.count(".refuse(") == 0, path);
+    }
+}
+
+void BuildAheadTests::testTheDrainsShadowFormatsAndStateAreTheShadowTasks() {
+    const QByteArray common = sourceText("libraries/render-utils/src/RenderCommonTask.cpp");
+    const QByteArray forward = sourceText("libraries/render-utils/src/RenderForwardTask.cpp");
+    const QByteArray sun = sourceText("libraries/render-utils/src/LightStage.cpp");
+    const QByteArray sunTask = sourceText("libraries/render-utils/src/RenderShadowTask.cpp");
+    const QByteArray lights = sourceText("libraries/render-utils/src/RenderLocalShadowTask.cpp");
+    if (common.isEmpty() || forward.isEmpty() || sun.isEmpty() || sunTask.isEmpty() || lights.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // the depth element: the same words in the drain, the sun's cascades and the lights' atlases
+    const char* const element = "auto depthFormat = gpu::Element(gpu::SCALAR, gpu::FLOAT, gpu::DEPTH);";
+    QCOMPARE(common.count(element), 1);
+    QVERIFY(sun.count(element) >= 1);
+    QVERIFY(lights.count(element) >= 1);
+    QVERIFY(common.contains("_shadowFramebuffer->setDepthBuffer(depth, depthFormat);"));
+    QVERIFY(sun.contains("cascade.framebuffer->setDepthBuffer(map, depthFormat, cascadeIndex);"));
+    // the state: the same two values as the sun shadow task's plumber (the lights' task uses the same)
+    QVERIFY(sunTask.contains("state->setCullMode(gpu::State::CULL_BACK);"));
+    QVERIFY(sunTask.contains("state->setDepthTest(true, true, gpu::GREATER_EQUAL);"));
+    QVERIFY(lights.contains("setCullMode(gpu::State::CULL_BACK);"));
+    QVERIFY(lights.contains("setDepthTest(true, true, gpu::GREATER_EQUAL);"));
+    const int test = forward.indexOf("if (gpu::backendChoice().buildsPipelinesAhead) {");
+    const QByteArray block = forward.mid(test, forward.indexOf("\n    }\n", test) - test);
+    QVERIFY(block.contains("shadowState->setCullMode(gpu::State::CULL_BACK);"));
+    QVERIFY(block.contains("shadowState->setDepthTest(true, true, gpu::GREATER_EQUAL);"));
+    QVERIFY(block.contains("initZPassPipelines(*buildAheadShadowPlumber, shadowState,"));
+}
+
+void BuildAheadTests::testALostDeviceStopsTheList() {
+    const QByteArray display = sourceText("libraries/display-plugins-vk/src/display-plugins-vk/VulkanDisplayPlugin.cpp");
+    const QByteArray list = sourceText("libraries/gpu/src/gpu/BuildAhead.cpp");
+    if (display.isEmpty() || list.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // the one place a loss is noted stops the list, right after the note and before the line and the listener
+    const int lost = display.indexOf("void pictureLost(gpu::ViewLoss::Kind kind, const char* place, const char* cause, int result) {");
+    const int noted = display.indexOf("if (!gpu::vk::noteDeviceLost()) {", lost);
+    const int stop = display.indexOf("buildAhead->stopHanding();", noted);
+    const int line = display.indexOf("qCCritical(displayPlugins)", noted);
+    QVERIFY(lost > 0 && noted > lost && stop > noted && line > stop);
+    QCOMPARE(display.count("stopHanding()"), 1);
+    QCOMPARE(display.count("noteDeviceLost()"), 1);
+    // and stopping takes no lock and lets go of nothing
+    const int body = list.indexOf("void List::stopHanding() {");
+    const QByteArray stopBody = list.mid(body, list.indexOf("\n}\n", body) - body);
+    QVERIFY(body > 0 && !stopBody.contains("_mutex") && !stopBody.contains("swap") && !stopBody.contains("clear"));
+}
+

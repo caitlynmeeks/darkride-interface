@@ -281,7 +281,7 @@ void BuildAheadListTests::testTheBackstopIsAQuarterSecondLoadingAndTwoSecondsPre
 }
 
 void BuildAheadListTests::testALateAnswerOfAnyResultChangesNothing() {
-    for (const Result late : { Result::Built, Result::Found, Result::Refused, Result::HeldForBudget }) {
+    for (const Result late : { Result::Built, Result::Found, Result::Refused, Result::HeldForBudget, Result::HeldNoFrame }) {
         for (const Result second : { Result::Built, Result::HeldForBudget }) {
             List list;
             const PipelinePointer pipeline = aPipeline();
@@ -297,7 +297,7 @@ void BuildAheadListTests::testALateAnswerOfAnyResultChangesNothing() {
             QCOMPARE(after.handed, uint32_t(1));
             QCOMPARE(after.waiting, uint32_t(0));
             QCOMPARE(after.done, uint32_t(0));
-            QCOMPARE(after.built + after.found + after.refused + after.heldForBudget, uint64_t(0));
+            QCOMPARE(after.built + after.found + after.refused + after.heldForBudget + after.heldNoFrame, uint64_t(0));
             list.answer(two[0].ticket, second);                                       // ticket 2's answer alone decides
             after = list.counts();
             QCOMPARE(after.handed, uint32_t(0));
@@ -320,14 +320,14 @@ void BuildAheadListTests::testADonePairIsNeverMovedByAnyAnswer() {
     list.ask(pairNumber(pipeline, 0));
     const std::vector<Handed> handed = take(list, 1, 1, 1 * S);
     list.answer(handed[0].ticket, Result::Built);
-    for (const Result again : { Result::Built, Result::Found, Result::Refused, Result::HeldForBudget }) {
+    for (const Result again : { Result::Built, Result::Found, Result::Refused, Result::HeldForBudget, Result::HeldNoFrame }) {
         list.answer(handed[0].ticket, again);
     }
     const Counts counts = list.counts();
     QCOMPARE(counts.done, uint32_t(1));
     QCOMPARE(counts.waiting, uint32_t(0));
     QCOMPARE(counts.handed, uint32_t(0));
-    QCOMPARE(counts.unknownTickets, uint64_t(4));
+    QCOMPARE(counts.unknownTickets, uint64_t(5));
     QCOMPARE(counts.built, uint64_t(1));
     QVERIFY(!list.anythingOpen());
     QVERIFY(take(list, 16, 2, 5 * S).empty());
@@ -414,7 +414,7 @@ void BuildAheadListTests::testRefuseObeysTheLateTicketRuleAndNeverMovesADonePair
     list.ask(pairNumber(pipeline, 1));
     const std::vector<Handed> three = take(list, 1, 3, 9 * S);
     list.refuse(three[0].ticket);
-    for (const Result late : { Result::Built, Result::Found, Result::Refused, Result::HeldForBudget }) {
+    for (const Result late : { Result::Built, Result::Found, Result::Refused, Result::HeldForBudget, Result::HeldNoFrame }) {
         list.answer(three[0].ticket, late);                            // cannot make a refused pair built, or waiting
     }
     list.refuse(three[0].ticket);
@@ -422,10 +422,10 @@ void BuildAheadListTests::testRefuseObeysTheLateTicketRuleAndNeverMovesADonePair
     QCOMPARE(counts.refusedByTheDrain, uint64_t(1));
     QCOMPARE(counts.built, uint64_t(1));
     QCOMPARE(counts.found, uint64_t(0));
-    QCOMPARE(counts.heldForBudget, uint64_t(0));
+    QCOMPARE(counts.heldForBudget + counts.heldNoFrame, uint64_t(0));
     QCOMPARE(counts.done, uint32_t(2));
     QCOMPARE(counts.waiting, uint32_t(0));
-    QCOMPARE(counts.unknownTickets, uint64_t(9));
+    QCOMPARE(counts.unknownTickets, uint64_t(10));
     QVERIFY(!list.anythingOpen());
 }
 
@@ -463,6 +463,127 @@ void BuildAheadListTests::testAnAnswerNeverGrowsATable() {
         QCOMPARE(list.counts().done, uint32_t(MAX_PAIRS_A_VISIT));
         list.newVisit();
     }
+}
+
+void BuildAheadListTests::testHeldWithNoFrameGoesBackToTheFrontWithItsOwnCount() {
+    List list;
+    const PipelinePointer pipeline = aPipeline();
+    for (uint16_t i = 0; i < 3; ++i) {
+        list.ask(pairNumber(pipeline, i));
+    }
+    const std::vector<Handed> handed = take(list, 2, 1, 1 * S);
+    list.answer(handed[1].ticket, Result::HeldNoFrame);
+    list.answer(handed[0].ticket, Result::HeldNoFrame);
+    const Counts counts = list.counts();
+    QCOMPARE(counts.heldNoFrame, uint64_t(2));
+    QCOMPARE(counts.heldForBudget, uint64_t(0));
+    QCOMPARE(counts.waiting, uint32_t(3));
+    QCOMPARE(counts.done, uint32_t(0));
+    QVERIFY(list.anythingOpen());
+    const std::vector<Handed> again = take(list, 3, 2, 1 * S + 7 * MS);
+    QCOMPARE((int)again.size(), 3);
+    QCOMPARE(again[0].pair.strides[0], uint16_t(0));
+    QCOMPARE(again[1].pair.strides[0], uint16_t(1));
+    QCOMPARE(again[2].pair.strides[0], uint16_t(2));
+}
+
+void BuildAheadListTests::testTheDrainStepFollowsItsOrder() {
+    List list;
+    const PipelinePointer pipeline = aPipeline();
+    size_t max = 99;
+    // nothing waits: nothing, behind the loading screen and after it, whatever the ride flag says
+    QCOMPARE(drainStep(list, max), Drain::Nothing);
+    QCOMPARE(max, size_t(0));
+    list.setPresented(true);
+    QCOMPARE(drainStep(list, max), Drain::Nothing);          // a ride in view (the start value), nothing waiting
+    QCOMPARE(list.counts().heldForARide, uint64_t(0));       // the step itself counts nothing
+    list.setPresented(false);
+    list.ask(pairNumber(pipeline, 0));
+    // behind the loading screen the ride flag is not read: 16, with the flag true (its start value) and false
+    QVERIFY(list.rideInView());
+    QCOMPARE(drainStep(list, max), Drain::Take);
+    QCOMPARE(max, TAKE_WHILE_LOADING);
+    list.setRideInView(false);
+    QCOMPARE(drainStep(list, max), Drain::Take);
+    QCOMPARE(max, TAKE_WHILE_LOADING);
+    // a presented world with a ride in view: held, nothing taken
+    list.setPresented(true);
+    list.setRideInView(true);
+    max = 99;
+    QCOMPARE(drainStep(list, max), Drain::HeldForARide);
+    QCOMPARE(max, size_t(0));
+    // a presented world with no ride in view: one, while the bucket shows a token
+    list.setRideInView(false);
+    QCOMPARE(drainStep(list, max), Drain::Take);
+    QCOMPARE(max, TAKE_WHEN_PRESENTED);
+    int64_t now = 1 * S;
+    for (uint32_t i = 0; i < Budget::BUCKET; ++i) {
+        list.frameBegan(now);
+        list.built(1.0);
+        now += 7 * MS;
+    }
+    QCOMPARE(list.tokens(), uint32_t(0));
+    QCOMPARE(drainStep(list, max), Drain::Take);             // still a take: it looks for pairs with no answer
+    QCOMPARE(max, size_t(0));
+    QVERIFY(take(list, max, 1, now).empty());                // and hands nothing
+    QCOMPARE(list.counts().waiting, uint32_t(1));
+    // the second arrival of a session: presented goes false again and the loading rule is back
+    list.setPresented(false);
+    list.setRideInView(true);
+    QCOMPARE(drainStep(list, max), Drain::Take);
+    QCOMPARE(max, TAKE_WHILE_LOADING);
+    // a pair that is only handed (none waiting) still counts as open
+    const std::vector<Handed> handed = take(list, 16, 2, now);
+    QCOMPARE((int)handed.size(), 1);
+    QCOMPARE(drainStep(list, max), Drain::Take);
+    list.answer(handed[0].ticket, Result::Found);
+    QCOMPARE(drainStep(list, max), Drain::Nothing);
+}
+
+void BuildAheadListTests::testStopHandingEndsTheDrainAndTheAsksAndLetsGoOfNothing() {
+    List list;
+    PipelinePointer pipeline = aPipeline();
+    list.ask(pairNumber(pipeline, 0));
+    list.ask(pairNumber(pipeline, 1));
+    const long held = pipeline.use_count();
+    size_t max = 0;
+    QCOMPARE(drainStep(list, max), Drain::Take);
+    list.stopHanding();
+    QVERIFY(list.stopped());
+    QCOMPARE(pipeline.use_count(), held);                    // nothing was let go
+    QCOMPARE(drainStep(list, max), Drain::Nothing);          // although two pairs wait
+    QCOMPARE(max, size_t(0));
+    QVERIFY(!list.hasRoom());
+    QCOMPARE(list.ask(pairNumber(pipeline, 2)), List::Asked::NoRoom);
+    QCOMPARE(list.counts().waiting, uint32_t(2));
+    QVERIFY(list.counts().stopped);
+    // a new visit lets go as always, and still gives no room
+    list.newVisit();
+    QCOMPARE(pipeline.use_count(), 1L);
+    QVERIFY(!list.hasRoom());
+    QCOMPARE(list.ask(pairNumber(pipeline, 3)), List::Asked::NoRoom);
+    QCOMPARE(drainStep(list, max), Drain::Nothing);
+    list.close();
+    QVERIFY(!list.hasRoom());
+}
+
+void BuildAheadListTests::testTheCountsTextSaysEveryCount() {
+    List list;
+    const PipelinePointer pipeline = aPipeline();
+    list.ask(pairNumber(pipeline, 0));
+    const std::string before = text(list.counts());
+    for (const char* words : { "asked 1", "equal 0", "no room 0", "added 1", "waiting 1", "handed 0", "done 0", "built 0",
+            "found kept 0", "refused 0", "refused by the drain 0", "held for the budget 0", "held with no frame recorded 0",
+            "for no ticket of the list 0", "handed again after no answer 0", "drain frames held for a ride 0", "visits 0",
+            "tokens 8", "a ride in view yes", "the world presented no", "the main view's drain job ran NO" }) {
+        QVERIFY2(before.find(words) != std::string::npos, words);
+    }
+    QVERIFY(before.find("STOPPED") == std::string::npos);
+    list.noteDrainSeen();
+    list.stopHanding();
+    const std::string after = text(list.counts());
+    QVERIFY(after.find("the main view's drain job ran yes") != std::string::npos);
+    QVERIFY(after.find("STOPPED") != std::string::npos);
 }
 
 void BuildAheadListTests::testAQueuedPairHoldsItsPipelineAndProgram() {

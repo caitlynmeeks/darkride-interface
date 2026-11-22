@@ -1058,7 +1058,7 @@ bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {
     if (!_commands) {
         // no frame is being recorded for the device (nothing can be built now): the pair waits and comes again at
         // once, not at the list's no-answer backstop
-        answer(buildahead::Result::HeldForBudget);
+        answer(buildahead::Result::HeldNoFrame);
         return false;
     }
     const PipelinePointer pipeline = batch._pipelines.get(batch._params[paramOffset + 0]._uint);

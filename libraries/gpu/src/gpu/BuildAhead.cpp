@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string>
 
 #include "Batch.h"
 #include "GPULogging.h"
@@ -129,8 +130,8 @@ List::Asked List::ask(const Pair& pair) {
         return Asked::NoRoom;
     }
     std::lock_guard<std::mutex> lock(_mutex);
-    if (_closed.load(std::memory_order_relaxed) || _added >= MAX_PAIRS_A_VISIT) {
-        // (another thread took the last place, or the list was closed, between the read above and the lock)
+    if (_closed.load(std::memory_order_relaxed) || _stopped.load(std::memory_order_relaxed) || _added >= MAX_PAIRS_A_VISIT) {
+        // (another thread took the last place, or the list was closed or stopped, between the read above and the lock)
         _noRoom.fetch_add(1, std::memory_order_relaxed);
         return Asked::NoRoom;
     }
@@ -203,8 +204,8 @@ void List::answer(uint64_t ticket, Result result) {
         return;
     }
     _lastDrainFrameRan = std::max(_lastDrainFrameRan, found->drainFrame);
-    if (result == Result::HeldForBudget) {
-        ++_counts.heldForBudget;
+    if (result == Result::HeldForBudget || result == Result::HeldNoFrame) {
+        ++(result == Result::HeldForBudget ? _counts.heldForBudget : _counts.heldNoFrame);
         _waiting.push_front(std::move(found->pair));
     } else {
         switch (result) {
@@ -256,11 +257,19 @@ void List::letGo(bool closing) {
             _closed.store(true, std::memory_order_relaxed);
         } else if (!_closed.load(std::memory_order_relaxed)) {
             ++_counts.visits;
-            _saidNoRoom.store(false, std::memory_order_relaxed);
-            _room.store(true, std::memory_order_relaxed);
+            if (!_stopped.load(std::memory_order_relaxed)) {   // a stopped list never has room again
+                _saidNoRoom.store(false, std::memory_order_relaxed);
+                _room.store(true, std::memory_order_relaxed);
+            }
         }
     }
     // the three tables end here, outside the lock: every Pipeline, program and format the list held is let go now
+}
+
+void List::stopHanding() {
+    _stopped.store(true, std::memory_order_relaxed);
+    _saidNoRoom.store(true, std::memory_order_relaxed);   // a stopped list says no line
+    _room.store(false, std::memory_order_relaxed);
 }
 
 void List::newVisit() {
@@ -283,7 +292,38 @@ Counts List::counts() const {
     counts.tokens = _budget.tokens();
     counts.rideInView = rideInView();
     counts.presented = presented();
+    counts.drainSeen = _drainSeen.load(std::memory_order_relaxed);
+    counts.stopped = stopped();
     return counts;
+}
+
+std::string gpu::buildahead::text(const Counts& c) {
+    const auto n = [](uint64_t value) { return std::to_string(value); };
+    return "asked " + n(c.asks) + " (equal " + n(c.equal) + ", no room " + n(c.noRoom) + "), in this visit added "
+        + n(c.added) + ": waiting " + n(c.waiting) + ", handed " + n(c.handed) + ", done " + n(c.done)
+        + "; answers: built " + n(c.built) + ", found kept " + n(c.found) + ", refused " + n(c.refused)
+        + ", refused by the drain " + n(c.refusedByTheDrain) + ", held for the budget " + n(c.heldForBudget)
+        + ", held with no frame recorded " + n(c.heldNoFrame) + ", for no ticket of the list " + n(c.unknownTickets)
+        + "; handed again after no answer " + n(c.handedAgain) + ", drain frames held for a ride " + n(c.heldForARide)
+        + ", visits " + n(c.visits) + ", tokens " + n(c.tokens) + ", a ride in view " + (c.rideInView ? "yes" : "no")
+        + ", the world presented " + (c.presented ? "yes" : "no") + ", the main view's drain job ran "
+        + (c.drainSeen ? "yes" : "NO") + (c.stopped ? ", STOPPED (the device was lost)" : "");
+}
+
+Drain gpu::buildahead::drainStep(const List& list, size_t& max) {
+    max = 0;
+    if (list.stopped()) {
+        return Drain::Nothing;
+    }
+    const bool presented = list.presented();
+    if (presented && list.rideInView()) {
+        return list.anythingOpen() ? Drain::HeldForARide : Drain::Nothing;
+    }
+    if (!list.anythingOpen()) {
+        return Drain::Nothing;
+    }
+    max = presented ? (list.tokens() > 0 ? TAKE_WHEN_PRESENTED : 0) : TAKE_WHILE_LOADING;
+    return Drain::Take;
 }
 
 // ---- the process's one list ----

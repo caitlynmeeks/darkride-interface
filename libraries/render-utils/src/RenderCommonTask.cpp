@@ -10,7 +10,12 @@
 
 #include "FadeEffect.h"
 
+#include <chrono>
+
+#include <gpu/BuildAhead.h>
 #include <gpu/Context.h>
+#include <gpu/Framebuffer.h>
+#include <gpu/Texture.h>
 #include <graphics/ShaderConstants.h>
 
 #include "render-utils/ShaderConstants.h"
@@ -115,6 +120,76 @@ void WarmPipelines::run(const RenderContextPointer& renderContext) {
         config->warmed = _warmed;
         config->left = (int)(count - _next);
     }
+}
+
+void BuildPipelinesAhead::run(const RenderContextPointer& renderContext, const Inputs& forwardFramebuffer) {
+    if (!_drains) {
+        return;   // not the main view's job
+    }
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list || !forwardFramebuffer) {
+        return;
+    }
+    list->noteDrainSeen();
+    size_t max = 0;
+    switch (gpu::buildahead::drainStep(*list, max)) {
+        case gpu::buildahead::Drain::Nothing:
+            return;
+        case gpu::buildahead::Drain::HeldForARide:
+            list->noteHeldForARide();
+            return;
+        case gpu::buildahead::Drain::Take:
+            break;
+    }
+    _handed.clear();
+    const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    list->take(max, ++_drainFrame, nowNs, _handed);
+    // a pair given by its shape key gets its Pipeline here, as a draw's would, by a lookup alone
+    size_t commands = 0;
+    bool shadowPairs = false;
+    for (gpu::buildahead::Handed& one : _handed) {
+        if (one.pair.byShapeKey) {
+            const render::ShapePlumberPointer& plumber = one.pair.target == gpu::buildahead::Target::Shadow ? _shadowPlumber : _forwardPlumber;
+            const render::ShapePipelinePointer shapePipeline = plumber
+                ? plumber->findPipeline(render::ShapeKey(render::ShapeKey::Flags(one.pair.shapeKeyBits))) : render::ShapePipelinePointer();
+            if (!shapePipeline || !shapePipeline->pipeline) {
+                list->refuse(one.ticket);   // no filter matches the key: done as refused, never handed again
+                one.ticket = 0;
+                continue;
+            }
+            one.pair.pipeline = shapePipeline->pipeline;
+        }
+        ++commands;
+        shadowPairs = shadowPairs || one.pair.target == gpu::buildahead::Target::Shadow;
+    }
+    if (commands > 0) {
+        if (shadowPairs && !_shadowFramebuffer) {
+            // the shadow maps' formats and nothing else of them: no colour, this depth element, one sample (the
+            // sun's cascades, LightStage.cpp; the lights' atlases, RenderLocalShadowTask.cpp). A few texels, made once.
+            auto depthFormat = gpu::Element(gpu::SCALAR, gpu::FLOAT, gpu::DEPTH);
+            const gpu::TexturePointer depth = gpu::Texture::createRenderBuffer(depthFormat, 4, 4);
+            _shadowFramebuffer = gpu::FramebufferPointer(gpu::Framebuffer::create("Build-ahead shadow formats"));
+            _shadowFramebuffer->setDepthBuffer(depth, depthFormat);
+        }
+        gpu::doInBatch("BuildPipelinesAhead", renderContext->args->_context, [&](gpu::Batch& batch) {
+            // the shadow pairs first, the forward pairs last: the batch leaves the backend on the frame's own
+            // framebuffer whenever it set that one, and the next job (PrepareForward) sets it in any case
+            for (const gpu::buildahead::Target target : { gpu::buildahead::Target::Shadow, gpu::buildahead::Target::Forward }) {
+                bool set = false;
+                for (const gpu::buildahead::Handed& one : _handed) {
+                    if (one.ticket == 0 || one.pair.target != target) {
+                        continue;
+                    }
+                    if (!set) {
+                        batch.setFramebuffer(target == gpu::buildahead::Target::Shadow ? _shadowFramebuffer : forwardFramebuffer);
+                        set = true;
+                    }
+                    batch.buildPipelineAhead(one.pair.pipeline, one.pair.format, one.pair.primitive, one.pair.strides, one.ticket);
+                }
+            }
+        });
+    }
+    _handed.clear();   // the list and the batch hold the pairs' objects from here on, not this job
 }
 
 DrawLayered3D::DrawLayered3D(bool opaque) :

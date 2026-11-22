@@ -39,6 +39,7 @@
 #include <gl/Context.h>
 
 #include <gpu/Batch.h>
+#include <gpu/BuildAhead.h>
 #include <gpu/Context.h>
 #include <gpu/Frame.h>
 #include <gpu/FrameIOKeys.h>
@@ -117,9 +118,21 @@ const char* const CAUSE_DEVICE = "DEVICE LOST";
 // a frame the GPU did not take (the submit failed with a result other than a lost device): the run ends the same way
 const char* const CAUSE_REFUSED = "FRAME REFUSED";
 
+// the pipeline build-ahead list's counts in words (gpu/BuildAhead.h), or that this process has none
+static std::string buildAheadListText() {
+    const gpu::buildahead::List* const list = gpu::buildahead::list();
+    return list ? gpu::buildahead::text(list->counts()) : std::string("none in this process");
+}
+
 void pictureLost(gpu::ViewLoss::Kind kind, const char* place, const char* cause, int result) {
     if (!gpu::vk::noteDeviceLost()) {
         return;   // seen before, by this thread or another: said and sent already
+    }
+    // nothing more can be built: the pipeline build-ahead list hands nothing from here on and refuses every ask
+    // (atomics only: no lock, nothing let go; gpu/BuildAhead.h). No frame is executed after a loss
+    // (presentAfterLoss), so without this its drain would hand the same pairs again at every no-answer backstop.
+    if (gpu::buildahead::List* const buildAhead = gpu::buildahead::list()) {
+        buildAhead->stopHanding();
     }
     qCCritical(displayPlugins).nospace() << LOSS_LINE_PREFIX << " " << place << " (" << cause << ", result " << result
         << "): nothing more is asked of the GPU in this run. Send this log.";
@@ -1462,7 +1475,9 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << "; second-camera snapshots answered with no picture " << _counts.secondCameraSnapshots
         << ", snapshots of a present that drew nothing " << _counts.snapshotsOfNothing
         << ", build-ahead asks " << pipelines.buildAheadAsks << " (made a pipeline " << pipelines.builtAhead << " in "
-        << pipelines.builtAheadMs << " ms; not put to the cache " << backend->getBuildAheadNotAsked() << ")"
+        << pipelines.builtAheadMs << " ms, the slowest " << pipelines.slowestBuiltAheadMs << " ms; not put to the cache " << backend->getBuildAheadNotAsked()
+        << "; found kept " << pipelines.buildAheadFound << ", held for the budget " << pipelines.buildAheadHeld << ")"
+        << ", the build-ahead list: " << buildAheadListText().c_str()
         << ", state contents known " << pipelines.stateContentsKnown << " (the table was asked " << pipelines.stateTableAsks
         << " times, " << pipelines.stateTableAsksMostAFrame << " at most in one frame)"
         << ", shader materials drawn plain " << textShaders.builderText << ", other text shaders drawn plain " << textShaders.otherText
@@ -1842,6 +1857,11 @@ bool VulkanDisplayPlugin::present(RefreshRateController* pacer) {
         if (presentedNow != _worldPresentedTold) {
             _worldPresentedTold = presentedNow;
             static_cast<gpu::vk::VKBackend*>(_gpuContext->getBackend().get())->setAfterLoading(presentedNow);
+            // one line an arrival where the process has a build-ahead list (none: one pointer read)
+            if (presentedNow && gpu::buildahead::list()) {
+                qCDebug(displayPlugins).nospace() << "Vulkan view: the world is presented; the build-ahead list: "
+                    << buildAheadListText().c_str();
+            }
         }
         _gpuContext->recycle();
     }
@@ -2028,7 +2048,8 @@ void VulkanDisplayPlugin::readerLines(int64_t nowNs) {
         << ", passes begun on the lights' shadow atlases: working " << atlasPasses10 << ", static " << staticAtlasPasses10
         << ", layered tiles redrawn " << layeredTiles10 << " (" << firstNow.layeredTilesRedrawn.mostAFrame
         << " at most in one frame since the start), framebuffer notes made " << framebufferNotes10
-        << ", samples left out of this line " << diag.waitMs.leftOut;
+        << ", samples left out of this line " << diag.waitMs.leftOut
+        << ", the build-ahead list: " << buildAheadListText().c_str();
     {
         const gpu::vk::LiveCounts live = gpu::vk::takeLiveCounts();
         qCDebug(displayPlugins).nospace() << "Vulkan diag 10s calls (median / p99 / max ms): next image " << diag.acquireMs.percentile(0.5f)

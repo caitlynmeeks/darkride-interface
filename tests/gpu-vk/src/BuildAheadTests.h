@@ -31,6 +31,11 @@ private slots:
     void testTheHandlerAnswersTheListOnceAndTheBudgetIsAskedInOnePlace();
     void testTheListsTablesGetTheirRoomOutsideAnAnswer();
     void testTheBudgetsFrameBeginsOnlyWithSomethingOpen();
+    void testTheDrainJobSitsBetweenTheFramebufferAndItsFirstClearOnlyWhereTheBackendBuildsAhead();
+    void testTheDrainJobLooksBeforeItLocksAndNeverSetsAPipeline();
+    void testAnswerAndRefuseHaveOneCallerEach();
+    void testTheDrainsShadowFormatsAndStateAreTheShadowTasks();
+    void testALostDeviceStopsTheList();
 };
 
 #endif // hifi_BuildAheadTests_h

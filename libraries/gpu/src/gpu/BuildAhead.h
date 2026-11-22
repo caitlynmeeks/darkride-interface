@@ -72,6 +72,7 @@ enum class Result : uint8_t {
     Found,               // it was kept already
     Refused,             // nothing can be built for it (no program, a key not known, a failed make): never asked again
     HeldForBudget,       // not built: the budget of this frame or the bucket was spent; the pair waits again
+    HeldNoFrame,         // not built: the backend was recording no frame when the command ran; the pair waits again
 };
 
 // One combination a draw will need a pipeline for. Either `pipeline` is set, or `byShapeKey` is true and
@@ -131,7 +132,8 @@ struct Counts {
     uint64_t noRoom { 0 };            // asks refused before the lock (the ceiling, or closed)
     uint64_t built { 0 }, found { 0 }, refused { 0 };
     uint64_t refusedByTheDrain { 0 }; // pairs the drain could not turn into a command (List::refuse)
-    uint64_t heldForBudget { 0 };     // answers that sent a pair back to wait
+    uint64_t heldForBudget { 0 };     // answers that sent a pair back to wait: the budget was spent
+    uint64_t heldNoFrame { 0 };       // and: the backend was recording no frame
     uint64_t handedAgain { 0 };       // pairs sent back to wait for want of an answer (a frame never executed)
     uint64_t unknownTickets { 0 };    // answers for a ticket the list does not hold (a late one): nothing changed
     uint64_t heldForARide { 0 };      // drain frames that took nothing because a ride was in view
@@ -139,7 +141,12 @@ struct Counts {
     uint32_t tokens { 0 };
     bool rideInView { true };
     bool presented { false };
+    bool drainSeen { false };         // the main view's drain job ran at least once (false = nothing ever drains)
+    bool stopped { false };           // stopHanding() was called (the device was lost)
 };
+
+// the counts in words, for the display's end line, its diagnostics line and the line at an arrival
+std::string text(const Counts& counts);
 
 class List {
 public:
@@ -173,6 +180,8 @@ public:
     static constexpr int64_t NO_ANSWER_LOADING_NS = 250000000LL;
     size_t take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Handed>& out);
     void noteHeldForARide();
+    // the main view's drain job says once that it runs (one atomic read a frame after that)
+    void noteDrainSeen() { if (!_drainSeen.load(std::memory_order_relaxed)) { _drainSeen.store(true, std::memory_order_relaxed); } }
     // For a handed pair the drain cannot turn into a command: the pair is DONE as refused. It keeps its objects and
     // stays known, so an equal pair asked later in this visit is not added and it is never handed again: ONLY
     // newVisit() or close() end the refusal. A ticket the list does not hold (0, answered or refused already, or
@@ -182,7 +191,7 @@ public:
 
     // ---- the backend (its frame thread) ----
     // The one answer to a command. Built / Found / Refused: the pair is done (and keeps its objects, see above).
-    // HeldForBudget: back to the front of the waiting ones. A ticket the list does not hold (0, answered already,
+    // HeldForBudget / HeldNoFrame: back to the front of the waiting ones. A ticket the list does not hold (0, answered already,
     // or handed again since): counted, and NOTHING changes; a pair that is done is never moved by any answer.
     void answer(uint64_t ticket, Result result);
     // the budget, read with the list's own "presented"
@@ -205,6 +214,12 @@ public:
     void newVisit();
     // The end (see the header's top): as newVisit(), and no ask is taken ever again.
     void close();
+    // ---- any thread ----
+    // The backend can build nothing more in this run (its device was lost): from here on the drain takes nothing
+    // and every ask is refused. Atomics only: no lock is taken and NOTHING is let go here (the caller may be deep
+    // in the display's own locks); what the list holds goes at close(), as always. Never undone.
+    void stopHanding();
+    bool stopped() const { return _stopped.load(std::memory_order_relaxed); }
 
     Counts counts() const;
 
@@ -235,8 +250,21 @@ private:
     std::atomic<uint64_t> _heldForARide { 0 };
     std::atomic<bool> _rideInView { true };
     std::atomic<bool> _presented { false };
+    std::atomic<bool> _drainSeen { false };
+    std::atomic<bool> _stopped { false };
     Budget _budget;
 };
+
+// What the drain job does in one frame, decided from atomic reads only (no lock, no clock):
+//   Nothing        the list was stopped (a lost device); nothing waits or is handed; or a presented world has a
+//                  ride in view and nothing waits either
+//   HeldForARide   a presented world has a ride in view and something waits: nothing is taken (the job counts it)
+//   Take           call take(max, ...): max is TAKE_WHILE_LOADING behind the loading screen (whatever the ride flag
+//                  says: nobody rides there, and things move in an arrival's view); in a presented world
+//                  TAKE_WHEN_PRESENTED with a token in the bucket, else 0 (take() then only looks for pairs that
+//                  got no answer)
+enum class Drain : uint8_t { Nothing = 0, HeldForARide, Take };
+Drain drainStep(const List& list, size_t& max);
 
 // The process's one list: null until start() (called once, on the main thread, after the backend that builds
 // ahead has started), the same object from then on. end() closes it (List::close) and is safe to call with no

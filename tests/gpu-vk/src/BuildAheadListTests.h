@@ -13,6 +13,8 @@
 #ifndef hifi_BuildAheadListTests_h
 #define hifi_BuildAheadListTests_h
 
+#include <string>
+
 #include <QtTest/QtTest>
 
 class BuildAheadListTests : public QObject {
@@ -34,6 +36,10 @@ private slots:
     void testRefuseObeysTheLateTicketRuleAndNeverMovesADonePair();
     void testRefuseSaysNothingAboutWhichDrainFrameRan();
     void testAnAnswerNeverGrowsATable();
+    void testHeldWithNoFrameGoesBackToTheFrontWithItsOwnCount();
+    void testTheDrainStepFollowsItsOrder();
+    void testStopHandingEndsTheDrainAndTheAsksAndLetsGoOfNothing();
+    void testTheCountsTextSaysEveryCount();
     void testAQueuedPairHoldsItsPipelineAndProgram();
     void testNewVisitLetsGoOfEverythingAndLeavesTheRideFlag();
     void testCloseLetsGoOfEverythingAndRefusesEveryLaterAsk();
