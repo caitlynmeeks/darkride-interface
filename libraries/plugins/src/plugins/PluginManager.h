@@ -45,6 +45,17 @@ public:
 
     // Application that have statically linked plugins can expose them to the plugin manager with these function
     void setDisplayPluginProvider(const DisplayPluginProvider& provider);
+    // Whether the loaded plugin libraries' display plugins (the headset ones) go INTO the list when it is made.
+    // Asked ONCE, inside the list's one-time making, after the provider above has answered; empty = yes, as always.
+    // An application whose provider's list is whole by itself (a graphics backend the libraries' OpenGL display
+    // plugins cannot draw with) answers false: those plugins are then left out of the list, never given a container,
+    // never initialized, and only their names are kept (getDisplayPluginNamesLeftOut), for a menu to say why a
+    // headset isn't offered. Input plugins are not affected.
+    using LoadedDisplayPluginsWanted = std::function<bool()>;
+    void setLoadedDisplayPluginsWanted(const LoadedDisplayPluginsWanted& wanted);
+    // The names left out that way, in the libraries' order; empty until the list is made, and whenever none was.
+    // Main thread, after getDisplayPlugins.
+    const QStringList& getDisplayPluginNamesLeftOut() const { return _displayPluginNamesLeftOut; }
     void setInputPluginProvider(const InputPluginProvider& provider);
     void setCodecPluginProvider(const CodecPluginProvider& provider);
     void setInputPluginSettingsPersister(const InputPluginSettingsPersister& persister);
@@ -61,6 +72,8 @@ private:
     PluginManager() = default;
 
     DisplayPluginProvider _displayPluginProvider { []()->DisplayPluginList { return {}; } };
+    LoadedDisplayPluginsWanted _loadedDisplayPluginsWanted;
+    QStringList _displayPluginNamesLeftOut;
     InputPluginProvider _inputPluginProvider { []()->InputPluginList { return {}; } };
     CodecPluginProvider _codecPluginProvider { []()->CodecPluginList { return {}; } };
     InputPluginSettingsPersister _inputSettingsPersister { [](const InputPluginList& list) {} };

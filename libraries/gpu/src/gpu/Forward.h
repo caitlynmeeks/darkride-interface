@@ -149,6 +149,10 @@ namespace gpu {
         class GLESBackend;
         class GLESBuffer;
     }
+
+    namespace vk {
+        class VKBuffer;
+    }
 }
 
 #endif

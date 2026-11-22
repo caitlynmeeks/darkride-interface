@@ -10,6 +10,8 @@
 #define hifi_RenderCommonTask_h
 
 #include <set>
+#include <vector>
+#include <gpu/BuildAhead.h>
 #include <gpu/Pipeline.h>
 #include "LightStage.h"
 #include "HazeStage.h"
@@ -83,6 +85,45 @@ protected:
     bool _done { false };
     bool _wasEnabled { true };
     std::set<const gpu::Shader*> _programsBound;   // a program shared by many keys is bound once
+};
+
+// Entry 57 (pipeline precompilation): the drain of the build-ahead list (gpu/BuildAhead.h). Once a frame it takes
+// waiting pairs from the list and records one Batch::buildPipelineAhead command for each, with the framebuffer the
+// pipeline is for set before it: the job's own small depth-only framebuffer for shadow pairs (the shadow maps'
+// format; never drawn into), the frame's real forward framebuffer for forward pairs. Nothing is drawn and no pass
+// begins. The job exists only where the backend builds ahead (RenderForwardTask::build), and ONLY THE MAIN VIEW'S
+// job drains: every view's task carries one, and each asks the list whether it is THE drain (List::isDrainOwner with
+// its own config object's address; the application names the main view's job to the list once, by its full path).
+// Not a property of the job's config (a script can write those) and not the render mode (the main view runs in
+// mirror mode with a mirror camera).
+// The deferred task carries no such job: while the main view runs its deferred branch nothing drains (asked pairs wait,
+// at most the list's 256), and the display's end line says "the main view's drain job ran NO".
+//
+// ITS PLACE in the forward task: after the job that makes the frame's framebuffer and before PrepareForward, which
+// sets and clears that framebuffer. A set between two draw jobs of the frame would end the target's pass.
+// A FRAME: gpu::buildahead::drainStep (atomic reads only; a frame with nothing waiting takes no lock and reads no
+// clock), then List::take, then the one batch. A pair given by its shape key is turned into a Pipeline through this
+// job's plumbers with ShapePlumber::findPipeline (a lookup; never pickPipeline, which sets the pipeline and binds
+// its resources); a key no filter matches is refused to the list (List::refuse: this job is its only caller).
+class BuildPipelinesAhead {
+public:
+    using Inputs = gpu::FramebufferPointer;   // the forward frame's own framebuffer
+    using JobModel = render::Job::ModelI<BuildPipelinesAhead, Inputs>;
+
+    // forwardPlumber: the forward draw jobs' own. shadowPlumber: one made with the shadow tasks' state values.
+    BuildPipelinesAhead(const render::ShapePlumberPointer& forwardPlumber, const render::ShapePlumberPointer& shadowPlumber) :
+        _forwardPlumber(forwardPlumber), _shadowPlumber(shadowPlumber) {}
+
+    void run(const render::RenderContextPointer& renderContext, const Inputs& forwardFramebuffer);
+
+protected:
+    render::ShapePlumberPointer _forwardPlumber;
+    render::ShapePlumberPointer _shadowPlumber;
+    gpu::FramebufferPointer _shadowFramebuffer;      // made at the first frame that hands a shadow pair
+    std::vector<gpu::buildahead::Handed> _handed;    // this frame's; emptied before run() returns
+    uint64_t _drainFrame { 0 };
+    uint64_t _fixedAskedVisit { 0 };                 // the world visit the fixed pairs (the sky) were last asked in
+    uint64_t _shapesAskedVisit { 0 };                // and the one the simple shapes' two pairs were asked in
 };
 
 class DrawLayered3DConfig : public render::Job::Config {

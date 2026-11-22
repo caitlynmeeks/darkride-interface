@@ -23,6 +23,8 @@
 
 #include "render-utils/ShaderConstants.h"
 #include <procedural/Procedural.h>
+#include <gpu/BackendChoice.h>
+#include <gpu/BuildAhead.h>
 #include "DeferredLightingEffect.h"
 
 #include "RenderPipelines.h"
@@ -318,6 +320,7 @@ ModelMeshPartPayload::ModelMeshPartPayload(ModelPointer model,
     _meshIndex(meshIndex),
     _shapeID(shapeIndex) {
     assert(model && model->isLoaded());
+    _asksAhead = gpu::backendChoice().buildsPipelinesAhead;   // fixed for the part's life (askAheadIfKeyChanged)
 
     auto shape = model->getHFMModel().shapes[shapeIndex];
     assert(shape.mesh == meshIndex);
@@ -597,6 +600,74 @@ void ModelMeshPartPayload::setShapeKey(bool invalidateShapeKey, PrimitiveMode pr
         _shapeKey = _plainShapeKey;
     }
     _prevUseDualQuaternionSkinning = useDualQuaternionSkinning;
+    // pipeline build-ahead: a compare of the part's own members, and an ask only when the key just set differs from
+    // the one last asked. HERE, not in the callers: the key is set from seven places (the model's two per-part
+    // updates, its three material paths, the avatar model's two), and a key changed by a material (a texture that
+    // makes a part translucent or normal-mapped) on a model that never moves comes through the material paths only
+    askAheadIfKeyChanged();
+}
+
+// Pipeline build-ahead (entry 57): the pairs this part's draws will need, asked of the list ONCE A KEY. Reached only
+// from askAheadIfKeyChanged, when the part's shape key is valid and differs from the one last asked: at the part's
+// first update and when its material, skinning or wireframe state changes its key, never an update that leaves it.
+// Every key given to the list is one the engine computed for this part (setShapeKey), or that key cut down to the
+// flags the shadow passes' pipelines are chosen by; nothing here comes from a script or a file.
+//   the forward pass     the part's key (with a shader of its own that this backend cannot build, the plain key it
+//                        then draws with: bindPlainPipeline), and its fade twin when the model has an impostor card
+//   the shadow passes    for a shadow caster: deformed / dual-quaternion-skinned (and the fade twin), which is all
+//                        initZPassPipelines' filters look at (the sun's cascades and the lights' atlases share them)
+// Each pair = that key + the mesh's vertex format and its buffers' strides + TRIANGLES, as the part's draw sets
+// them (bindMesh, drawIndexed). The list's room is read first: full or closed = return without the lock.
+void ModelMeshPartPayload::askAhead() {
+    _lastAskedKeyBits = (uint32_t)_shapeKey._flags.to_ulong();   // once a key, whatever the list answers
+    if (_asksMade >= MAX_ASKS) {
+        return;   // a part whose key keeps changing: it has stopped asking (no list, no lock, no atomic from here on)
+    }
+    ++_asksMade;
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list || !list->hasRoom() || !_drawMesh) {
+        return;
+    }
+    const ShapeKey key = _shapeKey.hasOwnPipeline() ? _plainShapeKey : _shapeKey;
+    if (!key.isValid()) {
+        return;
+    }
+    gpu::buildahead::Pair pair;
+    pair.format = _drawMesh->getVertexFormat();
+    if (!pair.format) {
+        return;
+    }
+    const gpu::BufferStream::Strides& strides = _drawMesh->getVertexStream().getStrides();
+    for (size_t channel = 0; channel < strides.size() && channel < gpu::buildahead::CHANNELS; ++channel) {
+        pair.strides[channel] = (uint16_t)strides[channel];
+    }
+    pair.primitive = gpu::TRIANGLES;
+    pair.byShapeKey = true;
+
+    pair.target = gpu::buildahead::Target::Forward;
+    pair.shapeKeyBits = (uint32_t)key._flags.to_ulong();
+    list->ask(pair);
+    if (_impostorSwitch) {
+        pair.shapeKeyBits = (uint32_t)ShapeKey::Builder(key).withFade().build()._flags.to_ulong();
+        list->ask(pair);
+    }
+
+    if (_itemKey.isShadowCaster()) {
+        ShapeKey::Builder shadow;
+        if (key.isDeformed()) {
+            shadow.withDeformed();
+            if (key.isDualQuatSkinned()) {
+                shadow.withDualQuatSkinned();
+            }
+        }
+        pair.target = gpu::buildahead::Target::Shadow;
+        pair.shapeKeyBits = (uint32_t)shadow.build()._flags.to_ulong();
+        list->ask(pair);
+        if (_impostorSwitch) {
+            pair.shapeKeyBits = (uint32_t)ShapeKey::Builder(shadow).withFade().build()._flags.to_ulong();
+            list->ask(pair);
+        }
+    }
 }
 
 ShapeKey ModelMeshPartPayload::getShapeKey() const {

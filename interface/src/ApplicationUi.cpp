@@ -270,8 +270,18 @@ void Application::initializeUi() {
             dpIndex++;
         }
 
-        // after all plugins have been added to the menu, add a separator to the menu
         auto parent = getPrimaryMenu()->getMenu(MenuOption::OutputMenu);
+        // A headset display left out of the list (a view drawn by another graphics backend than OpenGL has no
+        // OpenGL context for it: PluginManager::getDisplayPluginNamesLeftOut) keeps its place in the menu, dimmed,
+        // under its own name with the reason, so nobody looks for it in vain. A plain action: not in the display
+        // group, no shortcut, not checkable (so never saved as a tick), outside the menu's name table; its text is
+        // never a plugin's name. Words: team/mary's VULKAN-WORDS, "Headsets with the box on" (3).
+        for (const auto& name : PluginManager::getInstance()->getDisplayPluginNamesLeftOut()) {
+            QAction* leftOut = parent->addAction(name + " (not with Vulkan yet)");
+            leftOut->setMenuRole(QAction::NoRole);
+            leftOut->setEnabled(false);
+        }
+        // after all plugins have been added to the menu, add a separator to the menu
         parent->addSeparator();
     }
 

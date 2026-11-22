@@ -312,6 +312,10 @@ public:
 
         virtual void reset() = 0;
         virtual PixelsPointer getMipFace(uint16 level, uint8 face = 0) const = 0;
+        // The stored bytes without a copy where the storage can lend them (a cached
+        // file's mapping, kept alive by what is returned); else the same as getMipFace. For a caller that reads the
+        // bytes at once and lets them go.
+        virtual PixelsPointer getMipFaceView(uint16 level, uint8 face = 0) const { return getMipFace(level, face); }
         virtual Size getMipFaceSize(uint16 level, uint8 face = 0) const = 0;
         virtual void assignMipData(uint16 level, const storage::StoragePointer& storage) = 0;
         virtual void assignMipFaceData(uint16 level, uint8 face, const storage::StoragePointer& storage) = 0;
@@ -357,6 +361,7 @@ public:
         KtxStorage(const std::string& filename);
         KtxStorage(const cache::FilePointer& file);
         PixelsPointer getMipFace(uint16 level, uint8 face = 0) const override;
+        PixelsPointer getMipFaceView(uint16 level, uint8 face = 0) const override;
         Size getMipFaceSize(uint16 level, uint8 face = 0) const override;
         bool isMipAvailable(uint16 level, uint8 face = 0) const override;
         void assignMipData(uint16 level, const storage::StoragePointer& storage) override;
@@ -570,6 +575,10 @@ public:
 
     // Access the stored mips and faces
     const PixelsPointer accessStoredMipFace(uint16 level, uint8 face = 0) const { return _storage->getMipFace(level, face); }
+    // the same bytes without the heap copy where the storage can lend them
+    const PixelsPointer accessStoredMipFaceView(uint16 level, uint8 face = 0) const { return _storage->getMipFaceView(level, face); }
+    // a texture read from a saved frame may have no storage at all; the accessors here assume one
+    bool hasStorage() const { return (bool)_storage; }
     bool isStoredMipFaceAvailable(uint16 level, uint8 face = 0) const;
     Size getStoredMipFaceSize(uint16 level, uint8 face = 0) const { return _storage->getMipFaceSize(level, face); }
     Size getStoredMipSize(uint16 level) const;

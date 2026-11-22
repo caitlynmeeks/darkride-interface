@@ -20,6 +20,7 @@
 #include <vk/Context.h>
 
 #include "VKPipeline.h"
+#include "VKWritten.h"
 
 #include <map>
 #include <memory>
@@ -29,7 +30,12 @@
 
 namespace gpu { namespace vk {
 
-bool lazyColourRule();   // Mac OpenGL 4.1's outcome for unfed colours (VKBackendDraw.cpp)
+class VKTexture;
+
+// The colour a draw's unfed vertex inputs read (OpenGL's current attribute value) follows ONE fixed rule, the callers'
+// own: every caller of Batch::_glColor4f sets its format, then its colour, then draws. So each format command puts
+// the colour back to white, and a colour set after it holds until the next format command: a draw reads its own
+// item's colour or white, whatever was drawn before it (VKBackend::do_setInputFormat). No variable chooses another.
 
 class VKBackend : public Backend {
 public:
@@ -39,11 +45,27 @@ public:
     explicit VKBackend(const vkutil::Context* context);
     ~VKBackend() override;
 
+    // THE CLIENT'S ONE BACKEND (gpu::Context::init<VKBackend>() names createBackend, and every gpu::Context made
+    // afterwards asks it). setStartedDevice is THE ONE PLACE the started device is named: the start-up code that
+    // made the device (the BackendChoice record's startBackend function) calls it once, with the device, as its
+    // last step before gpu::Context::init<VKBackend>(), on the main thread, before any gpu::Context exists. It
+    // also turns the live rules on (VKLive.h). A start that fails before that step never calls it; a start that
+    // has called it does not fail afterwards (gpu::Context::init runs once in a process: another backend's init
+    // would then do nothing). The device must outlive every backend made on it. One device a process.
+    // createBackend with no device named: one log line, and a backend without a device (it walks and counts the
+    // batches and draws nothing); never a null backend, which gpu::Context's users would read through.
+    static void setStartedDevice(const vkutil::Context* context);
+    static void init() {}
+    static BackendPointer createBackend();
+    // whether this backend was made on a device (false: the walk-and-count backend of the default constructor)
+    bool hasDevice() const { return _context != nullptr; }
+
     const std::string& getVersion() const override;
     void render(const Batch& batch) override;
     void syncCache() override {}
     void syncProgram(const gpu::ShaderPointer& program) override {}
-    void recycle() const override {}
+    // every round of the display path: what died in a frame known finished is destroyed (VKLive.h); waits for nothing
+    void recycle() const override;
     void downloadFramebuffer(const FramebufferPointer& srcFramebuffer, const Vec4i& region, QImage& destImage) override {}
     bool supportedTextureFormat(const gpu::Element& format) override { return true; }
     bool isTextureManagementSparseEnabled() const override { return false; }
@@ -59,7 +81,9 @@ public:
 
     // One frame's batches are rendered between these two: commands go into this command buffer, which the caller
     // begins, ends and submits. endFrame closes whatever target is still being drawn to.
-    void beginFrame(VkCommandBuffer commands);
+    // newFrame false: a present that shows the frame drawn last again and only composites; the pipeline cache's
+    // frame start (its destroys of retired pipelines) is then not run. The display path says which it is.
+    void beginFrame(VkCommandBuffer commands, bool newFrame = true);
     void endFrame();
     // LAB (performance's item 2, 11-14): the frame's recording goes on in another command buffer (already begun), so
     // the caller can hand the first one to the GPU while the rest is still being recorded. Between batches only.
@@ -76,8 +100,16 @@ public:
     uint32_t getShaderModulesFailed() const { return _shadersFailed; }
     // Vulkan pipelines made so far, and this frame's draws that found one / found none
     const VKPipelineCache* getPipelineCache() const { return _pipelines.get(); }
+    // the display path's word that the loading screen has gone (true) or is back (false), on the thread that
+    // executes frames; handed to the pipeline cache (VKPipeline.h, setAfterLoading)
+    void setAfterLoading(bool after) {
+        if (_pipelines) {
+            _pipelines->setAfterLoading(after);
+        }
+    }
     uint32_t getDrawsPrepared() const { return _drawsPrepared; }
     uint32_t getDrawsNotPrepared() const { return _drawsNotPrepared; }
+    uint32_t getBuildAheadNotAsked() const { return _buildAheadNotAsked; }
     // this frame's draws issued to the device, and what they were given
     struct DrawStats {
         uint32_t issued { 0 };
@@ -93,8 +125,65 @@ public:
         uint32_t descriptorSets { 0 };     // descriptor sets written
         uint32_t descriptorSetsReused { 0 };   // sets found again by their contents instead of written
         uint64_t scratchBytes { 0 };       // per-frame memory used (cameras, object transforms, draw call infos)
+        // the constants a draw's unfed vertex inputs read (OpenGL's current attribute values; issueDraw): blocks
+        // written to this frame's memory, and draws that found the block written last holding their colour
+        uint32_t constantsWritten { 0 }, constantsReused { 0 };
+        // drawIndexedInstances left out because the batch's instance lists did not fit this frame's memory
+        uint32_t instanceListsNotWritten { 0 };
+        // Never expected (pass line 0 in every log). Writes the frame's memory had no room for (every scratchWrite
+        // that handed back no offset), and draws left out because their constants block was one of them
+        uint32_t frameMemoryFull { 0 };
+        uint32_t constantsNotWritten { 0 };
     };
     const DrawStats& getDrawStats() const { return _drawStats; }
+    // First contents (VKWritten.h has the rule), since the start. Plain counters of the recording thread.
+    struct FirstContents {
+        uint64_t firstClears { 0 };           // attachment layers given their first clear by the backend
+        uint64_t firstClearsByOwnPass { 0 };  // of those: by a pass of their own (the begin's area was not the whole layer)
+        uint64_t clearsBeforeCopy { 0 };      // passes with a clear on load before a copy or resolve into part of a layer
+        uint64_t clearsInsidePass { 0 };      // clears recorded inside an open pass
+        uint64_t clearsInsidePassScissored { 0 };   // of those: cut by the scissor rectangle
+        uint64_t standInsByLayout { 0 };      // bindings fed the stand-in: the image was never drawn or copied into
+        uint64_t standInsByLayer { 0 };       // bindings fed the stand-in: a layer the view covers is unwritten
+        uint64_t readsRefused { 0 };          // copies, resolves and mip fills not done: their source is unwritten
+        uint64_t areasNotOfOneSize { 0 };     // begins whose attachments were not all of one size
+        uint64_t standInsNotMade { 0 };       // stand-ins whose first contents could not be recorded (never expected)
+        // writes outside a pass, by kind (the writers list), and the two never-expected cases beside them
+        uint64_t blits { 0 }, resolves { 0 }, mipGenerations { 0 }, mipLevels { 0 };
+        uint64_t blitsRefused { 0 };          // batch.blit calls not carried out
+        uint64_t blitsIntoSeveralSamples { 0 };   // blits whose destination has several samples a texel
+        // a blit or resolve whose destination was already in the transfer layout (toLayout then records nothing):
+        // a barrier of the same layout was recorded between the write before it and this one (the writers list,
+        // rows 7 and 8). Never more than blits + resolves.
+        uint64_t sameLayoutBarriersAdded { 0 };
+        // one-sample depth copies carried out (a light's shadow tile from its static tile, #262), and their texels
+        uint64_t depthCopies { 0 }, depthCopyTexels { 0 };
+        // layers of an array or cube given their pass clear when a view covering them was first sampled (a layer
+        // nothing had drawn yet: an unused cookie slot, an inactive cascade), so the rest of the array is read for real
+        uint64_t firstClearsAtSample { 0 };
+        // the same clear, given before a mip fill of an array with a layer nothing had drawn (once a layer)
+        uint64_t firstClearsForMips { 0 };
+        // never expected: a layer NOT marked written because its attachment view could not be made (the pass wrote
+        // nothing to it)
+        uint64_t marksWithheldNoView { 0 };
+        // passes ended and begun again so a texture could be read (a bound image moved to the read layout, or a
+        // layer given its clear at its first sample, while a pass was open): each one splits a pass in two. Since the
+        // start; DrawStats::restartsForTextures is the same count for one frame.
+        uint64_t passesRestartedForTextures { 0 };
+        // passes begun on the lights' two shadow atlases (ShadowAtlas, VKWritten.h): the working one and its static
+        // twin. A pass ended and begun again (the count above) is two. Not the once-ever first-contents clear of a layer.
+        uint64_t shadowAtlasPasses { 0 }, shadowStaticAtlasPasses { 0 };
+        // depth copies whose destination is the working shadow atlas = light tiles redrawn starting from their
+        // static tile ("layered"), and the most in one frame
+        CountWithMostAFrame layeredTilesRedrawn;
+        // notes made by atlasOf (a copy of its table's count): one small allocation for each framebuffer OBJECT first
+        // met at a pass begin or a depth copy. A steady view makes none (performance, 11-22: a count that rises in every 10 s line means some
+        // code makes framebuffer objects anew every frame, and then the note must live in storage the object has).
+        uint64_t framebufferNotesMade { 0 };
+        uint64_t framebufferNotesNotKept { 0 };   // never expected: over MAX_FRAMEBUFFER_NOTES framebuffers alive at once
+        std::vector<std::string> standInNames;   // the first 8 textures fed a stand-in by their layers, file name alone
+    };
+    const FirstContents& getFirstContents() const { return _firstContents; }
     // for looking into a frame: the first colour texture of a framebuffer of this name that was drawn or copied to
     TexturePointer getSeenTarget(const std::string& name) const {
         const auto found = _seenTargets.find(name);
@@ -159,6 +248,7 @@ private:
     bool do_drawIndexed(const Batch& batch, size_t paramOffset);
     bool do_drawInstanced(const Batch& batch, size_t paramOffset);
     bool do_drawIndexedInstanced(const Batch& batch, size_t paramOffset);
+    bool do_drawIndexedInstances(const Batch& batch, size_t paramOffset);
     bool do_setInputBuffer(const Batch& batch, size_t paramOffset);
     bool do_setIndexBuffer(const Batch& batch, size_t paramOffset);
     bool do_setModelTransform(const Batch& batch, size_t paramOffset);
@@ -170,10 +260,19 @@ private:
     bool do_setResourceTexture(const Batch& batch, size_t paramOffset);
     bool do_setResourceTextureTable(const Batch& batch, size_t paramOffset);
     bool do_blit(const Batch& batch, size_t paramOffset);
+    bool do_generateTextureMips(const Batch& batch, size_t paramOffset);
     bool do_resetStages(const Batch& batch, size_t paramOffset);
     bool do_startNamedCall(const Batch& batch, size_t paramOffset);
     bool do_stopNamedCall(const Batch& batch, size_t paramOffset);
     bool do_glColor4f(const Batch& batch, size_t paramOffset);
+    bool do_buildPipelineAhead(const Batch& batch, size_t paramOffset);
+    // THE ONE BUILDER OF A PIPELINE KEY (entry 57): a draw's and a build-ahead ask's. strideOf(channel) answers a
+    // vertex buffer's stride (a draw: the buffer set on that channel; a build-ahead: the command's own list); it is
+    // asked only for the channels the format feeds. The target's formats are _output's, read by targetFormats()
+    // before this is called. Defined in VKBackendDraw.cpp, where both callers are.
+    template <typename StrideOf>
+    PipelineKey keyFor(const Pipeline* pipeline, uint32_t stateId, uint64_t programSerial, const Stream::Format* format,
+                       Primitive primitive, StrideOf&& strideOf);
 
     // One draw, whole: the images it reads made readable, the target begun, the pipeline for this combination bound,
     // the camera written, descriptor sets and vertex buffers bound, and the draw issued.
@@ -183,6 +282,10 @@ private:
         uint32_t count { 0 };
         uint32_t first { 0 };
         uint32_t instances { 1 };
+        // drawIndexedInstances: where this draw's own list of per-instance draw call infos starts in the batch's
+        // inline lists (Batch::_instanceDrawCallInfos), an entry an instance
+        bool ownList { false };
+        uint32_t listStart { 0 };
     };
     bool issueDraw(const Batch& batch, const DrawCall& draw);
     bool bindDescriptorSets(const ProgramLayout& layout);
@@ -193,7 +296,7 @@ private:
     static const VkDeviceSize NO_OFFSET = ~(VkDeviceSize)0;
     VkDeviceSize scratchWrite(const void* data, VkDeviceSize size, VkDeviceSize alignment);
     // one-texel stand-ins for what a binding names but nothing feeds, by the shape the shader reads
-    VkImageView standInView(const TextureBinding& binding);
+    VkImageView standInView(const TextureBinding& binding, bool zeros = false);
     VkSampler samplerFor(const Sampler::Desc& desc, bool forceComparison);
 
     // Drawing to the current framebuffer begins when the first clear or draw needs it, so a clear that comes first
@@ -205,7 +308,33 @@ private:
         uint32_t stencil { 0 };
     };
     bool beginRendering(const Clear& clear);
+    // one layer's first contents: a pass of its own over the layer's whole extent, clear on load of every aspect
+    // (zeros; depth 0, stencil 0), nothing drawn. The image must be in its attachment layout and no pass open.
+    void clearWholeLayer(VKTexture& target, uint32_t layer);
+    // the unwritten ones of a target's first 'count' layers each get clearWholeLayer (outside any pass: an open one
+    // is ended); true when all 'count' are written after it
+    // 'named': the texture the image is of, for the pass split's line (may be null)
+    bool clearUnwrittenLayers(VKTexture& target, uint32_t count, const Texture* named);
+    // which shadow atlas a framebuffer is: its name is read once for a framebuffer object and the answer kept HERE, by
+    // the object (KeptByObject, VKWritten.h); nothing is put on the framebuffer's backend place
+    ShadowAtlas atlasOf(const FramebufferPointer& framebuffer);
+    static const size_t MAX_FRAMEBUFFER_NOTES = 512;
+    KeptByObject<Framebuffer, ShadowAtlas> _atlasNotes { MAX_FRAMEBUFFER_NOTES };
+    // One line for each of the first PASS_SPLIT_LINES passes ended and begun again so a texture could be read
+    // (passesRestartedForTextures counts them all): the texture, the target being drawn to, the program, the wall
+    // clock. Called where the split is made, before the pass is ended.
+    void sayPassSplit(const Texture* texture, const VKTexture& image, const char* why);
+    static const uint32_t PASS_SPLIT_LINES = 8;
+    SaidAtMost _passSplitsSaid;
+    // the 'not done' warnings of do_blit: the first BLIT_REFUSAL_LINES in the process are said, every one is counted
+    // (blitsRefused): a world that asks for a refused blit every frame cannot fill the log (security, 11-22)
+    static const uint32_t BLIT_REFUSAL_LINES = 8;
+    SaidAtMost _blitRefusalsSaid;
     void endRendering();
+    // The ONE reading of the current target's picture formats (its colours, how many, its depth, its samples), kept
+    // in _output while formatsKnown. A draw's pipeline key and beginRendering both take them from here and from
+    // nowhere else. False = no target to draw to (none, the window's own images, or an attachment of the wrong kind).
+    bool targetFormats();
 
     const vkutil::Context* _context { nullptr };
     bool _logTargets { false };
@@ -216,6 +345,9 @@ private:
         FramebufferPointer framebuffer;
         bool rendering { false };
         VkExtent2D extent { 0, 0 };
+        // written ONLY by targetFormats(); good while formatsKnown, which goes false wherever the target changes or
+        // its drawing ends (do_setFramebuffer, endRendering, resetState, a frame's begin)
+        bool formatsKnown { false };
         VkFormat colours[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
         uint32_t colourCount { 0 };
         VkFormat depth { VK_FORMAT_UNDEFINED };
@@ -245,13 +377,18 @@ private:
         BufferPointer indexBuffer;
         uint32_t indexOffset { 0 };
         Type indexType { UINT32 };
-        Vec4 colour { 1.0f };                       // the colour for a draw whose format has none
-        bool hadColour { true };                    // the format synced last fed a colour, or a batch set one that is not white
-        bool formatChanged { true };                // OpenGL's _invalidFormat: the colour rule runs at the next draw (issueDraw)
-        Stream::FormatPointer ruleFormat;           // OpenGL 4.5's _input._format: lives across frames, cleared by resetStages
-        std::string ruleKey;                        // its content key (OpenGL's _formatKey)
+        // the colour for a draw whose format has none: white at each format command, then what the batch sets
+        Vec4 colour { 1.0f };
         VkDeviceSize defaultsOffset { NO_OFFSET };  // where this frame's constants for unfed inputs are
     } _input;
+    // The constants block written last in this frame, and the colour in it (the block's only varying content). A draw
+    // whose colour equals it reads that block again instead of writing its own (every format command drops the
+    // offset, so a run of N items of one colour would write N blocks of 512 bytes). Kept apart from _input, which
+    // the stages' resets clear; forgotten at each frame's start, when the frame's memory is used again.
+    struct DefaultsWritten {
+        Vec4 colour { 1.0f };
+        VkDeviceSize offset { NO_OFFSET };
+    } _defaultsWritten;
     static const uint32_t MAX_UNIFORM_SLOTS = 32;
     struct UniformState {
         struct Slot {
@@ -273,11 +410,12 @@ private:
         VkDeviceSize objectsBytes { 0 };
         VkDeviceSize drawCallInfos { NO_OFFSET };
         std::map<std::string, VkDeviceSize> namedDrawCallInfos;
+        VkDeviceSize instanceDrawCallInfos { NO_OFFSET };   // the inline instance lists (drawIndexedInstances)
         int currentDraw { -1 };
     } _batch;
     // the descriptor sets bound last, kept while nothing they name has changed
     struct SetState {
-        const ProgramLayout* layout { nullptr };
+        uint64_t layoutSerial { 0 };   // ProgramLayout::serial of the layout they are bound to (never its address)
         // set 0 uniform buffers, set 1 textures and texture buffers, set 2 storage buffers (the 4.5 dialect's object
         // transforms and resource buffers; a program of the 4.1 dialect has none and its set 2 is never made)
         VkDescriptorSet sets[3] { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
@@ -309,6 +447,7 @@ private:
     std::vector<VkBufferView> _frameViews;   // views into this frame's memory, given back when the next frame begins
     VkDescriptorPool _descriptorPool { VK_NULL_HANDLE };
     vkutil::Buffer _zeros;
+    vkutil::Buffer _zeroSource;   // the first-contents zero source (VKWritten.h): a copy's source only, never written after its fill
     VkBufferView _zerosView { VK_NULL_HANDLE };
     struct StandIn {
         VkImage image { VK_NULL_HANDLE };
@@ -325,8 +464,27 @@ private:
     std::unique_ptr<VKPipelineCache> _pipelines;
     uint32_t _drawsPrepared { 0 };
     uint32_t _drawsNotPrepared { 0 };
+    // Never expected (every log reads 0): draws left out because their pipeline key's target formats were not the
+    // begun target's, one line for each program (by its number, not its address; 64 at most for the process);
+    // targets not begun because an attachment was not what was read (8 lines at most for the process)
+    std::set<uint64_t> _keyFormatsDiffered;
+    uint32_t _keyFormatsDifferedDraws { 0 };
+    uint32_t _targetsNotBegun { 0 };
+    // build-ahead asks left without an ask of the cache: no pipeline or program, no framebuffer or the window's own,
+    // or the target's formats could not be read
+    uint32_t _buildAheadNotAsked { 0 };
+    FirstContents _firstContents;
     struct PipelineState {
         PipelinePointer pipeline;
+        // the content number of the pipeline's state and its program's number (VKPipelineCache::stateNumber,
+        // programNumber), taken where the pipeline is set; a draw copies them into its key. 0 = not known: no draw
+        // goes out. stateStamp: the state's change stamp the content number was taken at (do_setPipeline compares).
+        uint32_t stateId { 0 };
+        Stamp stateStamp { 0 };
+        uint64_t programSerial { 0 };
+        // the program takes no vertex input (VKPipelineCache::programTakesNoVertexInput), taken with the two
+        // numbers where another pipeline is set: a draw then keys without the format last set (keyFormatFor)
+        bool noVertexInput { false };
         VkPipeline bound { VK_NULL_HANDLE };
         Vec4i scissor { 0, 0, 1, 1 };
         bool scissorEnable { false };   // from the pipeline's state, when pipelines exist

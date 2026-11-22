@@ -264,6 +264,10 @@ json Serializer::writeBatch(const Batch& batch) {
         auto& node = batchNode[keys::commands] = json::array();
         size_t commandCount = batch._commands.size();
         for (size_t i = 0; i < commandCount; ++i) {
+            // (Darkride, entry 57) a build-ahead ask is not part of a frame's picture: no saved frame holds one
+            if (batch._commands[i] == Batch::COMMAND_buildPipelineAhead) {
+                continue;
+            }
             node.push_back(writeCommand(i, batch));
         }
     }

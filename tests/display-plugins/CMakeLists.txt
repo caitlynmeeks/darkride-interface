@@ -17,4 +17,6 @@ endmacro ()
 
 # PresentPacingSleepTests: the present pacer's sleep stays bounded whatever the display's refresh signal hands it
 # PluginIndexTests: an index from outside the app's own code reads a plugin list without leaving it
+# LoadedDisplayPluginsLeftOutTests, LoadedDisplayPluginsListedTests: the plugin manager's one question about the
+#   loaded libraries' display plugins (asked once, after the provider), one program per answer
 setup_hifi_testcase()

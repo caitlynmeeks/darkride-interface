@@ -205,6 +205,8 @@ public:
 
     virtual void do_pushProfileRange(const Batch& batch, size_t paramOffset) final;
     virtual void do_popProfileRange(const Batch& batch, size_t paramOffset) final;
+    // (Darkride, entry 57) OpenGL makes a program's pipeline without the vertex format, primitive or target: nothing to do
+    virtual void do_buildPipelineAhead(const Batch& batch, size_t paramOffset) final {}
 
     // TODO: As long as we have gl calls explicitely issued from interface
     // code, we need to be able to record and batch these calls. THe long

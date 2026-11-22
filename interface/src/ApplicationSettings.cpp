@@ -22,6 +22,10 @@
 #include <plugins/PluginManager.h>
 #include <display-plugins/hmd/HmdDisplayPlugin.h>
 #include "AudioClient.h"
+#include "ClientOptions.h"
+#include <MainWindow.h>
+#include <gpu/BackendChoice.h>
+#include "ui/Popup.h"   // the corner banner (a headset passed over at start)
 #include "InterfaceLogging.h"
 #include "LODManager.h"
 #include "scripting/Audio.h"
@@ -100,6 +104,62 @@ void Application::setAwayStateWhenFocusLostInVREnabled(bool enabled) {
     emit awayStateWhenFocusLostInVRChanged(enabled);
 }
 
+// A launch drawn by another graphics backend than OpenGL lists no headset display plugin (gpu/BackendChoice.h; the
+// headset plugins are OpenGL ones, left out by the plugin manager with their names kept). When this launch was asked
+// for one of them (the display the last session ended in, or a --display name), say so once, with the way back: the
+// log line, and the window's corner banner (a widget of the window's own, not part of the 2D layer the view draws).
+// Words: team/mary's VULKAN-WORDS, "Headsets with the box on" (2). The log line is written in every such launch;
+// the banner is shown ONCE for as long as that backend stays chosen (a saved flag, set when the banner is shown and
+// cleared by the next launch OpenGL draws: unticking the checkbox takes effect at a start), since the saved headset
+// is kept and the same start would otherwise say it every time. With OpenGL: one test, and one read of the flag.
+// Start-up only, main thread.
+static void noteHeadsetPassedOver() {
+    // (private/: no world's script may change it)
+    static const QString BANNER_SHOWN_SETTING_NAME = "private/headsetPassedOverBannerShown";
+    if (!gpu::backendChoice().makeDisplayPlugins) {
+        Setting::Handle<bool> shown { BANNER_SHOWN_SETTING_NAME, false };
+        if (shown.get()) {
+            shown.set(false);
+        }
+        return;
+    }
+    const QStringList& leftOut = PluginManager::getInstance()->getDisplayPluginNamesLeftOut();
+    if (leftOut.isEmpty()) {
+        return;
+    }
+    QStringList asked = ClientOptions::get().displays;
+    asked << Setting::Handle<QString>{ ACTIVE_DISPLAY_PLUGIN_SETTING_NAME, QString() }.get();
+    for (const auto& name : asked) {
+        if (leftOut.contains(name)) {
+            // (qCDebug: the client's log keeps debug lines of this category and drops info ones unless Verbose
+            // Logging is on, and a test row looks for this line)
+            qCDebug(interfaceapp).noquote() << "Display:" << name << "was asked for and is not available with Vulkan yet;"
+                                               " started on the desktop";
+            // The banner is made from the event loop, after start-up: made here, inside the constructor, its own
+            // timer would run while start-up still holds the main thread, and it places itself once from the
+            // window's geometry, which the Mac puts back to its saved size up to 3 s into the run. Two sentences
+            // stay up longer than the banner's default.
+            if (Setting::Handle<bool>{ BANNER_SHOWN_SETTING_NAME, false }.get()) {
+                return;
+            }
+            static const int AFTER_STARTUP_MS = 4000;
+            static const int SHOWN_MS = 12000;
+            QTimer::singleShot(AFTER_STARTUP_MS, qApp, [] {
+                // (a run that is already closing by then, a test's quick quit or a start that failed: no banner)
+                auto window = qApp->getWindow();
+                if (qApp->isAboutToQuit() || !window || !window->isVisible()) {
+                    return;
+                }
+                new popup::Banner(popup::appIcon(), QString(),
+                    "Darkride started on the desktop: headsets aren't available with Vulkan yet. To use yours, untick "
+                    "Developer > Render > Use Vulkan (experimental) and restart Darkride.", window, SHOWN_MS);
+                Setting::Handle<bool>{ BANNER_SHOWN_SETTING_NAME, false }.set(true);
+            });
+            return;
+        }
+    }
+}
+
 void Application::loadSettings() {
 
     {
@@ -144,6 +204,7 @@ void Application::loadSettings() {
         }
     }
     isFirstPerson = (qApp->isHMDMode());
+    noteHeadsetPassedOver();
     StartupProfiler::end(displayPluginStep);
 
     // Load settings of the RenderScritpingInterface

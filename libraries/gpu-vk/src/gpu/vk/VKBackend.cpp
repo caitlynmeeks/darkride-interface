@@ -10,6 +10,7 @@
 
 #include "VKShader.h"
 #include "VKTexture.h"
+#include "VKLive.h"
 
 #include <gpu/Pipeline.h>
 
@@ -27,7 +28,7 @@ const VKBackend::CommandCall VKBackend::_commandCalls[Batch::NUM_COMMANDS] = {
     &VKBackend::do_drawIndexedInstanced,
     &VKBackend::do_unhandled,   // multiDrawIndirect
     &VKBackend::do_unhandled,   // multiDrawIndexedIndirect
-    &VKBackend::do_unhandled,   // drawIndexedInstances
+    &VKBackend::do_drawIndexedInstances,
 
     &VKBackend::do_setInputFormat,
     &VKBackend::do_setInputBuffer,
@@ -55,14 +56,16 @@ const VKBackend::CommandCall VKBackend::_commandCalls[Batch::NUM_COMMANDS] = {
     &VKBackend::do_unhandled,   // setFramebufferSwapChain
     &VKBackend::do_clearFramebuffer,
     &VKBackend::do_blit,
-    &VKBackend::do_unhandled,   // generateTextureMips
+    &VKBackend::do_generateTextureMips,
     &VKBackend::do_unhandled,   // generateTextureMipsWithPipeline
 
     &VKBackend::do_unhandled,   // advance
 
-    &VKBackend::do_unhandled,   // beginQuery
-    &VKBackend::do_unhandled,   // endQuery
-    &VKBackend::do_unhandled,   // getQuery
+    // The engine's range timers. No timer is taken: a query keeps its 0 (the per-job GPU times read 0 with Vulkan, as
+    // they do on the Mac's OpenGL); counted as handled, so the unhandled count names only what changes a picture
+    &VKBackend::do_nothing,     // beginQuery
+    &VKBackend::do_nothing,     // endQuery
+    &VKBackend::do_nothing,     // getQuery
 
     &VKBackend::do_resetStages,
 
@@ -92,12 +95,44 @@ const VKBackend::CommandCall VKBackend::_commandCalls[Batch::NUM_COMMANDS] = {
 
     &VKBackend::do_nothing,     // pushProfileRange
     &VKBackend::do_nothing,     // popProfileRange
+
+    &VKBackend::do_buildPipelineAhead,
 };
 
 VKBackend::VKBackend() {
 }
 
-void VKBackend::beginFrame(VkCommandBuffer commands) {
+// the device the client's one backend is made on (VKBackend.h, setStartedDevice): written once at start-up on the
+// main thread before any gpu::Context exists, read by createBackend
+static const vkutil::Context* startedDevice { nullptr };
+
+void VKBackend::setStartedDevice(const vkutil::Context* context) {
+    startedDevice = context;
+    setLive(context != nullptr);
+}
+
+BackendPointer VKBackend::createBackend() {
+    if (!startedDevice) {
+        vkutil::logLine("the Vulkan backend was asked for before its device was named: this backend draws nothing");
+        return std::make_shared<VKBackend>();
+    }
+    return std::make_shared<VKBackend>(startedDevice);
+}
+
+void VKBackend::recycle() const {
+    recycleFinished();
+}
+
+void VKBackend::beginFrame(VkCommandBuffer commands, bool newFrame) {
+    noteFrameBegun();   // the frame count the textures' once-a-frame asks and the remake allowance go by (VKLive.h)
+    // The pipeline cache's frame start, BEFORE the per-frame state below is reset: dead gpu objects' entries go, and
+    // retired pipelines and layouts whose time has come are destroyed. Every destroy here and below rests on the
+    // caller's wait for the frame before's commands. Only at a NEW frame: a present that only composites the frame
+    // drawn last again destroys nothing here (the display path says which it is).
+    if (newFrame) {
+        _pipelines->frameStart();
+        _firstContents.layeredTilesRedrawn.newFrame();
+    }
     _commands = commands;
     _output = Output();
     _pipeline.bound = VK_NULL_HANDLE;
@@ -105,6 +140,7 @@ void VKBackend::beginFrame(VkCommandBuffer commands) {
     _drawStats = DrawStats();
     // last frame's commands have run (the caller waits for them): its memory, views and descriptor sets are free again
     _scratchUsed = 0;
+    _defaultsWritten = DefaultsWritten();   // (the constants block written last lay in that memory)
     for (VkBufferView view : _frameViews) {
         vkDestroyBufferView(_context->device, view, nullptr);
     }
@@ -157,6 +193,7 @@ bool VKBackend::do_setFramebuffer(const Batch& batch, size_t paramOffset) {
     if (framebuffer != _output.framebuffer) {
         endRendering();
         _output.framebuffer = framebuffer;
+        _output.formatsKnown = false;
         _sets.dirty[1] = true;   // what may be read depends on what is drawn to
     }
     return true;
@@ -166,13 +203,14 @@ void VKBackend::endRendering() {
     if (_output.rendering) {
         _context->endRendering(_commands);
         _output.rendering = false;
+        _output.formatsKnown = false;   // read again at the next draw or begin: the framebuffer's pictures may be others by then
         // What was drawn is made readable at once, while no drawing is open: a later draw that reads it (the shadow
         // cascades, a resolved picture) then finds it readable and the target it draws to is not stopped and begun
         // again for it. Beginning a many-sample target a second time loads its depth, which is also what locks up
         // KosmicKrisp. One-sample images only: a many-sample one is read through a resolve.
         if (_output.framebuffer && !_output.framebuffer->isSwapchain()) {
             const auto makeReadable = [&](const TexturePointer& texture) {
-                VKTexture* target = texture ? Backend::getGPUObject<VKTexture>(*texture) : nullptr;
+                VKTexture* target = texture ? VKTexture::imageOf(*texture) : nullptr;
                 if (target && target->samples == VK_SAMPLE_COUNT_1_BIT && target->layout != VK_IMAGE_LAYOUT_UNDEFINED) {
                     target->toLayout(_commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
@@ -185,6 +223,173 @@ void VKBackend::endRendering() {
     }
 }
 
+bool VKBackend::targetFormats() {
+    if (_output.formatsKnown) {
+        return true;
+    }
+    const FramebufferPointer& framebuffer = _output.framebuffer;
+    if (!framebuffer || framebuffer->isSwapchain()) {
+        return false;   // the window's own images: not yet
+    }
+    VkFormat colours[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
+    uint32_t colourCount = 0;
+    VkFormat depth = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    for (uint32_t slot = 0; slot < Framebuffer::MAX_NUM_RENDER_BUFFERS; ++slot) {
+        const TexturePointer& texture = framebuffer->getRenderBuffer(slot);
+        if (!texture) {
+            continue;   // an empty slot: no format
+        }
+        const VKTexture* target = VKTexture::sync(*_context, *texture);
+        if (!target || !(target->aspect & VK_IMAGE_ASPECT_COLOR_BIT)) {
+            return false;
+        }
+        colours[slot] = target->format;
+        samples = target->samples;
+        colourCount = slot + 1;
+    }
+    if (const TexturePointer& texture = framebuffer->getDepthStencilBuffer()) {
+        const VKTexture* target = VKTexture::sync(*_context, *texture);
+        if (!target || !(target->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
+            return false;
+        }
+        depth = target->format;
+        samples = target->samples;
+    }
+    if (colourCount == 0 && depth == VK_FORMAT_UNDEFINED) {
+        return false;
+    }
+    memcpy(_output.colours, colours, sizeof(_output.colours));
+    _output.colourCount = colourCount;
+    _output.depth = depth;
+    _output.samples = samples;
+    _output.formatsKnown = true;
+    return true;
+}
+
+void VKBackend::clearWholeLayer(VKTexture& target, uint32_t layer) {
+    const bool colour = (target.aspect & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+    VkRenderingAttachmentInfo attachment { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+    attachment.imageView = target.layerView(layer);
+    attachment.imageLayout = colour ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    if (attachment.imageView == VK_NULL_HANDLE) {
+        ++_firstContents.marksWithheldNoView;
+        return;   // no such layer, or its view could not be made: nothing is recorded and nothing is marked
+    }
+    VkRenderingInfo info { VK_STRUCTURE_TYPE_RENDERING_INFO };
+    info.renderArea = { { 0, 0 }, target.extent };
+    info.layerCount = 1;
+    if (colour) {
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &attachment;
+    } else {
+        info.pDepthAttachment = (target.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? &attachment : nullptr;
+        info.pStencilAttachment = (target.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? &attachment : nullptr;
+    }
+    _context->beginRendering(_commands, &info);
+    _context->endRendering(_commands);
+    target.written.mark(layer);
+}
+
+// The name is compared where the backend first meets the framebuffer OBJECT (a framebuffer is named when it is made,
+// Framebuffer::create); every later ask is one find in the backend's own table. The framebuffer's backend place
+// (gpuObject) is neither read nor written: the OpenGL backend keeps its own object there and reads it by a plain cast.
+// The recording thread's only.
+ShadowAtlas VKBackend::atlasOf(const FramebufferPointer& framebuffer) {
+    const ShadowAtlas atlas = _atlasNotes.get(framebuffer, [](const Framebuffer& made) { return shadowAtlasOf(made.getName()); });
+    _firstContents.framebufferNotesMade = _atlasNotes.made;
+    _firstContents.framebufferNotesNotKept = _atlasNotes.notKept;
+    return atlas;
+}
+
+void VKBackend::sayPassSplit(const Texture* texture, const VKTexture& image, const char* why) {
+    if (!_passSplitsSaid.again(PASS_SPLIT_LINES)) {
+        return;   // (one compare at every later split; no string is built)
+    }
+    std::string program = "no program set";
+    if (_pipeline.pipeline && _pipeline.pipeline->getProgram()) {
+        const auto& shaders = _pipeline.pipeline->getProgram()->getShaders();
+        program = (shaders.size() > 0 && shaders[0] ? shaders[0]->getSource().name : std::string("?")) + " + "
+            + (shaders.size() > 1 && shaders[1] ? shaders[1]->getSource().name : std::string("?"));
+    }
+    // the wall clock as the late-pipeline line's (VKPipeline.cpp, sayLate): milliseconds since 1970
+    const long long wallMs = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    // (a target's texture has no file name: its size, layers and format say which it is; no address in the line)
+    vkutil::logLine("pass split, line %u of at most %u, at wall clock %lld ms: a pass on \"%.96s\" was ended and begun again so that texture "
+                    "\"%.60s\" (%u x %u, %u layers, format %d) could be read (%s); program %.200s",
+                    _passSplitsSaid.said, PASS_SPLIT_LINES, wallMs, _output.framebuffer ? _output.framebuffer->getName().c_str() : "(none)",
+                    texture ? fileNameOnly(texture->source()).c_str() : "(not named)", image.extent.width, image.extent.height, image.layers,
+                    (int)image.format, why, program.c_str());
+}
+
+bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count, const Texture* named) {
+    if (count == 0 || count > target.layers) {
+        return false;
+    }
+    // After a try in which a layer's view could not be made, the next try waits CLEAR_RETRY_FRAMES frames
+    // (performance, 11-22): nothing is marked by such a try, and without the wait every later bind of the texture
+    // would end the open pass and ask the driver for the view again, a pass split per draw. The stand-in answers
+    // meanwhile. In a tool frameNumber() never moves, so there one failed try means never again in that run: the
+    // stand-in answers to its end (it fails safe).
+    // What the unwritten layers and their smaller levels hold meanwhile: whatever the image's memory held when it
+    // was made, and nothing reads it: a view covering an unwritten layer is answered by the stand-in, and a mip fill
+    // from one is refused and counted (do_generateTextureMips).
+    static const uint64_t CLEAR_RETRY_FRAMES = 30;
+    if (target.clearTriedAtFrame != UINT64_MAX && frameNumber() - target.clearTriedAtFrame < CLEAR_RETRY_FRAMES) {
+        return false;
+    }
+    // The views first: the open pass is ended and the layout moved ONLY when a clear will be recorded. Each layer's
+    // answer is kept for the loop below (layerView does not keep a view that could not be made, so asking twice
+    // would ask the driver twice): a bit a layer for the first 64, and a layer past them is asked again there.
+    bool anyView = false, everyView = true;
+    uint64_t viewMade = 0;
+    for (uint32_t layer = 0; layer < count; ++layer) {
+        if (!target.written.written(layer)) {
+            const bool made = target.layerView(layer) != VK_NULL_HANDLE;
+            anyView = anyView || made;
+            everyView = everyView && made;
+            if (made && layer < 64) {
+                viewMade |= uint64_t(1) << layer;
+            }
+        }
+    }
+    if (!everyView) {
+        target.clearTriedAtFrame = frameNumber();
+        ++_firstContents.marksWithheldNoView;
+    }
+    if (!anyView) {
+        return false;
+    }
+    if (_output.rendering) {
+        sayPassSplit(named, target, "a layer of it got its first clear");
+        endRendering();
+        ++_drawStats.restartsForTextures;
+        ++_firstContents.passesRestartedForTextures;
+    }
+    target.toLayout(_commands, (target.aspect & VK_IMAGE_ASPECT_COLOR_BIT) ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                                                           : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    for (uint32_t layer = 0; layer < count; ++layer) {
+        // 'written' first: a written layer past the 64 kept answers is not asked for its view again (performance, 11-22)
+        if (target.written.written(layer)) {
+            continue;
+        }
+        const bool made = layer < 64 ? (viewMade >> layer) & 1u : target.layerView(layer) != VK_NULL_HANDLE;
+        if (made) {
+            clearWholeLayer(target, layer);   // zeros in every aspect; marks the layer
+            if (target.written.written(layer)) {
+                ++_firstContents.firstClearsAtSample;   // counted only when the clear was recorded
+            }
+        }
+    }
+    return target.written.written(0, count);
+}
+
+// The target's formats are NOT read here: they are targetFormats()'s (the same answer a draw's pipeline key was built
+// from). What this walk does check is that every picture it is about to begin with has exactly that format and sample
+// count; if one does not, the target is not begun (a pipeline made for other formats would be sent against it).
 bool VKBackend::beginRendering(const Clear& clear) {
     if (_output.rendering) {
         return true;
@@ -193,10 +398,13 @@ bool VKBackend::beginRendering(const Clear& clear) {
     if (!framebuffer || framebuffer->isSwapchain()) {
         return false;   // the window's own images: not yet
     }
+    if (!targetFormats()) {
+        return false;
+    }
     VkRenderingAttachmentInfo colours[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
-    memset(_output.colours, 0, sizeof(_output.colours));
-    _output.depth = VK_FORMAT_UNDEFINED;
-    _output.samples = VK_SAMPLE_COUNT_1_BIT;
+    VKTexture* colourTargets[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
+    VKTexture* depthTarget = nullptr;
+    bool asRead = true, oneSize = true;
     uint32_t colourCount = 0;
     VkExtent2D extent { 0, 0 };
     for (uint32_t slot = 0; slot < Framebuffer::MAX_NUM_RENDER_BUFFERS; ++slot) {
@@ -204,21 +412,23 @@ bool VKBackend::beginRendering(const Clear& clear) {
         attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         const TexturePointer& texture = framebuffer->getRenderBuffer(slot);
         if (!texture) {
+            asRead = asRead && _output.colours[slot] == VK_FORMAT_UNDEFINED;
             continue;   // an empty slot stays a null view, which a draw's output to it skips
         }
         VKTexture* target = VKTexture::sync(*_context, *texture);
         if (!target || !(target->aspect & VK_IMAGE_ASPECT_COLOR_BIT)) {
             return false;
         }
+        asRead = asRead && target->format == _output.colours[slot] && target->samples == _output.samples;
         target->toLayout(_commands, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         attachment.imageView = target->layerView(framebuffer->getRenderBufferSubresource(slot));
         attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         attachment.loadOp = (clear.masks & (1u << slot)) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         attachment.clearValue.color = clear.colour;
+        colourTargets[slot] = target;
+        oneSize = oneSize && (colourCount == 0 || (extent.width == target->extent.width && extent.height == target->extent.height));
         colourCount = slot + 1;
-        _output.colours[slot] = target->format;
-        _output.samples = target->samples;
         extent = target->extent;
     }
     VkRenderingAttachmentInfo depth { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
@@ -236,17 +446,79 @@ bool VKBackend::beginRendering(const Clear& clear) {
         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         depth.clearValue.depthStencil = { clear.depth, clear.stencil };
         hasDepth = true;
-        _output.depth = target->format;
-        _output.samples = target->samples;
+        asRead = asRead && target->format == _output.depth && target->samples == _output.samples;
         if (target->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) {
             stencil = depth;
             stencil.loadOp = (clear.masks & Framebuffer::BUFFER_STENCIL) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
             hasStencil = true;
         }
-        extent = target->extent;
+        depthTarget = target;
+        oneSize = oneSize && (colourCount == 0 || (extent.width == target->extent.width && extent.height == target->extent.height));
+        if (colourCount == 0 || target->extent.width < extent.width || target->extent.height < extent.height) {
+            extent = target->extent;
+        }
     }
     if (colourCount == 0 && !hasDepth) {
         return false;
+    }
+    if (!asRead || colourCount != _output.colourCount || (!hasDepth && _output.depth != VK_FORMAT_UNDEFINED)) {
+        // never expected (every log reads 0 of these lines): the formats are read again at the next draw
+        _output.formatsKnown = false;
+        if (++_targetsNotBegun <= 8) {
+            vkutil::logLine("target not begun: \"%.96s\": its pictures are not of the formats read for it", framebuffer->getName().c_str());
+        }
+        return false;
+    }
+    // First contents (VKWritten.h): a layer not yet written whole is never loaded. Where the pass's area is the whole
+    // layer its load operation becomes a clear (the batch's value where the batch named one, else zeros); where it is
+    // not, the layer first gets a pass of its own. After this block every attachment layer of the pass is written.
+    if (!oneSize) {
+        ++_firstContents.areasNotOfOneSize;
+    }
+    const auto covers = [&](const VKTexture& target) { return target.extent.width == extent.width && target.extent.height == extent.height; };
+    for (uint32_t slot = 0; slot < colourCount; ++slot) {
+        VKTexture* target = colourTargets[slot];
+        const uint32_t layer = target ? framebuffer->getRenderBufferSubresource(slot) : 0;
+        if (!target || target->written.written(layer)) {
+            continue;
+        }
+        const BeginChoice choice = beginChoice(false, (clear.masks & (1u << slot)) != 0, covers(*target));
+        ++_firstContents.firstClears;
+        if (choice.ownPassFirst) {
+            ++_firstContents.firstClearsByOwnPass;
+            clearWholeLayer(*target, layer);
+            continue;
+        }
+        if (choice.forced) {
+            colours[slot].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            colours[slot].clearValue.color = VkClearColorValue {};
+        }
+        // (a null view is skipped by the pass: nothing is written, so nothing is marked)
+        if (!markWhenViewed(target->written, layer, colours[slot].imageView != VK_NULL_HANDLE)) {
+            ++_firstContents.marksWithheldNoView;
+        }
+    }
+    if (depthTarget) {
+        const uint32_t layer = framebuffer->getDepthStencilBufferSubresource();
+        if (!depthTarget->written.written(layer)) {
+            const bool depthNamed = (clear.masks & Framebuffer::BUFFER_DEPTH) != 0;
+            const bool stencilNamed = (clear.masks & Framebuffer::BUFFER_STENCIL) != 0;
+            ++_firstContents.firstClears;
+            if (beginChoice(false, depthNamed, covers(*depthTarget)).ownPassFirst) {
+                ++_firstContents.firstClearsByOwnPass;
+                clearWholeLayer(*depthTarget, layer);
+            } else {
+                // every aspect the image has: one named alone must not leave the other loaded unwritten
+                const VkClearDepthStencilValue value { depthNamed ? clear.depth : 0.0f, stencilNamed ? clear.stencil : 0u };
+                depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                depth.clearValue.depthStencil = value;
+                stencil.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                stencil.clearValue.depthStencil = value;
+                if (!markWhenViewed(depthTarget->written, layer, depth.imageView != VK_NULL_HANDLE)) {
+                    ++_firstContents.marksWithheldNoView;
+                }
+            }
+        }
     }
     VkRenderingInfo info { VK_STRUCTURE_TYPE_RENDERING_INFO };
     info.renderArea = { { 0, 0 }, extent };
@@ -256,23 +528,29 @@ bool VKBackend::beginRendering(const Clear& clear) {
     info.pDepthAttachment = hasDepth ? &depth : nullptr;
     info.pStencilAttachment = hasStencil ? &stencil : nullptr;
     _context->beginRendering(_commands, &info);
+    // (one read of the framebuffer object's note a pass; the name is compared once an object: atlasOf)
+    switch (atlasOf(framebuffer)) {
+        case ShadowAtlas::Working: ++_firstContents.shadowAtlasPasses; break;
+        case ShadowAtlas::Static: ++_firstContents.shadowStaticAtlasPasses; break;
+        case ShadowAtlas::None: break;
+    }
     if (_logTargets) {
         const TexturePointer& first = framebuffer->getRenderBuffer(0);
         const TexturePointer& depthTexture = framebuffer->getDepthStencilBuffer();
-        const VKTexture* firstTarget = first ? Backend::getGPUObject<VKTexture>(*first) : nullptr;
-        const VKTexture* depthTarget = depthTexture ? Backend::getGPUObject<VKTexture>(*depthTexture) : nullptr;
-        printf("VKTARGET %u \"%s\" %u x %u, %u colour (format %d, %d samples, texture %p), depth format %d, clear mask 0x%08x "
-               "colour %.3f %.3f %.3f %.3f depth %.3f\n", _output.starts, framebuffer->getName().c_str(), extent.width, extent.height,
-               colourCount, firstTarget ? (int)firstTarget->format : 0, firstTarget ? (int)firstTarget->samples : 0, (void*)first.get(),
-               depthTarget ? (int)depthTarget->format : 0, clear.masks, clear.colour.float32[0], clear.colour.float32[1],
-               clear.colour.float32[2], clear.colour.float32[3], clear.depth);
+        const VKTexture* firstTarget = first ? VKTexture::imageOf(*first) : nullptr;
+        const VKTexture* depthTarget = depthTexture ? VKTexture::imageOf(*depthTexture) : nullptr;
+        // (no address in the line: security, 11-21)
+        vkutil::logLine("VKTARGET %u \"%.96s\" %u x %u, %u colour (format %d, %d samples), depth format %d, clear mask 0x%08x "
+                        "colour %.3f %.3f %.3f %.3f depth %.3f", _output.starts, framebuffer->getName().c_str(), extent.width, extent.height,
+                        colourCount, firstTarget ? (int)firstTarget->format : 0, firstTarget ? (int)firstTarget->samples : 0,
+                        depthTarget ? (int)depthTarget->format : 0, clear.masks, clear.colour.float32[0], clear.colour.float32[1],
+                        clear.colour.float32[2], clear.colour.float32[3], clear.depth);
     }
     if (framebuffer->getRenderBuffer(0)) {
         _seenTargets[framebuffer->getName()] = framebuffer->getRenderBuffer(0);
     }
     _output.rendering = true;
     _output.extent = extent;
-    _output.colourCount = colourCount;
     ++_output.starts;
     if (clear.masks != 0) {
         ++_output.startsCleared;
@@ -324,7 +602,7 @@ bool VKBackend::do_clearFramebuffer(const Batch& batch, size_t paramOffset) {
         }
     }
     if ((clear.masks & Framebuffer::BUFFER_DEPTHSTENCIL) && framebuffer->getDepthStencilBuffer()) {
-        const VKTexture* target = Backend::getGPUObject<VKTexture>(*framebuffer->getDepthStencilBuffer());
+        const VKTexture* target = VKTexture::imageOf(*framebuffer->getDepthStencilBuffer());
         VkImageAspectFlags aspect = 0;
         if (clear.masks & Framebuffer::BUFFER_DEPTH) {
             aspect |= VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -353,6 +631,11 @@ bool VKBackend::do_clearFramebuffer(const Batch& batch, size_t paramOffset) {
             rect.rect = { { x0, y0 }, { (uint32_t)(x1 - x0), (uint32_t)(y1 - y0) } };
         }
         rect.layerCount = 1;
+        // (every attachment here was written whole when its pass began: beginRendering)
+        ++_firstContents.clearsInsidePass;
+        if (scissored) {
+            ++_firstContents.clearsInsidePassScissored;
+        }
         vkCmdClearAttachments(_commands, count, attachments, 1, &rect);
     }
     return true;
@@ -378,13 +661,29 @@ bool VKBackend::do_setPipeline(const Batch& batch, size_t paramOffset) {
         return false;
     }
     const PipelinePointer pipeline = batch._pipelines.get(batch._params[paramOffset]._uint);
+    // The key's two numbers are taken here, each with a checked cast, when ANOTHER object is set (the one in use is
+    // held by _pipeline.pipeline, so its address is no other object's meanwhile); a draw copies them. The state's
+    // content number is also taken again when the SAME object is set and its state's stamp is not the one the number
+    // was taken at (a state changed in place: one integer compare a set; never expected, counted in the cache).
+    const bool another = pipeline != _pipeline.pipeline || (pipeline && (_pipeline.stateId == 0 || _pipeline.programSerial == 0));
+    if (another || (pipeline && pipeline->getState() && pipeline->getState()->getStamp() != _pipeline.stateStamp)) {
+        _pipeline.stateStamp = 0;
+        _pipeline.stateId = pipeline ? VKPipelineCache::stateNumber(*pipeline, _pipeline.stateStamp) : 0;
+    }
+    if (another) {
+        _pipeline.programSerial = (pipeline && pipeline->getProgram()) ? VKPipelineCache::programNumber(*pipeline->getProgram()) : 0;
+        _pipeline.noVertexInput = false;   // until the modules below are known to be there
+    }
     _pipeline.pipeline = pipeline;
     _pipeline.scissorEnable = pipeline && pipeline->getState() && pipeline->getState()->isScissorEnable();
     if (!pipeline || !pipeline->getProgram()) {
         return true;   // no pipeline: the reset
     }
     bool ok = true;
-    for (const ShaderPointer& shader : pipeline->getProgram()->getShaders()) {
+    const Shader::Shaders& shaders = pipeline->getProgram()->getShaders();
+    const VKShader* vertexModule = nullptr;
+    for (size_t stage = 0; stage < shaders.size(); ++stage) {
+        const ShaderPointer& shader = shaders[stage];
         if (!shader) {
             continue;
         }
@@ -394,6 +693,13 @@ bool VKBackend::do_setPipeline(const Batch& batch, size_t paramOffset) {
             ++(module ? _shadersMade : _shadersFailed);
         }
         ok = ok && module;
+        if (stage == Shader::VERTEX) {
+            vertexModule = module;
+        }
+    }
+    if (another && ok) {
+        // once another pipeline is set, never at a draw: one atomic read after the program's first ask
+        _pipeline.noVertexInput = VKPipelineCache::programTakesNoVertexInput(*pipeline->getProgram(), vertexModule);
     }
     return ok;
 }
@@ -403,32 +709,19 @@ bool VKBackend::do_setInputFormat(const Batch& batch, size_t paramOffset) {
         return false;
     }
     const Stream::FormatPointer format = batch._streamFormats.get(batch._params[paramOffset]._uint);
-    // The colour for unfed inputs follows Windows OpenGL's rule exactly (pm, 11-13; GLBackend::do_setInputFormat,
-    // GLBackend::resetInputStage, GL45Backend::updateInput, GLBackend::do_glColor4f):
-    //  - a format counts as changed only when its CONTENT (Stream::Format::getKey) differs from the one in use; that
-    //    one lives across frames and is forgotten by resetStages, which also drops a change not yet drawn;
-    //  - a batch colour sets the flag "had a colour" to (colour is not white), only when the colour value changes;
-    //  - at a draw after a changed format: a format that feeds no colour, with the flag set, puts the colour back to
-    //    white; the flag becomes "this format feeds a colour".
-    // So a colour set for a mesh whose format has the same content as the one before it stays (the avatar's body in
-    // the Port Amarelle frames), and the next changed colourless format gets white (its hair).
-    // The lazy rule keeps Mac OpenGL's (4.1) outcome: there the rule runs at nearly every draw.
-    if (lazyColourRule()) {
-        if (format != _input.format) {
-            _input.formatChanged = true;
-        }
-    } else if (format != _input.ruleFormat) {
-        _input.ruleFormat = format;
-        if (format) {
-            if (_input.ruleKey != format->getKey()) {
-                _input.ruleKey = format->getKey();
-                _input.formatChanged = true;
-            }
-        } else {
-            _input.ruleKey.clear();
-            _input.formatChanged = true;
-        }
+    // The colour for unfed inputs, the callers' rule (VKBackend.h): every caller sets its format, then its colour,
+    // then draws (GeometryCache::renderShape: "Color must be set after input format"; the mesh parts: bindMesh, then
+    // the colour). So each format command puts the colour back to white and a colour set after it holds until the
+    // next format command. Nothing is carried from an earlier draw or frame. (OpenGL settles the colour at the DRAW,
+    // after the batch's colour command for it, so there the first draw after a changed format loses its colour to
+    // white and a draw that sets none reads what the last one left: an outcome that depends on the draw order.)
+    if (_input.colour != Vec4(1.0f)) {
+        _input.colour = Vec4(1.0f);
+        _input.defaultsOffset = NO_OFFSET;   // written again at the next draw that reads it
     }
+    // The pipeline key names the format's CONTENT. Its number is asked at each draw from the format itself
+    // (issueDraw; the format keeps it, so the ask walks nothing), never kept here: a format changed in place while
+    // it is the one set has another number at its next draw.
     _input.format = format;
     return true;
 }

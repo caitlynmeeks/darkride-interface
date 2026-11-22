@@ -9,7 +9,9 @@
 
 #include <glm/gtx/quaternion.hpp>
 
+#include <gpu/BackendChoice.h>
 #include <gpu/Batch.h>
+#include <gpu/BuildAhead.h>
 #include <DependencyManager.h>
 #include <DeferredLightingEffect.h>
 #include <GeometryCache.h>
@@ -34,6 +36,17 @@ static const float SPHERE_ENTITY_SCALE = 0.5f;
 
 ShapeEntityRenderer::ShapeEntityRenderer(const EntityItemPointer& entity) : Parent(entity) {
     addMaterial(graphics::MaterialLayer(_material, 0), "0");
+    // Pipeline build-ahead (entry 57): on a backend that builds ahead, making a Shape notes "a simple shape was
+    // made in this world visit" to the list, and nothing else: the main view's drain job, on the render thread,
+    // asks the two fixed pairs once a visit (GeometryCache::askSimpleShapePipelinesAhead). On OpenGL: this one
+    // test. With the note set: one test, two relaxed atomic reads (the list, its word) and a compare; no store,
+    // no lock, no allocation, no member of this renderer, and no guess at this Shape's alpha, culling or shadow
+    // flag. Nothing in doRender, getShapeKey, needsRenderUpdate or doRenderUpdate.
+    if (gpu::backendChoice().buildsPipelinesAhead) {
+        if (gpu::buildahead::List* const list = gpu::buildahead::list()) {
+            list->noteSeen(gpu::buildahead::Seen::SimpleShapes);
+        }
+    }
 }
 
 namespace {

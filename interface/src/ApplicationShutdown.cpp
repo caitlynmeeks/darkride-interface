@@ -17,6 +17,7 @@
 #include "make/MakeLink.h"
 #include "Application.h"
 #include "ApplicationConstants.h"
+#include "graphics/GraphicsBackendChoice.h"
 #include <thread>
 #include <QtCore/QThreadPool>
 #include <QProcessEnvironment>
@@ -45,6 +46,7 @@
 #include <ui/OffscreenQmlSurfaceCache.h>
 #include <PhysicsEngine.h>
 #include <plugins/PluginManager.h>
+#include <gpu/BackendChoice.h>   // the saved display name is kept in a launch another backend draws
 #include <RecordingScriptingInterface.h>
 #include <ScriptEngines.h>
 #include <ScriptCache.h>
@@ -99,6 +101,9 @@ static void showClosingNotice(QWidget* window) {
 }
 
 void Application::onAboutToQuit() {
+    // FIRST LINE, before any step that runs events: a repeated exit request (the lost picture's close-at-once,
+    // graphics/GraphicsBackendChoice.cpp) stops asking once this is true, so it never ends a loop a step below waits in
+    _shutdownBegun = true;
     showClosingNotice(_window);
     // quickly save AvatarEntityData before the EntityTree is dismantled
     getMyAvatar()->saveAvatarEntityDataToSettings();
@@ -117,7 +122,12 @@ void Application::onAboutToQuit() {
 
     // The active display plugin needs to be loaded before the menu system is active,
     // so its persisted explicitly here
-    Setting::Handle<QString>{ ACTIVE_DISPLAY_PLUGIN_SETTING_NAME }.set(getActiveDisplayPlugin()->getName());
+    // (Not in a launch drawn by another backend than OpenGL (gpu/BackendChoice.h): its list holds no headset plugin,
+    // and writing its desktop plugin's name here would put it over a saved headset. Left as it was, the headset
+    // start comes back when that backend is turned off.)
+    if (!gpu::backendChoice().makeDisplayPlugins) {
+        Setting::Handle<QString>{ ACTIVE_DISPLAY_PLUGIN_SETTING_NAME }.set(getActiveDisplayPlugin()->getName());
+    }
 
     _signInGate.shutdown();   // the sign-in setting cleared
 
@@ -169,6 +179,10 @@ void Application::cleanupBeforeQuit() {
         // tell the packet receiver we're shutting down, so it can drop packets
         nodeList->getPacketReceiver().setShouldDropPackets(true);
     }
+
+    // pipeline build-ahead's end (GraphicsBackendChoice.h): the ride-in-view timer stopped and deleted, then the
+    // list closed (what it holds is let go), before the entities go and long before the backend and its device
+    graphics::endBuildAhead();
 
     getEntities()->shutdown(); // tell the entities system we're shutting down, so it will stop running scripts
 

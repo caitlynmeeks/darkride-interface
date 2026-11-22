@@ -5,7 +5,7 @@
 //  Copyright 2026 Darkride contributors. MIT License.
 //
 //  Windows' window surface, from the window's own handle (it doesn't depend on Qt's Vulkan support).
-//  WRITTEN ON THE MAC, NOT YET COMPILED ON WINDOWS.
+//  written on the Mac; built and run on the Windows laptop since 11-18, both graphics cards.
 //
 #pragma once
 

@@ -19,6 +19,7 @@
 #include <QtQml/qqml.h>
 
 #include "InterfaceLogging.h"
+#include <plugins/PluginManager.h>
 
 const QStringList PanelTheme::COLOR_KEYS {
     "background", "card", "cardPressed", "separator", "text", "secondaryText", "tertiaryText", "tint", "on",
@@ -46,6 +47,10 @@ void PanelTheme::registerWithQml() {
         QQmlEngine::setObjectOwnership(instance, QQmlEngine::CppOwnership);   // the engines never delete it
         return instance;
     });
+}
+
+bool PanelTheme::headsetsLeftOut() const {
+    return !PluginManager::getInstance()->getDisplayPluginNamesLeftOut().isEmpty();
 }
 
 void PanelTheme::setSkin(const QVariantMap& skin) {

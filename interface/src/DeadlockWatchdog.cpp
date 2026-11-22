@@ -22,6 +22,7 @@
 #include <QtCore/QTimer>
 
 #include <display-plugins/OpenGLDisplayPlugin.h>
+#include <gpu/BackendChoice.h>
 #include <gl/GLHelpers.h>
 #include <shared/NsightHelpers.h>
 #include <shared/PlatformHelper.h>
@@ -94,13 +95,24 @@ void DeadlockWatchdogThread::reportPresentStall() {
     const auto STALL = milliseconds(1000);
     const auto REPORT_EVERY = seconds(5);
     auto now = steady_clock::now();
-    uint64_t presents = OpenGLDisplayPlugin::getPresentsDone();
+    // the presents' progress on the display path this run draws with (gpu/BackendChoice.h): the OpenGL plugin's
+    // own two counters unless another backend was chosen at start-up. Atomics either way; no lock is taken here.
+    uint64_t presents;
+    bool presentLoopIdle;
+    if (const auto& presentProgress = gpu::backendChoice().presentProgress) {
+        const gpu::PresentProgress progress = presentProgress();
+        presents = progress.presentsDone;
+        presentLoopIdle = progress.loopIdle;
+    } else {
+        presents = OpenGLDisplayPlugin::getPresentsDone();
+        presentLoopIdle = OpenGLDisplayPlugin::isPresentLoopIdle();
+    }
     if (presents != _presentsSeen || presents == 0) {
         _presentsSeen = presents;
         _presentsMoved = now;
         return;
     }
-    if (OpenGLDisplayPlugin::isPresentLoopIdle() || now - _presentsMoved < STALL
+    if (presentLoopIdle || now - _presentsMoved < STALL
         || (_stallReported != steady_clock::time_point() && now - _stallReported < REPORT_EVERY)) {
         return;
     }

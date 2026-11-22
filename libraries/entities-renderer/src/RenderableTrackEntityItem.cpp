@@ -18,7 +18,9 @@
 #include <GeometryUtil.h>
 #include <SimulationFlags.h>
 #include <TrackCurve.h>
+#include <gpu/BackendChoice.h>
 #include <gpu/Batch.h>
+#include <gpu/BuildAhead.h>
 #include <render/ShapePipeline.h>
 
 #include "RenderPipelines.h"
@@ -228,6 +230,48 @@ void RenderableTrackEntityItem::rebuildGuideway() {
 
 TrackEntityRenderer::TrackEntityRenderer(const EntityItemPointer& entity) : Parent(entity) {
     addMaterial(graphics::MaterialLayer(_material, 0), "0");
+    // the format's first call is this one, on the main thread, on every backend and whatever askAhead does (it
+    // is a plain function static, filled without a lock: physics' fix, 11-22); from here on it is only read
+    vertexFormat();
+    askAhead(entity && entity->getCanCastShadow());
+}
+
+// Pipeline build-ahead (entry 57): the pairs a guideway's draws will need, asked when a track renderer is made
+// (the main thread, once a track; never from doRender, getShapeKey or an update). Only on a backend that builds
+// ahead (the start-up record): elsewhere askAhead is one test at construction.
+//   the forward pass     the key a new track draws with: its own plain material, opaque, filled, culled as a
+//                        material is by default (getShapeKey with nothing changed). A track given a translucent,
+//                        normal-mapped, lightmapped or unlit material, or drawn as lines, makes that pipeline at
+//                        its first draw, as today
+//   the shadow passes    for a track that casts shadows as it is made: the standard undeformed shadow key
+// Each pair = that key + the guideway's vertex format and stride + TRIANGLES, as doRender sets them. The
+// constructor has called vertexFormat() already, before any track can draw. Every track asks: the list keeps one of equal
+// pairs, and a new world visit, which empties the list, is covered by that visit's first track. Nothing here comes
+// from a script or a file.
+void TrackEntityRenderer::askAhead(bool castsShadow) {
+    if (!gpu::backendChoice().buildsPipelinesAhead) {
+        return;
+    }
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list || !list->hasRoom()) {
+        return;
+    }
+    gpu::buildahead::Pair pair;
+    pair.format = vertexFormat();
+    pair.strides[0] = (uint16_t)sizeof(TrackGuidewayMesh::Vertex);
+    pair.primitive = gpu::TRIANGLES;
+    pair.byShapeKey = true;
+
+    pair.target = gpu::buildahead::Target::Forward;
+    pair.shapeKeyBits = (uint32_t)ShapeKey::Builder().withMaterial()
+        .withCullFaceMode(graphics::Material::DEFAULT_CULL_FACE_MODE).build()._flags.to_ulong();
+    list->ask(pair);
+
+    if (castsShadow) {
+        pair.target = gpu::buildahead::Target::Shadow;
+        pair.shapeKeyBits = (uint32_t)ShapeKey::Builder().build()._flags.to_ulong();
+        list->ask(pair);
+    }
 }
 
 TrackEntityRenderer::~TrackEntityRenderer() {

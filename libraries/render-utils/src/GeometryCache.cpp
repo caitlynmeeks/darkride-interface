@@ -25,6 +25,7 @@
 #include <FSTReader.h>
 #include <NumericalConstants.h>
 #include <graphics/TextureMap.h>
+#include <gpu/BuildAhead.h>
 #include <graphics/BufferViewHelpers.h>
 #include <render/Args.h>
 #include <shaders/Shaders.h>
@@ -783,6 +784,38 @@ void GeometryCache::initializeShapePipelines() {
                 _shapePipelines[std::make_tuple(transparent, unlit, forward, cullMode)] = getShapePipeline(false, transparent, unlit, false, forward, cullMode);
             }
         }
+    }
+}
+
+// The two fixed pairs of a simple Shape entity (see the header). Each = the shape pipeline a Shape's draw picks
+// (RenderableShapeEntityItem.cpp, the SIMPLE branch: not transparent, lit, the default culling) + what
+// renderShapeInstances and ShapeData::setupBatch set for its draw: the instanced solid format, the shape vertex's
+// stride on the four vertex channels, the compact colour's on the per-instance colour channel, TRIANGLES.
+//   Forward   the view's draw on the forward path
+//   Shadow    a shadow pass is not "forward" to the Shape's draw, so it draws with the deferred `simple` program
+//             into a depth-only target
+// A translucent, unlit, otherwise culled, wire, procedural or material-drawn shape makes its pipeline at its first
+// draw, as today. _shapePipelines is filled once, when the GeometryCache is made, and only read after: a find here,
+// never an insert. The format's own first call is on this thread too (the instanced draw's named call).
+void GeometryCache::askSimpleShapePipelinesAhead(gpu::buildahead::List& list) {
+    if (!list.hasRoom()) {
+        return;
+    }
+    gpu::buildahead::Pair pair;
+    pair.format = getInstancedSolidStreamFormat();
+    for (const auto channel : { gpu::Stream::POSITION, gpu::Stream::NORMAL, gpu::Stream::TEXCOORD0, gpu::Stream::TANGENT }) {
+        pair.strides[channel] = (uint16_t)SHAPE_VERTEX_STRIDE;
+    }
+    pair.strides[gpu::Stream::COLOR] = (uint16_t)COLOR_ELEMENT.getSize();
+    pair.primitive = gpu::TRIANGLES;
+    for (const bool forward : { true, false }) {
+        const auto found = _shapePipelines.find(std::make_tuple(false, false, forward, graphics::MaterialKey::CULL_BACK));
+        if (found == _shapePipelines.end() || !found->second || !found->second->pipeline) {
+            continue;
+        }
+        pair.pipeline = found->second->pipeline;
+        pair.target = forward ? gpu::buildahead::Target::Forward : gpu::buildahead::Target::Shadow;
+        list.ask(pair);
     }
 }
 

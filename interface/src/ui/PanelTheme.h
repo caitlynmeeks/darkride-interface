@@ -58,6 +58,12 @@ public:
     /// Every engine has PanelTheme since 10-31 (security, 10-31)
     Q_INVOKABLE QString loadFile(const QString& pathOrUrl);
 
+    /// whether this launch left headset displays out of its list (a view drawn by another graphics backend than
+    /// OpenGL has no OpenGL context for them: PluginManager::getDisplayPluginNamesLeftOut). The same for the whole
+    /// launch; the Settings panel says so where its headset controls would be. Here because this is the panels' own
+    /// object, in QML only: no script name is added for it.
+    Q_INVOKABLE bool headsetsLeftOut() const;
+
 signals:
     void changed();
 
