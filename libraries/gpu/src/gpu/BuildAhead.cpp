@@ -160,6 +160,7 @@ List::Asked List::ask(const Pair& pair) {
 
 size_t List::take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Handed>& out) {
     std::lock_guard<std::mutex> lock(_mutex);
+    _tookThisVisit = true;   // a drain frame ran in this visit: the next world change spends a carry (letGo)
     // handed pairs with no answer go back to the front, in the order they were handed
     if (!_handed.empty()) {
         const int64_t limitNs = NO_ANSWER_NS;
@@ -257,6 +258,7 @@ void List::letGo(bool closing) {
     std::vector<Pair> done;
     std::vector<Pair> kept;   // marked pairs, not done, carried into the next visit (BuildAhead.h, the top)
     uint32_t pastTheCap = 0;
+    uint32_t afterACarry = 0;
     if (!closing) {
         // the next visit's tables get their room here, outside the lock (a closed list needs none)
         handed.reserve(HANDED_ROOM);
@@ -271,15 +273,23 @@ void List::letGo(bool closing) {
         std::lock_guard<std::mutex> lock(_mutex);
         if (!closing && !_closed.load(std::memory_order_relaxed) && !_stopped.load(std::memory_order_relaxed)) {
             // the handed ones first (they were asked first), then the waiting ones, in their order; a pair that
-            // was carried before, and every done pair, is let go with the rest
-            const auto keep = [&kept, &pastTheCap](Pair& pair) {
-                if (pair.keptOverVisits && !pair.carried) {
-                    if (kept.size() < MAX_KEPT_OVER_A_VISIT) {
-                        kept.push_back(std::move(pair));   // (room reserved above: no allocation here)
+            // was carried before, and every done pair, is let go with the rest. If no drain frame ran since the
+            // last world change (take() was never called in this visit), the change spends no carry: a marked
+            // pair goes over as it came, carried before or not (BuildAhead.h, the top); the cap holds either way
+            const bool spends = _tookThisVisit;
+            const auto keep = [&kept, &pastTheCap, &afterACarry, spends](Pair& pair) {
+                if (!pair.keptOverVisits) {
+                    return;
+                }
+                if (pair.carried && spends) {
+                    ++afterACarry;
+                } else if (kept.size() < MAX_KEPT_OVER_A_VISIT) {
+                    kept.push_back(std::move(pair));   // (room reserved above: no allocation here)
+                    if (spends) {
                         kept.back().carried = true;
-                    } else {
-                        ++pastTheCap;
                     }
+                } else {
+                    ++pastTheCap;
                 }
             };
             for (HandedEntry& entry : _handed) {
@@ -289,6 +299,7 @@ void List::letGo(bool closing) {
                 keep(pair);
             }
         }
+        _tookThisVisit = false;
         waiting.swap(_waiting);
         handed.swap(_handed);
         done.swap(_done);
@@ -302,6 +313,7 @@ void List::letGo(bool closing) {
         _counts.carriedOver = (uint32_t)kept.size();
         _counts.carriedOverEver += kept.size();
         _counts.pastTheKeptCap += pastTheCap;
+        _counts.letGoAfterACarry += afterACarry;
         if (closing) {
             _seen.store(0, std::memory_order_relaxed);   // a new visit keeps the kinds seen (BuildAhead.h, Seen)
         }
@@ -321,6 +333,11 @@ void List::letGo(bool closing) {
         qCDebug(gpulogging).nospace() << "Pipeline build-ahead: " << pastTheCap << " pair(s) marked to be kept over a "
             << "world change were let go: " << MAX_KEPT_OVER_A_VISIT << " were carried over already; they are built "
             << "at their first draw.";
+    }
+    if (afterACarry != 0) {
+        // one line for this world change too, a count only
+        qCDebug(gpulogging).nospace() << "Pipeline build-ahead: " << afterACarry << " pair(s) carried over one world "
+            << "change already and still not built were let go at this one; they are built at their first draw.";
     }
     // the three tables end here, outside the lock: every Pipeline, program and format the list held is let go now
     // (the carried pairs were moved out of them: theirs live on in the new visit's waiting table)
@@ -369,7 +386,8 @@ std::string gpu::buildahead::text(const Counts& c) {
         + "; handed again after no answer " + n(c.handedAgain) + ", drain frames held for a ride " + n(c.heldForARide)
         + ", visits " + n(c.visits) + " (pairs carried over unbuilt: into this visit " + n(c.carriedOver)
         + ", since the start " + n(c.carriedOverEver) + ", let go past the cap of " + n(MAX_KEPT_OVER_A_VISIT) + ": "
-        + n(c.pastTheKeptCap) + "; own content's translucent twins asked " + n(c.twinsAsked) + "), tokens " + n(c.tokens) + ", a ride in view " + (c.rideInView ? "yes" : "no")
+        + n(c.pastTheKeptCap) + ", let go after one carry " + n(c.letGoAfterACarry)
+        + "; own content's translucent twins asked " + n(c.twinsAsked) + "), tokens " + n(c.tokens) + ", a ride in view " + (c.rideInView ? "yes" : "no")
         + ", the world presented " + (c.presented ? "yes" : "no") + ", the main view's drain job named "
         + (c.drainOwner ? "yes" : "NO") + " and ran "
         + (c.drainSeen ? "yes" : "NO") + (c.stopped ? ", STOPPED (the device was lost)" : "");
