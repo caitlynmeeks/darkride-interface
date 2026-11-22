@@ -106,7 +106,7 @@ void Application::setAwayStateWhenFocusLostInVREnabled(bool enabled) {
 // A launch drawn by another graphics backend than OpenGL lists no headset display plugin (gpu/BackendChoice.h; the
 // headset plugins are OpenGL ones, left out by the plugin manager with their names kept). When this launch was asked
 // for one of them (the display the last session ended in, or a --display name), say so once, with the way back: the
-// log line, and the window's corner banner (a widget of the window's own, so it shows whatever draws the 3D view).
+// log line, and the window's corner banner (a widget of the window's own, not part of the 2D layer the view draws).
 // Words: team/mary's VULKAN-WORDS, "Headsets with the box on" (2). With OpenGL nothing is left out: one test.
 // Start-up only, main thread.
 static void noteHeadsetPassedOver() {
@@ -118,11 +118,21 @@ static void noteHeadsetPassedOver() {
     asked << Setting::Handle<QString>{ ACTIVE_DISPLAY_PLUGIN_SETTING_NAME, QString() }.get();
     for (const auto& name : asked) {
         if (leftOut.contains(name)) {
-            qCInfo(interfaceapp).noquote() << "Display:" << name << "was asked for and is not available with Vulkan yet;"
-                                              " started on the desktop";
-            new popup::Banner(popup::appIcon(), QString(),
-                "Darkride started on the desktop: headsets aren't available with Vulkan yet. To use yours, untick "
-                "Developer > Render > Use Vulkan (experimental) and restart Darkride.", qApp->getWindow());
+            // (qCDebug: the client's log keeps debug lines of this category and drops info ones unless Verbose
+            // Logging is on, and a test row looks for this line)
+            qCDebug(interfaceapp).noquote() << "Display:" << name << "was asked for and is not available with Vulkan yet;"
+                                               " started on the desktop";
+            // The banner is made from the event loop, after start-up: made here, inside the constructor, its own
+            // timer would run while start-up still holds the main thread, and it places itself once from the
+            // window's geometry, which the Mac puts back to its saved size up to 3 s into the run. Two sentences
+            // stay up longer than the banner's default.
+            static const int AFTER_STARTUP_MS = 4000;
+            static const int SHOWN_MS = 12000;
+            QTimer::singleShot(AFTER_STARTUP_MS, qApp, [] {
+                new popup::Banner(popup::appIcon(), QString(),
+                    "Darkride started on the desktop: headsets aren't available with Vulkan yet. To use yours, untick "
+                    "Developer > Render > Use Vulkan (experimental) and restart Darkride.", qApp->getWindow(), SHOWN_MS);
+            });
             return;
         }
     }
