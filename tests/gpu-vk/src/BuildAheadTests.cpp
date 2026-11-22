@@ -286,21 +286,24 @@ void BuildAheadTests::testTheDrainJobLooksBeforeItLocksAndNeverSetsAPipeline() {
     const int end = common.indexOf("DrawLayered3D::DrawLayered3D(bool opaque)", run);
     QVERIFY(run > 0 && end > run);
     const QByteArray body = common.mid(run, end - run);
-    const int mark = body.indexOf("if (!_drains) {");
     const int list = body.indexOf("gpu::buildahead::list()");
+    const int mark = body.indexOf("!list->isDrainOwner(static_cast<const QObject*>(renderContext->jobConfig.get()))");
     const int step = body.indexOf("gpu::buildahead::drainStep(*list, max)");
     const int clock = body.indexOf("steady_clock::now()");
     const int take = body.indexOf("list->take(max, ++_drainFrame, nowNs, _handed);");
     const int batch = body.indexOf("gpu::doInBatch(");
-    QVERIFY(mark > 0 && list > mark && step > list && clock > step && take > clock && batch > take);
+    QVERIFY(list > 0 && mark > list && step > mark && clock > step && take > clock && batch > take);
     QCOMPARE(body.count("steady_clock::now()"), 1);
     QCOMPARE(body.count("->take("), 1);
     QCOMPARE(body.count("gpu::doInBatch("), 1);
-    // a ride in view: counted and nothing taken; the mark is the config's, false by default, never the render mode
+    // a ride in view: counted and nothing taken. Who drains is the list's set-once owner: never the render mode, and
+    // never a property of the job's config (a script can write those through Render.getConfig)
     QVERIFY(body.indexOf("list->noteHeldForARide();") > step && body.indexOf("list->noteHeldForARide();") < clock);
     QVERIFY(!body.contains("_renderMode"));
-    QVERIFY(header.contains("bool drains { false };"));
-    QVERIFY(header.contains("void configure(const Config& config) { _drains = config.drains; }"));
+    QVERIFY(!header.contains("drains MEMBER"));
+    QVERIFY(!header.contains("BuildPipelinesAheadConfig"));
+    QVERIFY(header.contains("using JobModel = render::Job::ModelI<BuildPipelinesAhead, Inputs>;"));
+    QCOMPARE(body.count("isDrainOwner("), 1);
     // a shape key becomes a Pipeline by a lookup: pickPipeline would set it in the batch and bind its resources
     QCOMPARE(body.count("->findPipeline("), 1);
     QVERIFY(!body.contains("pickPipeline"));
@@ -380,5 +383,80 @@ void BuildAheadTests::testALostDeviceStopsTheList() {
     const int body = list.indexOf("void List::stopHanding() {");
     const QByteArray stopBody = list.mid(body, list.indexOf("\n}\n", body) - body);
     QVERIFY(body > 0 && !stopBody.contains("_mutex") && !stopBody.contains("swap") && !stopBody.contains("clear"));
+}
+
+void BuildAheadTests::testTheApplicationNamesTheDrainStartsTheTimerAndEndsBothInOrder() {
+    const QByteArray choice = sourceText("interface/src/graphics/GraphicsBackendChoice.cpp");
+    const QByteArray startup = sourceText("interface/src/ApplicationStartup.cpp");
+    const QByteArray shutdown = sourceText("interface/src/ApplicationShutdown.cpp");
+    if (choice.isEmpty() || startup.isEmpty() || shutdown.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // the switch and the list: set where the Vulkan view has really started, nowhere else
+    const int started = choice.indexOf("bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {");
+    const int startedEnd = choice.indexOf("\n}\n", started);
+    const int flag = choice.indexOf("choice.buildsPipelinesAhead = true;");
+    const int made = choice.indexOf("gpu::buildahead::start();");
+    QVERIFY(started > 0 && flag > started && made > flag && made < startedEnd);
+    QVERIFY(choice.indexOf("viewStarted = true;", started) < flag);
+    QCOMPARE(choice.count("buildsPipelinesAhead = true"), 1);
+    QCOMPARE(choice.count("gpu::buildahead::start()"), 1);
+    QCOMPARE(startup.count("buildahead::start()") + shutdown.count("buildahead::start()"), 0);
+    // the drain is named by the job's full path to the list (set once there), not by a property
+    const int start = choice.indexOf("void graphics::startBuildAhead(bool (*rideInView)()) {");
+    const int presented = choice.indexOf("void graphics::buildAheadWorldPresented(bool presented) {");
+    const int end = choice.indexOf("void graphics::endBuildAhead() {");
+    const int endEnd = choice.indexOf("\n}\n", end);
+    QVERIFY(start > 0 && presented > start && end > presented && endEnd > end);
+    const QByteArray startBody = choice.mid(start, presented - start);
+    QVERIFY(startBody.contains("\"RenderMainView.DeferredForwardSwitch.RenderForwardTask.BuildPipelinesAhead\""));
+    QCOMPARE(startBody.count("list->setDrainOwner(job)"), 1);
+    QVERIFY(!startBody.contains("setProperty"));
+    QCOMPARE(choice.count("setDrainOwner("), 1);
+    // one line either way
+    QVERIFY(startBody.contains("was NOT FOUND"));
+    QVERIFY(startBody.contains("is marked, but the main view draws deferred now"));
+    QVERIFY(startBody.contains("the main view's job marked (the main view draws forward now)"));
+    // the timer: four times a second, and its callback is the call and one store
+    QVERIFY(startBody.contains("rideInViewTimer->setInterval(250);"));
+    const int callback = startBody.indexOf("[list, rideInView] {");
+    const int callbackEnd = startBody.indexOf("});", callback);
+    QVERIFY(callback > 0 && callbackEnd > callback);
+    QCOMPARE(startBody.mid(callback, callbackEnd - callback).simplified(), QByteArray("[list, rideInView] { list->setRideInView(rideInView());"));
+    QCOMPARE(choice.count("setRideInView("), 1);
+    // the end: the timer stopped and deleted, THEN the list closed
+    const QByteArray endBody = choice.mid(end, endEnd - end);
+    const int stop = endBody.indexOf("rideInViewTimer->stop();");
+    const int gone = endBody.indexOf("delete rideInViewTimer;");
+    const int closed = endBody.indexOf("gpu::buildahead::end();");
+    QVERIFY(stop > 0 && gone > stop && closed > gone);
+    QCOMPARE(choice.count("gpu::buildahead::end()"), 1);
+    // its callers. The shutdown: before the entities go, and so before the display's plugin and the graphics engine
+    const int quit = shutdown.indexOf("void Application::cleanupBeforeQuit() {");
+    const int ended = shutdown.indexOf("graphics::endBuildAhead();", quit);
+    const int entities = shutdown.indexOf("getEntities()->shutdown();", quit);
+    const int plugin = shutdown.indexOf("_display.releasePlugin();", quit);
+    const int engine = shutdown.indexOf("_graphicsEngine.shutdown();", quit);
+    QVERIFY(quit > 0 && ended > quit && entities > ended && plugin > entities && engine > plugin);
+    QCOMPARE(shutdown.count("graphics::endBuildAhead();"), 1);
+    // and wherever the start-up record is emptied: the plug-in backstop itself, and a failed start through the
+    // function its one caller calls on the next line
+    QCOMPARE(choice.count("choice = gpu::BackendChoice();"), 1);
+    const int emptied = choice.indexOf("choice = gpu::BackendChoice();");
+    QVERIFY(choice.indexOf("graphics::endBuildAhead();", emptied) - emptied < 60);
+    QCOMPARE(startup.count("choice = gpu::BackendChoice();"), 1);
+    const int failed = startup.indexOf("choice = gpu::BackendChoice();");
+    QVERIFY(startup.indexOf("graphics::backendCouldNotStart();", failed) - failed < 60);
+    const int could = choice.indexOf("void graphics::backendCouldNotStart() {");
+    QVERIFY(choice.indexOf("graphics::endBuildAhead();", could) - could < 60);
+    // the application's start line, after the render engine is built; the arrival gate, false as well as true
+    const int built = startup.indexOf("_graphicsEngine.initializeRender();");
+    const int named = startup.indexOf("graphics::startBuildAhead([]() -> bool { return qApp->isRideInView(); });");
+    QVERIFY(built > 0 && named > built);
+    QCOMPARE(startup.count("graphics::startBuildAhead("), 1);
+    const int gate = startup.indexOf("noteWorldPresented(physicsEnabled);");
+    const int told = startup.indexOf("graphics::buildAheadWorldPresented(physicsEnabled);");
+    QVERIFY(gate > 0 && told > gate && told - gate < 250);
+    QCOMPARE(choice.count("list->setPresented(presented);"), 1);
 }
 

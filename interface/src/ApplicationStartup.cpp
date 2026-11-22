@@ -699,6 +699,8 @@ void Application::connectServices() {
         if (const auto& noteWorldPresented = gpu::backendChoice().noteWorldPresented) {
             noteWorldPresented(physicsEnabled);
         }
+        // and the pipeline build-ahead list, false as well as true (with OpenGL: one pointer read)
+        graphics::buildAheadWorldPresented(physicsEnabled);
     });
     connect(&domainHandler, &DomainHandler::connectedToDomain, &_display, &Display::updateWindowTitle);
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [] { StartupProfiler::instant("connected to a domain"); });
@@ -2072,6 +2074,9 @@ void Application::initializeRenderEngine() {
             StartupProfiler::Scope step("initializeRenderEngine: the render engine and its pipelines (GraphicsEngine::initializeRender)");
             _graphicsEngine.initializeRender();
         }
+        // pipeline build-ahead (GraphicsBackendChoice.h): the main view's job marked and the ride-in-view timer
+        // started, only where the backend builds ahead (with OpenGL: one test)
+        graphics::startBuildAhead([]() -> bool { return qApp->isRideInView(); });
         DependencyManager::get<Keyboard>()->registerKeyboardHighlighting();
     });
 }

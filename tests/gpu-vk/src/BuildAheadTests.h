@@ -36,6 +36,7 @@ private slots:
     void testAnswerAndRefuseHaveOneCallerEach();
     void testTheDrainsShadowFormatsAndStateAreTheShadowTasks();
     void testALostDeviceStopsTheList();
+    void testTheApplicationNamesTheDrainStartsTheTimerAndEndsBothInOrder();
 };
 
 #endif // hifi_BuildAheadTests_h

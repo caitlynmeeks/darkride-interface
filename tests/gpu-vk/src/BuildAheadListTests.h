@@ -40,6 +40,7 @@ private slots:
     void testTheDrainStepFollowsItsOrder();
     void testStopHandingEndsTheDrainAndTheAsksAndLetsGoOfNothing();
     void testTheCountsTextSaysEveryCount();
+    void testTheDrainHasOneOwnerSetOnce();
     void testAQueuedPairHoldsItsPipelineAndProgram();
     void testNewVisitLetsGoOfEverythingAndLeavesTheRideFlag();
     void testCloseLetsGoOfEverythingAndRefusesEveryLaterAsk();

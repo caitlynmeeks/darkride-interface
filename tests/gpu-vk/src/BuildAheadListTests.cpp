@@ -575,15 +575,40 @@ void BuildAheadListTests::testTheCountsTextSaysEveryCount() {
     for (const char* words : { "asked 1", "equal 0", "no room 0", "added 1", "waiting 1", "handed 0", "done 0", "built 0",
             "found kept 0", "refused 0", "refused by the drain 0", "held for the budget 0", "held with no frame recorded 0",
             "for no ticket of the list 0", "handed again after no answer 0", "drain frames held for a ride 0", "visits 0",
-            "tokens 8", "a ride in view yes", "the world presented no", "the main view's drain job ran NO" }) {
+            "tokens 8", "a ride in view yes", "the world presented no", "the main view's drain job named NO and ran NO" }) {
         QVERIFY2(before.find(words) != std::string::npos, words);
     }
     QVERIFY(before.find("STOPPED") == std::string::npos);
     list.noteDrainSeen();
     list.stopHanding();
     const std::string after = text(list.counts());
-    QVERIFY(after.find("the main view's drain job ran yes") != std::string::npos);
+    QVERIFY(after.find("the main view's drain job named NO and ran yes") != std::string::npos);
     QVERIFY(after.find("STOPPED") != std::string::npos);
+}
+
+void BuildAheadListTests::testTheDrainHasOneOwnerSetOnce() {
+    List list;
+    int main = 0, second = 0;
+    QVERIFY(!list.hasDrainOwner());
+    QVERIFY(!list.isDrainOwner(&main));
+    QVERIFY(!list.isDrainOwner(nullptr));          // no owner yet: nobody is it, a null identity least of all
+    QVERIFY(!list.setDrainOwner(nullptr));
+    QVERIFY(!list.hasDrainOwner());
+    QVERIFY(list.setDrainOwner(&main));
+    QVERIFY(list.isDrainOwner(&main));
+    QVERIFY(!list.isDrainOwner(&second));
+    QVERIFY(!list.isDrainOwner(nullptr));
+    QVERIFY(!list.setDrainOwner(&second));         // a second, different owner is refused
+    QVERIFY(list.isDrainOwner(&main));
+    QVERIFY(!list.isDrainOwner(&second));
+    QVERIFY(list.setDrainOwner(&main));            // the same again: still the owner
+    // a new visit, a stop and the end leave the owner as it is
+    list.newVisit();
+    list.stopHanding();
+    list.close();
+    QVERIFY(list.isDrainOwner(&main));
+    QVERIFY(!list.setDrainOwner(&second));
+    QVERIFY(text(list.counts()).find("the main view's drain job named yes") != std::string::npos);
 }
 
 void BuildAheadListTests::testAQueuedPairHoldsItsPipelineAndProgram() {

@@ -123,12 +123,9 @@ void WarmPipelines::run(const RenderContextPointer& renderContext) {
 }
 
 void BuildPipelinesAhead::run(const RenderContextPointer& renderContext, const Inputs& forwardFramebuffer) {
-    if (!_drains) {
-        return;   // not the main view's job
-    }
     gpu::buildahead::List* const list = gpu::buildahead::list();
-    if (!list || !forwardFramebuffer) {
-        return;
+    if (!list || !list->isDrainOwner(static_cast<const QObject*>(renderContext->jobConfig.get())) || !forwardFramebuffer) {
+        return;   // no list; or not the one job the application named (the main view's)
     }
     list->noteDrainSeen();
     size_t max = 0;

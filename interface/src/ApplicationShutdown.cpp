@@ -17,6 +17,7 @@
 #include "make/MakeLink.h"
 #include "Application.h"
 #include "ApplicationConstants.h"
+#include "graphics/GraphicsBackendChoice.h"
 #include <thread>
 #include <QtCore/QThreadPool>
 #include <QProcessEnvironment>
@@ -178,6 +179,10 @@ void Application::cleanupBeforeQuit() {
         // tell the packet receiver we're shutting down, so it can drop packets
         nodeList->getPacketReceiver().setShouldDropPackets(true);
     }
+
+    // pipeline build-ahead's end (GraphicsBackendChoice.h): the ride-in-view timer stopped and deleted, then the
+    // list closed (what it holds is let go), before the entities go and long before the backend and its device
+    graphics::endBuildAhead();
 
     getEntities()->shutdown(); // tell the entities system we're shutting down, so it will stop running scripts
 

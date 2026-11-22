@@ -18,7 +18,8 @@
 //
 //  WHO CALLS WHAT
 //    ask()               any thread (content being made). hasRoom() is read FIRST, before the lock, on every path.
-//    take()              the render thread (the main view's drain job, once a frame at most).
+//    take()              the render thread (the main view's drain job, once a frame at most: the ONE job whose
+//                        identity the application gave to setDrainOwner()).
 //    answer()            the backend's handler of the command, on the thread that executes frames. Nobody else.
 //    refuse()            the drain job, on the render thread, for a handed pair it cannot turn into a command (a
 //                        shape key its plumber does not know). Nobody else. It cannot mark a pair built or found.
@@ -142,6 +143,7 @@ struct Counts {
     bool rideInView { true };
     bool presented { false };
     bool drainSeen { false };         // the main view's drain job ran at least once (false = nothing ever drains)
+    bool drainOwner { false };        // the application named the one job that drains
     bool stopped { false };           // stopHanding() was called (the device was lost)
 };
 
@@ -180,7 +182,15 @@ public:
     static constexpr int64_t NO_ANSWER_LOADING_NS = 250000000LL;
     size_t take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Handed>& out);
     void noteHeldForARide();
-    // the main view's drain job says once that it runs (one atomic read a frame after that)
+    // THE ONE DRAIN. Who may call take() is decided by an identity (an opaque address: the main view's drain job's
+    // config object), given ONCE by the application on the main thread. Every view's task carries a drain job;
+    // each asks isDrainOwner() with its own identity first and only the owner goes on. It is not a property of
+    // anything a script can reach, and it cannot be changed: a second, different owner is refused.
+    // setDrainOwner: true when `owner` (not null) is the owner after the call.
+    bool setDrainOwner(const void* owner);
+    bool isDrainOwner(const void* who) const { return who && _drainOwner.load(std::memory_order_relaxed) == who; }
+    bool hasDrainOwner() const { return _drainOwner.load(std::memory_order_relaxed) != nullptr; }
+    // the owner says once that it runs (one atomic read a frame after that)
     void noteDrainSeen() { if (!_drainSeen.load(std::memory_order_relaxed)) { _drainSeen.store(true, std::memory_order_relaxed); } }
     // For a handed pair the drain cannot turn into a command: the pair is DONE as refused. It keeps its objects and
     // stays known, so an equal pair asked later in this visit is not added and it is never handed again: ONLY
@@ -251,6 +261,7 @@ private:
     std::atomic<bool> _rideInView { true };
     std::atomic<bool> _presented { false };
     std::atomic<bool> _drainSeen { false };
+    std::atomic<const void*> _drainOwner { nullptr };
     std::atomic<bool> _stopped { false };
     Budget _budget;
 };

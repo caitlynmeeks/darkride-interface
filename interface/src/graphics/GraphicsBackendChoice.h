@@ -65,6 +65,23 @@ void backendCouldNotStart();
 // a start-up dialog's own loop runs ends only that loop. Every exit after a loss goes through here. Main thread only.
 void exitAfterLoss();
 
+// Pipeline build-ahead (entry 57; gpu/BuildAhead.h), the application's three lines. Each is one test and a return
+// where the backend does not build ahead (OpenGL): no list, no timer, no line; and an empty function in a build
+// with no Vulkan backend compiled in.
+//
+// startBuildAhead: once, on the main thread, right after the render engine is built. It names the MAIN VIEW's drain
+// job to the list (List::setDrainOwner with the address of the job's config object, found by the job's full path:
+// every view's task carries such a job and only this one may drain) and says so in one line either way; then it starts the "a ride is in view" timer: four times a second
+// the function given is called and its answer stored in the list's flag (the call and one store, no line).
+// worldPresented: the arrival gate, false as well as true (the list's "presented" is the one source of the drain's
+// take size, the budget's rule and the ride rule; a second arrival must put it back to false).
+// endBuildAhead: the end, in this order: the timer is stopped and deleted, THEN the list is closed (every Pipeline
+// it holds is let go). Called by the shutdown before the entities go and long before the backend and its device,
+// and wherever the start-up record is emptied. Safe to call twice and with nothing started.
+void startBuildAhead(bool (*rideInView)());
+void buildAheadWorldPresented(bool presented);
+void endBuildAhead();
+
 }
 
 #endif // hifi_GraphicsBackendChoice_h

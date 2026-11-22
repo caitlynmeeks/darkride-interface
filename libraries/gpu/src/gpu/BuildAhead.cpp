@@ -192,6 +192,15 @@ size_t List::take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Ha
     return handed;
 }
 
+bool List::setDrainOwner(const void* owner) {
+    if (!owner) {
+        return false;
+    }
+    const void* none = nullptr;
+    // the first owner stays: `none` reads the owner there is when the exchange does not happen
+    return _drainOwner.compare_exchange_strong(none, owner) || none == owner;
+}
+
 void List::noteHeldForARide() {
     _heldForARide.fetch_add(1, std::memory_order_relaxed);
 }
@@ -294,6 +303,7 @@ Counts List::counts() const {
     counts.presented = presented();
     counts.drainSeen = _drainSeen.load(std::memory_order_relaxed);
     counts.stopped = stopped();
+    counts.drainOwner = hasDrainOwner();
     return counts;
 }
 
@@ -306,7 +316,8 @@ std::string gpu::buildahead::text(const Counts& c) {
         + ", held with no frame recorded " + n(c.heldNoFrame) + ", for no ticket of the list " + n(c.unknownTickets)
         + "; handed again after no answer " + n(c.handedAgain) + ", drain frames held for a ride " + n(c.heldForARide)
         + ", visits " + n(c.visits) + ", tokens " + n(c.tokens) + ", a ride in view " + (c.rideInView ? "yes" : "no")
-        + ", the world presented " + (c.presented ? "yes" : "no") + ", the main view's drain job ran "
+        + ", the world presented " + (c.presented ? "yes" : "no") + ", the main view's drain job named "
+        + (c.drainOwner ? "yes" : "NO") + " and ran "
         + (c.drainSeen ? "yes" : "NO") + (c.stopped ? ", STOPPED (the device was lost)" : "");
 }
 

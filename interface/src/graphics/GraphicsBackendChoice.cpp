@@ -42,6 +42,8 @@
 #include "VulkanSetting.h"
 
 #include <gpu/BackendChoice.h>
+#include <gpu/BuildAhead.h>
+#include <render/Engine.h>
 #include <plugins/Forward.h>
 #include <display-plugins-vk/VulkanDisplayPlugin.h>
 #include <vk/Loader.h>
@@ -311,6 +313,10 @@ bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {
     gpu::BackendChoice& choice = gpu::backendChoice();
     choice.buildsTextShaders = false;      // no shader is built from text at run time on Vulkan at this step
     choice.secondCameraPictures = false;   // its display path cannot read the second camera's picture back
+    // it builds its drawing pipelines ahead of their first draw: the process's one list exists from here on (the
+    // render tasks, built after this, read the answer; graphics::startBuildAhead marks the job and starts the timer)
+    choice.buildsPipelinesAhead = true;
+    gpu::buildahead::start();
     // the ONE "Graphics backend:" start-up line of a Vulkan run, written only here, after the view really started
     choiceLine() = startedLine();
     qInfo().noquote() << choiceLine();
@@ -327,6 +333,7 @@ DisplayPluginList makeVulkanDisplayPlugins() {
         gpu::BackendChoice& choice = gpu::backendChoice();
         const gpu::BackendChoice given = std::move(choice);   // holds this call's own slot until the return
         choice = gpu::BackendChoice();
+        graphics::endBuildAhead();   // the record is emptied: no list outlives it (none was started on this path)
         choiceLine() = graphics::lines::fellBack(chosenText(), QStringLiteral("its display plug-ins were asked for before the view's start"));
         qWarning().noquote() << choiceLine();
         return getDisplayPlugins();
@@ -400,7 +407,85 @@ QString graphics::lines::fellBack(const QString& chosen, const QString& whatHapp
     return QStringLiteral("Graphics backend: %1; %2: OpenGL").arg(chosen, whatHappened);
 }
 
+// ---- pipeline build-ahead: the application's three lines (GraphicsBackendChoice.h) ----
+// In a build with no Vulkan backend compiled in, each is an empty function: no list can exist there.
+
+#if DARKRIDE_VULKAN_BACKEND
+namespace {
+QTimer* rideInViewTimer = nullptr;   // the main thread's alone
+}
+#endif
+
+void graphics::startBuildAhead(bool (*rideInView)()) {
+#if !DARKRIDE_VULKAN_BACKEND
+    (void)rideInView;
+#else
+    if (!gpu::backendChoice().buildsPipelinesAhead) {
+        return;
+    }
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list || !rideInView || rideInViewTimer) {
+        return;
+    }
+    // THE MAIN VIEW'S MARK. By the job's full path (the second camera's and the mirrors' tasks carry a job of the
+    // same name, never marked), not by a render mode. The deferred branch has no such job: while the main view
+    // draws deferred, nothing is built ahead, and the line says so.
+    static const char* const DRAIN_JOB = "RenderMainView.DeferredForwardSwitch.RenderForwardTask.BuildPipelinesAhead";
+    static const char* const SWITCH_JOB = "RenderMainView.DeferredForwardSwitch";
+    bool marked = false;
+    int branch = -1;
+    if (const auto engine = qApp->getRenderEngine()) {
+        const auto configuration = engine->getConfiguration();
+        if (QObject* const job = configuration->getConfig(QString::fromLatin1(DRAIN_JOB))) {
+            marked = list->setDrainOwner(job);   // the job asks the list with this same address (QObject*)
+        }
+        if (QObject* const methodSwitch = configuration->getConfig(QString::fromLatin1(SWITCH_JOB))) {
+            branch = methodSwitch->property("branch").toInt();
+        }
+    }
+    static const int FORWARD_BRANCH = 1;   // RenderViewTask.cpp: addBranch<RenderForwardTask>("RenderForwardTask", 1, ...)
+    if (!marked) {
+        qWarning().noquote().nospace() << "Graphics backend: build-ahead: the main view's job was NOT FOUND (" << DRAIN_JOB
+                                       << "): nothing will be built ahead; pipelines are made at their first draw";
+    } else if (branch != FORWARD_BRANCH) {
+        qWarning().noquote().nospace() << "Graphics backend: build-ahead: the main view's job is marked, but the main view draws deferred now"
+                                       << " (branch " << branch << "): nothing will be built ahead while it does";
+    } else {
+        qInfo().noquote() << "Graphics backend: build-ahead: the main view's job marked (the main view draws forward now)";
+    }
+    // THE RIDE-IN-VIEW TIMER: the callback is the call and one store
+    rideInViewTimer = new QTimer();
+    rideInViewTimer->setInterval(250);
+    QObject::connect(rideInViewTimer, &QTimer::timeout, rideInViewTimer, [list, rideInView] {
+        list->setRideInView(rideInView());
+    });
+    rideInViewTimer->start();
+#endif
+}
+
+void graphics::buildAheadWorldPresented(bool presented) {
+#if !DARKRIDE_VULKAN_BACKEND
+    (void)presented;
+#else
+    if (gpu::buildahead::List* const list = gpu::buildahead::list()) {
+        list->setPresented(presented);
+    }
+#endif
+}
+
+void graphics::endBuildAhead() {
+#if DARKRIDE_VULKAN_BACKEND
+    if (rideInViewTimer) {
+        rideInViewTimer->stop();
+        delete rideInViewTimer;
+        rideInViewTimer = nullptr;
+    }
+    gpu::buildahead::end();
+#endif
+}
+
 void graphics::backendCouldNotStart() {
+    graphics::endBuildAhead();   // the caller has just emptied the record: no list outlives it
     const QString why = startError().isEmpty() ? QString() : QStringLiteral(" (%1)").arg(startError());
     choiceLine() = graphics::lines::fellBack(chosenText(), QStringLiteral("it could not start for the view%1").arg(why));
     qWarning().noquote() << choiceLine();
