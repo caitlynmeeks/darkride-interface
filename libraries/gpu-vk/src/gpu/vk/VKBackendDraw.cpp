@@ -670,6 +670,7 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
     if (make[1]) {
         const FramebufferPointer& output = _output.framebuffer;
         VKTexture* toRead[MAX_BINDINGS];
+        const Texture* toReadTextures[MAX_BINDINGS];   // the same places: for a pass split's line
         uint32_t toReadCount = 0;
         for (size_t i = 0; i < layout.textures.size(); ++i) {
             const TextureBinding& binding = layout.textures[i];
@@ -731,7 +732,7 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                 // cookie slot, an inactive cascade): those layers get their pass clear now, once, and the view is
                 // read for real; not a stand-in for the whole array for good (performance, 11-21). Only an image
                 // that can be drawn into ever has an unwritten layer here (every other is written whole when made).
-                unwrittenLayer = !clearUnwrittenLayers(*image, image->layersOf(viewTypeOf(binding)));
+                unwrittenLayer = !clearUnwrittenLayers(*image, image->layersOf(viewTypeOf(binding)), texture.get());
             }
             if (fits && !unwrittenLayer) {
                 if (drawnTo) {
@@ -752,6 +753,7 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
             }
             if (info.imageView != VK_NULL_HANDLE) {
                 info.sampler = samplerFor(texture->getSampler().getDesc(), binding.depth);
+                toReadTextures[toReadCount] = texture.get();
                 toRead[toReadCount++] = image;
                 ++_drawStats.realTextures;
             } else {
@@ -795,6 +797,7 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
         for (uint32_t i = 0; i < toReadCount; ++i) {
             if (toRead[i]->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
                 if (_output.rendering) {
+                    sayPassSplit(toReadTextures[i], *toRead[i], "it was not in the read layout");
                     endRendering();
                     ++_drawStats.restartsForTextures;
                     ++_firstContents.passesRestartedForTextures;
@@ -1375,7 +1378,9 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
         }
         if (way == DepthBlitWay::Refused) {
             ++_firstContents.blitsRefused;
-            qWarning() << "VK depth resolve or copy not done: from" << source->getName().c_str() << "to" << destination->getName().c_str();
+            if (_blitRefusalsSaid.again(BLIT_REFUSAL_LINES)) {
+                qWarning() << "VK depth resolve or copy not done: from" << source->getName().c_str() << "to" << destination->getName().c_str();
+            }
             return false;
         }
         if (way == DepthBlitWay::Copy) {
@@ -1383,7 +1388,9 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
             const uint32_t fromLayer = source->getDepthStencilBufferSubresource(), intoLayer = destination->getDepthStencilBufferSubresource();
             if (fromLayer >= from->layers || intoLayer >= into->layers) {
                 ++_firstContents.blitsRefused;
-                qWarning() << "VK depth copy not done (no such layer): from" << source->getName().c_str() << "to" << destination->getName().c_str();
+                if (_blitRefusalsSaid.again(BLIT_REFUSAL_LINES)) {
+                    qWarning() << "VK depth copy not done (no such layer): from" << source->getName().c_str() << "to" << destination->getName().c_str();
+                }
                 return false;
             }
             endRendering();
@@ -1413,6 +1420,9 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
             region.extent = { (uint32_t)(fromRect.z - fromRect.x), (uint32_t)(fromRect.w - fromRect.y), 1 };
             vkCmdCopyImage(_commands, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, into->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
             ++_firstContents.depthCopies;
+            if (atlasOf(*destination) == ShadowAtlas::Working) {
+                _firstContents.layeredTilesRedrawn.add();   // a light's tile starts again from its static tile
+            }
             _firstContents.depthCopyTexels += (uint64_t)region.extent.width * region.extent.height;
             if (wholeLayer) {
                 into->written.mark(intoLayer);
@@ -1432,7 +1442,9 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
         if (fromView == VK_NULL_HANDLE || intoView == VK_NULL_HANDLE) {
             ++_firstContents.marksWithheldNoView;
             ++_firstContents.blitsRefused;
-            qWarning() << "VK depth resolve not done (a view could not be made): from" << source->getName().c_str() << "to" << destination->getName().c_str();
+            if (_blitRefusalsSaid.again(BLIT_REFUSAL_LINES)) {
+                qWarning() << "VK depth resolve not done (a view could not be made): from" << source->getName().c_str() << "to" << destination->getName().c_str();
+            }
             return false;
         }
         endRendering();
@@ -1469,8 +1481,10 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     if (!source || !destination || source->isSwapchain() || destination->isSwapchain() || !source->getRenderBuffer(0)
         || !destination->getRenderBuffer(0)) {
         ++_firstContents.blitsRefused;
-        qWarning() << "VK blit not done: from" << (source ? source->getName().c_str() : "(none)") << "to"
-            << (destination ? destination->getName().c_str() : "(none)") << ": a window's own image, or no colour on one side";
+        if (_blitRefusalsSaid.again(BLIT_REFUSAL_LINES)) {
+            qWarning() << "VK blit not done: from" << (source ? source->getName().c_str() : "(none)") << "to"
+                << (destination ? destination->getName().c_str() : "(none)") << ": a window's own image, or no colour on one side";
+        }
         return false;
     }
     VKTexture* sourceImage = VKTexture::imageOf(*source->getRenderBuffer(0));
@@ -1481,8 +1495,10 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
     }
     if (!sourceImage || !destinationImage || sourceImage == destinationImage || sourceImage->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
         ++_firstContents.blitsRefused;
-        qWarning() << "VK blit not done: from" << source->getName().c_str() << "to" << destination->getName().c_str()
-            << ": the source was never drawn to, or both sides are one image";
+        if (_blitRefusalsSaid.again(BLIT_REFUSAL_LINES)) {
+            qWarning() << "VK blit not done: from" << source->getName().c_str() << "to" << destination->getName().c_str()
+                << ": the source was never drawn to, or both sides are one image";
+        }
         return false;
     }
     endRendering();
@@ -1510,8 +1526,10 @@ bool VKBackend::do_blit(const Batch& batch, size_t paramOffset) {
         const bool sameSize = (fromRect.z - fromRect.x) == (toRect.z - toRect.x) && (fromRect.w - fromRect.y) == (toRect.w - toRect.y);
         if (!sameSize || sourceImage->format != destinationImage->format || destinationImage->samples != VK_SAMPLE_COUNT_1_BIT) {
             ++_firstContents.blitsRefused;
-            qWarning() << "VK blit not done: a resolve between formats" << (int)sourceImage->format << (int)destinationImage->format
-                << "or sizes" << (fromRect.z - fromRect.x) << (toRect.z - toRect.x);
+            if (_blitRefusalsSaid.again(BLIT_REFUSAL_LINES)) {
+                qWarning() << "VK blit not done: a resolve between formats" << (int)sourceImage->format << (int)destinationImage->format
+                    << "or sizes" << (fromRect.z - fromRect.x) << (toRect.z - toRect.x);
+            }
             return false;
         }
         VkImageResolve region {};
@@ -1565,7 +1583,7 @@ bool VKBackend::do_generateTextureMips(const Batch& batch, size_t paramOffset) {
         // now, so the levels of the layers that WERE drawn can be filled; refused only when that could not be done
         // (a pass's clear on load a layer, once a layer: the clear sets its mark; never a clear command)
         const uint64_t atSampleBefore = _firstContents.firstClearsAtSample;
-        const bool cleared = image->layout != VK_IMAGE_LAYOUT_UNDEFINED && clearUnwrittenLayers(*image, image->layers);
+        const bool cleared = image->layout != VK_IMAGE_LAYOUT_UNDEFINED && clearUnwrittenLayers(*image, image->layers, texture.get());
         _firstContents.firstClearsForMips += _firstContents.firstClearsAtSample - atSampleBefore;
         _firstContents.firstClearsAtSample = atSampleBefore;
         if (!cleared) {

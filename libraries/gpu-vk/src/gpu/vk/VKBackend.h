@@ -20,6 +20,7 @@
 #include <vk/Context.h>
 
 #include "VKPipeline.h"
+#include "VKWritten.h"
 
 #include <map>
 #include <memory>
@@ -168,6 +169,12 @@ public:
         // layer given its clear at its first sample, while a pass was open): each one splits a pass in two. Since the
         // start; DrawStats::restartsForTextures is the same count for one frame.
         uint64_t passesRestartedForTextures { 0 };
+        // passes begun on the lights' two shadow atlases (ShadowAtlas, VKWritten.h): the working one and its static
+        // twin. A pass ended and begun again (the count above) is two. Not the once-ever first-contents clear of a layer.
+        uint64_t shadowAtlasPasses { 0 }, shadowStaticAtlasPasses { 0 };
+        // depth copies whose destination is the working shadow atlas = light tiles redrawn starting from their
+        // static tile ("layered"), and the most in one frame
+        CountWithMostAFrame layeredTilesRedrawn;
         std::vector<std::string> standInNames;   // the first 8 textures fed a stand-in by their layers, file name alone
     };
     const FirstContents& getFirstContents() const { return _firstContents; }
@@ -292,7 +299,20 @@ private:
     void clearWholeLayer(VKTexture& target, uint32_t layer);
     // the unwritten ones of a target's first 'count' layers each get clearWholeLayer (outside any pass: an open one
     // is ended); true when all 'count' are written after it
-    bool clearUnwrittenLayers(VKTexture& target, uint32_t count);
+    // 'named': the texture the image is of, for the pass split's line (may be null)
+    bool clearUnwrittenLayers(VKTexture& target, uint32_t count, const Texture* named);
+    // which shadow atlas a framebuffer is: its name is read once for a framebuffer object, the answer kept on it
+    ShadowAtlas atlasOf(const Framebuffer& framebuffer);
+    // One line for each of the first PASS_SPLIT_LINES passes ended and begun again so a texture could be read
+    // (passesRestartedForTextures counts them all): the texture, the target being drawn to, the program, the wall
+    // clock. Called where the split is made, before the pass is ended.
+    void sayPassSplit(const Texture* texture, const VKTexture& image, const char* why);
+    static const uint32_t PASS_SPLIT_LINES = 8;
+    SaidAtMost _passSplitsSaid;
+    // the 'not done' warnings of do_blit: the first BLIT_REFUSAL_LINES in the process are said, every one is counted
+    // (blitsRefused): a world that asks for a refused blit every frame cannot fill the log (security, 11-22)
+    static const uint32_t BLIT_REFUSAL_LINES = 8;
+    SaidAtMost _blitRefusalsSaid;
     void endRendering();
     // The ONE reading of the current target's picture formats (its colours, how many, its depth, its samples), kept
     // in _output while formatsKnown. A draw's pipeline key and beginRendering both take them from here and from

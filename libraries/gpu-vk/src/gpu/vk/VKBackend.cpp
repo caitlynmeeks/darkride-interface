@@ -129,6 +129,7 @@ void VKBackend::beginFrame(VkCommandBuffer commands, bool newFrame) {
     // drawn last again destroys nothing here (the display path says which it is).
     if (newFrame) {
         _pipelines->frameStart();
+        _firstContents.layeredTilesRedrawn.newFrame();
     }
     _commands = commands;
     _output = Output();
@@ -290,7 +291,50 @@ void VKBackend::clearWholeLayer(VKTexture& target, uint32_t layer) {
     target.written.mark(layer);
 }
 
-bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count) {
+namespace {
+// what the backend keeps on a framebuffer object: which shadow atlas it is (read from its name once)
+struct FramebufferNote : gpu::GPUObject {
+    explicit FramebufferNote(ShadowAtlas atlas) : atlas(atlas) {}
+    const ShadowAtlas atlas;
+};
+}
+
+// The name is compared where the backend first meets the framebuffer OBJECT (a framebuffer is named when it is made,
+// Framebuffer::create); every later ask reads the note. A place that holds something that is not ours (another
+// backend's object) is left alone and answers None. The recording thread's only.
+ShadowAtlas VKBackend::atlasOf(const Framebuffer& framebuffer) {
+    GPUObject* const held = Backend::getGPUObject<GPUObject>(framebuffer);
+    if (!held) {
+        FramebufferNote* const made = new FramebufferNote(shadowAtlasOf(framebuffer.getName()));
+        Backend::setGPUObject(framebuffer, made);
+        return made->atlas;
+    }
+    const FramebufferNote* const mine = dynamic_cast<const FramebufferNote*>(held);
+    return mine ? mine->atlas : ShadowAtlas::None;
+}
+
+void VKBackend::sayPassSplit(const Texture* texture, const VKTexture& image, const char* why) {
+    if (!_passSplitsSaid.again(PASS_SPLIT_LINES)) {
+        return;   // (one compare at every later split; no string is built)
+    }
+    std::string program = "no program set";
+    if (_pipeline.pipeline && _pipeline.pipeline->getProgram()) {
+        const auto& shaders = _pipeline.pipeline->getProgram()->getShaders();
+        program = (shaders.size() > 0 && shaders[0] ? shaders[0]->getSource().name : std::string("?")) + " + "
+            + (shaders.size() > 1 && shaders[1] ? shaders[1]->getSource().name : std::string("?"));
+    }
+    // the wall clock as the late-pipeline line's (VKPipeline.cpp, sayLate): milliseconds since 1970
+    const long long wallMs = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    // (a target's texture has no file name: its size, layers and format say which it is; no address in the line)
+    vkutil::logLine("pass split, line %u of at most %u, at wall clock %lld ms: a pass on \"%.96s\" was ended and begun again so that texture "
+                    "\"%.60s\" (%u x %u, %u layers, format %d) could be read (%s); program %.200s",
+                    _passSplitsSaid.said, PASS_SPLIT_LINES, wallMs, _output.framebuffer ? _output.framebuffer->getName().c_str() : "(none)",
+                    texture ? fileNameOnly(texture->source()).c_str() : "(not named)", image.extent.width, image.extent.height, image.layers,
+                    (int)image.format, why, program.c_str());
+}
+
+bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count, const Texture* named) {
     if (count == 0 || count > target.layers) {
         return false;
     }
@@ -329,6 +373,7 @@ bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count) {
         return false;
     }
     if (_output.rendering) {
+        sayPassSplit(named, target, "a layer of it got its first clear");
         endRendering();
         ++_drawStats.restartsForTextures;
         ++_firstContents.passesRestartedForTextures;
@@ -336,8 +381,12 @@ bool VKBackend::clearUnwrittenLayers(VKTexture& target, uint32_t count) {
     target.toLayout(_commands, (target.aspect & VK_IMAGE_ASPECT_COLOR_BIT) ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
                                                                            : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     for (uint32_t layer = 0; layer < count; ++layer) {
+        // 'written' first: a written layer past the 64 kept answers is not asked for its view again (performance, 11-22)
+        if (target.written.written(layer)) {
+            continue;
+        }
         const bool made = layer < 64 ? (viewMade >> layer) & 1u : target.layerView(layer) != VK_NULL_HANDLE;
-        if (!target.written.written(layer) && made) {
+        if (made) {
             clearWholeLayer(target, layer);   // zeros in every aspect; marks the layer
             if (target.written.written(layer)) {
                 ++_firstContents.firstClearsAtSample;   // counted only when the clear was recorded
@@ -488,6 +537,12 @@ bool VKBackend::beginRendering(const Clear& clear) {
     info.pDepthAttachment = hasDepth ? &depth : nullptr;
     info.pStencilAttachment = hasStencil ? &stencil : nullptr;
     _context->beginRendering(_commands, &info);
+    // (one read of the framebuffer object's note a pass; the name is compared once an object: atlasOf)
+    switch (atlasOf(*framebuffer)) {
+        case ShadowAtlas::Working: ++_firstContents.shadowAtlasPasses; break;
+        case ShadowAtlas::Static: ++_firstContents.shadowStaticAtlasPasses; break;
+        case ShadowAtlas::None: break;
+    }
     if (_logTargets) {
         const TexturePointer& first = framebuffer->getRenderBuffer(0);
         const TexturePointer& depthTexture = framebuffer->getDepthStencilBuffer();

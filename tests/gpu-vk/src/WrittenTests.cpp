@@ -422,3 +422,75 @@ void WrittenTests::testADepthBlitIsRefusedForFormatsSamplesAndStencil() {
     // a sample count of 0 is no image
     QVERIFY(depthBlitWay(side(0, 512, 512, 0, 0, 512, 512), one, true, true, false) == DepthBlitWay::Refused);
 }
+
+void WrittenTests::testTheTwoShadowAtlasesAreToldByTheirExactNames() {
+    QVERIFY(shadowAtlasOf("Local shadow atlas") == ShadowAtlas::Working);
+    QVERIFY(shadowAtlasOf("Local shadow static atlas") == ShadowAtlas::Static);
+    // exact names only: no prefix, no other case, no other framebuffer of the shadow code
+    QVERIFY(shadowAtlasOf("") == ShadowAtlas::None);
+    QVERIFY(shadowAtlasOf("Local shadow atlas ") == ShadowAtlas::None);
+    QVERIFY(shadowAtlasOf("local shadow atlas") == ShadowAtlas::None);
+    QVERIFY(shadowAtlasOf("Local shadow") == ShadowAtlas::None);
+    QVERIFY(shadowAtlasOf("Light cookie") == ShadowAtlas::None);
+    QVERIFY(shadowAtlasOf("Shadowmap Cascade 0") == ShadowAtlas::None);
+}
+
+void WrittenTests::testTheAtlasNamesAreTheOnesRenderUtilsMakes() {
+    // the names are render-utils' own (no file of it changes for the count): if one is renamed there, this row fails
+    QDir root(QCoreApplication::applicationDirPath());
+    bool there = false;
+    for (int up = 0; up < 10 && !there; ++up) {
+        there = root.exists("libraries/render-utils/src/RenderLocalShadowTask.cpp") && root.exists("tests/gpu-vk/src/WrittenTests.cpp");
+        if (!there && !root.cdUp()) {
+            break;
+        }
+    }
+    if (!there) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    QFile file(root.filePath("libraries/render-utils/src/RenderLocalShadowTask.cpp"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray text = file.readAll();
+    QCOMPARE(text.count("Framebuffer::create(\"Local shadow atlas\")"), 1);
+    QCOMPARE(text.count("Framebuffer::create(\"Local shadow static atlas\")"), 1);
+    // and the tile's start from its static tile is a blit from the static framebuffer to the working one
+    QVERIFY(text.contains("batch.blit(_staticFramebuffer, rect, _framebuffer, rect)"));
+}
+
+void WrittenTests::testACountKeepsItsMostInOneFrame() {
+    CountWithMostAFrame count;
+    QCOMPARE(count.total, uint64_t(0));
+    QCOMPARE(count.mostAFrame, 0u);
+    count.newFrame();
+    count.add(); count.add(); count.add();
+    QCOMPARE(count.mostAFrame, 3u);
+    count.newFrame();          // a frame with fewer: the most stays
+    count.add();
+    QCOMPARE(count.mostAFrame, 3u);
+    QCOMPARE(count.total, uint64_t(4));
+    count.newFrame();          // a frame with none
+    count.newFrame();
+    for (int i = 0; i < 7; ++i) {
+        count.add();
+    }
+    QCOMPARE(count.mostAFrame, 7u);
+    QCOMPARE(count.total, uint64_t(11));
+    // adds before any newFrame (a tool that never begins a new frame) count as one frame
+    CountWithMostAFrame tool;
+    tool.add(); tool.add();
+    QCOMPARE(tool.mostAFrame, 2u);
+}
+
+void WrittenTests::testALineIsSaidAtMostSoManyTimes() {
+    SaidAtMost lines;
+    int said = 0;
+    for (int i = 0; i < 1000; ++i) {
+        said += lines.again(8) ? 1 : 0;
+    }
+    QCOMPARE(said, 8);
+    QCOMPARE(lines.said, 8u);   // the count stops at the cap: it cannot wrap however often it is asked
+    SaidAtMost never;
+    QVERIFY(!never.again(0));
+    QCOMPARE(never.said, 0u);
+}
+

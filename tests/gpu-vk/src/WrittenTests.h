@@ -50,6 +50,11 @@ private slots:
     void testADepthBlitFromOneSampleIsACopyOfTheRectangle();
     void testADepthCopyCannotScaleTurnOverOrLeaveItsImage();
     void testADepthBlitIsRefusedForFormatsSamplesAndStencil();
+    // seam commit 24 (11-22): the two shadow atlases by name, the count with its most in one frame, the capped lines
+    void testTheTwoShadowAtlasesAreToldByTheirExactNames();
+    void testTheAtlasNamesAreTheOnesRenderUtilsMakes();
+    void testACountKeepsItsMostInOneFrame();
+    void testALineIsSaidAtMostSoManyTimes();
 };
 
 #endif // hifi_WrittenTests_h

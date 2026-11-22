@@ -18,6 +18,7 @@
 #define hifi_gpu_vk_VKWritten_h
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace gpu { namespace vk {
@@ -245,6 +246,44 @@ inline bool regionCoversLayer(int32_t x0, int32_t y0, int32_t x1, int32_t y1, ui
     const int32_t bottom = y0 < y1 ? y0 : y1, top = y0 < y1 ? y1 : y0;
     return left <= 0 && bottom <= 0 && right >= (int32_t)width && top >= (int32_t)height;
 }
+
+// Which of the lights' two shadow atlases a framebuffer draws to, from the name render-utils makes it with
+// (RenderLocalShadowTask.cpp: "Local shadow atlas", the one the lighting reads, and "Local shadow static atlas", its
+// twin that holds the things that do not move). Asked ONCE for each framebuffer object, where the backend first meets
+// it (VKBackend::atlasOf keeps the answer on the object); never at a pass's begin. For counting only: nothing is
+// drawn differently for the answer. tests/gpu-vk reads the two names out of render-utils' source.
+enum class ShadowAtlas : uint8_t { None, Working, Static };
+inline ShadowAtlas shadowAtlasOf(const std::string& framebufferName) {
+    return framebufferName == "Local shadow atlas" ? ShadowAtlas::Working
+        : framebufferName == "Local shadow static atlas" ? ShadowAtlas::Static : ShadowAtlas::None;
+}
+
+// A count that is also wanted as 'the most in one frame': add() at each event, newFrame() where a new frame's
+// recording begins. (A frame recorded in several command buffers is one frame: only a NEW frame begins the count.)
+struct CountWithMostAFrame {
+    uint64_t total { 0 };
+    uint32_t inFrame { 0 }, mostAFrame { 0 };
+    void add() {
+        ++total;
+        if (++inFrame > mostAFrame) {
+            mostAFrame = inFrame;
+        }
+    }
+    void newFrame() { inFrame = 0; }
+};
+
+// Lines that may be said only so many times in a process (a world that keeps causing them cannot fill a log; the
+// count beside them goes on): true for the first 'most' asks.
+struct SaidAtMost {
+    uint32_t said { 0 };
+    bool again(uint32_t most) {
+        if (said >= most) {
+            return false;
+        }
+        ++said;
+        return true;
+    }
+};
 
 // A blit of DEPTH between two depth-only framebuffers (Batch::blit): which way it is carried out, from plain values.
 //   Resolve   the source has several samples a texel: a pass over the source that names the destination as its
