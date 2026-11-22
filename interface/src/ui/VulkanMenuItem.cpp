@@ -16,6 +16,8 @@
 #include <QAction>   // Qt 6 keeps it in QtGui, Qt 5 in QtWidgets
 #include <QtWidgets/QMenu>
 
+#include <AudioScriptingInterface.h>
+#include <DependencyManager.h>
 #include <ui/Menu.h>
 
 #include "Application.h"
@@ -54,6 +56,15 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
     // one line a test can wait on (debug: the client's log keeps it). The title is one of VulkanNoticeText's own
     // fixed titles; no detail and no name is written.
     qCDebug(interfaceapp).noquote() << "Vulkan notice: dialog shown:" << dialog.title;
+}
+
+// Whether the person has muted the microphone. The app registers its audio scripting object under the base class's
+// name (ApplicationStartup: set<AudioScriptingInterface, scripting::Audio>), so it is asked for by that name and
+// cast; asked for as scripting::Audio there is none. With no such object (never so once the app has started) only
+// the loss's own mute is known.
+static bool mutedByChoice() {
+    const auto audio = qSharedPointerDynamicCast<scripting::Audio>(DependencyManager::get<AudioScriptingInterface>());
+    return audio && audio->isMuted();
 }
 
 void addItem(QAction* action) {
@@ -105,8 +116,7 @@ void listenTo(graphics::VulkanNotices* notices) {
             // the unsaved scripts are read now, as the dialog is made; the terrain still waiting is saved first, as
             // at any quit
             // muted by the person's own choice, or for this run by the loss's handler (which leaves that choice alone)
-            const bool muted = DependencyManager::get<scripting::Audio>()->isMuted()
-                || graphics::vulkanNotices()->microphoneMutedForThisRun();
+            const bool muted = mutedByChoice() || graphics::vulkanNotices()->microphoneMutedForThisRun();
             showDialog(vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(dialog, muted),
                                                         quitcheck::unsavedScriptNames()), details,
                        []() { quitcheck::closeAfterSaving(graphics::exitAfterLoss); });
