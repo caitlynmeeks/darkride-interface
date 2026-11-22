@@ -42,11 +42,16 @@
 //  `keptOverVisits` that is still waiting or handed, NOT built, at newVisit() goes into the new visit's waiting
 //  table instead of being let go. Why: its asker lives on over the world change (the client's own content) and
 //  asks only when its key changes, so nothing would ask the pair again and it would be built at its first draw.
-//  Its bounds: at most MAX_KEPT_OVER_A_VISIT (24) pairs a world change, the first asked first, the rest let go as
+//  Its bounds: at most MAX_KEPT_OVER_A_VISIT (48) pairs a world change, the first asked first, the rest let go as
 //  any pair (one log line for that world change); and a pair is carried over ONE world change at most: one that is
-//  still not done at the next newVisit() is let go, unless an equal marked ask came in between. A done pair is
-//  never carried (its pipeline is kept by the backend with its program). So at most 24 more pipelines and formats
-//  outlive their content, for one visit more.
+//  still not done at the next newVisit() is let go (one log line for that world change, with the count), unless an
+//  equal marked ask came in between. A done pair is never carried (its pipeline is kept by the backend with its
+//  program). So at most 48 more pipelines and formats outlive their content, for one visit more.
+//  A WORLD CHANGE WITH NO DRAIN FRAME SINCE THE LAST ONE SPENDS NO CARRY (entry 57 commit 11): if take() was not
+//  called between two newVisit() calls, no pair had a chance to be built in that visit, so a marked pair that is
+//  not done goes over the second change as it came, carried before or not; the cap still holds. Why: the
+//  application's start-up is two world changes before the first world, a refused move is two in a row, and the
+//  own avatar asks before either. After any visit in which a drain frame ran, the rule above is unchanged.
 //
 //  THE END. close() is called by a named line of the application's shutdown, before the backend and its device go,
 //  and wherever the start-up record is emptied. It lets go of every held object and refuses every later ask. The
@@ -72,11 +77,12 @@ namespace gpu { namespace buildahead {
 static const uint32_t CHANNELS = 16;              // = Batch::BUILD_AHEAD_CHANNELS (a static_assert in the .cpp)
 static const uint32_t MAX_PAIRS_A_VISIT = 256;    // pairs added in one world visit; past it asks are refused
 // Marked pairs carried into the next visit at one world change (see the top, "the one thing that outlives a
-// visit"). Sized to the client's own content, the only content that may set the mark: the own avatar's forward
-// opaque, forward translucent and shadow pairs, each plain and fading (6), for two kinds of material (12); the
-// plain model's fixed trio (3); and nine to spare for the interface's own overlay models of another layout.
-// They count in the new visit's "added", so they are inside its 256, never beside them.
-static const uint32_t MAX_KEPT_OVER_A_VISIT = 24;
+// visit"). Sized to the client's own content, the only content that may set the mark. MEASURED 11-22 (one Mac
+// start of 016f853e64 on the stock avatar): 26 marked pairs stood unbuilt at the start-up's first world change
+// (the own avatar's and the plain model's fixed trio), two more than the 24 this was first set to. 48 leaves the
+// stock avatar most of its size again to spare; an avatar with many more kinds of material reaches it, and the
+// cap's log line says so. They count in the new visit's "added", so they are inside its 256, never beside them.
+static const uint32_t MAX_KEPT_OVER_A_VISIT = 48;
 static const size_t TAKE_WHILE_LOADING = 16;      // pairs the drain hands in a frame behind the loading screen
 static const size_t TAKE_WHEN_PRESENTED = 1;      // and in a frame of a presented world (only with a token)
 
@@ -176,6 +182,7 @@ struct Counts {
     uint32_t carriedOver { 0 };       // marked pairs carried into THIS visit, not built, from the visit before
     uint64_t carriedOverEver { 0 };   // and since the start
     uint64_t pastTheKeptCap { 0 };    // marked pairs let go at a world change: MAX_KEPT_OVER_A_VISIT were carried already
+    uint64_t letGoAfterACarry { 0 };  // marked pairs let go at a world change: carried once already, still not done
     uint64_t twinsAsked { 0 };        // translucent twins of own content's opaque pairs that were added (since the start)
     uint32_t tokens { 0 };
     bool rideInView { true };
@@ -284,7 +291,8 @@ public:
 
     // ---- the main thread ----
     // A new world visit: every pair is let go (waiting, handed and done) and the visit's count starts again,
-    // EXCEPT up to MAX_KEPT_OVER_A_VISIT marked pairs that were not done and not carried before: they wait in the
+    // EXCEPT up to MAX_KEPT_OVER_A_VISIT marked pairs that were not done and not carried before (or carried
+    // before, if no drain frame ran since the last world change: the header's top): they wait in the
     // new visit, the handed ones first (they were asked first), counted in its "added" and so in an arrival
     // hold's target. A handed one's ticket dies with the old visit: a late answer for it changes nothing. A
     // stopped list carries nothing. A few moves under the lock, once a world change; nothing a frame.
@@ -318,6 +326,7 @@ private:
     std::vector<Pair> _done;
     uint64_t _nextTicket { 1 };
     uint64_t _lastDrainFrameRan { 0 };   // the newest drain frame an answer came for
+    bool _tookThisVisit { false };       // take() was called since the last newVisit() (under the lock, both)
     uint32_t _added { 0 };
     Counts _counts;
     std::atomic<bool> _room { true };

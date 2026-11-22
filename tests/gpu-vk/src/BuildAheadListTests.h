@@ -48,6 +48,7 @@ private slots:
     void testAKindSeenStaysSeenOverANewVisitUntilTheEnd();
     void testAWorldChangeCarriesOnlyMarkedPairsThatAreNotDone();
     void testACarriedPairRidesOneWorldChangeUnlessAskedAgain();
+    void testAWorldChangeWithNoDrainFrameSinceTheLastSpendsNoCarry();
     void testOneMoreMarkedPairThanTheCapKeepsTheCapInsideTheVisitsCount();
     void testAnEqualMarkedAskMarksThePairTheListHolds();
     void testTheHoldsTargetIncludesCarriedPairs();
