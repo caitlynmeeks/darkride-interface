@@ -538,6 +538,48 @@ void EntityTree::warnTooBigToStream(const EntityItem& probe, const EntityPropert
     }
 }
 
+namespace {
+// who sent an edit, in words: the world's own servers' edits come from our code, an app's from anyone's
+QString senderInWords(const SharedNodePointer& senderNode) {
+    if (!senderNode) {
+        return "this server";
+    }
+    switch (senderNode->getType()) {
+        case NodeType::PhysicsServer:
+            return "the world's physics server (ours) " + senderNode->getUUID().toString();
+        case NodeType::EntityScriptServer:
+            return "the world's script server (ours) " + senderNode->getUUID().toString();
+        case NodeType::Agent:
+            return "an app or agent " + senderNode->getUUID().toString();
+        default:
+            return QString("a node of type %1 ").arg(QChar::fromLatin1((char)senderNode->getType()))
+                   + senderNode->getUUID().toString();
+    }
+}
+}
+
+void EntityTree::countRefusedEdit(const SharedNodePointer& senderNode, bool notFinite) {
+    _refusedEdits++;
+    _refusedEditsUnlogged++;
+    if (notFinite) {
+        _notFiniteEdits++;
+        _notFiniteEditsUnlogged++;
+    }
+    const quint64 LINE_EVERY = 60 * USECS_PER_SECOND;
+    const quint64 now = usecTimestampNow();
+    if (_refusedEditsLoggedAt == 0 || now - _refusedEditsLoggedAt >= LINE_EVERY) {
+        qCInfo(entities).noquote() << QString("%1 edit(s) refused as they were read since the last such line (%2 with a "
+                                              "number that isn't finite, %3 running past their end), the last from %4; "
+                                              "%5 so far")
+                                          .arg(_refusedEditsUnlogged).arg(_notFiniteEditsUnlogged)
+                                          .arg(_refusedEditsUnlogged - _notFiniteEditsUnlogged)
+                                          .arg(senderInWords(senderNode)).arg((uint64_t)_refusedEdits);
+        _refusedEditsUnlogged = 0;
+        _notFiniteEditsUnlogged = 0;
+        _refusedEditsLoggedAt = now;
+    }
+}
+
 std::atomic<uint64_t> EntityTree::_editsStampedAhead { 0 };
 std::atomic<uint64_t> EntityTree::_largestStampLeadUsec { 0 };
 std::atomic<uint64_t> EntityTree::_sendBacksSkipped { 0 };
@@ -2043,9 +2085,17 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
             } else {
                 validEditPacket = EntityItemProperties::decodeEntityEditPacket(editData, maxLength, processedBytes, entityItemID, properties);
                 if (!validEditPacket) {
-                    // an edit that can't be read ends its packet: where a next edit would begin isn't known (the
-                    // reader stopped inside this one), so the bytes after it are never read as an edit of their own
-                    processedBytes = maxLength;
+                    if (EntityItemProperties::lastEditReadWholeButNotFinite()) {
+                        // a number that isn't finite: the reader went on to the edit's end and applied nothing of
+                        // it, so this edit alone is refused and the next one in the packet is read (processedBytes
+                        // is this edit's own length)
+                        countRefusedEdit(senderNode, true);
+                    } else {
+                        // an edit that can't be read ends its packet: where a next edit would begin isn't known (the
+                        // reader stopped inside this one), so the bytes after it are never read as an edit of their own
+                        processedBytes = maxLength;
+                        countRefusedEdit(senderNode, false);
+                    }
                 }
             }
 

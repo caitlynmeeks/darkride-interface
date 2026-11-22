@@ -442,7 +442,18 @@ public:
     static uint64_t editsStampedAhead() { return _editsStampedAhead; }
     static uint64_t largestStampLeadUsec() { return _largestStampLeadUsec; }
     static uint64_t sendBacksSkipped() { return _sendBacksSkipped; }
+    // edits refused as they were read since start: all of them, and those for a number that isn't finite (the others
+    // ran past their edit's end)
+    uint64_t refusedEditsCount() const { return _refusedEdits; }
+    uint64_t notFiniteEditsCount() const { return _notFiniteEdits; }
 private:
+    // counted, with a line at most once a minute naming the last sender (the caller holds the tree's write lock)
+    void countRefusedEdit(const SharedNodePointer& senderNode, bool notFinite);
+    std::atomic<uint64_t> _refusedEdits { 0 };
+    std::atomic<uint64_t> _notFiniteEdits { 0 };
+    uint64_t _refusedEditsUnlogged { 0 };
+    uint64_t _notFiniteEditsUnlogged { 0 };
+    quint64 _refusedEditsLoggedAt { 0 };
     static std::atomic<uint64_t> _editsStampedAhead;
     static std::atomic<uint64_t> _largestStampLeadUsec;
     static std::atomic<uint64_t> _sendBacksSkipped;

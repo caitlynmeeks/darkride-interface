@@ -24,10 +24,71 @@
 #ifndef hifi_EntityItemPropertiesMacros_h
 #define hifi_EntityItemPropertiesMacros_h
 
+#include <cmath>
+
+#include <QVector>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include <QRect>
+#include <QString>
+#include <QUuid>
+#include <type_traits>
+
+#include <AACube.h>
+
 #include "EntityItemID.h"
 #include <PlainScriptValue.h>
 #include <PlainScriptValueConversions.h>
 #include <RegisteredMetaTypes.h>
+
+// The edit decoders below take only finite numbers: an edit holding a NaN or an infinity in any float, vector,
+// rotation, cube or list of them is refused, from every sender (the entity server never stores one). The decoder
+// reads such an edit to its end and applies nothing of it (EntityItemProperties::noteNotFiniteInEdit), so the edit is
+// refused alone and the next edit in its packet is read.
+// The types with no float in them are named, so a type holding one that a read macro starts using fails to compile
+// here instead of passing unchecked: integers, enums and the types below.
+template <typename T>
+inline typename std::enable_if<std::is_integral<T>::value || std::is_enum<T>::value, bool>::type
+isFiniteEditValue(const T&) {
+    return true;
+}
+inline bool isFiniteEditValue(const QString&) { return true; }
+inline bool isFiniteEditValue(const QUuid&) { return true; }
+inline bool isFiniteEditValue(const QRect&) { return true; }
+inline bool isFiniteEditValue(const glm::u8vec3&) { return true; }
+// a byte array on purpose: an edit's byte arrays are the simulation owner (an id and a priority), an entity's action
+// data and a line's packed normals and colours, each read by its own decoder afterwards
+inline bool isFiniteEditValue(const QByteArray&) { return true; }
+inline bool isFiniteEditValue(float v) { return std::isfinite(v); }
+inline bool isFiniteEditValue(double v) { return std::isfinite(v); }
+inline bool isFiniteEditValue(const glm::vec2& v) { return std::isfinite(v.x) && std::isfinite(v.y); }
+inline bool isFiniteEditValue(const glm::vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+inline bool isFiniteEditValue(const glm::quat& q) {
+    return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w);
+}
+inline bool isFiniteEditValue(const AACube& cube) {
+    return isFiniteEditValue(cube.getCorner()) && std::isfinite(cube.getScale());
+}
+template <typename T> inline bool isFiniteEditValue(const QVector<T>& values) {
+    for (const T& value : values) {
+        if (!isFiniteEditValue(value)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The one named exception (READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET, used only for the particle effect's start
+// and finish colour, alpha, radius and spin): NaN there means "not set, use the middle value"
+// (ParticleEffectEntityItem.h's UNINITIALIZED), and the entity tests for it rather than computing with it
+// (ParticleEffectEntityItem.cpp's setters and getParticleProperties). An infinity is still refused.
+inline bool isFiniteOrUnsetEditValue(float v) { return !std::isinf(v); }
+inline bool isFiniteOrUnsetEditValue(const glm::vec3& v) {
+    return !std::isinf(v.x) && !std::isinf(v.y) && !std::isinf(v.z);
+}
 
 #define APPEND_ENTITY_PROPERTY(P,V) \
         if (requestedProperties.getHasProperty(P)) {                \
@@ -127,7 +188,8 @@
 
 // The property groups' edit decoders (decodeFromEditPacket, with bytesToRead the whole edit's length, processedBytes
 // the bytes before the group and bytesRead the group's own in scope): a field that claims more bytes than the edit
-// has left refuses the edit whole.
+// has left refuses the edit and ends its packet; a field holding a number that isn't finite (isFiniteEditValue) isn't
+// applied, and the edit, read on to its end, is refused alone.
 #define READ_ENTITY_PROPERTY_FROM_EDIT(P,T,S)                                      \
         if (propertyFlags.getHasProperty(P)) {                                     \
             T fromBuffer;                                                          \
@@ -137,7 +199,9 @@
             int bytes = OctreePacketData::unpackDataFromBytes(dataAt, fromBuffer); \
             dataAt += bytes;                                                       \
             bytesRead += bytes;                                                    \
-            if (overwriteLocalData) {                                              \
+            if (!isFiniteEditValue(fromBuffer)) {                                  \
+                EntityItemProperties::noteNotFiniteInEdit();                       \
+            } else if (overwriteLocalData) {                                       \
                 S(fromBuffer);                                                     \
             }                                                                      \
             somethingChanged = true;                                               \
@@ -150,8 +214,9 @@
 
 
 // The edit decoder (EntityItemProperties::decodeEntityEditPacket, with bytesToRead and processedBytes in scope): a
-// field that claims more bytes than the edit has left refuses the edit whole.
-#define READ_ENTITY_PROPERTY_TO_PROPERTIES(P,T,O)                                  \
+// field that claims more bytes than the edit has left refuses the edit and ends its packet; a field holding a number
+// that isn't finite (isFiniteEditValue) isn't applied, and the edit, read on to its end, is refused alone.
+#define READ_ENTITY_PROPERTY_TO_PROPERTIES_CHECKED(P,T,O,FINITE)                   \
         if (propertyFlags.getHasProperty(P)) {                                     \
             T fromBuffer;                                                          \
             if (!OctreePacketData::fits(dataAt, bytesToRead - processedBytes, fromBuffer)) { \
@@ -160,8 +225,16 @@
             int bytes = OctreePacketData::unpackDataFromBytes(dataAt, fromBuffer); \
             dataAt += bytes;                                                       \
             processedBytes += bytes;                                               \
-            properties.O(fromBuffer);                                              \
+            if (!FINITE(fromBuffer)) {                                             \
+                EntityItemProperties::noteNotFiniteInEdit();                       \
+            } else {                                                               \
+                properties.O(fromBuffer);                                          \
+            }                                                                      \
         }
+#define READ_ENTITY_PROPERTY_TO_PROPERTIES(P,T,O) READ_ENTITY_PROPERTY_TO_PROPERTIES_CHECKED(P,T,O,isFiniteEditValue)
+// only the particle effect's eight fields where NaN means "not set" (isFiniteOrUnsetEditValue)
+#define READ_ENTITY_PROPERTY_TO_PROPERTIES_NAN_UNSET(P,T,O) \
+        READ_ENTITY_PROPERTY_TO_PROPERTIES_CHECKED(P,T,O,isFiniteOrUnsetEditValue)
 
 #define SET_ENTITY_PROPERTY_FROM_PROPERTIES(P,M)    \
     if (properties._##P##Changed) {    \
