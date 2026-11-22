@@ -672,6 +672,7 @@ bool VKBackend::do_setPipeline(const Batch& batch, size_t paramOffset) {
     }
     if (another) {
         _pipeline.programSerial = (pipeline && pipeline->getProgram()) ? VKPipelineCache::programNumber(*pipeline->getProgram()) : 0;
+        _pipeline.noVertexInput = false;   // until the modules below are known to be there
     }
     _pipeline.pipeline = pipeline;
     _pipeline.scissorEnable = pipeline && pipeline->getState() && pipeline->getState()->isScissorEnable();
@@ -679,7 +680,10 @@ bool VKBackend::do_setPipeline(const Batch& batch, size_t paramOffset) {
         return true;   // no pipeline: the reset
     }
     bool ok = true;
-    for (const ShaderPointer& shader : pipeline->getProgram()->getShaders()) {
+    const Shader::Shaders& shaders = pipeline->getProgram()->getShaders();
+    const VKShader* vertexModule = nullptr;
+    for (size_t stage = 0; stage < shaders.size(); ++stage) {
+        const ShaderPointer& shader = shaders[stage];
         if (!shader) {
             continue;
         }
@@ -689,6 +693,13 @@ bool VKBackend::do_setPipeline(const Batch& batch, size_t paramOffset) {
             ++(module ? _shadersMade : _shadersFailed);
         }
         ok = ok && module;
+        if (stage == Shader::VERTEX) {
+            vertexModule = module;
+        }
+    }
+    if (another && ok) {
+        // once another pipeline is set, never at a draw: one atomic read after the program's first ask
+        _pipeline.noVertexInput = VKPipelineCache::programTakesNoVertexInput(*pipeline->getProgram(), vertexModule);
     }
     return ok;
 }

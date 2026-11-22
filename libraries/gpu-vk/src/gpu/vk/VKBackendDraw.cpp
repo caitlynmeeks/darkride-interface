@@ -1074,16 +1074,23 @@ bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {
     const uint32_t stateId = VKPipelineCache::stateNumber(*pipeline, stampSeen);
     const uint64_t programSerial = VKPipelineCache::programNumber(*pipeline->getProgram());
     // the program's modules, as do_setPipeline makes them where a pipeline is set
-    for (const ShaderPointer& shader : pipeline->getProgram()->getShaders()) {
-        if (shader) {
+    const Shader::Shaders& shaders = pipeline->getProgram()->getShaders();
+    const VKShader* vertexModule = nullptr;
+    for (size_t stage = 0; stage < shaders.size(); ++stage) {
+        if (shaders[stage]) {
             bool madeNow = false;
-            const VKShader* module = VKShader::sync(*_context, *shader, madeNow);
+            const VKShader* module = VKShader::sync(*_context, *shaders[stage], madeNow);
             if (madeNow) {
                 ++(module ? _shadersMade : _shadersFailed);
             }
+            if (stage == Shader::VERTEX) {
+                vertexModule = module;
+            }
         }
     }
-    const PipelineKey key = keyFor(pipeline.get(), stateId, programSerial, format.get(), primitive,
+    // a program that takes no vertex input is keyed without the ask's format, as its draws are (issueDraw)
+    const bool noVertexInput = VKPipelineCache::programTakesNoVertexInput(*pipeline->getProgram(), vertexModule);
+    const PipelineKey key = keyFor(pipeline.get(), stateId, programSerial, keyFormatFor(noVertexInput, format.get()), primitive,
                                    [strides](uint32_t channel) { return strides[channel]; });
     buildahead::Result result = buildahead::Result::Refused;
     (void)_pipelines->forBuildAhead(key, result);   // found, made and kept, refused or held; neither pointer is kept here
@@ -1110,6 +1117,7 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
     //   formatId      asked HERE from the format itself (the format keeps its content number and its setters mark
     //                 it changed: Stream.h), so it is this draw's format's content whatever happened since it was set
     //   format        _input.format: do_setInputFormat
+    //                 (NOT read for a program that takes no vertex input: _pipeline.noVertexInput, do_setPipeline)
     //   primitive     the draw command's own
     //   strides       _input.channels[].stride: do_setInputBuffer
     //   colours, colourCount, depth, samples
@@ -1134,7 +1142,8 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
         return false;
     }
     StageClock layoutClock(*this, STAGE_PIPELINE_LOOKUP);
-    const PipelineKey key = keyFor(pipeline.get(), _pipeline.stateId, _pipeline.programSerial, _input.format.get(), draw.primitive,
+    const PipelineKey key = keyFor(pipeline.get(), _pipeline.stateId, _pipeline.programSerial,
+                                   keyFormatFor(_pipeline.noVertexInput, _input.format.get()), draw.primitive,
                                    [this](uint32_t channel) { return (uint16_t)_input.channels[channel].stride; });
     const VKPipelineCache::Drawn drawn = _pipelines->forDraw(key);
     const ProgramLayout* layout = drawn.layout;

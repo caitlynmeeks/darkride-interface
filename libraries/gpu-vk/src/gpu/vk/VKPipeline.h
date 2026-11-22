@@ -123,6 +123,17 @@ private:
 // the Pipeline only its program (fixed when the Pipeline is made: gpu/Pipeline.h has no setter), NEVER its state
 // (make() reads the table's copy by stateId). They are NOT compared, and a key kept in a table is never read
 // through them.
+// THE RULE behind VKPipelineCache::programTakesNoVertexInput, by itself (unit rows): true only when the COMPILED
+// vertex module reads no input location (its SPIR-V, readInputKinds) AND the build's reflection of that shader, the
+// one the pipeline's vertex layout is made from, lists none. Both come from the shader's compile; neither is a name,
+// a flag or anything a shader's author states. No module (null) = false.
+bool takesNoVertexInput(const std::array<NumberKind, MAX_INPUT_LOCATIONS>* moduleInputs, size_t reflectedInputs);
+// The format a key is made with: none for a program that takes no vertex input, else the one given (a draw: the
+// format last set; a build-ahead ask: the command's).
+inline const Stream::Format* keyFormatFor(bool noVertexInput, const Stream::Format* format) {
+    return noVertexInput ? nullptr : format;
+}
+
 struct PipelineKey {
     const Pipeline* pipeline { nullptr };
     const Stream::Format* format { nullptr };
@@ -333,6 +344,14 @@ public:
     // at a draw, and with a CHECKED cast: 0 when the shader's gpuObject place holds something that is not a number
     // of ours, and when the shader is not a program; no draw goes out for a key with a 0.
     static uint64_t programNumber(const Shader& program);
+    // Does this program's vertex stage take NO vertex input? Then its key carries no format and no strides
+    // (keyFormatFor): the format a draw before it left set says nothing about it, and one pipeline serves it under
+    // every leftover layout (the sky: a strip from gl_VertexID). Asked where a pipeline is SET and where a
+    // build-ahead command runs, never at a draw; the answer is kept with the program's number (one atomic read
+    // after the first ask). `vertexModule` is the program's compiled vertex module as VKShader::sync gave it; null
+    // (not compiled) answers false and nothing is kept: such a program is keyed with the format, as before.
+    // DRAWING THREAD ONLY, as programNumber.
+    static bool programTakesNoVertexInput(const Shader& program, const VKShader* vertexModule);
     // The content number of a gpu::Pipeline's render state, for PipelineKey::stateId. THE PIPELINE OBJECT KEEPS IT
     // (in an object it owns, in its gpuObject place: a checked cast), with the state's change stamp (gpu::State's
     // setters bump it) the number was found at. An ask of a Pipeline whose state has not changed since is the cast,

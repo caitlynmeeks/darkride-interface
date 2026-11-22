@@ -34,6 +34,7 @@ private slots:
     void testNoStateAndAForeignObjectGetNoNumber();
     // the key and a program's end
     void testTheKeyComparesProgramAndState();
+    void testAProgramWithNoVertexInputIsKeyedWithoutTheFormat();
     void testOnePipelineObjectsEndRetiresNothing();
     void testEqualStateWithTwoProgramsIsTwoEntries();
     void testOneProgramWithStatesDifferingInOneFieldIsTwoEntries();

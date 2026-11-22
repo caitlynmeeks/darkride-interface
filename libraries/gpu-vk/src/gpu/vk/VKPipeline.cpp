@@ -73,6 +73,9 @@ struct ObjectSerial : GPUObject {
     // a Pipeline's only: its state's content number (the low 32 bits) and the state's stamp when that number was
     // found (the high 32); 0 = not found yet. One word, so a reader never sees a number with another ask's stamp.
     std::atomic<uint64_t> stateNumbered { 0 };
+    // a program's only: whether its vertex stage takes no vertex input (programTakesNoVertexInput). 0 = not asked
+    // yet (or its module was not compiled when asked), 1 = it takes inputs, 2 = it takes none
+    std::atomic<uint8_t> vertexInput { 0 };
 };
 
 std::atomic<uint64_t> nextObjectSerial { 1 };
@@ -455,6 +458,39 @@ uint64_t VKPipelineCache::programNumber(const Shader& program) {
     // a stage shader's place holds its VKShader, never a number: only a program is asked (0 = nothing is looked up)
     const ObjectSerial* const mine = program.getType() == Shader::PROGRAM ? objectSerial(program, true) : nullptr;
     return mine ? mine->serial : 0;
+}
+
+bool gpu::vk::takesNoVertexInput(const std::array<NumberKind, MAX_INPUT_LOCATIONS>* moduleInputs, size_t reflectedInputs) {
+    if (!moduleInputs || reflectedInputs != 0) {
+        return false;
+    }
+    for (const NumberKind kind : *moduleInputs) {
+        if (kind != NumberKind::NONE) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool VKPipelineCache::programTakesNoVertexInput(const Shader& program, const VKShader* vertexModule) {
+    static const uint8_t NOT_ASKED = 0, TAKES_INPUT = 1, TAKES_NONE = 2;
+    ObjectSerial* const mine = program.getType() == Shader::PROGRAM ? objectSerial(program, true) : nullptr;
+    if (!mine) {
+        return false;
+    }
+    const uint8_t kept = mine->vertexInput.load(std::memory_order_relaxed);
+    if (kept != NOT_ASKED) {
+        return kept == TAKES_NONE;
+    }
+    const ShaderPointer& vertexShader = program.getShaders().size() > Shader::VERTEX ? program.getShaders()[Shader::VERTEX] : ShaderPointer();
+    if (!vertexShader || !vertexModule || vertexModule->module == VK_NULL_HANDLE) {
+        return false;   // not compiled: nothing is kept, the key carries the format
+    }
+    // the reflection the pipeline's vertex layout is made from (make(), below)
+    const size_t reflected = vertexShader->getReflection(dialectInUse(), shader::Variant::Mono).inputs.size();
+    const bool none = takesNoVertexInput(&vertexModule->inputKinds, reflected);
+    mine->vertexInput.store(none ? TAKES_NONE : TAKES_INPUT, std::memory_order_relaxed);
+    return none;
 }
 
 bool gpu::vk::layoutCovers(const ProgramLayout& layout, const ShaderBindings& module, std::string& lacking) {

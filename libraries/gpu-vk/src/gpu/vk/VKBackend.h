@@ -482,6 +482,9 @@ private:
         uint32_t stateId { 0 };
         Stamp stateStamp { 0 };
         uint64_t programSerial { 0 };
+        // the program takes no vertex input (VKPipelineCache::programTakesNoVertexInput), taken with the two
+        // numbers where another pipeline is set: a draw then keys without the format last set (keyFormatFor)
+        bool noVertexInput { false };
         VkPipeline bound { VK_NULL_HANDLE };
         Vec4i scissor { 0, 0, 1, 1 };
         bool scissorEnable { false };   // from the pipeline's state, when pipelines exist

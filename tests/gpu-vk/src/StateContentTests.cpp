@@ -9,6 +9,7 @@
 //
 #include "StateContentTests.h"
 
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -351,6 +352,59 @@ void StateContentTests::testTheKeyComparesProgramAndState() {
     QVERIFY(!sameKey(a, b));
     b.strides[3] = 0;
     QVERIFY(sameKey(a, b));
+}
+
+// The sky's case (entry 57 commit 5): a program whose vertex stage takes no input is keyed without the format a
+// draw before it left set, so it has one pipeline under every leftover layout; a program WITH inputs, a
+// world-written one included, still has one a layout.
+void StateContentTests::testAProgramWithNoVertexInputIsKeyedWithoutTheFormat() {
+    // the rule: the compiled module reads no input AND the build's reflection lists none
+    std::array<NumberKind, MAX_INPUT_LOCATIONS> none {};
+    QVERIFY(takesNoVertexInput(&none, 0));
+    // no module (not compiled, or failed): not known, so NOT "no input"
+    QVERIFY(!takesNoVertexInput(nullptr, 0));
+    // the module reads one input, at any location and of any kind (a world-written shader's position, say)
+    for (uint32_t location = 0; location < MAX_INPUT_LOCATIONS; ++location) {
+        for (const NumberKind kind : { NumberKind::FLOAT, NumberKind::SIGNED, NumberKind::UNSIGNED }) {
+            std::array<NumberKind, MAX_INPUT_LOCATIONS> one {};
+            one[location] = kind;
+            QVERIFY(!takesNoVertexInput(&one, 0));
+            QVERIFY(!takesNoVertexInput(&one, 1));
+        }
+    }
+    // the reflection lists an input the module does not read: the two disagree, so NOT "no input"
+    QVERIFY(!takesNoVertexInput(&none, 1));
+
+    // the format a key is made with, under two layouts left set by other draws
+    const Stream::FormatPointer layoutA = std::make_shared<Stream::Format>(), layoutB = std::make_shared<Stream::Format>();
+    layoutA->setAttribute(Stream::POSITION, 0, Element(VEC3, FLOAT, XYZ), 0);
+    layoutB->setAttribute(Stream::POSITION, 0, Element(VEC3, FLOAT, XYZ), 0);
+    layoutB->setAttribute(Stream::NORMAL, 0, Element(VEC3, FLOAT, XYZ), 12);
+    QVERIFY(keyFormatFor(true, layoutA.get()) == nullptr);
+    QVERIFY(keyFormatFor(true, layoutB.get()) == nullptr);
+    QVERIFY(keyFormatFor(true, nullptr) == nullptr);
+    QVERIFY(keyFormatFor(false, layoutA.get()) == layoutA.get());
+    QVERIFY(keyFormatFor(false, layoutB.get()) == layoutB.get());
+    // and the keys, as keyFor fills them: no format = content number 0 and no strides
+    PipelineKey skyA, skyB, meshA, meshB;
+    for (PipelineKey* key : { &skyA, &skyB, &meshA, &meshB }) {
+        key->programSerial = 7;
+        key->stateId = 3;
+    }
+    const auto fill = [](PipelineKey& key, const Stream::Format* format, uint32_t contentNumber, uint16_t stride) {
+        key.format = format;
+        key.formatId = format ? contentNumber : 0;
+        if (format) {
+            key.strides[0] = stride;
+        }
+    };
+    fill(skyA, keyFormatFor(true, layoutA.get()), 1, 12);
+    fill(skyB, keyFormatFor(true, layoutB.get()), 2, 24);
+    fill(meshA, keyFormatFor(false, layoutA.get()), 1, 12);
+    fill(meshB, keyFormatFor(false, layoutB.get()), 2, 24);
+    QVERIFY(sameKey(skyA, skyB));      // one pipeline for the sky
+    QVERIFY(!sameKey(meshA, meshB));   // one a layout for a program with inputs
+    QVERIFY(!sameKey(skyA, meshA));
 }
 
 void StateContentTests::testOnePipelineObjectsEndRetiresNothing() {
