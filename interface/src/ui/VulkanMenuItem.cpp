@@ -76,7 +76,7 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
 #if defined(Q_OS_MACOS)
     if (then) {
         // A QUIT ASKED FROM OUTSIDE THE APP WHILE THIS DIALOG IS UP CLOSES IT (the Dock's Quit, another app, a log
-        // out). macOS turns such a quit away while an application-modal dialog is on the screen, and this dialog's
+        // out). Such a quit is turned away while an application-modal dialog is on the screen, and this dialog's
         // one answer is to close the app, so the person is asking for the same thing. The app takes the quit event
         // while any such dialog is up (VulkanQuitEventMac.h) and closes the newest one from the event loop; what
         // follows is what follows its button. When the last one has gone, macOS's own handling is back.
@@ -94,14 +94,21 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
             }, Qt::QueuedConnection);
         });
         qCDebug(interfaceapp) << "Vulkan notice: outside quit while the dialog is up:" << (taken ? "taken" : "not taken");
-        QDialog* gone = alert;
-        QObject::connect(alert, &QDialog::finished, qApp, [gone](int) {
-            closingDialogs.removeAll(QPointer<QDialog>(gone));
-            closingDialogs.removeAll(QPointer<QDialog>());
+        // when it has gone, by its answer or, should it ever go without one, by its end: the event is given back
+        // as soon as no such dialog is left (a second give-back does nothing). The pointer is only compared.
+        const QDialog* gone = alert;
+        auto leave = [gone]() {
+            for (int i = closingDialogs.size() - 1; i >= 0; --i) {
+                if (!closingDialogs[i] || closingDialogs[i].data() == gone) {
+                    closingDialogs.removeAt(i);
+                }
+            }
             if (closingDialogs.isEmpty()) {
                 mac::giveBackQuitEvent();
             }
-        });
+        };
+        QObject::connect(alert, &QDialog::finished, qApp, [leave](int) { leave(); });
+        QObject::connect(alert, &QObject::destroyed, qApp, [leave]() { leave(); });
     }
 #endif
     // one line when it goes, by its button or any other way (a test tells a press that arrived from one that never
