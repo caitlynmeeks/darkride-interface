@@ -29,6 +29,8 @@ private slots:
     void testOpenGLDoesNothingAndVulkanHasItsHandler();
     void testTheVulkanKeyIsBuiltInOnePlace();
     void testTheHandlerAnswersTheListOnceAndTheBudgetIsAskedInOnePlace();
+    void testTheListsTablesGetTheirRoomOutsideAnAnswer();
+    void testTheBudgetsFrameBeginsOnlyWithSomethingOpen();
 };
 
 #endif // hifi_BuildAheadTests_h

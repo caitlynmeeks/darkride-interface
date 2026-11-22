@@ -194,6 +194,14 @@ void BuildAheadTests::testTheHandlerAnswersTheListOnceAndTheBudgetIsAskedInOnePl
     QCOMPARE(draw.count("list->answer(data.ticket, result);"), 1);
     QCOMPARE(draw.count("if (data.ticket != 0) {"), 1);
     QCOMPARE(draw.count("answer(buildahead::Result::Refused);"), 1);
+    // and on its early way out (no frame being recorded): the pair waits again instead of meeting the backstop
+    QCOMPARE(draw.count("answer(buildahead::Result::HeldForBudget);"), 1);
+    const int handler = draw.indexOf("bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {");
+    const int handlerEnd = draw.indexOf("bool VKBackend::issueDraw(", handler);
+    QVERIFY(handler > 0 && handlerEnd > handler);
+    const QByteArray body = draw.mid(handler, handlerEnd - handler);
+    QCOMPARE(body.count("return false;") + body.count("return true;"), 3);
+    QCOMPARE(body.count("answer(buildahead::Result::") + body.count("    answer(result);"), 3);   // one before each
     QCOMPARE(draw.count("    answer(result);"), 1);   // the handler's last line before its return
     QCOMPARE(cache.count("->answer(") + backend.count("->answer("), 0);
     // the answer comes after the cache's work: the list's lock is never held across a build
@@ -207,4 +215,39 @@ void BuildAheadTests::testTheHandlerAnswersTheListOnceAndTheBudgetIsAskedInOnePl
     QVERIFY(door > 0 && found > door && asked > found);   // found kept first: that costs no budget
     QCOMPARE(cache.count("list->built(ms);"), 1);
     QCOMPARE(cache.count("list->frameBegan("), 1);
+}
+
+void BuildAheadTests::testTheListsTablesGetTheirRoomOutsideAnAnswer() {
+    // the room is given where a List is made and again where a visit's tables are swapped out, never in answer()
+    // or refuse(): read from the source, since a vector's growth cannot be seen from outside
+    const QByteArray text = sourceText("libraries/gpu/src/gpu/BuildAhead.cpp");
+    if (text.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    QCOMPARE(text.count("_done.reserve(DONE_ROOM);"), 1);       // the constructor's
+    QCOMPARE(text.count("_handed.reserve(HANDED_ROOM);"), 1);
+    QCOMPARE(text.count("done.reserve(DONE_ROOM);"), 2);        // and letGo's, for the tables swapped in
+    QCOMPARE(text.count("handed.reserve(HANDED_ROOM);"), 2);
+    const int letGo = text.indexOf("void List::letGo(bool closing) {");
+    const int lock = text.indexOf("std::lock_guard<std::mutex> lock(_mutex);", letGo);
+    const int room = text.indexOf("done.reserve(DONE_ROOM);", letGo);
+    QVERIFY(letGo > 0 && room > letGo && room < lock);         // outside the lock
+    const int answer = text.indexOf("void List::answer(uint64_t ticket, Result result) {");
+    const int refuse = text.indexOf("void List::refuse(uint64_t ticket) {");
+    QVERIFY(answer > 0 && refuse > answer && letGo > refuse);
+    QVERIFY(!text.mid(answer, letGo - answer).contains("reserve("));
+    // refuse() never touches the "which drain frame ran" mark, and cannot name a result
+    QVERIFY(!text.mid(refuse, letGo - refuse).contains("_lastDrainFrameRan ="));
+    QVERIFY(!text.mid(refuse, letGo - refuse).contains("Result::"));
+}
+
+void BuildAheadTests::testTheBudgetsFrameBeginsOnlyWithSomethingOpen() {
+    const QByteArray cache = sourceText("libraries/gpu-vk/src/gpu/vk/VKPipeline.cpp");
+    if (cache.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    const int test = cache.indexOf("if (buildahead::List* const list = buildahead::list(); list && list->anythingOpen()) {");
+    const int call = cache.indexOf("list->frameBegan(");
+    QVERIFY(test > 0 && call > test && call - test < 200);
+    QCOMPARE(cache.count("steady_clock::now()"), cache.mid(0, test).count("steady_clock::now()") + cache.mid(call).count("steady_clock::now()"));
 }

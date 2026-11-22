@@ -347,6 +347,124 @@ void BuildAheadListTests::testAnUnknownTicketIsCountedAndChangesNothing() {
     QCOMPARE(counts.waiting, uint32_t(0));
 }
 
+void BuildAheadListTests::testARefusedPairIsDoneStaysKnownAndIsNeverHandedAgainUntilANewVisit() {
+    List list;
+    PipelinePointer pipeline = aPipeline();
+    list.ask(pairNumber(pipeline, 0));
+    list.ask(pairNumber(pipeline, 1));
+    {
+        const std::vector<Handed> handed = take(list, 1, 1, 1 * S);   // (its copy of the pair ends with this block)
+        QCOMPARE((int)handed.size(), 1);
+        list.refuse(handed[0].ticket);
+    }
+    Counts counts = list.counts();
+    QCOMPARE(counts.refusedByTheDrain, uint64_t(1));
+    QCOMPARE(counts.refused, uint64_t(0));          // the backend's own count is not touched
+    QCOMPARE(counts.built + counts.found, uint64_t(0));
+    QCOMPARE(counts.done, uint32_t(1));
+    QCOMPARE(counts.handed, uint32_t(0));
+    QCOMPARE(counts.waiting, uint32_t(1));
+    // it is not asked again every frame: an equal pair is known, and no later take hands it, however late
+    for (int frame = 2; frame < 40; ++frame) {
+        QCOMPARE(list.ask(pairNumber(pipeline, 0)), List::Asked::Equal);
+        for (const Handed& one : take(list, 16, frame, frame * 10 * S)) {
+            QCOMPARE(one.pair.strides[0], uint16_t(1));
+            list.answer(one.ticket, Result::HeldForBudget);
+        }
+    }
+    QCOMPARE(list.counts().added, uint32_t(2));
+    // the list still holds the refused pair's objects (that is what makes "equal" sound)
+    std::weak_ptr<Pipeline> watch = pipeline;
+    pipeline.reset();
+    QVERIFY(!watch.expired());
+    // only a new visit ends the refusal
+    list.newVisit();
+    QVERIFY(watch.expired());
+    const PipelinePointer next = aPipeline();
+    QCOMPARE(list.ask(pairNumber(next, 0)), List::Asked::Added);
+}
+
+void BuildAheadListTests::testRefuseObeysTheLateTicketRuleAndNeverMovesADonePair() {
+    List list;
+    const PipelinePointer pipeline = aPipeline();
+    list.ask(pairNumber(pipeline, 0));
+    // a ticket that is not among the handed: 0, one never given, and one handed again since
+    const std::vector<Handed> one = take(list, 1, 1, 1 * S);
+    list.refuse(0);
+    list.refuse(one[0].ticket + 1000);
+    QCOMPARE(list.counts().unknownTickets, uint64_t(2));
+    QCOMPARE(list.counts().handed, uint32_t(1));
+    const std::vector<Handed> two = take(list, 1, 2, 1 * S + 3 * S);   // no answer for 3 s: handed again
+    QCOMPARE((int)two.size(), 1);
+    QVERIFY(two[0].ticket != one[0].ticket);
+    list.refuse(one[0].ticket);                                        // the old ticket's refusal arrives late
+    Counts counts = list.counts();
+    QCOMPARE(counts.unknownTickets, uint64_t(3));
+    QCOMPARE(counts.refusedByTheDrain, uint64_t(0));
+    QCOMPARE(counts.handed, uint32_t(1));
+    QCOMPARE(counts.done, uint32_t(0));
+    // a pair that is done never moves, by a refusal or by an answer after a refusal
+    list.answer(two[0].ticket, Result::Built);
+    list.refuse(two[0].ticket);
+    counts = list.counts();
+    QCOMPARE(counts.built, uint64_t(1));
+    QCOMPARE(counts.refusedByTheDrain, uint64_t(0));
+    QCOMPARE(counts.done, uint32_t(1));
+    QCOMPARE(counts.unknownTickets, uint64_t(4));
+    list.ask(pairNumber(pipeline, 1));
+    const std::vector<Handed> three = take(list, 1, 3, 9 * S);
+    list.refuse(three[0].ticket);
+    for (const Result late : { Result::Built, Result::Found, Result::Refused, Result::HeldForBudget }) {
+        list.answer(three[0].ticket, late);                            // cannot make a refused pair built, or waiting
+    }
+    list.refuse(three[0].ticket);
+    counts = list.counts();
+    QCOMPARE(counts.refusedByTheDrain, uint64_t(1));
+    QCOMPARE(counts.built, uint64_t(1));
+    QCOMPARE(counts.found, uint64_t(0));
+    QCOMPARE(counts.heldForBudget, uint64_t(0));
+    QCOMPARE(counts.done, uint32_t(2));
+    QCOMPARE(counts.waiting, uint32_t(0));
+    QCOMPARE(counts.unknownTickets, uint64_t(9));
+    QVERIFY(!list.anythingOpen());
+}
+
+void BuildAheadListTests::testRefuseSaysNothingAboutWhichDrainFrameRan() {
+    List list;
+    const PipelinePointer pipeline = aPipeline();
+    list.ask(pairNumber(pipeline, 0));
+    list.ask(pairNumber(pipeline, 1));
+    const std::vector<Handed> first = take(list, 1, 1, 1 * S);             // drain frame 1 hands pair 0
+    const std::vector<Handed> second = take(list, 1, 2, 1 * S + 7 * MS);   // drain frame 2 hands pair 1
+    list.refuse(second[0].ticket);                                         // the drain refuses frame 2's pair
+    // had that counted as "frame 2 ran", pair 0 would go back now; it stays handed until the backstop
+    QVERIFY(take(list, 1, 3, 1 * S + 14 * MS).empty());
+    QCOMPARE(list.counts().handedAgain, uint64_t(0));
+    QCOMPARE(list.counts().handed, uint32_t(1));
+}
+
+void BuildAheadListTests::testAnAnswerNeverGrowsATable() {
+    // (where the room is given is read from the source in BuildAheadTests; here by behaviour:)
+    // a whole visit's pairs done, a new visit, the same again
+    QVERIFY(List::DONE_ROOM >= MAX_PAIRS_A_VISIT);
+    List list;
+    const PipelinePointer pipeline = aPipeline();
+    for (int visit = 0; visit < 2; ++visit) {
+        for (uint16_t i = 0; i < MAX_PAIRS_A_VISIT; ++i) {
+            QCOMPARE(list.ask(pairNumber(pipeline, i)), List::Asked::Added);
+        }
+        uint64_t frame = 0;
+        while (list.anythingOpen()) {
+            ++frame;
+            for (const Handed& one : take(list, 16, frame, (int64_t)frame * 7 * MS)) {
+                list.answer(one.ticket, Result::Found);
+            }
+        }
+        QCOMPARE(list.counts().done, uint32_t(MAX_PAIRS_A_VISIT));
+        list.newVisit();
+    }
+}
+
 void BuildAheadListTests::testAQueuedPairHoldsItsPipelineAndProgram() {
     List list;
     std::weak_ptr<Pipeline> pipelineSeen;

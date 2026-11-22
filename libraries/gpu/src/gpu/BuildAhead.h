@@ -20,6 +20,8 @@
 //    ask()               any thread (content being made). hasRoom() is read FIRST, before the lock, on every path.
 //    take()              the render thread (the main view's drain job, once a frame at most).
 //    answer()            the backend's handler of the command, on the thread that executes frames. Nobody else.
+//    refuse()            the drain job, on the render thread, for a handed pair it cannot turn into a command (a
+//                        shape key its plumber does not know). Nobody else. It cannot mark a pair built or found.
 //    frameBegan(), mayBuild(), built()    the backend, on that same thread (the budget).
 //    setRideInView()     the main thread's timer only. setPresented(): the main thread, at the arrival gate.
 //    newVisit(), close() the main thread.
@@ -128,6 +130,7 @@ struct Counts {
     uint64_t equal { 0 };             // of those: an equal pair was there already (not added)
     uint64_t noRoom { 0 };            // asks refused before the lock (the ceiling, or closed)
     uint64_t built { 0 }, found { 0 }, refused { 0 };
+    uint64_t refusedByTheDrain { 0 }; // pairs the drain could not turn into a command (List::refuse)
     uint64_t heldForBudget { 0 };     // answers that sent a pair back to wait
     uint64_t handedAgain { 0 };       // pairs sent back to wait for want of an answer (a frame never executed)
     uint64_t unknownTickets { 0 };    // answers for a ticket the list does not hold (a late one): nothing changed
@@ -141,6 +144,13 @@ struct Counts {
 class List {
 public:
     enum class Asked : uint8_t { Added = 0, Equal, NoRoom };
+    // room the tables are given at once, so that an answer (on the thread that executes frames) never grows one
+    // under the lock: every pair of a visit can be done; more than HANDED_ROOM handed at once is not expected
+    // (the drain hands 16 a frame at most) and only take(), on the render thread, would grow that table
+    static constexpr size_t DONE_ROOM = MAX_PAIRS_A_VISIT;
+    static constexpr size_t HANDED_ROOM = 32;
+
+    List();
 
     // ---- the askers (any thread) ----
     // One atomic read. False once MAX_PAIRS_A_VISIT pairs were added in this visit, and after close().
@@ -163,6 +173,12 @@ public:
     static constexpr int64_t NO_ANSWER_LOADING_NS = 250000000LL;
     size_t take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Handed>& out);
     void noteHeldForARide();
+    // For a handed pair the drain cannot turn into a command: the pair is DONE as refused. It keeps its objects and
+    // stays known, so an equal pair asked later in this visit is not added and it is never handed again: ONLY
+    // newVisit() or close() end the refusal. A ticket the list does not hold (0, answered or refused already, or
+    // handed again since): counted, and NOTHING changes, as with answer(). It says nothing about which drain
+    // frame the backend ran (the no-answer rule of take() reads only the backend's answers).
+    void refuse(uint64_t ticket);
 
     // ---- the backend (its frame thread) ----
     // The one answer to a command. Built / Found / Refused: the pair is done (and keeps its objects, see above).
@@ -200,6 +216,7 @@ private:
         Pair pair;
     };
     bool knownLocked(const Pair& pair) const;
+    std::vector<HandedEntry>::iterator handedLocked(uint64_t ticket);
     void letGo(bool closing);
 
     mutable std::mutex _mutex;

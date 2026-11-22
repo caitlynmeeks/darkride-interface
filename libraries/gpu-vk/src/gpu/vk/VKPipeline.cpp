@@ -892,8 +892,11 @@ void VKPipelineCache::frameStart() {
     stateNumbersThisFrame = 0;
     stateTableAsksThisFrame = 0;
     // the build-ahead budget's frame (gpu/BuildAhead.h): this frame's spend starts at nothing, the bucket gets
-    // back what is due. One pointer read when the process has no list.
-    if (buildahead::List* const list = buildahead::list()) {
+    // back what is due. One pointer read when the process has no list, one more atomic read when it has one and
+    // nothing waits or is handed: the clock is read only for a frame that may build ahead. (The bucket catches up
+    // from its own stamp at the next such frame; a command that runs with nothing open, one recorded before a
+    // newVisit(), meets the budget as the last such frame left it and its answer is for an unknown ticket.)
+    if (buildahead::List* const list = buildahead::list(); list && list->anythingOpen()) {
         list->frameBegan(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     }
     // in this order: what the sweep retires now is stamped with this frame and waits for a later one

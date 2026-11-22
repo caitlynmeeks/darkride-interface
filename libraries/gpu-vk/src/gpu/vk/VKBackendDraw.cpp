@@ -1040,17 +1040,11 @@ PipelineKey VKBackend::keyFor(const Pipeline* pipeline, uint32_t stateId, uint64
 // cache keeps no key's pointer for reading (VKPipeline.h, PipelineKey). The two numbers are taken on this, the
 // drawing thread (security's MUST A).
 // THE ANSWER: a command with a ticket is answered ONCE to the build-ahead list (gpu/BuildAhead.h), on every path out
-// of this function that handled it: built, found kept, refused (nothing can be built for it: it is not asked again),
-// or held for the budget (it waits and comes again). This handler is the answer's only caller. The list's lock is
+// of this function: built, found kept, refused (nothing can be built for it: it is not asked again), or held (it
+// waits and comes again: the budget was spent, or no frame was being recorded). This handler is the answer's only caller. The list's lock is
 // taken for the answer alone, after the build: never across it.
 bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {
     static_assert(MAX_CHANNELS == Batch::BUILD_AHEAD_CHANNELS, "the command carries a stride for each channel of the backend");
-    if (!_commands) {
-        return false;
-    }
-    const PipelinePointer pipeline = batch._pipelines.get(batch._params[paramOffset + 0]._uint);
-    const Stream::FormatPointer format = batch._streamFormats.get(batch._params[paramOffset + 1]._uint);
-    const Primitive primitive = (Primitive)batch._params[paramOffset + 2]._uint;
     Batch::BuildAheadData data;
     memcpy(&data, batch.readData(batch._params[paramOffset + 3]._uint), sizeof(data));
     const uint16_t* const strides = data.strides;
@@ -1061,6 +1055,15 @@ bool VKBackend::do_buildPipelineAhead(const Batch& batch, size_t paramOffset) {
             }
         }
     };
+    if (!_commands) {
+        // no frame is being recorded for the device (nothing can be built now): the pair waits and comes again at
+        // once, not at the list's no-answer backstop
+        answer(buildahead::Result::HeldForBudget);
+        return false;
+    }
+    const PipelinePointer pipeline = batch._pipelines.get(batch._params[paramOffset + 0]._uint);
+    const Stream::FormatPointer format = batch._streamFormats.get(batch._params[paramOffset + 1]._uint);
+    const Primitive primitive = (Primitive)batch._params[paramOffset + 2]._uint;
     if (!pipeline || !pipeline->getProgram() || !_output.framebuffer || _output.framebuffer->isSwapchain()
         || (!_output.formatsKnown && !targetFormats())) {
         ++_buildAheadNotAsked;

@@ -30,6 +30,10 @@ private slots:
     void testALateAnswerOfAnyResultChangesNothing();
     void testADonePairIsNeverMovedByAnyAnswer();
     void testAnUnknownTicketIsCountedAndChangesNothing();
+    void testARefusedPairIsDoneStaysKnownAndIsNeverHandedAgainUntilANewVisit();
+    void testRefuseObeysTheLateTicketRuleAndNeverMovesADonePair();
+    void testRefuseSaysNothingAboutWhichDrainFrameRan();
+    void testAnAnswerNeverGrowsATable();
     void testAQueuedPairHoldsItsPipelineAndProgram();
     void testNewVisitLetsGoOfEverythingAndLeavesTheRideFlag();
     void testCloseLetsGoOfEverythingAndRefusesEveryLaterAsk();

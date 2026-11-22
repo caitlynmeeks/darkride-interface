@@ -105,6 +105,18 @@ bool List::knownLocked(const Pair& pair) const {
     return false;
 }
 
+List::List() {
+    _handed.reserve(HANDED_ROOM);
+    _done.reserve(DONE_ROOM);
+}
+
+std::vector<List::HandedEntry>::iterator List::handedLocked(uint64_t ticket) {
+    if (ticket == 0) {
+        return _handed.end();
+    }
+    return std::find_if(_handed.begin(), _handed.end(), [ticket](const HandedEntry& entry) { return entry.ticket == ticket; });
+}
+
 List::Asked List::ask(const Pair& pair) {
     if (!hasRoom()) {
         // the ceiling of this visit, or closed: no lock (one atomic read above, one count here)
@@ -148,6 +160,7 @@ size_t List::take(size_t max, uint64_t drainFrame, int64_t nowNs, std::vector<Ha
         if (std::any_of(_handed.begin(), _handed.end(), noAnswer)) {
             std::vector<Pair> goingBack;
             std::vector<HandedEntry> staying;
+            staying.reserve(std::max(HANDED_ROOM, _handed.size()));
             for (HandedEntry& entry : _handed) {
                 if (noAnswer(entry)) {
                     goingBack.push_back(std::move(entry.pair));
@@ -184,10 +197,7 @@ void List::noteHeldForARide() {
 
 void List::answer(uint64_t ticket, Result result) {
     std::lock_guard<std::mutex> lock(_mutex);
-    auto found = _handed.end();
-    if (ticket != 0) {
-        found = std::find_if(_handed.begin(), _handed.end(), [ticket](const HandedEntry& entry) { return entry.ticket == ticket; });
-    }
+    const auto found = handedLocked(ticket);
     if (found == _handed.end()) {
         ++_counts.unknownTickets;   // a late answer, or none of ours: nothing changes
         return;
@@ -208,10 +218,29 @@ void List::answer(uint64_t ticket, Result result) {
     _handed.erase(found);   // (a moved-from entry: nothing is let go here)
 }
 
+void List::refuse(uint64_t ticket) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    const auto found = handedLocked(ticket);
+    if (found == _handed.end()) {
+        ++_counts.unknownTickets;   // refused or answered already, handed again since, or none of ours: nothing changes
+        return;
+    }
+    // (not a word about _lastDrainFrameRan: the drain refusing says nothing about what the backend ran)
+    ++_counts.refusedByTheDrain;
+    _done.push_back(std::move(found->pair));   // done as refused, still held and still known: never handed again
+    _open.fetch_sub(1, std::memory_order_relaxed);
+    _handed.erase(found);
+}
+
 void List::letGo(bool closing) {
     std::deque<Pair> waiting;
     std::vector<HandedEntry> handed;
     std::vector<Pair> done;
+    if (!closing) {
+        // the next visit's tables get their room here, outside the lock (a closed list needs none)
+        handed.reserve(HANDED_ROOM);
+        done.reserve(DONE_ROOM);
+    }
     if (closing) {
         _room.store(false, std::memory_order_relaxed);
         _saidNoRoom.store(true, std::memory_order_relaxed);   // a closed list says no line
