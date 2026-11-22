@@ -36,8 +36,17 @@
 //  vertex format by shared pointer, never by a raw pointer. "An equal pair" is decided by the identity of those
 //  objects plus the plain values, which is sound only because the list holds them: an address cannot be given to a
 //  new object while the list still holds the old one. So a pair asked in a visit keeps its objects until the next
-//  newVisit(): AT MOST MAX_PAIRS_A_VISIT (256) PIPELINES AND FORMATS OUTLIVE THEIR CONTENT UNTIL THEN. Until
-//  newVisit() has a caller (the arrival hold's commit), that is until close() at quit.
+//  newVisit(): AT MOST MAX_PAIRS_A_VISIT (256) PIPELINES AND FORMATS OUTLIVE THEIR CONTENT UNTIL THEN.
+//
+//  THE ONE THING THAT OUTLIVES A VISIT ON PURPOSE (entry 57's late pairs, case 1): a pair its asker marked
+//  `keptOverVisits` that is still waiting or handed, NOT built, at newVisit() goes into the new visit's waiting
+//  table instead of being let go. Why: its asker lives on over the world change (the client's own content) and
+//  asks only when its key changes, so nothing would ask the pair again and it would be built at its first draw.
+//  Its bounds: at most MAX_KEPT_OVER_A_VISIT (24) pairs a world change, the first asked first, the rest let go as
+//  any pair (one log line for that world change); and a pair is carried over ONE world change at most: one that is
+//  still not done at the next newVisit() is let go, unless an equal marked ask came in between. A done pair is
+//  never carried (its pipeline is kept by the backend with its program). So at most 24 more pipelines and formats
+//  outlive their content, for one visit more.
 //
 //  THE END. close() is called by a named line of the application's shutdown, before the backend and its device go,
 //  and wherever the start-up record is emptied. It lets go of every held object and refuses every later ask. The
@@ -62,6 +71,12 @@ namespace gpu { namespace buildahead {
 
 static const uint32_t CHANNELS = 16;              // = Batch::BUILD_AHEAD_CHANNELS (a static_assert in the .cpp)
 static const uint32_t MAX_PAIRS_A_VISIT = 256;    // pairs added in one world visit; past it asks are refused
+// Marked pairs carried into the next visit at one world change (see the top, "the one thing that outlives a
+// visit"). Sized to the client's own content, the only content that may set the mark: the own avatar's forward
+// opaque, forward translucent and shadow pairs, each plain and fading (6), for two kinds of material (12); the
+// plain model's fixed trio (3); and nine to spare for the interface's own overlay models of another layout.
+// They count in the new visit's "added", so they are inside its 256, never beside them.
+static const uint32_t MAX_KEPT_OVER_A_VISIT = 24;
 static const size_t TAKE_WHILE_LOADING = 16;      // pairs the drain hands in a frame behind the loading screen
 static const size_t TAKE_WHEN_PRESENTED = 1;      // and in a frame of a presented world (only with a token)
 
@@ -88,8 +103,14 @@ struct Pair {
     Primitive primitive { TRIANGLES };
     Target target { Target::Forward };
     bool byShapeKey { false };
+    // Set by the asker, for the client's own content only (content whose asker lives on over a world change):
+    // the list carries the pair, if still not built, over ONE world change (List::newVisit). Not part of sameAs():
+    // an equal ask that carries the mark marks the pair the list already holds (waiting or handed).
+    bool keptOverVisits { false };
+    // The list's own word, never the asker's (ask() clears it): this pair was carried over a world change already.
+    bool carried { false };
 
-    // pointers by identity and plain values only: no lookup, no object is read
+    // pointers by identity and plain values only: no lookup, no object is read (the two marks above are left out)
     bool sameAs(const Pair& other) const;
 };
 
@@ -152,6 +173,9 @@ struct Counts {
     uint64_t unknownTickets { 0 };    // answers for a ticket the list does not hold (a late one): nothing changed
     uint64_t heldForARide { 0 };      // drain frames that took nothing because a ride was in view
     uint64_t visits { 0 };
+    uint32_t carriedOver { 0 };       // marked pairs carried into THIS visit, not built, from the visit before
+    uint64_t carriedOverEver { 0 };   // and since the start
+    uint64_t pastTheKeptCap { 0 };    // marked pairs let go at a world change: MAX_KEPT_OVER_A_VISIT were carried already
     uint32_t tokens { 0 };
     bool rideInView { true };
     bool presented { false };
@@ -186,6 +210,8 @@ public:
     // Reads hasRoom() first and returns NoRoom without the lock when it is false (the first such ask of a visit
     // writes one line, with the pair's shader file names only). Otherwise: the lock, a compare against the pairs of
     // this visit, an append. It takes no number from any object (the backend does that on its own thread).
+    // An equal pair that waits or is handed takes the ask's keptOverVisits mark, and counts as asked again (it
+    // may be carried over the next world change even if it was carried over the last one).
     Asked ask(const Pair& pair);
     // Content of this kind was made in this visit (see Seen). READ BEFORE WRITE: one relaxed read, and a store
     // (fetch_or) only while the bit is not set yet, so thousands of objects made in a frame write the word once
@@ -253,7 +279,11 @@ public:
     bool presented() const { return _presented.load(std::memory_order_relaxed); }
 
     // ---- the main thread ----
-    // A new world visit: every pair is let go (waiting, handed and done) and the visit's count starts again.
+    // A new world visit: every pair is let go (waiting, handed and done) and the visit's count starts again,
+    // EXCEPT up to MAX_KEPT_OVER_A_VISIT marked pairs that were not done and not carried before: they wait in the
+    // new visit, the handed ones first (they were asked first), counted in its "added" and so in an arrival
+    // hold's target. A handed one's ticket dies with the old visit: a late answer for it changes nothing. A
+    // stopped list carries nothing. A few moves under the lock, once a world change; nothing a frame.
     void newVisit();
     // The end (see the header's top): as newVisit(), and no ask is taken ever again.
     void close();
@@ -273,7 +303,8 @@ private:
         int64_t handedNs { 0 };
         Pair pair;
     };
-    bool knownLocked(const Pair& pair) const;
+    // the equal pair the list holds, or null; `open` = it waits or is handed (not done)
+    Pair* knownLocked(const Pair& pair, bool& open);
     std::vector<HandedEntry>::iterator handedLocked(uint64_t ticket);
     void letGo(bool closing);
 

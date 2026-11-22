@@ -87,23 +87,25 @@ std::string shaderNames(const Pair& pair) {
 
 }
 
-bool List::knownLocked(const Pair& pair) const {
-    for (const Pair& known : _waiting) {
+Pair* List::knownLocked(const Pair& pair, bool& open) {
+    open = true;
+    for (Pair& known : _waiting) {
         if (known.sameAs(pair)) {
-            return true;
+            return &known;
         }
     }
-    for (const HandedEntry& entry : _handed) {
+    for (HandedEntry& entry : _handed) {
         if (entry.pair.sameAs(pair)) {
-            return true;
+            return &entry.pair;
         }
     }
-    for (const Pair& known : _done) {
+    open = false;
+    for (Pair& known : _done) {
         if (known.sameAs(pair)) {
-            return true;
+            return &known;
         }
     }
-    return false;
+    return nullptr;
 }
 
 List::List() {
@@ -136,11 +138,18 @@ List::Asked List::ask(const Pair& pair) {
         return Asked::NoRoom;
     }
     ++_counts.asks;
-    if (knownLocked(pair)) {
+    bool open = false;
+    if (Pair* const known = knownLocked(pair, open)) {
+        if (open && pair.keptOverVisits) {
+            // the mark goes onto the pair the list holds, and the pair was asked again: it may be carried once more
+            known->keptOverVisits = true;
+            known->carried = false;
+        }
         ++_counts.equal;
         return Asked::Equal;
     }
     _waiting.push_back(pair);
+    _waiting.back().carried = false;   // the list's own word, never the asker's
     ++_added;
     if (_added >= MAX_PAIRS_A_VISIT) {
         _room.store(false, std::memory_order_relaxed);
@@ -246,10 +255,13 @@ void List::letGo(bool closing) {
     std::deque<Pair> waiting;
     std::vector<HandedEntry> handed;
     std::vector<Pair> done;
+    std::vector<Pair> kept;   // marked pairs, not done, carried into the next visit (BuildAhead.h, the top)
+    uint32_t pastTheCap = 0;
     if (!closing) {
         // the next visit's tables get their room here, outside the lock (a closed list needs none)
         handed.reserve(HANDED_ROOM);
         done.reserve(DONE_ROOM);
+        kept.reserve(MAX_KEPT_OVER_A_VISIT);
     }
     if (closing) {
         _room.store(false, std::memory_order_relaxed);
@@ -257,11 +269,39 @@ void List::letGo(bool closing) {
     }
     {
         std::lock_guard<std::mutex> lock(_mutex);
+        if (!closing && !_closed.load(std::memory_order_relaxed) && !_stopped.load(std::memory_order_relaxed)) {
+            // the handed ones first (they were asked first), then the waiting ones, in their order; a pair that
+            // was carried before, and every done pair, is let go with the rest
+            const auto keep = [&kept, &pastTheCap](Pair& pair) {
+                if (pair.keptOverVisits && !pair.carried) {
+                    if (kept.size() < MAX_KEPT_OVER_A_VISIT) {
+                        kept.push_back(std::move(pair));   // (room reserved above: no allocation here)
+                        kept.back().carried = true;
+                    } else {
+                        ++pastTheCap;
+                    }
+                }
+            };
+            for (HandedEntry& entry : _handed) {
+                keep(entry.pair);
+            }
+            for (Pair& pair : _waiting) {
+                keep(pair);
+            }
+        }
         waiting.swap(_waiting);
         handed.swap(_handed);
         done.swap(_done);
-        _added = 0;
-        _open.store(0, std::memory_order_relaxed);
+        // (the new waiting table grows here, under the lock: at most 24 small moves, once a world change, on the
+        // main thread; no pipeline, program or format is let go by it)
+        for (Pair& pair : kept) {
+            _waiting.push_back(std::move(pair));
+        }
+        _added = (uint32_t)kept.size();
+        _open.store((uint32_t)kept.size(), std::memory_order_relaxed);
+        _counts.carriedOver = (uint32_t)kept.size();
+        _counts.carriedOverEver += kept.size();
+        _counts.pastTheKeptCap += pastTheCap;
         if (closing) {
             _seen.store(0, std::memory_order_relaxed);   // a new visit keeps the kinds seen (BuildAhead.h, Seen)
         }
@@ -276,7 +316,14 @@ void List::letGo(bool closing) {
             }
         }
     }
+    if (pastTheCap != 0) {
+        // one line for this world change, a count only: never a name, an address, a world or an entity
+        qCDebug(gpulogging).nospace() << "Pipeline build-ahead: " << pastTheCap << " pair(s) marked to be kept over a "
+            << "world change were let go: " << MAX_KEPT_OVER_A_VISIT << " were carried over already; they are built "
+            << "at their first draw.";
+    }
     // the three tables end here, outside the lock: every Pipeline, program and format the list held is let go now
+    // (the carried pairs were moved out of them: theirs live on in the new visit's waiting table)
 }
 
 void List::stopHanding() {
@@ -319,7 +366,9 @@ std::string gpu::buildahead::text(const Counts& c) {
         + ", refused by the drain " + n(c.refusedByTheDrain) + ", held for the budget " + n(c.heldForBudget)
         + ", held with no frame recorded " + n(c.heldNoFrame) + ", for no ticket of the list " + n(c.unknownTickets)
         + "; handed again after no answer " + n(c.handedAgain) + ", drain frames held for a ride " + n(c.heldForARide)
-        + ", visits " + n(c.visits) + ", tokens " + n(c.tokens) + ", a ride in view " + (c.rideInView ? "yes" : "no")
+        + ", visits " + n(c.visits) + " (pairs carried over unbuilt: into this visit " + n(c.carriedOver)
+        + ", since the start " + n(c.carriedOverEver) + ", let go past the cap of " + n(MAX_KEPT_OVER_A_VISIT) + ": "
+        + n(c.pastTheKeptCap) + "), tokens " + n(c.tokens) + ", a ride in view " + (c.rideInView ? "yes" : "no")
         + ", the world presented " + (c.presented ? "yes" : "no") + ", the main view's drain job named "
         + (c.drainOwner ? "yes" : "NO") + " and ran "
         + (c.drainSeen ? "yes" : "NO") + (c.stopped ? ", STOPPED (the device was lost)" : "");

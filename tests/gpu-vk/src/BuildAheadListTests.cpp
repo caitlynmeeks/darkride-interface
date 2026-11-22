@@ -609,6 +609,7 @@ void BuildAheadListTests::testTheCountsTextSaysEveryCount() {
     for (const char* words : { "asked 1", "equal 0", "no room 0", "added 1", "waiting 1", "handed 0", "done 0", "built 0",
             "found kept 0", "refused 0", "refused by the drain 0", "held for the budget 0", "held with no frame recorded 0",
             "for no ticket of the list 0", "handed again after no answer 0", "drain frames held for a ride 0", "visits 0",
+            "into this visit 0", "since the start 0", "let go past the cap of 24: 0",
             "tokens 8", "a ride in view yes", "the world presented no", "the main view's drain job named NO and ran NO" }) {
         QVERIFY2(before.find(words) != std::string::npos, words);
     }
@@ -740,6 +741,217 @@ void BuildAheadListTests::testAKindSeenStaysSeenOverANewVisitUntilTheEnd() {
     QCOMPARE(list.visit(), uint64_t(2));
     list.close();                                          // only the end clears it
     QVERIFY(!list.seen(Seen::SimpleShapes));
+}
+
+namespace {
+
+Pair markedPairNumber(const PipelinePointer& pipeline, uint16_t number) {
+    Pair pair = pairNumber(pipeline, number);
+    pair.keptOverVisits = true;
+    return pair;
+}
+
+}
+
+void BuildAheadListTests::testAWorldChangeCarriesOnlyMarkedPairsThatAreNotDone() {
+    List list;
+    const PipelinePointer markedDone = aPipeline(), markedHanded = aPipeline(), markedWaiting = aPipeline();
+    PipelinePointer plainHanded = aPipeline(), plainWaiting = aPipeline();
+    const std::weak_ptr<Pipeline> plainHandedSeen = plainHanded, plainWaitingSeen = plainWaiting;
+    list.ask(markedPairNumber(markedDone, 0));
+    list.ask(pairNumber(plainHanded, 1));
+    list.ask(markedPairNumber(markedHanded, 2));
+    list.ask(markedPairNumber(markedWaiting, 3));
+    list.ask(pairNumber(plainWaiting, 4));
+    std::vector<Handed> handed = take(list, 3, 1, 1 * S);
+    list.answer(handed[0].ticket, Result::Built);          // one marked pair is done; two handed; two wait
+    const uint64_t carriedHandedTicket = handed[2].ticket;
+    handed.clear();                                        // (the drain's copies hold the objects too: let them go)
+    plainHanded.reset();
+    plainWaiting.reset();
+    QVERIFY(!plainHandedSeen.expired() && !plainWaitingSeen.expired());   // the list holds them
+    list.newVisit();
+    Counts counts = list.counts();
+    QCOMPARE(counts.added, uint32_t(2));                   // the two carried count in the new visit
+    QCOMPARE(counts.waiting, uint32_t(2));
+    QCOMPARE(counts.handed, uint32_t(0));
+    QCOMPARE(counts.done, uint32_t(0));                    // the done one was let go, marked or not
+    QCOMPARE(counts.carriedOver, uint32_t(2));
+    QCOMPARE(counts.carriedOverEver, uint64_t(2));
+    QCOMPARE(counts.pastTheKeptCap, uint64_t(0));
+    QVERIFY(list.anythingOpen());
+    QVERIFY(list.hasRoom());
+    QVERIFY(plainHandedSeen.expired() && plainWaitingSeen.expired());     // the unmarked ones were let go
+    // the done pair is not known any more (an ask adds it); the carried ones are (an ask is equal)
+    QCOMPARE(list.ask(markedPairNumber(markedHanded, 2)), List::Asked::Equal);
+    QCOMPARE(list.ask(markedPairNumber(markedWaiting, 3)), List::Asked::Equal);
+    // a late answer for the carried pair's old ticket changes nothing
+    list.answer(carriedHandedTicket, Result::Built);
+    counts = list.counts();
+    QCOMPARE(counts.unknownTickets, uint64_t(1));
+    QCOMPARE(counts.waiting, uint32_t(2));
+    QCOMPARE(counts.built, uint64_t(1));
+    // the handed one comes first (it was asked first), each with a new ticket
+    const std::vector<Handed> next = take(list, 2, 2, 2 * S);
+    QCOMPARE(next.size(), size_t(2));
+    QVERIFY(next[0].pair.pipeline == markedHanded);
+    QVERIFY(next[1].pair.pipeline == markedWaiting);
+    QVERIFY(next[0].ticket > carriedHandedTicket);
+    QVERIFY(!next[0].pair.carried && !next[1].pair.carried);   // asked again above: each may be carried once more
+    const std::string words = text(list.counts());
+    QVERIFY2(words.find("into this visit 2, since the start 2") != std::string::npos, words.c_str());
+}
+
+void BuildAheadListTests::testACarriedPairRidesOneWorldChangeUnlessAskedAgain() {
+    List list;
+    PipelinePointer once = aPipeline(), askedAgain = aPipeline(), built = aPipeline();
+    const std::weak_ptr<Pipeline> onceSeen = once, askedAgainSeen = askedAgain, builtSeen = built;
+    list.ask(markedPairNumber(once, 0));
+    list.ask(markedPairNumber(askedAgain, 1));
+    list.ask(markedPairNumber(built, 2));
+    list.newVisit();                                       // the first world change: all three ride
+    QCOMPARE(list.counts().carriedOver, uint32_t(3));
+    // in the second world: one is asked again by its living asker, one is built, one is neither
+    QCOMPARE(list.ask(markedPairNumber(askedAgain, 1)), List::Asked::Equal);
+    QCOMPARE(list.ask(pairNumber(once, 0)), List::Asked::Equal);   // an equal ask WITHOUT the mark does not renew it
+    std::vector<Handed> handed = take(list, 3, 1, 1 * S);
+    QCOMPARE(handed.size(), size_t(3));
+    list.answer(handed[2].ticket, Result::Built);
+    handed.clear();                                        // (the drain's copies hold the objects too: let them go)
+    once.reset();
+    askedAgain.reset();
+    built.reset();
+    list.newVisit();                                       // the second world change
+    Counts counts = list.counts();
+    QCOMPARE(counts.carriedOver, uint32_t(1));             // only the one asked again
+    QCOMPARE(counts.carriedOverEver, uint64_t(4));
+    QCOMPARE(counts.added, uint32_t(1));
+    QVERIFY(onceSeen.expired());                           // carried once, never built or asked again: let go
+    QVERIFY(builtSeen.expired());                          // done: let go
+    QVERIFY(!askedAgainSeen.expired());
+    list.newVisit();                                       // the third: nobody asked it again in between
+    counts = list.counts();
+    QCOMPARE(counts.carriedOver, uint32_t(0));
+    QCOMPARE(counts.added, uint32_t(0));
+    QVERIFY(!list.anythingOpen());
+    QVERIFY(askedAgainSeen.expired());
+}
+
+void BuildAheadListTests::testOneMoreMarkedPairThanTheCapKeepsTheCapInsideTheVisitsCount() {
+    List list;
+    QCOMPARE(MAX_KEPT_OVER_A_VISIT, uint32_t(24));
+    std::vector<std::weak_ptr<Pipeline>> seen;
+    for (uint16_t i = 0; i < MAX_KEPT_OVER_A_VISIT + 1; ++i) {
+        const PipelinePointer pipeline = aPipeline();
+        seen.push_back(pipeline);
+        list.ask(markedPairNumber(pipeline, i));
+    }
+    take(list, 2, 1, 1 * S);                               // two of them handed: the cap is over both tables
+    list.newVisit();
+    Counts counts = list.counts();
+    QCOMPARE(counts.carriedOver, MAX_KEPT_OVER_A_VISIT);
+    QCOMPARE(counts.added, MAX_KEPT_OVER_A_VISIT);
+    QCOMPARE(counts.waiting, MAX_KEPT_OVER_A_VISIT);
+    QCOMPARE(counts.pastTheKeptCap, uint64_t(1));
+    int alive = 0;
+    for (const auto& one : seen) {
+        alive += !one.expired();
+    }
+    QCOMPARE(alive, int(MAX_KEPT_OVER_A_VISIT));
+    QVERIFY(seen.back().expired());                        // the last asked is the one let go
+    // the carried pairs are INSIDE the new visit's 256, not beside them
+    const PipelinePointer pipeline = aPipeline();
+    int added = 0;
+    for (uint16_t i = 0; i < 300; ++i) {
+        added += list.ask(pairNumber(pipeline, i)) == List::Asked::Added;
+    }
+    QCOMPARE(added, int(MAX_PAIRS_A_VISIT - MAX_KEPT_OVER_A_VISIT));
+    QVERIFY(!list.hasRoom());
+    // a world that marks hundreds: the next visit starts with the cap, never more
+    list.newVisit();
+    List many;
+    for (uint16_t i = 0; i < 300; ++i) {
+        many.ask(markedPairNumber(pipeline, i));
+    }
+    many.newVisit();
+    counts = many.counts();
+    QCOMPARE(counts.added, MAX_KEPT_OVER_A_VISIT);
+    QCOMPARE(counts.pastTheKeptCap, uint64_t(MAX_PAIRS_A_VISIT - MAX_KEPT_OVER_A_VISIT));
+    const std::string words = text(counts);
+    QVERIFY2(words.find("let go past the cap of 24: 232") != std::string::npos, words.c_str());
+}
+
+void BuildAheadListTests::testAnEqualMarkedAskMarksThePairTheListHolds() {
+    List list;
+    const PipelinePointer waits = aPipeline(), isHanded = aPipeline(), isDone = aPipeline();
+    list.ask(pairNumber(isDone, 0));
+    list.ask(pairNumber(isHanded, 1));
+    list.ask(pairNumber(waits, 2));
+    const std::vector<Handed> handed = take(list, 2, 1, 1 * S);
+    list.answer(handed[0].ticket, Result::Found);
+    QCOMPARE(list.ask(markedPairNumber(isDone, 0)), List::Asked::Equal);
+    QCOMPARE(list.ask(markedPairNumber(isHanded, 1)), List::Asked::Equal);
+    QCOMPARE(list.ask(markedPairNumber(waits, 2)), List::Asked::Equal);
+    QCOMPARE(list.counts().added, uint32_t(3));            // nothing was added by the marked asks
+    list.newVisit();
+    const Counts counts = list.counts();
+    QCOMPARE(counts.carriedOver, uint32_t(2));             // the handed and the waiting one; the done one is never carried
+    // an asker cannot say "carried": the list clears it on the way in
+    List other;
+    Pair lying = markedPairNumber(waits, 5);
+    lying.carried = true;
+    other.ask(lying);
+    other.newVisit();
+    QCOMPARE(other.counts().carriedOver, uint32_t(1));
+}
+
+void BuildAheadListTests::testTheHoldsTargetIncludesCarriedPairs() {
+    using gpu::buildahead::ArrivalHold;
+    List list;
+    list.noteDrainSeen();
+    const PipelinePointer pipeline = aPipeline();
+    list.ask(markedPairNumber(pipeline, 0));
+    list.ask(markedPairNumber(pipeline, 1));
+    list.ask(pairNumber(pipeline, 2));
+    list.newVisit();
+    ArrivalHold hold;
+    QVERIFY(!hold.ready(list, false, 10 * S));             // the two carried pairs are open: the hold begins
+    QVERIFY(hold.began());
+    const std::vector<Handed> handed = take(list, 16, 1, 10 * S);
+    QCOMPARE(handed.size(), size_t(2));
+    list.answer(handed[0].ticket, Result::Built);
+    QVERIFY(!hold.ready(list, false, 10 * S + S / 10));
+    list.answer(handed[1].ticket, Result::Found);
+    QVERIFY(hold.ready(list, false, 10 * S + S / 5));
+    QVERIFY(!hold.summary().atCeiling);
+    QCOMPARE(hold.summary().left, uint32_t(0));
+}
+
+void BuildAheadListTests::testAStoppedOrClosedListCarriesNothing() {
+    PipelinePointer pipeline = aPipeline();
+    const std::weak_ptr<Pipeline> seen = pipeline;
+    {
+        List list;
+        list.ask(markedPairNumber(pipeline, 0));
+        list.stopHanding();
+        list.newVisit();
+        const Counts counts = list.counts();
+        QCOMPARE(counts.carriedOver, uint32_t(0));
+        QCOMPARE(counts.waiting, uint32_t(0));
+        QCOMPARE(counts.pastTheKeptCap, uint64_t(0));
+        QVERIFY(!list.anythingOpen());
+    }
+    {
+        List list;
+        list.ask(markedPairNumber(pipeline, 0));
+        list.close();
+        QCOMPARE(list.counts().carriedOver, uint32_t(0));
+        QCOMPARE(list.counts().waiting, uint32_t(0));
+        list.newVisit();
+        QCOMPARE(list.counts().carriedOver, uint32_t(0));
+    }
+    pipeline.reset();
+    QVERIFY(seen.expired());
 }
 
 void BuildAheadListTests::testTheHoldDoesNotBeginWithNothingOpenNoDrainAStopOrAPassedCeiling() {
