@@ -35,6 +35,8 @@
 #include <SimulationFlags.h>
 #include <StencilMaskPass.h>
 #include <ViewFrustum.h>
+#include <gpu/BackendChoice.h>
+#include <gpu/BuildAhead.h>
 #include <gpu/Context.h>
 #include <render/ShapePipeline.h>
 #include <shaders/Shaders.h>
@@ -156,33 +158,41 @@ gpu::TexturePointer makeTileTexture(int size, const std::vector<uint8_t>& rgba, 
 
 // The main pass asks for the chunks' pipeline through their custom shape key; shadow passes draw them with the
 // standard shadow pipeline (renderShadowCasters picks it by the key's deformation bits, not the custom number).
+// The four chunk pipelines (forward or not, wireframe or not). On a backend that does not build pipelines ahead
+// the factory below makes them at the first chunk draw, as it always has. On one that does, the first terrain
+// renderer's construction makes them (askTerrainPipelinesAhead), before any chunk item exists, so the factory
+// then only reads the map.
+void makeTerrainPipelines() {
+    namespace program = shader::entities_renderer::program;
+    for (int forward = 0; forward < 2; ++forward) {
+        for (int wireframe = 0; wireframe < 2; ++wireframe) {
+            auto state = std::make_shared<gpu::State>();
+            state->setCullMode(gpu::State::CULL_BACK);
+            state->setDepthTest(true, true, gpu::GREATER_EQUAL);
+            PrepareStencil::testMaskDrawShape(*state);
+            if (wireframe) {
+                state->setFillMode(gpu::State::FILL_LINE);
+            }
+            auto shaderProgram = gpu::Shader::createProgram(forward ? program::terrain_forward : program::terrain);
+            // the forward variant binds the frame's lighting itself, as the lit pipelines' batch setter does
+            // (RenderPipelines' lightBatchSetter); without one it saw what the pipeline before it left bound
+            ShapePipeline::BatchSetter batchSetter = nullptr;
+            if (forward) {
+                batchSetter = [](const ShapePipeline&, gpu::Batch& batch, RenderArgs* args) {
+                    auto deferredLightingEffect = DependencyManager::get<DeferredLightingEffect>();
+                    deferredLightingEffect->setupKeyLightBatch(args, batch);
+                    deferredLightingEffect->setupFrameLightingBatch(batch, args);
+                };
+            }
+            _pipelines[std::make_pair(forward != 0, wireframe != 0)] =
+                std::make_shared<ShapePipeline>(gpu::Pipeline::create(shaderProgram, state), nullptr, batchSetter, nullptr);
+        }
+    }
+}
+
 ShapePipelinePointer terrainPipelineFactory(const ShapePlumber& plumber, const ShapeKey& key, RenderArgs* args) {
     if (_pipelines.empty()) {
-        namespace program = shader::entities_renderer::program;
-        for (int forward = 0; forward < 2; ++forward) {
-            for (int wireframe = 0; wireframe < 2; ++wireframe) {
-                auto state = std::make_shared<gpu::State>();
-                state->setCullMode(gpu::State::CULL_BACK);
-                state->setDepthTest(true, true, gpu::GREATER_EQUAL);
-                PrepareStencil::testMaskDrawShape(*state);
-                if (wireframe) {
-                    state->setFillMode(gpu::State::FILL_LINE);
-                }
-                auto shaderProgram = gpu::Shader::createProgram(forward ? program::terrain_forward : program::terrain);
-                // the forward variant binds the frame's lighting itself, as the lit pipelines' batch setter does
-                // (RenderPipelines' lightBatchSetter); without one it saw what the pipeline before it left bound
-                ShapePipeline::BatchSetter batchSetter = nullptr;
-                if (forward) {
-                    batchSetter = [](const ShapePipeline&, gpu::Batch& batch, RenderArgs* args) {
-                        auto deferredLightingEffect = DependencyManager::get<DeferredLightingEffect>();
-                        deferredLightingEffect->setupKeyLightBatch(args, batch);
-                        deferredLightingEffect->setupFrameLightingBatch(batch, args);
-                    };
-                }
-                _pipelines[std::make_pair(forward != 0, wireframe != 0)] =
-                    std::make_shared<ShapePipeline>(gpu::Pipeline::create(shaderProgram, state), nullptr, batchSetter, nullptr);
-            }
-        }
+        makeTerrainPipelines();
     }
     return _pipelines[std::make_pair(args->_renderMethod == Args::RenderMethod::FORWARD, key.isWireframe())];
 }
@@ -198,6 +208,48 @@ void initTerrainPipelines() {
         _unpaintedTile = makeTileTexture(1, std::vector<uint8_t>(4, 0), "terrain unpainted");
         _noTopTile = makeTopTileTexture(1, std::vector<float>(2, terrain::NO_GROUND_HEIGHT), "terrain no top surface");
     });
+}
+
+// Pipeline build-ahead (entry 57): the pairs a terrain's chunk draws will need, asked when a terrain renderer is
+// made (the main thread; once an entity, never from a draw or an update). Only on a backend that builds ahead
+// (the start-up record): elsewhere this is one test and nothing else changes.
+//   the forward pass     the chunks' own forward pipeline, not wireframe (a wireframe terrain's is made at its
+//                        first draw, as today)
+//   the shadow passes    for a terrain that casts shadows as it is made: the standard undeformed shadow key
+//                        (renderShadowCasters picks by the key's deformation bits; a chunk has none)
+// Each pair = that pipeline or key + the chunks' vertex format and stride + TRIANGLES, as TerrainChunkPayload::
+// render sets them. Every terrain renderer asks: the list keeps one of equal pairs, and a new world visit, which
+// empties the list, is covered by that visit's first terrain. Nothing here comes from a script or a file.
+void askTerrainPipelinesAhead(bool castsShadow) {
+    if (!gpu::backendChoice().buildsPipelinesAhead) {
+        return;
+    }
+    static std::once_flag once;
+    std::call_once(once, [] {
+        if (_pipelines.empty()) {
+            makeTerrainPipelines();
+        }
+    });
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!list || !list->hasRoom()) {
+        return;
+    }
+    gpu::buildahead::Pair pair;
+    pair.format = _vertexFormat;
+    pair.strides[0] = (uint16_t)sizeof(TerrainVertex);
+    pair.primitive = gpu::TRIANGLES;
+
+    pair.target = gpu::buildahead::Target::Forward;
+    pair.pipeline = _pipelines[std::make_pair(true, false)]->pipeline;
+    list->ask(pair);
+
+    if (castsShadow) {
+        pair.target = gpu::buildahead::Target::Shadow;
+        pair.pipeline.reset();
+        pair.byShapeKey = true;
+        pair.shapeKeyBits = (uint32_t)ShapeKey::Builder().build()._flags.to_ulong();
+        list->ask(pair);
+    }
 }
 
 } // namespace
@@ -1337,6 +1389,7 @@ template <> void payloadRender(const TerrainUploadPayload::Pointer& payload, Ren
 
 TerrainEntityRenderer::TerrainEntityRenderer(const EntityItemPointer& entity) : Parent(entity) {
     initTerrainPipelines();
+    askTerrainPipelinesAhead(entity && entity->getCanCastShadow());
 }
 
 TerrainEntityRenderer::~TerrainEntityRenderer() {
