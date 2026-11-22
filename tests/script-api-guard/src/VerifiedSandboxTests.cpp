@@ -1486,11 +1486,11 @@ void VerifiedSandboxTests::testLanWorlds() {
     setWorld(HOME_NETWORK_WORLD);
     QVERIFY(!ScriptNetworkPolicy::isWorldLocal());
     QCOMPARE(ScriptNetworkPolicy::untrustedLanWorldAddress(), QHostAddress(HOME_NETWORK_WORLD));
-    const QString hint = "This world runs on another computer of your network (192.168.1.20), not on this one, so it's "
-                         "treated like a world from the internet. If that computer is yours, trust it: start Darkride "
-                         "with the environment variable DARKRIDE_LAN_WORLD_ALLOW_LIST=192.168.1.20. Its scripts may "
-                         "then reach the computers you trust; the files and services of this computer stay closed to "
-                         "them.";
+    const QString hint = "This world runs on another computer on your network (192.168.1.20), so it's treated like "
+                         "a world from the internet. If that computer is yours, you can trust it: start Darkride "
+                         "with the environment variable DARKRIDE_LAN_WORLD_ALLOW_LIST=192.168.1.20. Its scripts can "
+                         "then reach the computers you trust, but never this computer's files or "
+                         "services.";
     QCOMPARE(ScriptNetworkPolicy::untrustedLanWorldHint(), hint);
     {
         EntitiesEngine engine;
@@ -1511,7 +1511,7 @@ void VerifiedSandboxTests::testLanWorlds() {
         // an entity script that is a file of this computer is refused, and not with the line about trusting the
         // computer: trusting it opens no file of this machine
         const QString refusal = engine.entityScriptRefusal(localScript.toString());
-        QVERIFY2(refusal.startsWith("a file of this machine"), qPrintable(refusal));
+        QVERIFY2(refusal.startsWith("it's a file on this computer"), qPrintable(refusal));
         QVERIFY2(!refusal.contains(ScriptNetworkPolicy::LAN_WORLD_ALLOW_LIST_ENV), qPrintable(refusal));
     }
 
@@ -1525,7 +1525,7 @@ void VerifiedSandboxTests::testLanWorlds() {
         EntitiesEngine engine;
         QVERIFY(engine.entityWorldPlace() == ScriptNetworkPolicy::Place::TrustedLan);
         QVERIFY(!engine.entityScriptsMayBeLocal());
-        QVERIFY(engine.entityScriptRefusal(localScript.toString()).startsWith("a file of this machine"));
+        QVERIFY(engine.entityScriptRefusal(localScript.toString()).startsWith("it's a file on this computer"));
     }
 
     // a world on the internet: no line (trusting is for computers of the person's own network)

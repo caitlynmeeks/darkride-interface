@@ -356,8 +356,8 @@ QString ScriptEngine::entityScriptRefusal(const QString& entityScript) const {
                "the world's content (or visit it again) to run them.";
     }
     // no line about trusting the world's computer: a trusted computer's world loads no file of this machine either
-    return "a file of this machine, in a world that isn't served from this machine. A world on another computer loads "
-           "its scripts from web addresses or its own asset server";
+    return "it's a file on this computer, and this world isn't served from this computer. Put the script at a web "
+           "address or in the world's asset server.";
 }
 
 QString ScriptEngine::ruleEntityScriptFetch(const QString& entityScript) {

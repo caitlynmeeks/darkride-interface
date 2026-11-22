@@ -392,13 +392,13 @@ QString ScriptNetworkPolicy::untrustedLanWorldHint() {
     const QString shown = address.toString();
     if (isOwnAddress(address)) {
         return QString("This world is reached at this computer's address on your network (%1), so it's treated like a "
-                       "world from the internet. To have it count as this computer's own, visit it at localhost.")
+                       "world from the internet. To have it count as this computer's own, open it at localhost.")
             .arg(shown);
     }
-    return QString("This world runs on another computer of your network (%1), not on this one, so it's treated like a "
-                   "world from the internet. If that computer is yours, trust it: start Darkride with the environment "
-                   "variable %2=%1. Its scripts may then reach the computers you trust; the files and services of "
-                   "this computer stay closed to them.")
+    return QString("This world runs on another computer on your network (%1), so it's treated like a world from the "
+                   "internet. If that computer is yours, you can trust it: start Darkride with the environment "
+                   "variable %2=%1. Its scripts can then reach the computers you trust, but never this computer's "
+                   "files or services.")
         .arg(shown, LAN_WORLD_ALLOW_LIST_ENV);
 }
 
@@ -605,9 +605,9 @@ QString ScriptNetworkPolicy::refusalLine(const QUrl& origin, const QUrl& target,
         const QString text = url.toDisplayString();
         return text.length() > MAX_SHOWN ? text.left(MAX_SHOWN) + "..." : text;
     };
-    QString line = QString("%1 may not reach %2: %3. A script from the network uses web addresses to public hosts only "
-                           "(and, in a world on a computer of your network you trust, to the computers you trust); a "
-                           "script loaded from this machine, or a world served from it, keeps every address.")
+    QString line = QString("%1 may not reach %2: %3. Scripts loaded over the network reach public web addresses only, "
+                           "and in a world on a home-network computer you trust, the computers you trust too. Scripts "
+                           "loaded from this computer, and worlds it serves, reach any address.")
                        .arg(origin.isEmpty() ? QString("a script") : shown(origin), shown(target), reason);
     const QString hint = untrustedLanWorldHint();
     if (!hint.isEmpty()) {

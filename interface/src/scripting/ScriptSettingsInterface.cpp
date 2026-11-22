@@ -64,10 +64,10 @@ bool ScriptSettingsInterface::refusesRead(const QString& setting) {
     if (!_refusedReads.contains(setting)) {
         _refusedReads.insert(setting);
         const QUrl origin = _engine->currentScriptOrigin();
-        _engine->scriptWarningMessage(QString("%1 may not read the setting \"%2\": a script from the network does not read "
-                                              "what the client runs, where it has been, whose avatar it wears or where its "
-                                              "files are; a script loaded from this machine, or one run in a world served from it, "
-                                              "keeps every setting.")
+        _engine->scriptWarningMessage(QString("%1 may not read the setting \"%2\": scripts loaded over the network can't read "
+                                              "what Darkride runs, where you've been, which avatar you wear or where your "
+                                              "files are. Scripts loaded from this computer, or run in a world it serves, "
+                                              "can read every setting.")
                                           .arg(origin.isEmpty() ? QString("a script") : origin.toDisplayString().left(200), setting));
     }
     return true;
