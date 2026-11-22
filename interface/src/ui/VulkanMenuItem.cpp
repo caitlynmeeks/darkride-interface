@@ -58,8 +58,16 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
         // them, so its close counts as accepted with nothing closed and Qt's step goes round for ever (the app ran
         // its clean-up and never ended). Queued, Qt's step goes on to the main window, whose own close ends the
         // app as at any quit; a press of the button meets no such step and ends the app one turn of the loop later.
+        // ONCE THE APP'S SHUTDOWN HAS BEGUN IT DOES NOT RUN AT ALL: on that quit route the queued call is delivered
+        // while the shutdown's own steps let events through, and a second exit asked there made Qt send its
+        // about-to-quit signal a second time, so the shutdown ran again inside itself and the app crashed. The app
+        // is closing already; there is nothing left for it to do.
         QObject::connect(alert, &QDialog::finished, qApp, [then](int) {
-            QMetaObject::invokeMethod(qApp, then, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(qApp, [then]() {
+                if (!qApp->isShutdownBegun()) {
+                    then();
+                }
+            }, Qt::QueuedConnection);
         });
     }
     alert->show();
