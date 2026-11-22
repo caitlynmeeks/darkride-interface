@@ -70,6 +70,12 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
             }, Qt::QueuedConnection);
         });
     }
+    // one line when it goes, by its button or any other way (a test tells a press that arrived from one that never
+    // did). The same fixed title; nothing else.
+    const QString title = dialog.title;
+    QObject::connect(alert, &QDialog::finished, qApp, [title](int) {
+        qCDebug(interfaceapp).noquote() << "Vulkan notice: dialog closed:" << title;
+    });
     alert->show();
     // one line a test can wait on (debug: the client's log keeps it). The title is one of VulkanNoticeText's own
     // fixed titles; no detail and no name is written.
