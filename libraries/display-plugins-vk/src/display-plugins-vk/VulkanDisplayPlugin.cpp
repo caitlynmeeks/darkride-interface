@@ -1438,6 +1438,8 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", pipelines refused by vertex format " << pipelines.refusedByVertexFormat
         << ", formats past the table " << pipelines.formatsPastTable
         << ", draws with a key not known " << pipelines.keysNotKnown
+        << ", render states past the table " << pipelines.statesPastTable
+        << ", render states changed in place after their number " << pipelines.statesFoundAgain
         << ", pipelines made after loading " << pipelines.madeAfterLoading << " (" << newestMade << ")"
         << ", validation errors " << vkutil::validationErrors()
         << ", presents not drawn " << _counts.notDrawn
@@ -1457,6 +1459,8 @@ void VulkanDisplayPlugin::sayNeverExpected() {
         << ", pairs of held frames not read " << view.frameGpuOfHeldFrames
         << "; second-camera snapshots answered with no picture " << _counts.secondCameraSnapshots
         << ", snapshots of a present that drew nothing " << _counts.snapshotsOfNothing
+        << ", state contents known " << pipelines.stateContentsKnown << " (the table was asked " << pipelines.stateTableAsks
+        << " times, " << pipelines.stateTableAsksMostAFrame << " at most in one frame)"
         << ", shader materials drawn plain " << textShaders.builderText << ", other text shaders drawn plain " << textShaders.otherText
         << ". FIRST CONTENTS: targets given their first clear by the backend " << first.firstClears << " (by a pass of their own "
         << first.firstClearsByOwnPass << "), load-clear passes before a partial copy " << first.clearsBeforeCopy

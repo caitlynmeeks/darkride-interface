@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <string>
@@ -31,9 +32,11 @@ using namespace gpu;
 using namespace gpu::vk;
 
 bool PipelineKey::operator<(const PipelineKey& other) const {
-    // by what the objects are (pipelineSerial, formatId), never by their addresses: see the struct
-    const auto mine = std::tie(pipelineSerial, formatId, primitive, colourCount, depth, samples);
-    const auto theirs = std::tie(other.pipelineSerial, other.formatId, other.primitive, other.colourCount, other.depth, other.samples);
+    // by what the pipeline is (the program's number AND the state's content number, the format's content number),
+    // never by which gpu::Pipeline asked nor by an address: see the struct. programSerial comes first: left out, one
+    // program's pipeline would be found for another program's draw with an equal state.
+    const auto mine = std::tie(programSerial, stateId, formatId, primitive, colourCount, depth, samples);
+    const auto theirs = std::tie(other.programSerial, other.stateId, other.formatId, other.primitive, other.colourCount, other.depth, other.samples);
     if (mine != theirs) {
         return mine < theirs;
     }
@@ -47,42 +50,237 @@ bool PipelineKey::operator<(const PipelineKey& other) const {
 // ---- What a gpu object is, for the cache's keys ----
 namespace {
 
-// A number for one gpu::Pipeline or one program (gpu::Shader): held in the object's own gpuObject place, so it is
-// destroyed with the object (on whichever thread that is: it owns nothing) and a new object that takes the dead one's
-// address starts with none and is given a new number. ONE counter for both kinds, 64 bits, only ever incremented:
-// a number is never given twice in a process, and 0 is never given.
+// What the backend keeps in a gpu object's own gpuObject place, for one gpu::Pipeline or one program (gpu::Shader):
+// destroyed with the object (on whichever thread that is: it owns nothing), and a new object that takes the dead
+// one's address starts with none. ONE counter for both kinds, 64 bits, only ever incremented: a number is never
+// given twice in a process, and 0 is never given.
+//   a PROGRAM's   `serial` is its number in the keys (programSerial) and what its layout is kept by. Its end tells
+//                 the caches (programDied): their kept pipelines and the layout of that number go at a frame's start.
+//   a PIPELINE's  `serial` names nothing any more (no table is keyed by a Pipeline; kept only so the one counter
+//                 says how many objects were met). It is the place the Pipeline's STATE CONTENT NUMBER is kept, with
+//                 the state's stamp it was found at (stateNumbered). Its end writes NOTHING anywhere: a flood of
+//                 dead Pipelines can fill no list.
 struct ObjectSerial : GPUObject {
     ObjectSerial(uint64_t serial, bool program) : serial(serial), program(program) {}
     ~ObjectSerial() override {
-        // the caches are told which number died, so their entries for it go (nothing is destroyed here)
-        VKPipelineCache::objectDied(serial, program);
+        if (program) {
+            // the caches are told which program's number died, so their entries for it go (nothing is destroyed here)
+            VKPipelineCache::programDied(serial);
+        }
     }
     const uint64_t serial;
     const bool program;
+    // a Pipeline's only: its state's content number (the low 32 bits) and the state's stamp when that number was
+    // found (the high 32); 0 = not found yet. One word, so a reader never sees a number with another ask's stamp.
+    std::atomic<uint64_t> stateNumbered { 0 };
 };
 
 std::atomic<uint64_t> nextObjectSerial { 1 };
 
-// CHECKED for both kinds (a dynamic_cast): 0 when the object's place holds something that is not a number of ours.
-// Asked once for each set of a pipeline, never per draw.
-template <typename U> uint64_t objectNumber(const U& object, bool program) {
+// CHECKED (a dynamic_cast): null when the object's place holds something that is not ours, or ours of the other
+// kind. Made on the first ask. Asked once for each set of another pipeline, never per draw.
+template <typename U> ObjectSerial* objectSerial(const U& object, bool program) {
     GPUObject* held = Backend::getGPUObject<GPUObject>(object);
     if (!held) {
         ObjectSerial* made = new ObjectSerial(nextObjectSerial++, program);
         Backend::setGPUObject(object, made);
-        return made->serial;
+        return made;
     }
-    const ObjectSerial* mine = dynamic_cast<const ObjectSerial*>(held);
-    return (mine && mine->program == program) ? mine->serial : 0;
+    ObjectSerial* mine = dynamic_cast<ObjectSerial*>(held);
+    return (mine && mine->program == program) ? mine : nullptr;
+}
+
+// the process's ONE table of state contents (never destroyed: a cache may end while the process does)
+StateContentTable& processStates() {
+    static StateContentTable* const table = new StateContentTable(VKPipelineCache::MAX_STATE_CONTENTS);
+    return *table;
 }
 
 }   // namespace
 
-// Drawing thread only: how often a format's content number and a pipeline's number are asked in a frame (integer
-// adds; frameStart keeps the frame's figures and starts them again), and how many asks walked a format.
+// Drawing thread only: how often a format's content number and a pipeline's state number are asked in a frame
+// (integer adds; frameStart keeps the frame's figures and starts them again), and how many asks walked a format.
 static uint32_t formatLookupsThisFrame = 0;
 static uint32_t formatWalks = 0;
-static uint32_t pipelineNumbersThisFrame = 0;
+static uint32_t stateNumbersThisFrame = 0;
+// of the state asks: those that reached the process's table (the first ask of a Pipeline object, or its state was
+// changed in place since: the second kind counted on its own, never expected), in all and in this frame; and the
+// asks the table answered with no number (its ceiling; never expected; said 8 times at most)
+static uint32_t stateTableAsks = 0;
+static uint32_t stateTableAsksThisFrame = 0;
+static uint32_t stateTableAsksMostAFrame = 0;
+static uint32_t statesFoundAgain = 0;
+static uint32_t statesPastTable = 0;
+
+// ---- A render state's content ----
+// THE list of a state's fields: every member of gpu::State::Data (State.h), each exactly, a word each. A field added
+// to the record is added here, or two states that differ only in it would share a pipeline (the unit rows change
+// each field in turn).
+StateWords gpu::vk::stateWords(const State::Data& values) {
+    StateWords content;
+    uint32_t at = 0;
+    const auto put = [&content, &at](uint32_t word) { content.words[at++] = word; };
+    const auto bitsOf = [](float value) {
+        uint32_t bits = 0;
+        memcpy(&bits, &value, sizeof(bits));
+        return bits;
+    };
+    const auto putStencil = [&put](const State::StencilTest& test) {
+        put((uint32_t)test.function);
+        put((uint32_t)test.failOp);
+        put((uint32_t)test.depthFailOp);
+        put((uint32_t)test.passOp);
+        put((uint32_t)(uint8_t)test.reference);
+        put((uint32_t)test.readMask);
+    };
+    put(bitsOf(values.depthBias));
+    put(bitsOf(values.depthBiasSlopeScale));
+    put((uint32_t)values.depthTest.writeMask);
+    put((uint32_t)values.depthTest.enabled);
+    put((uint32_t)values.depthTest.function);
+    put((uint32_t)values.stencilActivation.frontWriteMask);
+    put((uint32_t)values.stencilActivation.backWriteMask);
+    put(values.stencilActivation.enabled ? 1u : 0u);
+    putStencil(values.stencilTestFront);
+    putStencil(values.stencilTestBack);
+    put((uint32_t)values.sampleMask);
+    put((uint32_t)values.blendFunction.enabled);
+    put((uint32_t)values.blendFunction.sourceColor);
+    put((uint32_t)values.blendFunction.sourceAlpha);
+    put((uint32_t)values.blendFunction.destColor);
+    put((uint32_t)values.blendFunction.destAlpha);
+    put((uint32_t)values.blendFunction.opColor);
+    put((uint32_t)values.blendFunction.opAlpha);
+    put((uint32_t)values.fillMode);
+    put((uint32_t)values.cullMode);
+    put((uint32_t)values.colorWriteMask);
+    put(values.flags.frontFaceClockwise ? 1u : 0u);
+    put(values.flags.depthClampEnable ? 1u : 0u);
+    put(values.flags.scissorEnable ? 1u : 0u);
+    put(values.flags.multisampleEnable ? 1u : 0u);
+    put(values.flags.antialisedLineEnable ? 1u : 0u);
+    put(values.flags.alphaToCoverageEnable ? 1u : 0u);
+    static_assert(StateWords::COUNT == 2 + 3 + 3 + 6 + 6 + 1 + 7 + 3 + 6, "one word for each field of gpu::State::Data");
+    return content;
+}
+
+uint32_t StateContentTable::numberOf(const State::Data& values) {
+    const StateWords content = stateWords(values);
+    std::lock_guard<std::mutex> guard(_mutex);
+    const auto found = _numbers.find(content);
+    if (found != _numbers.end()) {
+        return found->second;
+    }
+    if (_values.size() >= _ceiling) {
+        return 0;   // full: no number, and nothing is kept for the content
+    }
+    _values.push_back(values);
+    const uint32_t number = (uint32_t)_values.size();
+    _numbers.emplace(content, number);
+    return number;
+}
+
+bool StateContentTable::valuesOf(uint32_t number, State::Data& values) const {
+    std::lock_guard<std::mutex> guard(_mutex);
+    if (number == 0 || number > _values.size()) {
+        return false;
+    }
+    values = _values[number - 1];
+    return true;
+}
+
+uint32_t StateContentTable::known() const {
+    std::lock_guard<std::mutex> guard(_mutex);
+    return (uint32_t)_values.size();
+}
+
+// WHERE THE TABLE IS ASKED (performance's note on entry 57): only below, in the branch a Pipeline object enters on
+// its FIRST set in the process and after a change in place of its state: one map find over at most
+// MAX_STATE_CONTENTS contents (about 10 compares of 37 words each) under a mutex nothing holds for longer than
+// that. Every other set of another Pipeline object is the cast, the stamp and one atomic load; a set of the object
+// already set is one integer compare in the backend (do_setPipeline) and does not come here; a draw never does.
+// So one Pipeline object an item (a builder's shader material, later) costs one table ask an item in the frame that
+// first sets it, counted (state table asks, and the most in one frame).
+uint32_t VKPipelineCache::stateNumber(const Pipeline& pipeline, Stamp& stampSeen) {
+    ++stateNumbersThisFrame;
+    const StatePointer& live = pipeline.getState();
+    ObjectSerial* const mine = live ? objectSerial(pipeline, false) : nullptr;
+    if (!mine) {
+        return 0;
+    }
+    // the stamp BEFORE the values: a setter that runs during the ask leaves a stamp that is not this one, so the
+    // next set asks again
+    const Stamp stamp = live->getStamp();
+    stampSeen = stamp;
+    const uint64_t numbered = mine->stateNumbered.load(std::memory_order_relaxed);
+    uint32_t id = (uint32_t)numbered;
+    if (id != 0 && (uint32_t)(numbered >> 32) == (uint32_t)stamp) {
+        return id;
+    }
+    if (id != 0) {
+        ++statesFoundAgain;   // changed in place since its number was found: never expected
+    }
+    ++stateTableAsks;
+    stateTableAsksMostAFrame = std::max(stateTableAsksMostAFrame, ++stateTableAsksThisFrame);
+    id = processStates().numberOf(live->getValues());
+    if (id == 0) {
+        // no number: nothing is written into the Pipeline's place (its next set asks again; counted)
+        if (++statesPastTable <= 8) {
+            vkutil::logLine("render state given no content number: the table of %u contents is full: its draws are left out",
+                            MAX_STATE_CONTENTS);
+        }
+        return 0;
+    }
+    mine->stateNumbered.store(((uint64_t)(uint32_t)stamp << 32) | id, std::memory_order_relaxed);
+    return id;
+}
+
+bool VKPipelineCache::stateValues(uint32_t stateId, State::Data& values) {
+    return processStates().valuesOf(stateId, values);
+}
+
+void VKPipelineCache::stateContentCheck() {
+    // not a frame's asks, and not a run's findings: the counters are put back
+    const uint32_t before[5] { stateNumbersThisFrame, stateTableAsks, stateTableAsksThisFrame, stateTableAsksMostAFrame, statesFoundAgain };
+    State::Data biased;
+    biased.depthBias = std::numeric_limits<float>::quiet_NaN();
+    biased.cullMode = State::CULL_BACK;
+    const StatePointer first = std::make_shared<State>(), second = std::make_shared<State>();
+    const StatePointer nan1 = std::make_shared<State>(biased), nan2 = std::make_shared<State>(biased);
+    first->setDepthTest(true, true, GREATER_EQUAL);
+    second->setDepthTest(true, true, GREATER_EQUAL);
+    const PipelinePointer a = Pipeline::create(ShaderPointer(), first), b = Pipeline::create(ShaderPointer(), second);
+    const PipelinePointer n1 = Pipeline::create(ShaderPointer(), nan1), n2 = Pipeline::create(ShaderPointer(), nan2);
+    Stamp stamp = 0;
+    const uint32_t idA = stateNumber(*a, stamp), idB = stateNumber(*b, stamp);
+    const uint32_t asksBeforeAgain = stateTableAsks;
+    const uint32_t againA = stateNumber(*a, stamp);
+    const uint32_t asksForAgain = stateTableAsks - asksBeforeAgain;   // 0: an unchanged state does not reach the table
+    second->setCullMode(State::CULL_BACK);
+    const uint32_t changed = stateNumber(*b, stamp);
+    const StateWords changedContent = stateWords(second->getValues());
+    second->setCullMode(State::CULL_NONE);
+    const uint32_t changedBack = stateNumber(*b, stamp);
+    const uint32_t idNan1 = stateNumber(*n1, stamp), idNan2 = stateNumber(*n2, stamp);
+    // the table's copies: the changed content's number still gives the CHANGED values (the state object was changed
+    // back since), and the first number gives the first content
+    State::Data keptChanged, keptFirst, none;
+    const bool keptIsContent = stateValues(changed, keptChanged) && stateWords(keptChanged) == changedContent
+        && keptChanged.cullMode == State::CULL_BACK && stateValues(idA, keptFirst)
+        && stateWords(keptFirst) == stateWords(first->getValues()) && !stateValues(0, none);
+    const bool pass = idA != 0 && idA == idB && againA == idA && asksForAgain == 0 && changed != 0 && changed != idA
+        && changedBack == idA && idNan1 != 0 && idNan1 == idNan2 && idNan1 != idA && idNan1 != changed && keptIsContent;
+    stateNumbersThisFrame = before[0];
+    stateTableAsks = before[1];
+    stateTableAsksThisFrame = before[2];
+    stateTableAsksMostAFrame = before[3];
+    statesFoundAgain = before[4];
+    vkutil::logLine("state content check (two Pipeline objects with equal state values; one's state changed in place and back; a NaN "
+                    "depth bias in two states): %s: numbers: first %u, equal values %u, asked again %u (reached the table %u times); "
+                    "changed in place %u, and back %u; NaN bias %u and %u; the table's copies are the contents: %s; contents known %u",
+                    pass ? "PASS" : "FAIL", idA, idB, againA, asksForAgain, changed, changedBack, idNan1, idNan2,
+                    keptIsContent ? "yes" : "NO", processStates().known());
+}
 
 // The process's one table of contents and their numbers (1, 2, ...): asked only when a format's own kept number is
 // not its content's (a new or changed format), once for each such format. The same content gets the same number in
@@ -242,14 +440,10 @@ void VKPipelineCache::formatContentCheck() {
                     a17.getAttributes().size(), walksForAgain, changed, changedBack, channels16);
 }
 
-uint64_t VKPipelineCache::pipelineNumber(const Pipeline& pipeline) {
-    ++pipelineNumbersThisFrame;
-    return objectNumber(pipeline, false);
-}
-
 uint64_t VKPipelineCache::programNumber(const Shader& program) {
     // a stage shader's place holds its VKShader, never a number: only a program is asked (0 = nothing is looked up)
-    return program.getType() == Shader::PROGRAM ? objectNumber(program, true) : 0;
+    const ObjectSerial* const mine = program.getType() == Shader::PROGRAM ? objectSerial(program, true) : nullptr;
+    return mine ? mine->serial : 0;
 }
 
 bool gpu::vk::layoutCovers(const ProgramLayout& layout, const ShaderBindings& module, std::string& lacking) {
@@ -302,7 +496,7 @@ static void destroyLayout(const vkutil::Context& context, const ProgramLayout& l
     }
 }
 
-// The living caches, for objectDied: one mutex over the list and over every cache's two lists of dead numbers. Never
+// The living caches, for programDied: one mutex over the list and over every cache's list of dead numbers. Never
 // destroyed (a gpu object can die while the process ends, after a static's own end).
 static std::mutex& cachesMutex() {
     static std::mutex* const mutex = new std::mutex;
@@ -330,59 +524,63 @@ VKPipelineCache::VKPipelineCache(const vkutil::Context& context) : _context(cont
                     VertexFormatsTaken::COUNT, notTaken.empty() ? "none" : notTaken.c_str());
 }
 
-void VKPipelineCache::objectDied(uint64_t serial, bool program) {
-    // any thread, inside a gpu object's end: two words written under a mutex nothing holds for long (the drawing
-    // thread only TRIES it, sweepDead), nothing looked up, nothing destroyed
+static std::atomic<uint64_t> programDeathsSeen { 0 };
+uint64_t VKPipelineCache::programDeaths() {
+    return programDeathsSeen.load(std::memory_order_relaxed);
+}
+
+void VKPipelineCache::programDied(uint64_t programSerial) {
+    // any thread, inside a program's end: a word written under a mutex nothing holds for long (the drawing thread
+    // only TRIES it, sweepDead), nothing looked up, nothing destroyed
+    programDeathsSeen.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard<std::mutex> guard(cachesMutex());
     for (VKPipelineCache* cache : livingCaches()) {
-        std::vector<uint64_t>& list = program ? cache->_deadPrograms : cache->_deadPipelines;
+        std::vector<uint64_t>& list = cache->_deadPrograms;
         if (list.size() >= MAX_DEAD_WAITING) {
             // security, 11-19: the list has a ceiling (a cache that draws no new frame while a world makes and
-            // drops materials). A number not written down is only COUNTED: its entries then stay until the cache's
-            // end, as every dead entry did before this commit.
+            // drops materials). A number not written down is only COUNTED: its entries (the program's kept
+            // pipelines AND its layout, both still in the tables) then stay until the cache's end.
             cache->_deadNotWritten.fetch_add(1, std::memory_order_relaxed);
             continue;
         }
-        list.push_back(serial);
+        list.push_back(programSerial);
         cache->_deadWaiting.store(true, std::memory_order_relaxed);
     }
 }
 
-// What becomes of a dead gpu::Pipeline's and a dead program's entries: a number is never given again, so an entry
-// kept by a dead number would never be found again; it is taken out here.
+// What becomes of a dead PROGRAM's entries: its number is never given again, so an entry kept by it would never be
+// found again; its kept pipelines and then its layout are taken out here. THE ONE MOMENT a kept pipeline is retired:
+// the frame's start after its program's number arrived in the list. A dead gpu::Pipeline retires nothing (several
+// Pipeline objects share a kept pipeline; none of them owns it). No living Pipeline can ask for a dead program's
+// pipeline: a Pipeline holds its program (gpu/Pipeline.h), so the program ends only after every Pipeline naming it.
 void VKPipelineCache::sweepDead() {
     if (!_deadWaiting.load(std::memory_order_relaxed)) {
         return;   // the usual frame: one load
     }
-    std::vector<uint64_t> pipelines, programs;
+    std::vector<uint64_t> programs;
     {
         // tried, never waited for (the holder may be a low-priority thread switched out)
         std::unique_lock<std::mutex> guard(cachesMutex(), std::try_to_lock);
         if (!guard.owns_lock()) {
             return;   // the next frame takes them
         }
-        pipelines.swap(_deadPipelines);
         programs.swap(_deadPrograms);
         _deadWaiting.store(false, std::memory_order_relaxed);
     }
     const auto start = std::chrono::steady_clock::now();
-    _counts.deadPipelinesSwept += pipelines.size();
     _counts.deadProgramsSwept += programs.size();
-    if (!pipelines.empty()) {
-        // one walk of the table, whatever number of deaths (a world left at once): is this entry's number among them
-        std::sort(pipelines.begin(), pipelines.end());
-        for (auto entry = _pipelines.begin(); entry != _pipelines.end();) {
-            if (std::binary_search(pipelines.begin(), pipelines.end(), entry->first.pipelineSerial)) {
-                if (entry->second.pipeline != VK_NULL_HANDLE) {
-                    ++_counts.deadEntriesRetired;
-                }
-                countKept(entry->second, -1);
-                retire(entry->second);   // destroyed once the frames that may name it are done (destroyRetired)
-                entry = _pipelines.erase(entry);
-            } else {
-                ++entry;
+    if (!programs.empty()) {
+        // FIRST the dead programs' kept pipelines, in this same sweep and BEFORE their layouts below: so a pipeline
+        // made with a layout is retired no later than the layout, and rule 3 (a layout is destroyed only in a run
+        // that left no retired pipeline waiting) destroys it first. One walk of the table, whatever number of deaths.
+        std::sort(programs.begin(), programs.end());
+        takeDeadPrograms(_pipelines, programs, [this](const VKPipelineObject& object) {
+            if (object.pipeline != VK_NULL_HANDLE) {
+                ++_counts.deadEntriesRetired;
             }
-        }
+            countKept(object, -1);
+            retire(object);   // destroyed once the frames that may name it are done (destroyRetired)
+        });
     }
     bool layoutRetired = false;
     for (const uint64_t program : programs) {
@@ -487,11 +685,13 @@ void VKPipelineCache::destroyRetired() {
     //    let go in sweepDead may still be inside vkCreateGraphicsPipelines naming the layout: then the count is 2
     //    and the layout waits (counted: frames held by a job).
     // 3. No retired pipeline waits: a layout is destroyed only in a run that left _retiredPipelines empty. A dead
-    //    program's Pipelines died before it (they hold it), so their pipelines were retired in the same sweep or
-    //    an earlier one and are destroyed first; a pipeline made with the layout is never alive after it.
-    // 4. No death went unwritten (_deadNotWritten): past the lists' ceiling a dead Pipeline's kept pipelines stay
-    //    in the tables with nothing to say whose they are; then no layout is freed before the cache's end, as
-    //    before this commit.
+    //    program's kept pipelines are retired in the SAME sweep as its layout and before it (sweepDead; since the
+    //    key is by content, entry 57: they are found by the program's number, not by a dead Pipeline's), so they
+    //    are destroyed first; a pipeline made with the layout is never alive after it.
+    // 4. No death went unwritten (_deadNotWritten): then no layout is freed before the cache's end. (Since the key
+    //    is by content the list holds programs' numbers only, and a program whose death went unwritten keeps BOTH
+    //    its pipelines and its layout in the tables, so this rule no longer guards a case that is known; it stands
+    //    as reviewed.)
     // 5. No descriptor set made for it is left: the retiring asked for the kept sets' drop (sweepDead), carried
     //    out later in that same frame's start; sets that are not kept go with the per-frame pool at every frame's
     //    start; and no set is made for it afterwards (rule 1's reason). A kept set's key carries the layout's
@@ -628,6 +828,11 @@ VKPipelineCache::Counts VKPipelineCache::counts() const {
     Counts counts = _counts;
     counts.formatWalks = formatWalks;
     counts.formatContentsKnown = formatContentsKnown.load();
+    counts.stateContentsKnown = processStates().known();
+    counts.stateTableAsks = stateTableAsks;
+    counts.stateTableAsksMostAFrame = stateTableAsksMostAFrame;
+    counts.statesFoundAgain = statesFoundAgain;
+    counts.statesPastTable = statesPastTable;
     counts.deadNotWritten = _deadNotWritten.load(std::memory_order_relaxed);
     counts.retiredWaiting = _retiredPipelines.size();
     counts.layoutsWaiting = _retiredLayouts.size();
@@ -667,27 +872,30 @@ void VKPipelineCache::frameStart() {
     if (!_checkedOnce) {
         _checkedOnce = true;
         formatContentCheck();
+        stateContentCheck();
         VKTexture::fileNameCheck();   // the file-name rule of the texture lines, five addresses
     }
     _counts.formatLookupsLastFrame = formatLookupsThisFrame;
-    _counts.pipelineNumbersLastFrame = pipelineNumbersThisFrame;
+    _counts.stateNumbersLastFrame = stateNumbersThisFrame;
     formatLookupsThisFrame = 0;
-    pipelineNumbersThisFrame = 0;
+    stateNumbersThisFrame = 0;
+    stateTableAsksThisFrame = 0;
     // in this order: what the sweep retires now is stamped with this frame and waits for a later one
     sweepDead();
     destroyRetired();
 }
 
-// A key with a number of 0 (its gpu::Pipeline or its program has none), or whose format and content number do not go
-// together (a format with no number: the table's ceiling), is looked up in no table: nothing is made or kept for it
-// and its draw is left out. Never expected.
+// A key with a number of 0 (its program has none; its state has no content number: no state, or the states' table
+// is full), or whose format and content number do not go together (a format with no number: the table's ceiling), is
+// looked up in no table: nothing is made or kept for it and its draw is left out, never drawn with another state's
+// or another program's pipeline. Never expected.
 bool VKPipelineCache::keyKnown(const PipelineKey& key) {
-    if (key.pipelineSerial != 0 && key.programSerial != 0 && key.pipeline && (key.format != nullptr) == (key.formatId != 0)) {
+    if (key.stateId != 0 && key.programSerial != 0 && key.pipeline && (key.format != nullptr) == (key.formatId != 0)) {
         return true;
     }
     if (++_counts.keysNotKnown <= LINES_A_KIND) {
-        vkutil::logLine("pipeline key not known (pipeline number %llu, program number %llu, format %s, content number %u): the draw is left out",
-                        (unsigned long long)key.pipelineSerial, (unsigned long long)key.programSerial, key.format ? "set" : "none", key.formatId);
+        vkutil::logLine("pipeline key not known (program number %llu, state content number %u, format %s, content number %u): the draw is left out",
+                        (unsigned long long)key.programSerial, key.stateId, key.format ? "set" : "none", key.formatId);
     }
     return false;
 }
@@ -758,18 +966,19 @@ void VKPipelineCache::sayLate(const PipelineKey& key, const VKPipelineObject& pi
     for (uint32_t i = 0; i < key.colourCount && i < Framebuffer::MAX_NUM_RENDER_BUFFERS && at + 12 < sizeof(colours); ++i) {
         at += (size_t)snprintf(colours + at, sizeof(colours) - at, i == 0 ? "%d" : " %d", (int)key.colours[i]);
     }
-    const unsigned long long state = key.pipeline && key.pipeline->getState()
-        ? (unsigned long long)(key.pipeline->getState()->getSignature().to_ullong()) : 0ull;
+    // from the table's copy of the key's state content (what the pipeline was made from), not the live state
+    State::Data values;
+    const unsigned long long state = stateValues(key.stateId, values) ? (unsigned long long)State::evalSignature(values).to_ullong() : 0ull;
     // the wall clock at the line (the make ended just before it): milliseconds since 1970, the clock a script's
     // Date.now() and the lab's own "at wall clock" lines read, so a make can be set against a ride's marks
     const long long wallMs = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     vkutil::logLine("pipeline made after loading, line %u of at most %u, at wall clock %lld ms: %s; %s in %.1f ms; pipelines of this pair made so far %u; "
-                    "key: pipeline number %llu, program number %llu, format content %u, primitive %d, colour formats %s, depth format %d, "
+                    "key: program number %llu, state content %u, format content %u, primitive %d, colour formats %s, depth format %d, "
                     "samples %d, state fields set 0x%llx",
                     _lateLinesSaid, LATE_LINES, wallMs, named ? _names[pipeline.namesNumber - 1].c_str() : "a pair with no name kept",
-                    pipeline.pipeline != VK_NULL_HANDLE ? "made" : "FAILED", ms, ofPair, (unsigned long long)key.pipelineSerial,
-                    (unsigned long long)key.programSerial, key.formatId, (int)key.primitive, colours, (int)key.depth, (int)key.samples, state);
+                    pipeline.pipeline != VK_NULL_HANDLE ? "made" : "FAILED", ms, ofPair, (unsigned long long)key.programSerial,
+                    key.stateId, key.formatId, (int)key.primitive, colours, (int)key.depth, (int)key.samples, state);
 }
 
 // The descriptor sets a program's shaders name, read from their SPIR-V: uniform buffers in set 0, textures in set 1
@@ -1129,12 +1338,16 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
         }
         return object;
     }
-    const Pipeline& pipeline = *key.pipeline;
-    const ShaderPointer& program = pipeline.getProgram();
-    const StatePointer& state = pipeline.getState();
-    if (!program || !state || program->getShaders().size() <= Shader::PIXEL) {
+    // Of the draw's gpu::Pipeline only its PROGRAM is read (fixed when the Pipeline was made; its number is the
+    // key's programSerial, taken from this same object where it was set). The render state is NEVER read from the
+    // live gpu::State: `state` is the table's COPY of the content the key names (stateId), so the pipeline made is
+    // the key's content whatever was done to the state object since its number was taken, on whichever thread.
+    const ShaderPointer& program = key.pipeline->getProgram();
+    State::Data stateCopy;
+    if (!program || !stateValues(key.stateId, stateCopy) || program->getShaders().size() <= Shader::PIXEL) {
         return object;
     }
+    const State::Data* const state = &stateCopy;
     const ShaderPointer& vertexShader = program->getShaders()[Shader::VERTEX];
     const ShaderPointer& pixelShader = program->getShaders()[Shader::PIXEL];
     bool madeNow = false;
@@ -1285,31 +1498,31 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
     job.viewport.scissorCount = 1;
 
     VkPipelineRasterizationStateCreateInfo& raster = job.raster;
-    raster.depthClampEnable = state->isDepthClampEnable() && _context.features.depthClamp;
-    raster.polygonMode = (state->getFillMode() == State::FILL_LINE && _context.features.fillModeNonSolid) ? VK_POLYGON_MODE_LINE
-        : (state->getFillMode() == State::FILL_POINT && _context.features.fillModeNonSolid) ? VK_POLYGON_MODE_POINT : VK_POLYGON_MODE_FILL;
-    raster.cullMode = state->getCullMode() == State::CULL_FRONT ? VK_CULL_MODE_FRONT_BIT
-        : state->getCullMode() == State::CULL_BACK ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    raster.depthClampEnable = state->flags.depthClampEnable && _context.features.depthClamp;
+    raster.polygonMode = (state->fillMode == State::FILL_LINE && _context.features.fillModeNonSolid) ? VK_POLYGON_MODE_LINE
+        : (state->fillMode == State::FILL_POINT && _context.features.fillModeNonSolid) ? VK_POLYGON_MODE_POINT : VK_POLYGON_MODE_FILL;
+    raster.cullMode = state->cullMode == State::CULL_FRONT ? VK_CULL_MODE_FRONT_BIT
+        : state->cullMode == State::CULL_BACK ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
     // rows are kept as OpenGL keeps them, which turns a triangle's winding over in Vulkan's eyes: the other one is front
-    raster.frontFace = state->isFrontFaceClockwise() ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
-    raster.depthBiasEnable = state->getDepthBias() != 0.0f || state->getDepthBiasSlopeScale() != 0.0f;
-    raster.depthBiasConstantFactor = state->getDepthBias();
-    raster.depthBiasSlopeFactor = state->getDepthBiasSlopeScale();
+    raster.frontFace = state->flags.frontFaceClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+    raster.depthBiasEnable = state->depthBias != 0.0f || state->depthBiasSlopeScale != 0.0f;
+    raster.depthBiasConstantFactor = state->depthBias;
+    raster.depthBiasSlopeFactor = state->depthBiasSlopeScale;
     raster.lineWidth = 1.0f;
 
-    job.sampleMask = state->getSampleMask();
+    job.sampleMask = state->sampleMask;
     job.multisample.rasterizationSamples = key.samples;
-    job.multisample.alphaToCoverageEnable = state->isAlphaToCoverageEnabled();
+    job.multisample.alphaToCoverageEnable = state->flags.alphaToCoverageEnable;
 
     VkPipelineDepthStencilStateCreateInfo& depthStencil = job.depthStencil;
-    depthStencil.depthTestEnable = state->isDepthTestEnabled();
-    depthStencil.depthWriteEnable = state->isDepthTestEnabled() && state->getDepthTestWriteMask() != 0;
-    depthStencil.depthCompareOp = (VkCompareOp)state->getDepthTestFunc();
-    depthStencil.stencilTestEnable = state->isStencilEnabled();
-    depthStencil.front = evalStencil(state->getStencilTestFront(), state->getStencilWriteMaskFront());
-    depthStencil.back = evalStencil(state->getStencilTestBack(), state->getStencilWriteMaskBack());
+    depthStencil.depthTestEnable = state->depthTest.isEnabled();
+    depthStencil.depthWriteEnable = state->depthTest.isEnabled() && state->depthTest.getWriteMask() != 0;
+    depthStencil.depthCompareOp = (VkCompareOp)state->depthTest.getFunction();
+    depthStencil.stencilTestEnable = state->stencilActivation.isEnabled();
+    depthStencil.front = evalStencil(state->stencilTestFront, state->stencilActivation.getWriteMaskFront());
+    depthStencil.back = evalStencil(state->stencilTestBack, state->stencilActivation.getWriteMaskBack());
 
-    const State::BlendFunction& blend = state->getBlendFunction();
+    const State::BlendFunction& blend = state->blendFunction;
     VkPipelineColorBlendAttachmentState blendAttachment {};
     blendAttachment.blendEnable = blend.isEnabled();
     blendAttachment.srcColorBlendFactor = evalBlendFactor(blend.getSourceColor());
@@ -1318,7 +1531,7 @@ VKPipelineObject VKPipelineCache::make(const PipelineKey& key) {
     blendAttachment.srcAlphaBlendFactor = evalBlendFactor(blend.getSourceAlpha());
     blendAttachment.dstAlphaBlendFactor = evalBlendFactor(blend.getDestinationAlpha());
     blendAttachment.alphaBlendOp = (VkBlendOp)blend.getOperationAlpha();
-    blendAttachment.colorWriteMask = (VkColorComponentFlags)state->getColorWriteMask();   // the same bits
+    blendAttachment.colorWriteMask = (VkColorComponentFlags)state->colorWriteMask;   // the same bits
     job.blendAttachments.assign(key.colourCount, blendAttachment);
 
     memcpy(job.colours, key.colours, sizeof(job.colours));

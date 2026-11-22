@@ -13,11 +13,13 @@
 
 #include <gpu/Framebuffer.h>
 #include <gpu/Pipeline.h>
+#include <gpu/State.h>
 #include <gpu/Stream.h>
 #include <vk/Context.h>
 
 #include "VKShader.h"
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -59,24 +61,72 @@ struct VKPipelineObject {
     VKPipelineObject() { memset(channelBinding, -1, sizeof(channelBinding)); }
 };
 
-// Everything a Vulkan pipeline is fixed for. The cache's tables are keyed on what the gpu objects ARE, never on where
-// they are (a dead object's address can be the next one's, and a pipeline found for it would fetch vertices at
-// another format's offsets or draw with another program's modules):
-//   pipelineSerial  the gpu::Pipeline's own number (VKPipelineCache::pipelineNumber): given once on first sight, kept in an
-//                   object the Pipeline owns, so it dies with the Pipeline and is never given again. 0 = not known:
-//                   no draw goes out for such a key.
+// ---- A render state's CONTENT, as words and as a number ----
+// Every value of a gpu::State::Data, each in a 32-bit word of its own at a fixed place: the ONE list of the fields a
+// state's content is. Two states have the same content exactly when their words are equal, and the words' order is
+// the order the table of contents is kept in. Field by field, never the record's raw bytes (it has padding). The two
+// floats (depth bias, its slope scale) go in BY THEIR BIT PATTERN: a NaN is equal to itself, the order is a strict
+// one whatever the values, and -0.0 and 0.0 are two contents (harmless: at worst one pipeline more). The three flags
+// make() does not read (scissor, multisample, antialiased line) are in too: at worst a few more pipelines than needed,
+// never a wrong one.
+struct StateWords {
+    static const uint32_t COUNT = 37;
+    uint32_t words[COUNT] {};
+    bool operator<(const StateWords& other) const {
+        return std::lexicographical_compare(words, words + COUNT, other.words, other.words + COUNT);
+    }
+    bool operator==(const StateWords& other) const { return std::equal(words, words + COUNT, other.words); }
+};
+StateWords stateWords(const State::Data& values);
+
+// A table of distinct state contents and their numbers (1, 2, ...). A content's number is its PLACE in the table,
+// never a hash: two different contents cannot get one number, so there is no collision case. A number is never reused
+// and never given to two contents. BOUNDED: a content met when the table is full gets NO number (0); a key with 0 is
+// not known and its draws are left out and counted, never drawn with another state's pipeline. The table keeps a COPY
+// of each content's values, by number: a pipeline is made from that copy, never from a live gpu::State (which may be
+// changed in place, on any thread, after its number was taken). Any thread (one mutex; asked once for each
+// gpu::Pipeline object and once more for each change of its state, and once for each pipeline made: never at a draw
+// that finds its pipeline). A class, so the unit rows fill one of their own; the process uses ONE
+// (VKPipelineCache::stateNumber), with the ceiling MAX_STATE_CONTENTS.
+class StateContentTable {
+public:
+    explicit StateContentTable(uint32_t ceiling) : _ceiling(ceiling) {}
+    // the content's number, given now when the content is new; 0 when the table is full
+    uint32_t numberOf(const State::Data& values);
+    // the kept copy of the values with this number; false for 0 and for a number never given (`values` is not written)
+    bool valuesOf(uint32_t number, State::Data& values) const;
+    uint32_t known() const;
+private:
+    const uint32_t _ceiling;
+    mutable std::mutex _mutex;
+    std::map<StateWords, uint32_t> _numbers;
+    std::vector<State::Data> _values;   // by number - 1
+};
+
+// Everything a Vulkan pipeline is fixed for. The cache's tables are keyed on what a pipeline IS, never on which
+// gpu object asked nor on where an object is (a dead object's address can be the next one's, and a pipeline found
+// for it would fetch vertices at another format's offsets or draw with another program's modules):
+//   programSerial   the number of the Pipeline's program (VKPipelineCache::programNumber): given once on first sight,
+//                   kept in an object the program owns, so it dies with the program and is never given again.
+//                   COMPARED. It is also what the program's layout is found by. 0 = not known.
+//   stateId         the render state's CONTENT as a number of the process's table (VKPipelineCache::stateNumber):
+//                   two gpu::Pipeline objects with equal state values share it, whichever plumber or view made them.
+//                   COMPARED. 0 = not known (no state, or the table's ceiling).
 //   formatId        the vertex format's CONTENT (every attribute's slot, channel, element, offset and frequency), as
 //                   a number from VKPipelineCache::formatContentId; two formats with the same content share it,
 //                   0 = no format.
-// `pipeline` and `format` are the draw's own live objects, for make() to read while that draw is being prepared.
-// They are NOT compared, and a key kept in a table is never read through them. programSerial is the number of the
-// Pipeline's program (VKPipelineCache::programNumber), taken with pipelineSerial where the pipeline is set: not
-// compared either (a Pipeline's program is fixed), it is what the program's layout is found by; 0 = not known.
+// No draw goes out for a key with a number that is not known. So several gpu::Pipeline objects of one program with
+// equal state values (the main view's, a mirror's, a shadow pass's) find ONE kept pipeline, and a kept pipeline
+// lives as long as its PROGRAM does (sweepDead), not as long as one of those objects.
+// `pipeline` and `format` are the draw's own live objects, for make() to read while that draw is being prepared: of
+// the Pipeline only its program (fixed when the Pipeline is made: gpu/Pipeline.h has no setter), NEVER its state
+// (make() reads the table's copy by stateId). They are NOT compared, and a key kept in a table is never read
+// through them.
 struct PipelineKey {
     const Pipeline* pipeline { nullptr };
     const Stream::Format* format { nullptr };
-    uint64_t pipelineSerial { 0 };
     uint64_t programSerial { 0 };
+    uint32_t stateId { 0 };
     uint32_t formatId { 0 };
     Primitive primitive { TRIANGLES };
     VkFormat colours[Framebuffer::MAX_NUM_RENDER_BUFFERS] {};
@@ -167,6 +217,25 @@ inline bool retiredReady(uint64_t frameThen, uint64_t finishedFrame) {
     return finishedFrame >= frameThen;
 }
 
+// A table of kept pipelines loses every entry whose key carries a DEAD PROGRAM's number: one walk of the table,
+// whatever number of deaths (a world left at once). `sortedDead` is sorted; `retire` is called once with each entry's
+// value, before the entry is erased. The number of entries taken out. A template so the walk has unit rows on a table
+// of plain values (tests/gpu-vk); the cache's sweepDead is its one caller in the backend.
+template <typename Table, typename Retire>
+size_t takeDeadPrograms(Table& table, const std::vector<uint64_t>& sortedDead, Retire&& retire) {
+    size_t taken = 0;
+    for (auto entry = table.begin(); entry != table.end();) {
+        if (std::binary_search(sortedDead.begin(), sortedDead.end(), entry->first.programSerial)) {
+            retire(entry->second);
+            entry = table.erase(entry);
+            ++taken;
+        } else {
+            ++entry;
+        }
+    }
+    return taken;
+}
+
 // One pipeline's creation: everything vkCreateGraphicsPipelines reads, in arrays and structures the job itself owns,
 // plus a count on the two shader modules it names and on its layout. Filled on the drawing thread from the gpu
 // library's objects; run() then touches nothing but this object and the device. It is run IN LINE, on the drawing
@@ -222,10 +291,13 @@ class VKPipelineCache {
 public:
     explicit VKPipelineCache(const vkutil::Context& context);
     ~VKPipelineCache();
-    // A gpu::Pipeline's or a program's number died with its object. Any thread: it only writes the number down for
-    // every living cache; the cache's own entries for it go at the next frame's start (sweepDead), on the drawing
-    // thread.
-    static void objectDied(uint64_t serial, bool program);
+    // A PROGRAM's number died with its object. Any thread: it only writes the number down for every living cache;
+    // the cache's own entries for it (its kept pipelines, then its layout) go at the next frame's start (sweepDead),
+    // on the drawing thread. A dead gpu::Pipeline writes nothing anywhere: no table is keyed by a Pipeline.
+    static void programDied(uint64_t programSerial);
+    // how many programs' ends have come through programDied in this process (one atomic add at a program's end).
+    // The unit rows read it: a gpu::Pipeline's end does not raise it, a program's end raises it by one.
+    static uint64_t programDeaths();
 
     // The pipeline for a key, made on first ask; its pipeline is VK_NULL_HANDLE when it can't be made (said) or when
     // the key is not known (a number of 0: nothing is looked up, made or kept for it; counted).
@@ -246,12 +318,28 @@ public:
     // pipelines and layouts whose time has come are destroyed (destroyRetired), in that order.
     void frameStart();
 
-    // A gpu::Pipeline's own number, for PipelineKey::pipelineSerial, and its program's, for programSerial. Asked
-    // where a pipeline is SET (do_setPipeline), never at a draw, and with a CHECKED cast: 0 when the object's
-    // gpuObject place holds something that is not a number of ours (and, for programNumber, when the shader is not
-    // a program); no draw goes out for a key with a 0.
-    static uint64_t pipelineNumber(const Pipeline& pipeline);
+    // A program's own number, for PipelineKey::programSerial. Asked where a pipeline is SET (do_setPipeline), never
+    // at a draw, and with a CHECKED cast: 0 when the shader's gpuObject place holds something that is not a number
+    // of ours, and when the shader is not a program; no draw goes out for a key with a 0.
     static uint64_t programNumber(const Shader& program);
+    // The content number of a gpu::Pipeline's render state, for PipelineKey::stateId. THE PIPELINE OBJECT KEEPS IT
+    // (in an object it owns, in its gpuObject place: a checked cast), with the state's change stamp (gpu::State's
+    // setters bump it) the number was found at. An ask of a Pipeline whose state has not changed since is the cast,
+    // two loads and a compare: NO table lookup. The process's table (StateContentTable, one mutex, a map find) is
+    // asked only on the FIRST ask of a Pipeline object, and again after its state was changed in place (counted:
+    // never expected). Asked where a pipeline is SET (do_setPipeline: when another object is set, or when the set
+    // one's state stamp is not the one kept beside the backend's copy of the number: one integer compare a set),
+    // never at a draw. `stampSeen` gets the stamp read BEFORE the values (a change during the ask makes the next set
+    // ask again). 0 = no state, a gpuObject place that holds something else, or the table's ceiling.
+    // The stamp is 32 bits: a wrong match would need a multiple of 2^32 setter calls on ONE state between two sets
+    // of one Pipeline object; and even then the pipeline drawn with is the one of the key's number, made from the
+    // table's copy: an older content of that same state, never another program's and never memory misread.
+    static uint32_t stateNumber(const Pipeline& pipeline, Stamp& stampSeen);
+    // The process's table has a ceiling. The engine's own code gives some tens of contents; no script, world or
+    // builder value reaches a render state today (a path that could is a security review item before it lands).
+    static const uint32_t MAX_STATE_CONTENTS = 1024;
+    // the copy of the values the process's table keeps under a number (what make() builds from); false: none
+    static bool stateValues(uint32_t stateId, State::Data& values);
     // A format's content as a number: the same number for the same content, whichever object holds it. The format
     // keeps its own (Stream.h: a generation its setters bump, and the generation + number it was numbered at): an
     // ask of an unchanged format is two loads and a compare; a new or changed format is walked once and the
@@ -283,6 +371,11 @@ public:
         uint32_t refusedAtMake { 0 };         // not kept: the format's content was not the key's (never expected)
         uint32_t keysNotKnown { 0 };          // draws left out: a number of 0 in the key (never expected)
         uint32_t formatsPastTable { 0 };      // asks answered 0 at the table's ceiling (never expected)
+        uint32_t statesPastTable { 0 };       // state asks answered 0 at the states' ceiling (never expected)
+        uint32_t statesFoundAgain { 0 };      // a Pipeline's state was changed in place since its number (never expected)
+        uint32_t stateContentsKnown { 0 };    // distinct state contents in the process's table
+        uint32_t stateTableAsks { 0 };        // asks that reached the table (first sight of a Pipeline object, or a change)
+        uint32_t stateTableAsksMostAFrame { 0 };
         double makingMs { 0.0 };
         double slowestMs { 0.0 };
         uint32_t madeAfterLoading { 0 };
@@ -293,8 +386,8 @@ public:
         uint32_t formatWalks { 0 };
         uint32_t formatContentsKnown { 0 };
         uint32_t formatLookupsLastFrame { 0 };
-        uint32_t pipelineNumbersLastFrame { 0 };
-        uint64_t deadPipelinesSwept { 0 }, deadProgramsSwept { 0 };
+        uint32_t stateNumbersLastFrame { 0 };
+        uint64_t deadProgramsSwept { 0 };
         uint32_t deadEntriesRetired { 0 }, deadLayoutsRetired { 0 };
         uint64_t deadNotWritten { 0 };        // deaths past the lists' ceiling (never expected)
         uint64_t retiredEver { 0 }, retiredDestroyed { 0 }, layoutsDestroyed { 0 };
@@ -322,6 +415,18 @@ private:
 
     const vkutil::Context& _context;
     const VertexFormatsTaken _vertexFormats;
+    // The kept pipelines. An entry lives as long as its PROGRAM does (sweepDead), and a program lives as long as any
+    // gpu::Pipeline object naming it (the engine's program map holds programs weakly, gpu/Shader.cpp). WHAT A VISIT
+    // LEAVES BEHIND (security's MUST 12; read at this commit): the kinds that make Pipeline objects of their own keep
+    // them in statics for the process's life: lines (PolyLineEntityRenderer::_pipelines), a shape's mirror screen
+    // (RenderableShapeEntityItem.cpp screenMirrorPipeline), text (Font::_pipelines), the pointer's parabola
+    // (ParabolaPointer _parabolaPipelines), terrain (RenderableTerrainEntityItem.cpp _pipelines, _mapPipeline), cards
+    // (ImpostorCard.cpp _pipelines) and the sky (Skybox.cpp _pipelines); so do the plumbers. Their programs never
+    // end, so their kept pipelines stay after the world that first drew them: a few a kind, times the vertex layouts
+    // and target formats met. Particles keep theirs through a weak pointer (RenderableParticleEffectEntityItem.cpp
+    // _texturedPipeline): it ends with its last holder, and its pipelines go with its program. One Pipeline object
+    // an ITEM exists only for a builder's shader material (Procedural.cpp; off on Vulkan today): its program is its
+    // own and ends with the material. It is a cache, and its count is printed (sayKept, by the pair of names).
     std::map<PipelineKey, VKPipelineObject> _pipelines;
     // by the program's own number (programNumber)
     std::map<uint64_t, ProgramLayout> _layouts;
@@ -345,7 +450,11 @@ private:
     // attribute, a 16 that is a 17's start, an unchanged format asked again (not walked), and a format changed in
     // place and back; one line, PASS or FAIL
     void formatContentCheck();
-    // Retired pipelines (their gpu::Pipeline died): a frame being recorded or still on the GPU may name one, so it
+    // once, beside it: two Pipeline objects with equal state values get one number; a state changed in place gets
+    // its new content's number at the next ask, and its old one when it is changed back; a NaN depth bias asked
+    // twice gets one number; the table's copy of a number is the content it was given for; one line, PASS or FAIL
+    void stateContentCheck();
+    // Retired pipelines (their PROGRAM died): a frame being recorded or still on the GPU may name one, so it
     // is not destroyed at once (deferred destruction). Live (VKLive.h), it is stamped with the number of the frame
     // it was retired in (frameNumber()) and destroyed at a later frame's start once that frame is KNOWN finished
     // (lastFinishedFrame() has reached the stamp: retiredReady): every frame that could name it has then run to
@@ -379,13 +488,12 @@ private:
     std::vector<RetiredLayout> _retiredLayouts;
     // every retirement goes through here
     void retire(const VKPipelineObject& object);
-    // The numbers of gpu::Pipelines and programs that died (objectDied), under the caches' one mutex; the flag is
-    // what a frame reads. sweepDead (a frame's start) retires the kept pipelines of a dead Pipeline and moves a dead
-    // program's layout to the retired layouts.
-    std::vector<uint64_t> _deadPipelines;
+    // The numbers of programs that died (programDied), under the caches' one mutex; the flag is what a frame reads.
+    // sweepDead (a frame's start) retires every kept pipeline of a dead program and THEN moves that program's layout
+    // to the retired layouts, in the one sweep (RetiredLayout's rule 3 orders their destroys).
     std::vector<uint64_t> _deadPrograms;
     std::atomic<bool> _deadWaiting { false };
-    // the ceiling on numbers waiting in either list (8 bytes each; past it a death is only counted)
+    // the ceiling on numbers waiting in the list (8 bytes each; past it a death is only counted)
     static constexpr size_t MAX_DEAD_WAITING = 65536;
     std::atomic<uint64_t> _deadNotWritten { 0 };
     void sweepDead();

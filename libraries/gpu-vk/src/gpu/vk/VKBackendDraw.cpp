@@ -195,7 +195,7 @@ void VKBackend::resetState() {
     _output.framebuffer.reset();
     _output.formatsKnown = false;
     _pipeline.pipeline.reset();
-    _pipeline.serial = 0;
+    _pipeline.stateId = 0;
     _pipeline.programSerial = 0;
     _pipeline.scissorEnable = false;
     {
@@ -397,7 +397,7 @@ bool VKBackend::do_resetStages(const Batch& batch, size_t paramOffset) {
     }
     // as OpenGL's: the input, pipeline, uniform and resource stages forget what was set; the target and transforms stay
     _pipeline.pipeline.reset();
-    _pipeline.serial = 0;
+    _pipeline.stateId = 0;
     _pipeline.programSerial = 0;
     _pipeline.scissorEnable = false;
     // the callers' colour rule: the stages forget the format, and with it the colour set for it (white). The
@@ -1010,8 +1010,8 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
     // beginRendering. Every field of it, and where it is last written before this point (nothing below this block
     // writes any of them before the draw goes out):
     //   pipeline      _pipeline.pipeline: do_setPipeline; emptied by do_resetStages / resetState (batch commands)
-    //   pipelineSerial, programSerial
-    //                 _pipeline.serial / programSerial: do_setPipeline, with the pipeline (the two resets clear them)
+    //   stateId, programSerial
+    //                 _pipeline.stateId / programSerial: do_setPipeline, with the pipeline (the two resets clear them)
     //   formatId      asked HERE from the format itself (the format keeps its content number and its setters mark
     //                 it changed: Stream.h), so it is this draw's format's content whatever happened since it was set
     //   format        _input.format: do_setInputFormat
@@ -1043,7 +1043,7 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
     key.pipeline = pipeline.get();
     key.format = _input.format.get();
     key.formatId = key.format ? _pipelines->formatContentId(*key.format) : 0;
-    key.pipelineSerial = _pipeline.serial;
+    key.stateId = _pipeline.stateId;
     key.programSerial = _pipeline.programSerial;
     key.primitive = draw.primitive;
     memcpy(key.colours, _output.colours, sizeof(key.colours));
@@ -1100,9 +1100,9 @@ bool VKBackend::issueDraw(const Batch& batch, const DrawCall& draw) {
     if (begunHere && (memcmp(key.colours, _output.colours, sizeof(key.colours)) != 0 || key.colourCount != _output.colourCount
                       || key.depth != _output.depth || key.samples != _output.samples)) {
         ++_keyFormatsDifferedDraws;
-        if (_keyFormatsDiffered.size() < 64 && _keyFormatsDiffered.insert(key.pipelineSerial).second) {
-            vkutil::logLine("pipeline key formats differ from the target begun: \"%.96s\", pipeline %llu: the draw is left out",
-                            _output.framebuffer->getName().c_str(), (unsigned long long)key.pipelineSerial);
+        if (_keyFormatsDiffered.size() < 64 && _keyFormatsDiffered.insert(key.programSerial).second) {
+            vkutil::logLine("pipeline key formats differ from the target begun: \"%.96s\", program %llu, state content %u: the draw is left out",
+                            _output.framebuffer->getName().c_str(), (unsigned long long)key.programSerial, key.stateId);
         }
         ++_drawsNotPrepared;
         ++_drawStats.notIssued;

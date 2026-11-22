@@ -428,7 +428,7 @@ private:
     uint32_t _drawsPrepared { 0 };
     uint32_t _drawsNotPrepared { 0 };
     // Never expected (every log reads 0): draws left out because their pipeline key's target formats were not the
-    // begun target's, one line for each pipeline (by its number, not its address; 64 at most for the process);
+    // begun target's, one line for each program (by its number, not its address; 64 at most for the process);
     // targets not begun because an attachment was not what was read (8 lines at most for the process)
     std::set<uint64_t> _keyFormatsDiffered;
     uint32_t _keyFormatsDifferedDraws { 0 };
@@ -436,9 +436,11 @@ private:
     FirstContents _firstContents;
     struct PipelineState {
         PipelinePointer pipeline;
-        // the pipeline's own number and its program's (VKPipelineCache::pipelineNumber, programNumber), taken where
-        // the pipeline is set; a draw copies them into its key. 0 = not known: no draw goes out.
-        uint64_t serial { 0 };
+        // the content number of the pipeline's state and its program's number (VKPipelineCache::stateNumber,
+        // programNumber), taken where the pipeline is set; a draw copies them into its key. 0 = not known: no draw
+        // goes out. stateStamp: the state's change stamp the content number was taken at (do_setPipeline compares).
+        uint32_t stateId { 0 };
+        Stamp stateStamp { 0 };
         uint64_t programSerial { 0 };
         VkPipeline bound { VK_NULL_HANDLE };
         Vec4i scissor { 0, 0, 1, 1 };

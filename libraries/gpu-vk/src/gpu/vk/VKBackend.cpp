@@ -615,10 +615,16 @@ bool VKBackend::do_setPipeline(const Batch& batch, size_t paramOffset) {
         return false;
     }
     const PipelinePointer pipeline = batch._pipelines.get(batch._params[paramOffset]._uint);
-    if (pipeline != _pipeline.pipeline || (pipeline && (_pipeline.serial == 0 || _pipeline.programSerial == 0))) {
-        // the two numbers are taken here, each with a checked cast, when another object is set (the one in use is
-        // held by _pipeline.pipeline, so its address is no other object's meanwhile); a draw copies them
-        _pipeline.serial = pipeline ? VKPipelineCache::pipelineNumber(*pipeline) : 0;
+    // The key's two numbers are taken here, each with a checked cast, when ANOTHER object is set (the one in use is
+    // held by _pipeline.pipeline, so its address is no other object's meanwhile); a draw copies them. The state's
+    // content number is also taken again when the SAME object is set and its state's stamp is not the one the number
+    // was taken at (a state changed in place: one integer compare a set; never expected, counted in the cache).
+    const bool another = pipeline != _pipeline.pipeline || (pipeline && (_pipeline.stateId == 0 || _pipeline.programSerial == 0));
+    if (another || (pipeline && pipeline->getState() && pipeline->getState()->getStamp() != _pipeline.stateStamp)) {
+        _pipeline.stateStamp = 0;
+        _pipeline.stateId = pipeline ? VKPipelineCache::stateNumber(*pipeline, _pipeline.stateStamp) : 0;
+    }
+    if (another) {
         _pipeline.programSerial = (pipeline && pipeline->getProgram()) ? VKPipelineCache::programNumber(*pipeline->getProgram()) : 0;
     }
     _pipeline.pipeline = pipeline;
