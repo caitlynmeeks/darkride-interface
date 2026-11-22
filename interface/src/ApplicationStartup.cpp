@@ -103,6 +103,7 @@
 #include "ui/DialogsManager.h"
 #include "ui/LoginDialog.h"
 #include "ui/QuitCheck.h"
+#include "ui/VulkanMenuItem.h"
 #include "ui/FocusClick.h"
 #include "ui/WorldHoverCursor.h"
 #include "ui/Keyboard.h"
@@ -1089,6 +1090,10 @@ void Application::startEntityProcessing() {
     connect(this, SIGNAL(aboutToQuit()), this, SLOT(onAboutToQuit()));
     // the window's close button asks about what isn't saved first; a session's end never asks (ui/QuitCheck.h)
     quitcheck::install();
+#if DARKRIDE_VULKAN_SETTING
+    // what the last start has to say about Vulkan, if anything (ui/VulkanMenuItem.h)
+    vulkanmenu::install();
+#endif
     // the pointing hand over a thing in the world that answers a click (ui/WorldHoverCursor.h)
     worldhovercursor::install(_glWidget);
     // the click that brings the app to the front only brings it to the front (ui/FocusClick.h)

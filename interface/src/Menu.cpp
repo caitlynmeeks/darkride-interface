@@ -67,6 +67,7 @@
 #include "ui/Popup.h"
 #include "ui/WindowLayout.h"
 #include "ui/StandAloneJSConsole.h"
+#include "ui/VulkanMenuItem.h"
 #include "InterfaceLogging.h"
 #include "LocationBookmarks.h"
 #include "DeferredLightingEffect.h"
@@ -745,6 +746,12 @@ Menu::Menu() {
 
     // Developer > Render >>>
     MenuWrapper* renderOptionsMenu = developerMenu->addMenu("Render");
+
+#if DARKRIDE_VULKAN_SETTING
+    // Developer > Render > Use Vulkan (experimental): a plain action, NOT in the table of named options, so no script
+    // can tick, trigger or read it (ui/VulkanMenuItem.h); not there at all in a build without the setting
+    vulkanmenu::addItem(renderOptionsMenu->newAction());
+#endif
 
     // addCheckableActionToQMenuAndActionHash(renderOptionsMenu, MenuOption::AntiAliasing, 0, RenderScriptingInterface::getInstance()->getAntialiasingEnabled(),
     // RenderScriptingInterface::getInstance(), SLOT(setAntialiasingEnabled(bool)));

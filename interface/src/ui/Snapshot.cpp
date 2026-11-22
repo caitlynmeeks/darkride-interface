@@ -35,6 +35,7 @@
 #include <NetworkAccessManager.h>
 #include <avatar/AvatarManager.h>
 #include <avatar/MyAvatar.h>
+#include <gpu/BackendChoice.h>
 #include <shared/FileUtils.h>
 #include <NodeList.h>
 #include <OffscreenUi.h>
@@ -133,8 +134,9 @@ void Snapshot::sayFailed(snapshotwords::Failure failure) {
 }
 
 bool Snapshot::secondCameraHasPictures() {
-    // every display plugin there is today gives the second camera its picture; one that doesn't answers here
-    return true;
+    // the graphics backend in use says whether its display path can read the second camera's picture back
+    // (gpu/BackendChoice.h: set once when the view starts, before any panel or snapshot asks; OpenGL's can)
+    return gpu::backendChoice().secondCameraPictures;
 }
 
 QString Snapshot::saveSnapshot(QImage image, const QString& filename, const QString& pathname,

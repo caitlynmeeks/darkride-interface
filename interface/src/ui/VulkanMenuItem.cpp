@@ -1,0 +1,120 @@
+//
+//  VulkanMenuItem.cpp
+//  interface/src/ui
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#include "VulkanMenuItem.h"
+
+#if DARKRIDE_VULKAN_SETTING
+
+#include <QtCore/QTimer>
+#include <QAction>   // Qt 6 keeps it in QtGui, Qt 5 in QtWidgets
+#include <QtWidgets/QMenu>
+
+#include <ui/Menu.h>
+
+#include "Application.h"
+#include "InterfaceLogging.h"
+#include "MainWindow.h"
+#include "scripting/Audio.h"
+#include "graphics/GraphicsBackendChoice.h"
+#include "graphics/VulkanSetting.h"
+#include "ui/Popup.h"
+#include "ui/QuitCheck.h"
+#include "ui/VulkanNoticeText.h"
+
+namespace vulkanmenu {
+
+// long enough to read a sentence; a click takes it away sooner
+static const int LINE_MS = 7000;
+// the window is up and its first picture drawn before a start's notice comes
+static const int START_NOTICE_DELAY_MS = 2500;
+
+static void showLine(const QString& line) {
+    // the sentence alone: no title
+    new popup::Banner(popup::appIcon(), QString(), line, qApp->getWindow(), LINE_MS);
+}
+
+// A failure's dialog over the main window: it doesn't stop the app's loop (the view keeps drawing behind it).
+// Shown with show(), modal as the alert makes itself: QDialog::open() would make it a sheet on macOS, with the
+// system's frame in place of the popup's own.
+static void showDialog(const vulkannotice::Dialog& dialog, const QString& details, std::function<void()> then = {}) {
+    auto alert = new popup::Alert(popup::appIcon(), dialog.title, dialog.body, details,
+                                  { { dialog.button, popup::Role::Default } }, qApp->getWindow());
+    alert->setAttribute(Qt::WA_DeleteOnClose);
+    if (then) {
+        QObject::connect(alert, &QDialog::finished, qApp, [then](int) { then(); });
+    }
+    alert->show();
+    // one line a test can wait on (debug: the client's log keeps it). The title is one of VulkanNoticeText's own
+    // fixed titles; no detail and no name is written.
+    qCDebug(interfaceapp).noquote() << "Vulkan notice: dialog shown:" << dialog.title;
+}
+
+void addItem(QAction* action) {
+    auto menu = qobject_cast<QMenu*>(action->parent());
+    if (!menu || !graphics::vulkanSettingOffered()) {
+        delete action;
+        return;
+    }
+    action->setText(vulkannotice::menuLabel());
+    action->setCheckable(true);
+    action->setChecked(graphics::vulkanSettingTicked());
+    // The menu keeps no tick of its own for this item: without this the menu would save the tick under the item's
+    // title at quit and, at the next start, trigger the item whenever that saved tick differed from the box, which
+    // would store the setting with no click (and undo a start that turned it off).
+    action->setProperty(ui::Menu::TICK_NOT_SAVED, true);
+    // triggered(bool): a click or its keyboard equivalent in the menu, never setChecked from code. The only place
+    // the tick is stored.
+    QObject::connect(action, &QAction::triggered, action, [](bool checked) {
+        graphics::setVulkanSettingTicked(checked);
+        showLine(checked ? vulkannotice::tickedLine() : vulkannotice::untickedLine());
+    });
+    menu->addAction(action);
+    // one line under it, apart from the options below. QMenu's own separator on the real menu: it has no name, so
+    // it adds nothing a script can find (the menu's named separators go through Menu::addSeparator)
+    menu->addSeparator();
+}
+
+void install() {
+    // the run's notices, from the start: a loss with nothing listening closes the app with no dialog
+    listenTo(graphics::vulkanNotices());
+
+    const graphics::BackendStartNotice notice = graphics::backendStartNotice();
+    if (notice.kind == graphics::BackendStartNotice::Kind::None) {
+        return;
+    }
+    QTimer::singleShot(START_NOTICE_DELAY_MS, qApp, [notice]() {
+        vulkannotice::Dialog dialog;
+        if (vulkannotice::startDialogFor(notice.kind, dialog)) {
+            showDialog(dialog, vulkannotice::detailsText(notice.details));
+        }
+    });
+}
+
+void listenTo(graphics::VulkanNotices* notices) {
+    static vulkannotice::Listener* listener = new vulkannotice::Listener(
+        showLine,
+        [](const vulkannotice::Dialog& dialog, const QString& details) {
+            // the one button closes Darkride; so does closing the dialog any other way. The microphone's state and
+            // the unsaved scripts are read now, as the dialog is made; the terrain still waiting is saved first, as
+            // at any quit
+            // muted by the person's own choice, or for this run by the loss's handler (which leaves that choice alone)
+            const bool muted = DependencyManager::get<scripting::Audio>()->isMuted()
+                || graphics::vulkanNotices()->microphoneMutedForThisRun();
+            showDialog(vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(dialog, muted),
+                                                        quitcheck::unsavedScriptNames()), details,
+                       []() { quitcheck::closeAfterSaving(graphics::exitAfterLoss); });
+        },
+        qApp);
+    listener->listenTo(notices);
+}
+
+}   // namespace vulkanmenu
+
+#endif // DARKRIDE_VULKAN_SETTING

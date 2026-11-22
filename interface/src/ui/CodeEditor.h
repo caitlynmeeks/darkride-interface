@@ -170,10 +170,11 @@ public:
     QStringList draftKeys() const;
     QString openStamp() const;
     int allDraftCount() const { return _drafts.size(); }   // every world's (for Test)
-    // what a quit would lose (ui/QuitCheck.cpp): the names of the files with typing that isn't saved, in every world,
-    // the open one first (a new script by the name its first Save gives it)
+    // what a quit would lose (ui/QuitCheck.cpp): the files with typing that isn't saved, in every world, the open one
+    // first (a new script by the name its first Save gives it), each as unsavedName() gives it
     QStringList unsavedNames() const;
-    // the open file's name there: the header's, but "Cube's script" for one written into Cube's field (mary 11-08)
+    // the open file there, ready for a sentence: its name as one plain line in quotes, or "the script in “Cube”" for
+    // one written into Cube's field (mary 11-08, 11-21); "" when the name has nothing to show
     QString unsavedName() const;
     QString problem() const { return _problem; }
     bool hasLink() const {
