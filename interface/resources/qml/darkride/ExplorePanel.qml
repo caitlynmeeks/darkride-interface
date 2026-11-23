@@ -775,6 +775,7 @@ Page {
 
         title: world.label || ""
         subtitle: explore.byline(world, !compatible ? "Another version" : people > 0 ? people + " here" : "")
+        subtitleFormat: Text.RichText   // the author's name is a link; byline() escapes its words
         picture: world.id ? explore.picture(world.id) : ""
         pictureRatio: 0.6
         dim: !compatible

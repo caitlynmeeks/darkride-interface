@@ -396,7 +396,6 @@ Page {
         property var friend: ({})
         title: friend.username || ""
         subtitle: friends.tileLine(friend)
-        subtitleFormat: Text.PlainText   // a world's name is drawn as typed, never read as markup
         picture: friends.picture(friend)
         pictureRatio: 1
         onClicked: friends.showProfile(friend.username)
