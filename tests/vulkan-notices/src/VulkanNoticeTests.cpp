@@ -96,7 +96,10 @@ void VulkanNoticeTests::testShadersLineOnceASession() {
     vulkannotice::Listener listener([&](const QString& line) { shown.append(line); },
                                     [&](const vulkannotice::Dialog&, const QString&) { lost++; });
     graphics::VulkanNotices notices;
+    // the app's caller holds its count back while nothing listens (GraphicsBackendChoice.cpp's timer)
+    QVERIFY(!notices.shadersDrewPlainHasReceiver());
     listener.listenTo(&notices);
+    QVERIFY(notices.shadersDrewPlainHasReceiver());
 
     notices.noteShadersDrawnPlain(3);
     QCOMPARE(shown, QStringList({ vulkannotice::shadersPlainLine() }));

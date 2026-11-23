@@ -174,6 +174,10 @@ void graphics::VulkanNotices::notePictureLost(const QStringList& details) {
     emit pictureLost(details);
 }
 
+bool graphics::VulkanNotices::shadersDrewPlainHasReceiver() const {
+    return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::shadersDrewPlain));
+}
+
 bool graphics::VulkanNotices::gpuLostHasReceiver() const {
     return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::gpuLost));
 }

@@ -88,17 +88,21 @@ class VulkanNotices : public QObject {
 public:
     explicit VulkanNotices(QObject* parent = nullptr);
 
-    // How many of the builders' shaders are drawn plain in the shown world. Main thread.
+    // How many of the builders' shaders have been drawn plain so far. Main thread. (The app passes the backend's
+    // count for the whole run, which never falls: GraphicsBackendChoice.cpp's once-a-second timer.)
     int shadersDrawnPlainCount() const { return _shadersDrawnPlain; }
 
     // The backend's side, main thread. noteShadersDrawnPlain keeps the count and sends shadersDrewPlain when the
-    // count leaves zero (once per arrival: a count of zero arms it again). noteGpuLost sends gpuLost and
+    // count leaves zero (a count of zero arms it again; the app's caller never passes zero, so once a run). noteGpuLost sends gpuLost and
     // notePictureLost sends pictureLost: AT MOST ONE OF THE TWO, ONCE, in a run (after either, both do nothing).
     void noteShadersDrawnPlain(int count);
     void noteGpuLost(const QStringList& details);
     void notePictureLost(const QStringList& details);
 
     // Whether anything is connected to that kind's signal now: with no receiver the app closes at once instead.
+    // (for shadersDrewPlain: the app's caller waits to pass a count until something listens, so a count that left
+    // zero before the corner text was connected at start-up is not sent to nobody)
+    bool shadersDrewPlainHasReceiver() const;
     bool gpuLostHasReceiver() const;
     bool pictureLostHasReceiver() const;
 
