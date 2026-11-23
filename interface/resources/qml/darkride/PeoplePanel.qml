@@ -156,7 +156,7 @@ Page {
         // a friend as a collection's item, the friend kept for the row's buttons
         function entries(list) {
             return list.map(function (friend) {
-                return { key: friend.username, title: friend.username, subtitle: where(friend) + (kindWord(friend) ? " · " + kindWord(friend) : ""),
+                return { key: friend.username, title: friend.username, subtitle: detail(friend),
                          picture: picture(friend), friend: friend };
             }).filter(friendBar.matches);
         }
@@ -290,6 +290,16 @@ Page {
         function kindWord(friend) {
             return friend.kind === "bot" ? "\u2699 bot" : friend.ai ? root.aiMark("") : "";
         }
+        // a friend's line under their name in a row or on a card: the kind first, then where, so a narrow row cuts
+        // the end of the place and never the mark: "\u2726 AI resident · In Lantern Quay"; a person's is where alone
+        function detail(friend) {
+            return (kindWord(friend) ? kindWord(friend) + " · " : "") + where(friend);
+        }
+        // the same on a tile, which has room for little under the name: "\u2726 AI" or "\u2699 bot" in place of where
+        // (the row and the profile say where); a person's is where, as before
+        function tileLine(friend) {
+            return friend.kind === "bot" ? "\u2699 bot" : friend.ai ? "\u2726 AI" : where(friend);
+        }
         // for the rows drawn by an inline component, which can't reach the page's id
         function showProfile(username) {
             root.showProfile(username);
@@ -344,9 +354,7 @@ Page {
         id: friendRow
         property var friend: ({})
         label: friend.username || ""
-        detail: friend.online
-            ? friends.where(friend) + (friends.kindWord(friend) ? " · " + friends.kindWord(friend) : "")
-            : (friends.kindWord(friend) ? friends.kindWord(friend) + " · Offline" : "Offline")
+        detail: friends.detail(friend)
         icon: friends.picture(friend)
         clickable: true
         onClicked: friends.showProfile(friend.username)
@@ -384,7 +392,7 @@ Page {
         id: friendTile
         property var friend: ({})
         title: friend.username || ""
-        subtitle: friends.where(friend)
+        subtitle: friends.tileLine(friend)
         picture: friends.picture(friend)
         pictureRatio: 1
         onClicked: friends.showProfile(friend.username)
@@ -603,16 +611,46 @@ Page {
                         }
                         // what kind of account: an AI resident, or a bot (scripted logic, not AI; Caity, 10-25: metaverse sends
                         // kind "bot", and ai true for older clients, so kind comes first); a person gets no line
-                        Text {
+                        // One line while it fits: "\u2726 AI tour guide · hosted by Ana". When it doesn't, the host goes
+                        // to a line of its own without the dot: the mark stays whole, and of the host's line only the
+                        // end of the name is ever cut
+                        Column {
+                            id: kindLine
                             readonly property bool bot: !!profile.data && profile.data.kind === "bot"
+                            readonly property string mark: !profile.data ? "" : bot ? "\u2699 bot"
+                                : root.aiMark(profile.data.aiWord)
+                            readonly property string host: profile.data && profile.data.host
+                                ? "hosted by " + profile.data.host : ""
+                            // measured on a text that is never shown, so its width can't depend on what is decided here
+                            readonly property bool broken: host !== "" && oneLine.implicitWidth > width
                             visible: !!profile.data && (profile.data.ai || bot)
                             width: parent.width
-                            text: profile.data ? (bot ? "\u2699 bot" : root.aiMark(profile.data.aiWord))
-                                + (profile.data.host ? " · hosted by " + profile.data.host : "") : ""
-                            textFormat: Text.PlainText
-                            color: bot ? Theme.secondaryText : Theme.tint
-                            font.pixelSize: Theme.detailSize
-                            elide: Text.ElideRight
+                            spacing: 2 * Theme.unit
+
+                            Text {
+                                id: oneLine
+                                visible: false
+                                text: kindLine.mark + (kindLine.host !== "" ? " · " + kindLine.host : "")
+                                textFormat: Text.PlainText
+                                font.pixelSize: Theme.detailSize
+                            }
+                            Text {
+                                width: parent.width
+                                text: kindLine.broken ? kindLine.mark : oneLine.text
+                                textFormat: Text.PlainText
+                                color: kindLine.bot ? Theme.secondaryText : Theme.tint
+                                font.pixelSize: Theme.detailSize
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                visible: kindLine.broken
+                                width: parent.width
+                                text: kindLine.host
+                                textFormat: Text.PlainText
+                                color: kindLine.bot ? Theme.secondaryText : Theme.tint
+                                font.pixelSize: Theme.detailSize
+                                elide: Text.ElideRight
+                            }
                         }
                         Text {
                             text: {
