@@ -20,6 +20,7 @@
 
 #include <LogHandler.h>
 #include <HifiConfigVariantMap.h>
+#include <ServerTrace.h>
 #include <SharedUtil.h>
 #include <ShutdownEventListener.h>
 #include <shared/ScriptInitializerMixin.h>
@@ -98,6 +99,10 @@ AssignmentClientApp::AssignmentClientApp(int argc, char* argv[]) :
     const QCommandLineOption parentPIDOption(PARENT_PID_OPTION, "PID of the parent process", "parent-pid");
     parser.addOption(parentPIDOption);
 
+    for (const QCommandLineOption& traceOption : server_trace::options()) {
+        parser.addOption(traceOption);
+    }
+
     if (!parser.parse(QCoreApplication::arguments())) {
         std::cout << parser.errorText().toStdString() << std::endl; // Avoid Qt log spam
         parser.showHelp();
@@ -112,6 +117,13 @@ AssignmentClientApp::AssignmentClientApp(int argc, char* argv[]) :
     if (parser.isSet(helpOption)) {
         parser.showHelp();
         Q_UNREACHABLE();
+    }
+
+    // a trace from the command line only (never the JSON config read below)
+    QString traceWhyNot;
+    if (!server_trace::read(parser, traceWhyNot)) {
+        std::cout << "assignment-client not started: " << traceWhyNot.toStdString() << std::endl;
+        ::exit(1);
     }
 
     const QVariantMap argumentVariantMap = HifiConfigVariantMap::mergeCLParametersWithJSONConfig(arguments());
@@ -251,6 +263,9 @@ AssignmentClientApp::AssignmentClientApp(int argc, char* argv[]) :
                                                         assignmentServerHostname,
                                                         assignmentServerPort, assignmentServerPortGiven, monitorPort);
         client->setParent(this);
+        // a clean stop writes the trace first, before the assignment stops (only with --traceFile)
+        connect(this, &QCoreApplication::aboutToQuit, this, [] { server_trace::writeNow(); });
         connect(this, &QCoreApplication::aboutToQuit, client, &AssignmentClient::aboutToQuit);
+        server_trace::start("assignment-client");  // the client made the tracer; its role follows its assignment
     }
 }

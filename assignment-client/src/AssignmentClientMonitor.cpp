@@ -19,6 +19,7 @@
 
 #include <AddressManager.h>
 #include <LogHandler.h>
+#include <ServerTrace.h>
 #include <udt/PacketHeaders.h>
 
 #include "AssignmentClientApp.h"
@@ -234,6 +235,7 @@ void AssignmentClientMonitor::spawnChildClient() {
 
     // make sure that the output from the child process appears in our output
     assignmentClient->setProcessChannelMode(QProcess::ForwardedChannels);
+    _childArguments.append(server_trace::childArguments());  // a trace asked for: each child traces, the monitor doesn't
     assignmentClient->start(QCoreApplication::applicationFilePath(), _childArguments);
 
 #ifdef Q_OS_WIN

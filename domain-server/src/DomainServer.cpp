@@ -52,6 +52,7 @@
 #include <UUID.h>
 #include <LogHandler.h>
 #include <PathUtils.h>
+#include <ServerTrace.h>
 #include <NumericalConstants.h>
 #include <Trace.h>
 #include <StatTracker.h>
@@ -188,6 +189,7 @@ DomainServer::DomainServer(int argc, char* argv[]) :
 
     DependencyManager::set<tracing::Tracer>();
     DependencyManager::set<StatTracker>();
+    server_trace::start("domain-server");  // only with --traceFile and --traceSeconds
 
     LogUtils::init();
 
@@ -376,6 +378,9 @@ void DomainServer::parseCommandLine(int argc, char* argv[]) {
     const QCommandLineOption parentPIDOption(PARENT_PID_OPTION, "PID of the parent process", "parent-pid");
     parser.addOption(parentPIDOption);
 
+    for (const QCommandLineOption& traceOption : server_trace::options()) {
+        parser.addOption(traceOption);
+    }
 
     QStringList arguments;
     for (int i = 0; i < argc; ++i) {
@@ -437,6 +442,12 @@ void DomainServer::parseCommandLine(int argc, char* argv[]) {
             qDebug() << "Parent process PID is" << _parentPID;
         }
     }
+
+    QString traceWhyNot;
+    if (!server_trace::read(parser, traceWhyNot)) {
+        std::cout << "domain-server not started: " << traceWhyNot.toStdString() << std::endl;
+        ::exit(1);
+    }
 }
 
 DomainServer::~DomainServer() {
@@ -459,6 +470,7 @@ DomainServer::~DomainServer() {
 }
 
 void DomainServer::aboutToQuit() {
+    server_trace::writeNow();  // a clean stop before the trace's seconds are up
     crash::annotations::setShutdownState(true);
 }
 
