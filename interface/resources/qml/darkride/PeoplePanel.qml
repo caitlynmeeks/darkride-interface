@@ -285,10 +285,10 @@ Page {
         function message(username) {
             Friends.openDirectMessage(username);
         }
-        // what kind of account a friend is, for their row's detail: "⚙ Bot" (scripted logic, not AI), "AI resident",
+        // what kind of account a friend is, for their row's detail: "⚙ bot" (scripted logic, not AI), "AI resident",
         // or "" for a person. kind comes first: metaverse also sends a bot ai true, for older clients (Caity, 10-25)
         function kindWord(friend) {
-            return friend.kind === "bot" ? "\u2699 Bot" : friend.ai ? root.aiMark("") : "";
+            return friend.kind === "bot" ? "\u2699 bot" : friend.ai ? root.aiMark("") : "";
         }
         // for the rows drawn by an inline component, which can't reach the page's id
         function showProfile(username) {
@@ -607,7 +607,7 @@ Page {
                             readonly property bool bot: !!profile.data && profile.data.kind === "bot"
                             visible: !!profile.data && (profile.data.ai || bot)
                             width: parent.width
-                            text: profile.data ? (bot ? "\u2699 Bot" : root.aiMark(profile.data.aiWord))
+                            text: profile.data ? (bot ? "\u2699 bot" : root.aiMark(profile.data.aiWord))
                                 + (profile.data.host ? " · hosted by " + profile.data.host : "") : ""
                             textFormat: Text.PlainText
                             color: bot ? Theme.secondaryText : Theme.tint
