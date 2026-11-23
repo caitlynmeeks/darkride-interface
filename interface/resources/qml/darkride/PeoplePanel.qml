@@ -38,6 +38,17 @@ Page {
 
     readonly property string tabSetting: "io.darkride.peoplePanel.tab"
 
+    // The mark of an AI resident, the same words wherever one is shown (the name tag, Local Chat, here): the sign and
+    // "AI" first, then its host's own word for it, "resident" when there is none: "\u2726 AI tour guide". A word that
+    // already starts with the whole word "AI" is shown as typed. Whatever the word says, the line says AI.
+    function aiMark(word) {
+        var own = (word || "").trim();
+        if (!own) {
+            return "\u2726 AI resident";
+        }
+        return (/^ai(?![A-Za-z0-9])/i.test(own) ? "\u2726 " : "\u2726 AI ") + own;
+    }
+
     header: [
         SearchBar {
             id: friendBar
@@ -277,7 +288,7 @@ Page {
         // what kind of account a friend is, for their row's detail: "⚙ Bot" (scripted logic, not AI), "AI resident",
         // or "" for a person. kind comes first: metaverse also sends a bot ai true, for older clients (Caity, 10-25)
         function kindWord(friend) {
-            return friend.kind === "bot" ? "\u2699 Bot" : friend.ai ? "AI resident" : "";
+            return friend.kind === "bot" ? "\u2699 Bot" : friend.ai ? root.aiMark("") : "";
         }
         // for the rows drawn by an inline component, which can't reach the page's id
         function showProfile(username) {
@@ -596,8 +607,8 @@ Page {
                             readonly property bool bot: !!profile.data && profile.data.kind === "bot"
                             visible: !!profile.data && (profile.data.ai || bot)
                             width: parent.width
-                            text: profile.data ? (bot ? "\u2699 Bot" : (profile.data.aiWord || "AI resident"))
-                                + (profile.data.host ? " · Hosted by " + profile.data.host : "") : ""
+                            text: profile.data ? (bot ? "\u2699 Bot" : root.aiMark(profile.data.aiWord))
+                                + (profile.data.host ? " · hosted by " + profile.data.host : "") : ""
                             textFormat: Text.PlainText
                             color: bot ? Theme.secondaryText : Theme.tint
                             font.pixelSize: Theme.detailSize

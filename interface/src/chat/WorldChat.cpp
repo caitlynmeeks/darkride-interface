@@ -51,7 +51,7 @@ namespace {
 
     QPointer<WorldChat> theWorldChat;
 
-    // the line under a resident's name, as the nametag draws it: "✦ language model · hosted by caitlyn", or for a
+    // the line under a resident's name, as the nametag draws it: "✦ AI language model · hosted by caitlyn", or for a
     // bot "⚙ bot · hosted by madders" (U+2699 alone: with U+FE0F it is drawn as a colour emoji)
     QString markLine(const QJsonObject& profile) {
         QString host = profile.value("host").toString();
@@ -61,8 +61,17 @@ namespace {
             return QString::fromUtf8("⚙ bot") + hosted;
         }
         if (kind == "ai" || (kind.isEmpty() && profile.value("ai").toBool())) {
-            QString word = profile.value("aiWord").toString();
-            return QString::fromUtf8("✦ ") + (word.isEmpty() ? QString("AI resident") : word) + hosted;
+            // the sign and "AI" first, then the host's own word for it ("resident" when there is none), so the line
+            // says AI whatever the word says; a word that already starts with the whole word "AI" is shown as typed
+            // (PeoplePanel.qml's aiMark is the same rule)
+            QString word = profile.value("aiWord").toString().trimmed();
+            static const QRegularExpression startsWithAi("^ai(?![A-Za-z0-9])", QRegularExpression::CaseInsensitiveOption);
+            if (word.isEmpty()) {
+                word = "AI resident";
+            } else if (!startsWithAi.match(word).hasMatch()) {
+                word = "AI " + word;
+            }
+            return QString::fromUtf8("✦ ") + word + hosted;
         }
         return QString();
     }
