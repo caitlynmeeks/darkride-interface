@@ -94,6 +94,15 @@ public:
      */
     Q_INVOKABLE void showProfile(const QString& username);
 
+    /**jsdoc
+     * The mark of an AI resident as it is drawn everywhere, from its host's own word for it: "\u2726 AI · tour guide",
+     * or "\u2726 AI resident" when there is no word. The app's one rule for it (ui/AiMark.h).
+     * @function Panels.aiMark
+     * @param {string} hostsWord - The host's word for the resident, as the server gives it; may be "".
+     * @returns {string} The mark, plain text.
+     */
+    Q_INVOKABLE QString aiMark(const QString& hostsWord) const;
+
     /// tests only (DARKRIDE_PANEL_TEST_HOOKS set): runs an open panel's own closePanel(), as its page does after a Hop
     Q_INVOKABLE void testClosePage(const QString& name);
 

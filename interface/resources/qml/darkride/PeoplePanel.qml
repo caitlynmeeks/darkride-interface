@@ -38,19 +38,11 @@ Page {
 
     readonly property string tabSetting: "io.darkride.peoplePanel.tab"
 
-    // The mark of an AI resident, the same words wherever one is shown (the name tag, Local Chat, here): the sign, then
-    // "AI" with a separator of its own, then its host's own word for it: "\u2726 AI · tour guide"; "\u2726 AI resident"
-    // when there is no word. The line says AI whatever the word says: a word that already starts with the whole word
-    // "AI" (with or without the separator, as the server may send it) has that taken off first, so "AI" is never said
-    // twice. interface/src/chat/AiMark.h is the same rule.
+    // The mark of an AI resident, the same words wherever one is shown (the name tag, Local Chat, here):
+    // "\u2726 AI · tour guide" from its host's own word, "\u2726 AI resident" when there is none. The rule is the app's
+    // one copy (ui/AiMark.h, through Panels.aiMark): what of a word is drawn, and that the line says AI once.
     function aiMark(word) {
-        // marks that turn the direction of the text around them are never drawn: a word can't reorder its line; nor
-        // is the line's own separator part of a word: a dot or a bullet inside it is drawn as a space
-        var own = (word || "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
-            .replace(/[\u00b7\u2022]/g, " ").replace(/\s+/g, " ").trim()
-            .replace(/^(ai(?![A-Za-z0-9])[\s\u00b7\u2022\-\u2013\u2014:,.;!?\/|]*)+/i, "").trim();
-        // no word, or the server's own "AI resident" for no word: the plain mark, without the separator
-        return own && own.toLowerCase() !== "resident" ? "\u2726 AI · " + own : "\u2726 AI resident";
+        return Panels.aiMark(word || "");
     }
 
     header: [

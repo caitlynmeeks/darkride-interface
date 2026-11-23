@@ -27,12 +27,12 @@
 #include <NodeList.h>
 #include <PathUtils.h>
 
-#include "AiMark.h"
 #include "Application.h"
 #include "DomainSession.h"
 #include "avatar/AvatarManager.h"
 #include "avatar/MyAvatar.h"
 #include "scripting/ChatScriptingInterface.h"
+#include "ui/AiMark.h"
 
 namespace {
     // as many lines as the old in-world chat kept in sight, and more
