@@ -16,4 +16,11 @@ const std::vector<uint32_t>& allShaders() {
     return ALL_SHADERS;
 }
 
+const std::vector<BuiltText>& builtTexts() {
+    static const std::vector<BuiltText> BUILT_TEXTS{
+@SHADER_BUILT_TEXTS_ARRAY@
+    };
+    return BUILT_TEXTS;
+}
+
 }

@@ -10,6 +10,8 @@ macro (setup_testcase_dependencies)
   find_package(spirv_cross_glsl REQUIRED)
   target_include_directories(${TARGET_NAME} PRIVATE $<TARGET_PROPERTY:spirv-cross-core,INTERFACE_INCLUDE_DIRECTORIES>)
   target_include_directories(${TARGET_NAME} PRIVATE $ENV{VULKAN_SDK}/Include)
+  # BuiltTextTests reads the repo's two shader material texts to check the build's table against them
+  target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   
  
   package_libraries_for_deployment()
