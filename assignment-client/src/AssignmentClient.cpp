@@ -25,6 +25,7 @@
 #include <Assignment.h>
 #include <CrashAnnotations.h>
 #include <LogHandler.h>
+#include <ServerTrace.h>
 #include <LogUtils.h>
 #include <LimitedNodeList.h>
 #include <NodeList.h>
@@ -249,6 +250,7 @@ void AssignmentClient::handleCreateAssignmentPacket(QSharedPointer<ReceivedMessa
     if (_currentAssignment && !_isAssigned) {
         qDebug(assignment_client) << "Received an assignment -" << *_currentAssignment;
         _isAssigned = true;
+        server_trace::setRole(server_trace::roleForAssignmentType(_currentAssignment->getType()));  // names a trace's file
 
         auto nodeList = DependencyManager::get<NodeList>();
 
