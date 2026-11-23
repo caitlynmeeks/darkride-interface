@@ -38,6 +38,7 @@
 #include <graphics/BufferViewHelpers.h>
 #include <DualQuaternion.h>
 #include <gpu/BackendChoice.h>
+#include <procedural/Procedural.h>
 
 #include <glm/gtc/packing.hpp>
 
@@ -1932,8 +1933,12 @@ void Model::applyMaterialMapping() {
 
         std::weak_ptr<Model> weakSelf = shared_from_this();
         const std::string mappedName = mapping.first;
-        auto materialLoaded = [networkMaterialResource, shapeIDs, priorityMapPerResource, renderItemsKey, primitiveMode, useDualQuaternionSkinning,
-                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf, mappedName]() {
+        // Held by pointer so it can ask to be run again (a shader material whose text is still on its way, below):
+        // every caller holds the pointer while it runs, the function itself only a weak one.
+        auto materialLoadedPointer = std::make_shared<std::function<void()>>();
+        std::weak_ptr<std::function<void()>> weakMaterialLoaded = materialLoadedPointer;
+        *materialLoadedPointer = [networkMaterialResource, shapeIDs, priorityMapPerResource, renderItemsKey, primitiveMode, useDualQuaternionSkinning,
+                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf, mappedName, weakMaterialLoaded]() {
             std::shared_ptr<Model> self = weakSelf.lock();
             if (!self || networkMaterialResource->isFailed() || networkMaterialResource->parsedMaterials.names.size() == 0) {
                 return;
@@ -1962,7 +1967,35 @@ void Model::applyMaterialMapping() {
             // out, the model's own material for that part shows instead: the default avatar's own materials are made
             // for this (the Lightling's dark skin and glowing lines without the shader's pulse). The .fst's materialMap
             // only; a material entity keeps its own rule.
+            // The one shader material such graphics do draw: one whose text the app was built with (the Lightling's
+            // own, shader::builtTexts()). Its text may still be on its way here, so the choice waits for the fetch to
+            // end and this function runs again then, once; until then the part shows the model's own material, as
+            // it does for good when the text is any other or never arrives.
+            Procedural::BuiltTextState builtText = Procedural::BuiltTextState::NOT_BUILT;
             if (networkMaterial && networkMaterial->isProcedural() && !buildsTextShaders) {
+                auto shaderMaterial = std::static_pointer_cast<graphics::ProceduralMaterial>(networkMaterial);
+                builtText = shaderMaterial->builtTextState();
+                if (builtText == Procedural::BuiltTextState::PENDING) {
+                    auto runAgain = weakMaterialLoaded.lock();
+                    auto textFetch = shaderMaterial->fragmentTextResource();
+                    if (runAgain && textFetch) {
+                        auto ran = std::make_shared<std::atomic<bool>>(false);
+                        auto once = [runAgain, ran]() {
+                            if (!ran->exchange(true)) {
+                                (*runAgain)();
+                            }
+                        };
+                        QObject::connect(textFetch.data(), &Resource::finished, self.get(), [once](bool) { once(); });
+                        // the fetch may have ended between the question and the connection
+                        if (shaderMaterial->builtTextState() != Procedural::BuiltTextState::PENDING) {
+                            once();
+                        }
+                    }
+                    return;
+                }
+            }
+            if (networkMaterial && networkMaterial->isProcedural() && !buildsTextShaders
+                    && builtText != Procedural::BuiltTextState::BUILT) {
                 // Said once per model for the first few models, then once that more aren't named, and counted: the
                 // addresses come from what a world sends, so neither the set nor the log may grow with them.
                 // Debug, not info: the app hides hifi.* info lines unless Verbose Logging is on. The address and the
@@ -2011,9 +2044,9 @@ void Model::applyMaterialMapping() {
         };
 
         if (networkMaterialResource->isLoaded()) {
-            materialLoaded();
+            (*materialLoadedPointer)();
         } else {
-            connect(networkMaterialResource.data(), &Resource::finished, materialLoaded);
+            connect(networkMaterialResource.data(), &Resource::finished, [materialLoadedPointer]() { (*materialLoadedPointer)(); });
         }
     }
 }

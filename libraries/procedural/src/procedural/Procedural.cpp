@@ -14,8 +14,10 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QDateTime>
+#include <QtCore/QCryptographicHash>
 
 #include <gpu/Batch.h>
+#include <gpu/BackendChoice.h>
 #include <SharedUtil.h>
 #include <NumericalConstants.h>
 #include <GLMHelpers.h>
@@ -273,6 +275,84 @@ bool Procedural::compilationFailed(const ProceduralProgramKey& key) const {
            pipeline->second->getProgram()->compilationHasFailed();
 }
 
+// The fragment text from its file (when the file is newer than the text in hand) or from its finished fetch
+void Procedural::readFragmentText() {
+    if (!_fragmentShaderPath.isEmpty()) {
+        auto lastModified = (uint64_t)QFileInfo(_fragmentShaderPath).lastModified().toMSecsSinceEpoch();
+        if (lastModified > _fragmentShaderModified) {
+            QFile file(_fragmentShaderPath);
+            file.open(QIODevice::ReadOnly);
+            _fragmentShaderSource = QTextStream(&file).readAll();
+            _shaderDirty = true;
+                    _fragmentShaderModified = lastModified;
+        }
+    } else if (_fragmentShaderSource.isEmpty() && _networkFragmentShader && _networkFragmentShader->isLoaded()) {
+        _fragmentShaderSource = _networkFragmentShader->_source;
+        _shaderDirty = true;
+        }
+}
+
+const shader::BuiltText* procedural::findBuiltText(const QByteArray& text, int version) {
+    const shader::BuiltText* sameSize = nullptr;
+    for (const auto& built : shader::builtTexts()) {
+        if (built.version == version && built.bytes == (uint32_t)text.size()) {
+            sameSize = &built;
+            break;
+        }
+    }
+    if (!sameSize || text.isEmpty()) {
+        return nullptr;
+    }
+    const QByteArray digest = QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex();
+    for (const auto& built : shader::builtTexts()) {
+        if (built.version == version && built.bytes == (uint32_t)text.size() && digest == built.sha256) {
+            return &built;
+        }
+    }
+    return nullptr;
+}
+
+// The app's own build of this material's fragment text, when there is one: the text in hand is, byte for byte, a text
+// the app's shaders were built with, for the same material version, and nothing else of the material goes into the
+// program's text (no vertex text, no uniforms of its own). Looked up once a text (again whenever the text, the version
+// or the uniforms' names change: wherever _shaderDirty empties the programs): one size compare for any other text, one
+// SHA-256 of a few KB for a text of a built size.
+const shader::BuiltText* Procedural::builtText() {
+    if (!_builtTextLookedUp) {
+        _builtTextLookedUp = true;
+        _builtText = nullptr;
+        if (!_fragmentShaderSource.isEmpty() && _data.vertexShaderUrl.isEmpty() && _data.uniforms.isEmpty()) {
+            _builtText = procedural::findBuiltText(_fragmentShaderSource.toUtf8(), _data.version);
+        }
+    }
+    return _builtText;
+}
+
+Procedural::BuiltTextState Procedural::builtTextState() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (!_enabled) {
+        return BuiltTextState::NOT_BUILT;
+    }
+    if (_fragmentShaderPath.isEmpty()) {
+        if (!_networkFragmentShader || _networkFragmentShader->isFailed()) {
+            return BuiltTextState::NOT_BUILT;
+        }
+        if (!_networkFragmentShader->isLoaded()) {
+            return BuiltTextState::PENDING;
+        }
+    }
+    readFragmentText();
+    if (_shaderDirty) {
+        _builtTextLookedUp = false;   // the text, the version or the uniforms' names changed since the last draw
+    }
+    return builtText() ? BuiltTextState::BUILT : BuiltTextState::NOT_BUILT;
+}
+
+QSharedPointer<Resource> Procedural::fragmentTextResource() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _networkFragmentShader;
+}
+
 void Procedural::prepare(gpu::Batch& batch,
                          const glm::vec3& position,
                          const glm::vec3& size,
@@ -284,19 +364,7 @@ void Procedural::prepare(gpu::Batch& batch,
     _entityPosition = position;
     _entityOrientation = glm::mat3_cast(orientation);
     _entityCreated = created;
-    if (!_fragmentShaderPath.isEmpty()) {
-        auto lastModified = (uint64_t)QFileInfo(_fragmentShaderPath).lastModified().toMSecsSinceEpoch();
-        if (lastModified > _fragmentShaderModified) {
-            QFile file(_fragmentShaderPath);
-            file.open(QIODevice::ReadOnly);
-            _fragmentShaderSource = QTextStream(&file).readAll();
-            _shaderDirty = true;
-            _fragmentShaderModified = lastModified;
-        }
-    } else if (_fragmentShaderSource.isEmpty() && _networkFragmentShader && _networkFragmentShader->isLoaded()) {
-        _fragmentShaderSource = _networkFragmentShader->_source;
-        _shaderDirty = true;
-    }
+    readFragmentText();
 
     if (!_vertexShaderPath.isEmpty()) {
         auto lastModified = (uint64_t)QFileInfo(_vertexShaderPath).lastModified().toMSecsSinceEpoch();
@@ -314,6 +382,7 @@ void Procedural::prepare(gpu::Batch& batch,
 
     if (_shaderDirty) {
         _proceduralPipelines.clear();
+        _builtTextLookedUp = false;
     }
 
     auto pipeline = _proceduralPipelines.find(key);
@@ -347,15 +416,32 @@ void Procedural::prepare(gpu::Batch& batch,
         if (!fragmentTemplate) {
             fragmentTemplate = &gpu::Shader::getFragmentShaderSource(_opaqueFragmentSourceId);
         }
+        // Graphics that can't build a material's text (Vulkan) draw the app's own build of it when the text is one
+        // the app was built with: the same template with the same text and version put in, compiled with the app's
+        // other shaders, so the program takes nothing from text at run time. Any other text there, and every text on
+        // graphics that build text (OpenGL), goes the template's way below, as before.
+        const gpu::Shader::Source* builtFragment = nullptr;
+        if (!gpu::backendChoice().buildsTextShaders) {
+            if (const shader::BuiltText* built = builtText()) {
+                const uint32_t builtId = key.isTransparent() ? built->fragmentTranslucent
+                    : (key.isForward() ? built->fragmentForward : built->fragment);
+                const gpu::Shader::Source& builtSource = gpu::Shader::getFragmentShaderSource(builtId);
+                if (builtSource.valid()) {
+                    builtFragment = &builtSource;
+                }
+            }
+        }
         gpu::Shader::Source fragmentSource;
-        fragmentSource = *fragmentTemplate;
+        fragmentSource = builtFragment ? *builtFragment : *fragmentTemplate;
 
         // Build the fragment and vertex shaders
         auto versionDefine = "#define PROCEDURAL_V" + std::to_string(_data.version);
         fragmentSource.replacements.clear();
-        fragmentSource.replacements[PROCEDURAL_VERSION] = versionDefine;
-        if (!_fragmentShaderSource.isEmpty()) {
-            fragmentSource.replacements[PROCEDURAL_BLOCK] = _fragmentShaderSource.toStdString();
+        if (!builtFragment) {
+            fragmentSource.replacements[PROCEDURAL_VERSION] = versionDefine;
+            if (!_fragmentShaderSource.isEmpty()) {
+                fragmentSource.replacements[PROCEDURAL_BLOCK] = _fragmentShaderSource.toStdString();
+            }
         }
         vertexSource.replacements.clear();
         vertexSource.replacements[PROCEDURAL_VERSION] = versionDefine;
