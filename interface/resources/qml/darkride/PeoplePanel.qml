@@ -44,7 +44,11 @@ Page {
     // "AI" (with or without the separator, as the server may send it) has that taken off first, so "AI" is never said
     // twice. interface/src/chat/AiMark.h is the same rule.
     function aiMark(word) {
-        var own = (word || "").trim().replace(/^(ai(?![A-Za-z0-9])[\s\u00b7\-\u2013\u2014:,.;!?\/|]*)+/i, "").trim();
+        // marks that turn the direction of the text around them are never drawn: a word can't reorder its line; nor
+        // is the line's own separator part of a word: a dot or a bullet inside it is drawn as a space
+        var own = (word || "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+            .replace(/[\u00b7\u2022]/g, " ").replace(/\s+/g, " ").trim()
+            .replace(/^(ai(?![A-Za-z0-9])[\s\u00b7\u2022\-\u2013\u2014:,.;!?\/|]*)+/i, "").trim();
         // no word, or the server's own "AI resident" for no word: the plain mark, without the separator
         return own && own.toLowerCase() !== "resident" ? "\u2726 AI · " + own : "\u2726 AI resident";
     }

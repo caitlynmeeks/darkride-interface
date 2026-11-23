@@ -19,9 +19,14 @@
 // the whole word "AI" (with or without the separator, as the server may send it) has that taken off first, so "AI"
 // is never said twice. PeoplePanel.qml's aiMark is the same rule.
 inline QString aiMark(const QString& hostsWord) {
-    static const QRegularExpression leadingAi("^(ai(?![A-Za-z0-9])[\\s\\x{00b7}\\-\\x{2013}\\x{2014}:,.;!?/|]*)+",
-                                              QRegularExpression::CaseInsensitiveOption);
-    QString word = hostsWord.trimmed();
+    static const QRegularExpression leadingAi(
+        "^(ai(?![A-Za-z0-9])[\\s\\x{00b7}\\x{2022}\\-\\x{2013}\\x{2014}:,.;!?/|]*)+", QRegularExpression::CaseInsensitiveOption);
+    // marks that turn the direction of the text around them: never drawn, so a word can't reorder the line it is in
+    static const QRegularExpression directionMarks("[\\x{200e}\\x{200f}\\x{202a}-\\x{202e}\\x{2066}-\\x{2069}]");
+    // the line's own separator is never part of a word: a dot or a bullet inside it is drawn as a space
+    static const QRegularExpression separators("[\\x{00b7}\\x{2022}]");
+    QString word = hostsWord;
+    word = word.remove(directionMarks).replace(separators, " ").simplified();
     word.remove(leadingAi);
     word = word.trimmed();
     // no word, or the server's own "AI resident" for no word: the plain mark, without the separator
