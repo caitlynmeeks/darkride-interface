@@ -37,7 +37,8 @@ QList<QCommandLineOption> options();
 // saying why: the program stops with it rather than run without the trace it was asked for.
 bool read(const QCommandLineParser& parser, QString& whyNot);
 
-// The checks read() makes, on the two values as given (empty = not given)
+// The checks read() makes, on the two values as given (empty = not given). They cover <path> itself; the file
+// written is kept from replacing anything by the write (a rename that refuses a target already there).
 bool check(const QString& path, const QString& seconds, QString& whyNot);
 
 // Whether this process was asked to trace

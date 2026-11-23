@@ -63,8 +63,8 @@ QList<QCommandLineOption> options() {
         QCommandLineOption(FILE_OPTION,
             "Trace this server from its start into <path>.<role>.<pid>.json.gz (Chrome trace, opens in Perfetto). A "
             "debugging file: it holds entity and script names from the markers; don't share it. Not on a production "
-            "world without pm's word: the write stalls this server once. <path> is absolute, its folder exists, it "
-            "doesn't. Needs --" + SECONDS_OPTION + ".",
+            "world without pm's word: the write stalls this server once. <path> is absolute (forward slashes), its "
+            "folder exists, it doesn't. Needs --" + SECONDS_OPTION + ".",
             "path"),
         QCommandLineOption(SECONDS_OPTION,
             "Write the trace this many seconds after the start (1-" + QString::number(MAX_SECONDS) +
@@ -100,6 +100,8 @@ bool check(const QString& path, const QString& seconds, QString& whyNot) {
         whyNot = "--" + FILE_OPTION + "'s file name takes letters, digits, '.', '_' and '-' only (at most 100)";
         return false;
     }
+    // this covers <path> as given; the file written, <path>.<role>.<pid>.json.gz, is kept from replacing anything
+    // by the write's rename, which refuses a target already there (and never writes through a link)
     if (info.exists() || info.isSymLink()) {
         whyNot = "--" + FILE_OPTION + " names something that already exists: " + path;
         return false;
