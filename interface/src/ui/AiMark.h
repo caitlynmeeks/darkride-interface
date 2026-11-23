@@ -21,7 +21,7 @@
 //    (zero-width, direction marks) are taken out; anything else (a dot, a bullet, a bar, a bracket) becomes a space
 //  - then a leading whole word "AI" is taken off (as a host typed it, or as the server sends it, "AI · tour guide"),
 //    so "AI" is never said twice
-//  - then it is cut to the length the server allows a word.
+//  - then it is cut to the length the server allows a word, with "…" when anything was cut.
 // The server decides what a word may be; this is the app's own guard on what it draws. The one copy of the rule in
 // the app: the panels call it through Panels.aiMark.
 inline QString aiMark(const QString& hostsWord) {
@@ -37,7 +37,13 @@ inline QString aiMark(const QString& hostsWord) {
     // an accented letter as one letter where it can be (a mark left on its own after that is not drawn)
     QString word = hostsWord.normalized(QString::NormalizationForm_C);
     word = word.replace(spaces, " ").remove(unseen).replace(notAllowed, " ").simplified();
-    word = word.remove(leadingAi).left(WORD_MAX).remove(edges);
+    word.remove(leadingAi);
+    // a longer word than the server allows got past it: its start, and "…" to say it was cut
+    const bool cut = word.length() > WORD_MAX;
+    word = word.left(WORD_MAX).remove(edges);
+    if (cut && !word.isEmpty()) {
+        word += QChar(0x2026);
+    }
     // no word, or the server's own "AI resident" for no word: the plain mark, without the separator
     if (word.isEmpty() || word.compare("resident", Qt::CaseInsensitive) == 0) {
         return QString::fromUtf8("✦ AI resident");
