@@ -57,6 +57,9 @@
 #include <vk/CardChoice.h>
 #include <vk/Loader.h>
 #include <gpu/vk/VKCompiledIn.h>
+#if DARKRIDE_VULKAN_BACKEND && DARKRIDE_VULKAN_SETTING
+#include <gpu/vk/VKShader.h>   // textShaderCounts: the shaders drawn plain in place of a builder's code
+#endif
 
 // the OpenGL display plugins (libraries/display-plugins/src/display-plugins/DisplayPlugin.cpp)
 extern DisplayPluginList getDisplayPlugins();
@@ -486,6 +489,9 @@ QString graphics::lines::fellBack(const QString& chosen, const QString& whatHapp
 #if DARKRIDE_VULKAN_BACKEND
 namespace {
 QTimer* rideInViewTimer = nullptr;   // the main thread's alone
+#if DARKRIDE_VULKAN_SETTING
+QTimer* shadersPlainTimer = nullptr;   // the main thread's alone
+#endif
 const char* const DRAIN_JOB = "RenderMainView.DeferredForwardSwitch.RenderForwardTask.BuildPipelinesAhead";
 const char* const SWITCH_JOB = "RenderMainView.DeferredForwardSwitch";
 const int FORWARD_BRANCH = 1;   // RenderViewTask.cpp: addBranch<RenderForwardTask>("RenderForwardTask", 1, ...)
@@ -527,6 +533,23 @@ void graphics::startBuildAhead(bool (*rideInView)()) {
         list->setRideInView(rideInView());
     });
     rideInViewTimer->start();
+#if DARKRIDE_VULKAN_SETTING
+    // THE "SHADERS SHOW PLAIN" NOTICE'S TIMER: once a second, one read of the backend's count (an atomic) and one
+    // compare; the notices hear of it only when the count has grown, and not before the corner text listens (it is
+    // connected later in the start-up than this: vulkanmenu::install). The count is the RUN's (shaders given the
+    // plain template in place of a builder's code since the start; it never falls), so the notice is sent once.
+    shadersPlainTimer = new QTimer();
+    shadersPlainTimer->setInterval(1000);
+    QObject::connect(shadersPlainTimer, &QTimer::timeout, shadersPlainTimer, [] {
+        static uint32_t told = 0;
+        const uint32_t count = gpu::vk::textShaderCounts().builderText;
+        if (count > told && graphics::vulkanNotices()->shadersDrewPlainHasReceiver()) {
+            told = count;
+            graphics::vulkanNotices()->noteShadersDrawnPlain((int)count);
+        }
+    });
+    shadersPlainTimer->start();
+#endif
 #endif
 }
 
@@ -636,6 +659,13 @@ void graphics::endBuildAhead() {
         delete rideInViewTimer;
         rideInViewTimer = nullptr;
     }
+#if DARKRIDE_VULKAN_SETTING
+    if (shadersPlainTimer) {
+        shadersPlainTimer->stop();
+        delete shadersPlainTimer;
+        shadersPlainTimer = nullptr;
+    }
+#endif
     gpu::buildahead::end();
 #endif
 }
