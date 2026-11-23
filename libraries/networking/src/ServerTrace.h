@@ -5,7 +5,8 @@
 //  A trace of a world server, asked for on its command line only: the domain server and each assignment client start
 //  the shared tracer at their start and write one Chrome-trace file (it opens in Perfetto) after a number of seconds,
 //  or at a clean stop if that comes first. Never a setting, a packet or the settings page: it makes a server write a
-//  file. Without the two options nothing runs: no tracer started, no timer, no file.
+//  file. Without the two options nothing runs: no tracer started, no timer, no file. Not on a production world
+//  without pm's word: the write stalls the server once, a hitch for everyone connected.
 //
 //  Created by servers on 2026-11-23.
 //  Copyright 2026 Darkride.

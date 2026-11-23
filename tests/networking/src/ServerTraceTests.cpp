@@ -213,7 +213,7 @@ void ServerTraceTests::theWriteHoldsTheTraceAndItsLabels() {
     server_trace::setRole(server_trace::roleForAssignmentType(6));  // the assignment it took: entity-server
 
     // the write says so, with its size, events and time (the test fails if the line doesn't come)
-    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("^Trace written: .*lap\\.entity-server\\.[0-9]+\\.json\\.gz - [0-9]+ bytes, [0-9]+ events, written in [0-9]+ ms$"));
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("^Trace written: .*lap\\.entity-server\\.[0-9]+\\.json\\.gz - [0-9]+ bytes, [0-9]+ events, written in [0-9]+ ms; tracing has ENDED, this server runs on untraced$"));
     server_trace::writeNow();
     QVERIFY(!tracer()->isEnabled());  // stopped by the write
 
@@ -277,7 +277,7 @@ void ServerTraceTests::theWriteNeverReplacesAFile() {
     planted.close();
 
     // the write is tried and refused (not skipped): the test fails if this warning doesn't come
-    QTest::ignoreMessage(QtWarningMsg, QRegularExpression("^Trace NOT written to .*lap2\\.domain-server\\.[0-9]+\\.json\\.gz: something is already there"));
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression("^Trace NOT written to .*lap2\\.domain-server\\.[0-9]+\\.json\\.gz \\(tracing has ended\\): something is already there"));
     server_trace::writeNow();
     QFile after(target);
     QVERIFY(after.open(QIODevice::ReadOnly));

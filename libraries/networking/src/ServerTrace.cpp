@@ -62,8 +62,9 @@ QList<QCommandLineOption> options() {
     return {
         QCommandLineOption(FILE_OPTION,
             "Trace this server from its start into <path>.<role>.<pid>.json.gz (Chrome trace, opens in Perfetto). A "
-            "debugging file: it holds entity and script names from the markers; don't share it. <path> is absolute, "
-            "its folder exists, it doesn't. Needs --" + SECONDS_OPTION + ".",
+            "debugging file: it holds entity and script names from the markers; don't share it. Not on a production "
+            "world without pm's word: the write stalls this server once. <path> is absolute, its folder exists, it "
+            "doesn't. Needs --" + SECONDS_OPTION + ".",
             "path"),
         QCommandLineOption(SECONDS_OPTION,
             "Write the trace this many seconds after the start (1-" + QString::number(MAX_SECONDS) +
@@ -203,7 +204,7 @@ void writeNow() {
         { { "steady_us", s.anchorSteadyUsec }, { "wall_us", s.anchorWallUsec }, { "role", role }, { "pid", pid } });
 
     const QString target = fileNameFor(s.path, role, pid);
-    const QString notWritten = "Trace NOT written to " + target + ": ";
+    const QString notWritten = "Trace NOT written to " + target + " (tracing has ended): ";
 
     // The tracer's own write deletes a file already at its path and makes missing folders (FileUtils::canCreateFile),
     // so it only ever writes inside a fresh private folder beside the target; the file then moves to the target by a
@@ -243,8 +244,9 @@ void writeNow() {
         qCWarning(networking).noquote() << notWritten + "something is already there, or it can't be made";
         return;
     }
+    // the program runs on untraced: nobody should read the seconds after this as covered
     qCInfo(networking).noquote() << "Trace written:" << target << "-" << packed.size() << "bytes," << events
-        << "events, written in" << took.elapsed() << "ms";
+        << "events, written in" << took.elapsed() << "ms; tracing has ENDED, this server runs on untraced";
 }
 
 void resetForTests() {
