@@ -244,6 +244,10 @@ namespace procedural {
 // The entry of shader::builtTexts() made from exactly these bytes for this material version, or null: the size, then
 // the SHA-256 of the bytes as they are (no newline or encoding change, as the build hashed the file).
 const shader::BuiltText* findBuiltText(const QByteArray& text, int version);
+
+// How many programs made from shader materials got the app's own built fragment in place of one made from text, since
+// the app started (counted where a program is made, Procedural::prepare; the first few are also said in the log)
+uint32_t builtProgramsMade();
 }
 
 namespace graphics {

@@ -16,6 +16,8 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QCryptographicHash>
 
+#include <atomic>
+
 #include <gpu/Batch.h>
 #include <gpu/BackendChoice.h>
 #include <SharedUtil.h>
@@ -292,6 +294,16 @@ void Procedural::readFragmentText() {
     }
 }
 
+namespace {
+// programs made from shader materials since the app started, and how many of them got the app's own built fragment
+std::atomic<uint32_t> programsMadeCount { 0 };
+std::atomic<uint32_t> builtProgramsMadeCount { 0 };
+}
+
+uint32_t procedural::builtProgramsMade() {
+    return builtProgramsMadeCount.load();
+}
+
 const shader::BuiltText* procedural::findBuiltText(const QByteArray& text, int version) {
     const shader::BuiltText* sameSize = nullptr;
     for (const auto& built : shader::builtTexts()) {
@@ -433,6 +445,7 @@ void Procedural::prepare(gpu::Batch& batch,
         // other shaders, so the program takes nothing from text at run time. Any other text there, and every text on
         // graphics that build text (OpenGL), goes the template's way below, as before.
         const gpu::Shader::Source* builtFragment = nullptr;
+        const shader::BuiltText* builtPicked = nullptr;
         if (!gpu::backendChoice().buildsTextShaders) {
             if (const shader::BuiltText* built = builtText()) {
                 const uint32_t builtId = key.isTransparent() ? built->fragmentTranslucent
@@ -440,6 +453,7 @@ void Procedural::prepare(gpu::Batch& batch,
                 const gpu::Shader::Source& builtSource = gpu::Shader::getFragmentShaderSource(builtId);
                 if (builtSource.valid()) {
                     builtFragment = &builtSource;
+                    builtPicked = built;
                 }
             }
         }
@@ -521,6 +535,35 @@ void Procedural::prepare(gpu::Batch& batch,
         }
         _frameCount = 0;
         recompiledShader = true;
+
+        // Which fragment this program got: said for the first few programs, counted for all (once a program made,
+        // never per frame or draw). The app's own build is named by the built table's name; of a material's own text
+        // only its length is said, never the text or its address (both are a world's). The clock is the one the
+        // material's time inputs count from (iGlobalTime is 0 at this moment), so a picture's place in a moving
+        // effect can be worked out from the log. Debug: the app hides hifi.* info lines unless Verbose Logging is on.
+        {
+            static const uint32_t SAID_PROGRAMS = 40;
+            const uint32_t made = ++programsMadeCount;
+            const uint32_t builtMade = builtPicked ? ++builtProgramsMadeCount : builtProgramsMadeCount.load();
+            if (made <= SAID_PROGRAMS) {
+                const QString kind = QString(key.isTransparent() ? "translucent" : (key.isForward() ? "forward" : "opaque"))
+                    + (key.isSkinned() ? ", skinned" : "");
+                if (builtPicked) {
+                    qCDebug(proceduralLog).noquote() << "Shader material program made: the app's built shader"
+                        << builtPicked->name << "picked, nothing built from text; program kind:" << kind
+                        << "- Clock" << _lastCompile / USECS_PER_MSEC << "ms. Programs so far:" << made
+                        << "of them with a built shader:" << builtMade;
+                } else {
+                    qCDebug(proceduralLog).noquote() << "Shader material program made: from the material's own text of"
+                        << _fragmentShaderSource.size() << "characters; program kind:" << kind
+                        << "- Clock" << _lastCompile / USECS_PER_MSEC << "ms. Programs so far:" << made
+                        << "of them with a built shader:" << builtMade;
+                }
+                if (made == SAID_PROGRAMS) {
+                    qCDebug(proceduralLog) << "Further shader material programs are counted, not said in the log.";
+                }
+            }
+        }
     }
 
     batch.setPipeline(recompiledShader ? _proceduralPipelines[key] : pipeline->second);

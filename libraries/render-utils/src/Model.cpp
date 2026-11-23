@@ -1981,19 +1981,28 @@ void Model::applyMaterialMapping() {
                 builtText = shaderMaterial->builtTextState();
                 if (builtText == Procedural::BuiltTextState::PENDING) {
                     quint64 never = 0;
-                    textAwaitedSince->compare_exchange_strong(never, usecTimestampNow());
+                    const bool stampedHere = textAwaitedSince->compare_exchange_strong(never, usecTimestampNow());
                     auto runAgain = weakMaterialLoaded.lock();
                     auto textFetch = shaderMaterial->fragmentTextResource();
                     if (runAgain && textFetch) {
                         auto ran = std::make_shared<std::atomic<bool>>(false);
-                        auto once = [runAgain, ran]() {
+                        // the connection ends with its one run, so it doesn't hold this function for as long as the
+                        // model and the fetch both live
+                        auto connection = std::make_shared<QMetaObject::Connection>();
+                        auto once = [runAgain, ran, connection]() {
                             if (!ran->exchange(true)) {
+                                QObject::disconnect(*connection);
                                 (*runAgain)();
                             }
                         };
-                        QObject::connect(textFetch.data(), &Resource::finished, self.get(), [once](bool) { once(); });
-                        // the fetch may have ended between the question and the connection
+                        *connection = QObject::connect(textFetch.data(), &Resource::finished, self.get(),
+                                                       [once](bool) { once(); });
+                        // the fetch may have ended between the question and the connection: no wait happened then,
+                        // so the stamp this call made goes before the run (a wait of about 0 ms isn't said or counted)
                         if (shaderMaterial->builtTextState() != Procedural::BuiltTextState::PENDING) {
+                            if (stampedHere) {
+                                textAwaitedSince->store(0);
+                            }
                             once();
                         }
                     }

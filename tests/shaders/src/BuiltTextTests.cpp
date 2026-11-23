@@ -101,6 +101,25 @@ void BuiltTextTests::eachDigestIsItsFile() {
     }
 }
 
+// A material's text from a file is decoded before it is compared with the table (Procedural::readFragmentText), and
+// on Qt 5 a file's decode follows the computer's locale (not UTF-8 on Windows): a byte over 127 in a built text (a
+// long dash in a comment, say) would come back as other bytes there, the digests would differ, and the effect would
+// go off on that build alone, with no error. So a built text holds none.
+void BuiltTextTests::eachTextIsPlainAscii() {
+    for (const Expected& expected : EXPECTED) {
+        const QByteArray bytes = repoFile(expected.file);
+        QVERIFY2(!bytes.isEmpty(), expected.file);
+        int at = -1;
+        for (int i = 0; i < bytes.size(); ++i) {
+            if ((unsigned char)bytes[i] > 127) {
+                at = i;
+                break;
+            }
+        }
+        QVERIFY2(at < 0, qPrintable(QString("%1 holds a byte over 127 at offset %2").arg(expected.file).arg(at)));
+    }
+}
+
 void BuiltTextTests::eachShaderHoldsTheText() {
     int texts = 0;
     for (const Expected& expected : EXPECTED) {

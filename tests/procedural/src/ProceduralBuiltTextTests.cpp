@@ -10,7 +10,9 @@
 
 #include "ProceduralBuiltTextTests.h"
 
+#include <map>
 #include <string>
+#include <vector>
 
 #include <QtCore/QFile>
 #include <QtCore/QJsonObject>
@@ -22,6 +24,9 @@
 #include <gpu/Batch.h>
 #include <gpu/Pipeline.h>
 #include <gpu/Shader.h>
+#include <gpu/Texture.h>
+#include <material-networking/TextureCache.h>
+#include <procedural/ShaderConstants.h>
 #include <procedural/Procedural.h>
 #include <shaders/Shaders.h>
 
@@ -53,6 +58,34 @@ struct TestTextFetch : public NetworkShader {
     }
     void fail() { _failedToLoad = true; }
 };
+
+// A channel's picture fetch, stood in the same way: no cache, no request, ended by hand
+struct TestChannel : public NetworkTexture {
+    TestChannel() : NetworkTexture(QUrl("https://channel-fetch.invalid/picture.png")) {}
+    // loaded, with a picture (or, with none given, loaded before any picture is there)
+    void arrive(const gpu::TexturePointer& picture = gpu::TexturePointer()) {
+        _textureSource = std::make_shared<gpu::TextureSource>(getURL());
+        _textureSource->resetTexture(picture);
+        _loaded = true;
+    }
+    void fail() { _failedToLoad = true; }
+};
+
+// what one prepare handed the batch: slot -> picture, for every 'set texture' command in it
+std::map<uint32_t, gpu::TexturePointer> texturesSetIn(const gpu::Batch& batch) {
+    std::map<uint32_t, gpu::TexturePointer> set;
+    const auto& commands = batch.getCommands();
+    const auto& offsets = batch.getCommandOffsets();
+    const auto& params = batch.getParams();
+    for (size_t i = 0; i < commands.size(); ++i) {
+        if (commands[i] == gpu::Batch::COMMAND_setResourceTexture) {
+            // Batch::setResourceTexture: the picture's place in the batch's list, then the slot
+            const uint32_t slot = params[offsets[i] + 1]._uint;
+            set[slot] = batch._textures.get((uint32_t)params[offsets[i]]._size);
+        }
+    }
+    return set;
+}
 
 struct TestProcedural : public Procedural {
     // as setProceduralData leaves a material whose fragment text has a web address
@@ -100,6 +133,14 @@ struct TestProcedural : public Procedural {
         _fragmentShaderModified = 0;
         _shaderDirty = true;
         _enabled = true;
+    }
+
+    void setChannel(size_t channel, const NetworkTexturePointer& fetch) { _channels[channel] = fetch; }
+
+    std::map<uint32_t, gpu::TexturePointer> texturesSetBy(const ProceduralProgramKey& key) {
+        gpu::Batch batch("ProceduralBuiltTextTests");
+        prepare(batch, glm::vec3(0.0f), glm::vec3(1.0f), glm::quat(), 0, key);
+        return texturesSetIn(batch);
     }
 
     gpu::ShaderPointer fragmentOf(const ProceduralProgramKey& key) {
@@ -387,4 +428,127 @@ void ProceduralBuiltTextTests::aLongTextIsNotEncoded() {
     other.setFetch(longer, LIGHTLING_VERSION);
     longer->arrive(repoFile(BODY_FILE) + "x");
     QCOMPARE(other.builtTextState(), Procedural::BuiltTextState::NOT_BUILT);
+}
+
+// security's recognition row: a program that gets the app's built fragment is counted, one that takes the template
+// is not
+void ProceduralBuiltTextTests::aBuiltPickIsCounted() {
+    const QByteArray body = repoFile(BODY_FILE);
+    gpu::backendChoice().buildsTextShaders = false;
+    {
+        const uint32_t before = procedural::builtProgramsMade();
+        TestProcedural material;
+        material.setText(body, LIGHTLING_VERSION);
+        QVERIFY(material.fragmentOf(OPAQUE_KEY));
+        QCOMPARE(procedural::builtProgramsMade(), before + 1);
+        QVERIFY(material.fragmentOf(OPAQUE_KEY));   // the same program again: nothing made, nothing counted
+        QCOMPARE(procedural::builtProgramsMade(), before + 1);
+        QVERIFY(material.fragmentOf(FORWARD_KEY));   // another program of the same material
+        QCOMPARE(procedural::builtProgramsMade(), before + 2);
+    }
+    {
+        const uint32_t before = procedural::builtProgramsMade();
+        TestProcedural material;   // another text: the template
+        material.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
+        QVERIFY(material.fragmentOf(OPAQUE_KEY));
+        QCOMPARE(procedural::builtProgramsMade(), before);
+    }
+    gpu::backendChoice().buildsTextShaders = true;
+    {
+        const uint32_t before = procedural::builtProgramsMade();
+        TestProcedural material;   // the Lightling's text on graphics that build text: the template
+        material.setText(body, LIGHTLING_VERSION);
+        QVERIFY(material.fragmentOf(OPAQUE_KEY));
+        QCOMPARE(procedural::builtProgramsMade(), before);
+    }
+}
+
+// What the built program is handed for its channels (the Lightling's text reads iChannel0 and iChannel1; a world can
+// put the text in a material with any channel list): a picture only for a channel that is loaded, each in its own
+// slot; nothing for a channel not set, still loading or failed; never a slot past the last channel's. The cut of a
+// longer list to MAX_PROCEDURAL_TEXTURE_CHANNELS is in Procedural::setProceduralData (it needs the app's texture
+// cache, so it is not run here): the material holds that many channel places and no more, which this row checks by
+// filling every place.
+void ProceduralBuiltTextTests::onlyLoadedChannelsAreBound() {
+    const QByteArray body = repoFile(BODY_FILE);
+    const uint32_t FIRST = (uint32_t)procedural::slot::texture::Channel0;
+    const uint32_t CHANNELS = (uint32_t)MAX_PROCEDURAL_TEXTURE_CHANNELS;
+    auto picture = []() {
+        return gpu::Texture::createStrict(gpu::Element::COLOR_SRGBA_32, 1, 1);
+    };
+    gpu::backendChoice().buildsTextShaders = false;
+    // no channel set
+    {
+        TestProcedural material;
+        material.setText(body, LIGHTLING_VERSION);
+        QVERIFY(material.texturesSetBy(OPAQUE_KEY).empty());
+        QCOMPARE(material.fragmentOf(OPAQUE_KEY)->getSource().name,
+                 nameOfId(procedural::findBuiltText(body, LIGHTLING_VERSION)->fragment));
+    }
+    // channel 0 still loading, channel 1 failed: nothing handed over, on the first prepare and on a later one
+    {
+        TestProcedural material;
+        material.setText(body, LIGHTLING_VERSION);
+        auto loading = QSharedPointer<TestChannel>::create();
+        auto failed = QSharedPointer<TestChannel>::create();
+        failed->fail();
+        material.setChannel(0, loading);
+        material.setChannel(1, failed);
+        QVERIFY(material.texturesSetBy(OPAQUE_KEY).empty());
+        QVERIFY(material.texturesSetBy(OPAQUE_KEY).empty());
+        // the loading one arrives: its slot alone
+        auto first = picture();
+        loading->arrive(first);
+        auto set = material.texturesSetBy(OPAQUE_KEY);
+        QCOMPARE(set.size(), (size_t)1);
+        QCOMPARE(set.count(FIRST), (size_t)1);
+        QCOMPARE(set[FIRST].get(), first.get());
+    }
+    // channel 1 alone loaded: slot 1 alone, slot 0 untouched
+    {
+        TestProcedural material;
+        material.setText(body, LIGHTLING_VERSION);
+        auto second = QSharedPointer<TestChannel>::create();
+        auto secondPicture = picture();
+        second->arrive(secondPicture);
+        material.setChannel(1, second);
+        auto set = material.texturesSetBy(OPAQUE_KEY);
+        QCOMPARE(set.size(), (size_t)1);
+        QCOMPARE(set.count(FIRST + 1), (size_t)1);
+        QCOMPARE(set[FIRST + 1].get(), secondPicture.get());
+    }
+    // loaded before any picture is there: the slot is set to no picture (the backend's stand-in draws)
+    {
+        TestProcedural material;
+        material.setText(body, LIGHTLING_VERSION);
+        auto empty = QSharedPointer<TestChannel>::create();
+        empty->arrive();
+        material.setChannel(0, empty);
+        auto set = material.texturesSetBy(OPAQUE_KEY);
+        QCOMPARE(set.size(), (size_t)1);
+        QCOMPARE(set.count(FIRST), (size_t)1);
+        QVERIFY(!set[FIRST]);
+    }
+    // every channel place filled (more than the text reads): one slot each, none past the last
+    {
+        TestProcedural material;
+        material.setText(body, LIGHTLING_VERSION);
+        std::vector<gpu::TexturePointer> pictures;
+        for (uint32_t channel = 0; channel < CHANNELS; ++channel) {
+            auto fetch = QSharedPointer<TestChannel>::create();
+            pictures.push_back(picture());
+            fetch->arrive(pictures.back());
+            material.setChannel(channel, fetch);
+        }
+        for (const auto& key : { OPAQUE_KEY, FORWARD_KEY, TRANSPARENT_KEY, SKINNED_FORWARD_KEY }) {
+            auto set = material.texturesSetBy(key);
+            QCOMPARE(set.size(), (size_t)CHANNELS);
+            for (uint32_t channel = 0; channel < CHANNELS; ++channel) {
+                QCOMPARE(set.count(FIRST + channel), (size_t)1);
+                QCOMPARE(set[FIRST + channel].get(), pictures[channel].get());
+            }
+            QVERIFY(set.rbegin()->first < FIRST + CHANNELS);
+        }
+    }
+    gpu::backendChoice().buildsTextShaders = true;
 }
