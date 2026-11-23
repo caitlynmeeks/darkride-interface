@@ -55,9 +55,21 @@ private:
     float _alpha { NAN };
     BillboardMode _billboardMode { BillboardMode::NONE };
 
+    // The four values a draw reads: _renderTransform (the base class's) and these three. They are written on the
+    // render thread only, by a scene transaction the post-update lambda queues (queueDrawnValues), so every pass of
+    // one picture draws the same update, as a Model's parts do (vehicle master plan entry 59).
     glm::vec3 _position;
     glm::vec3 _dimensions;
     glm::quat _orientation;
+
+    // Main thread only: the four values last queued and the render item they were queued for. An update whose values
+    // equal these queues nothing (exact equality; a not-a-number never equals itself, so it queues each time).
+    void queueDrawnValues(const TypedEntityPointer& entity);
+    Transform _queuedRenderTransform;
+    glm::vec3 _queuedPosition;
+    glm::vec3 _queuedDimensions;
+    glm::quat _queuedOrientation;
+    ItemID _queuedItemID { Item::INVALID_ITEM_ID };
 
     // a mirror (userData "mirror": "picture" or "screen"): registered with Mirrors (render-utils). Picture mode shows
     // its picture as an emissive map; Screen mode draws the glass itself (doRender) with the picture of the frame

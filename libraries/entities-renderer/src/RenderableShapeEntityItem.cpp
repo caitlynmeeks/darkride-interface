@@ -161,7 +161,8 @@ bool ShapeEntityRenderer::needsRenderUpdate() const {
 bool ShapeEntityRenderer::needsRenderUpdateFromTypedEntity(const TypedEntityPointer& entity) const {
     // the zone-culling visibility is compared by needsRenderUpdate, not here: this says only whether the entity
     // itself has changed (EntityRenderer::entityHasChanged)
-    if (_dimensions != entity->getScaledDimensions()) {
+    // main thread: compared with the size last queued (_dimensions is the render thread's since entry 59)
+    if (!Item::isValidID(_queuedItemID) || _queuedDimensions != entity->getScaledDimensions()) {
         return true;
     }
 
@@ -186,31 +187,82 @@ void ShapeEntityRenderer::doRenderUpdateSynchronousTyped(const ScenePointer& sce
         }
     });
 
+    // the renderer is held weakly, as a Model holds itself (Model::updateRenderItems): a renderer gone before the
+    // lambdas run is skipped
     void* key = (void*)this;
-    AbstractViewStateInterface::instance()->pushPostUpdateLambda(key, [this, entity]() {
-        withWriteLock([&] {
-            _position = entity->getWorldPosition();
-            _dimensions = entity->getUnscaledDimensions();  // get unscaled to avoid scaling twice
-            _orientation = entity->getWorldOrientation();
-            _renderTransform = getModelTransform();  // contains parent scale, if this entity scales with its parent
-            if (_shape == entity::Sphere) {
-                _renderTransform.postScale(SPHERE_ENTITY_SCALE);
-            }
+    std::weak_ptr<ShapeEntityRenderer> weakSelf = std::static_pointer_cast<ShapeEntityRenderer>(shared_from_this());
+    AbstractViewStateInterface::instance()->pushPostUpdateLambda(key, [weakSelf, entity]() {
+        auto self = weakSelf.lock();
+        if (self) {
+            self->queueDrawnValues(entity);
+        }
+    });
+}
 
-            _renderTransform.postScale(_dimensions);
-            if (_mirror) {
-                Mirrors::instance().setSurface(entity->getID(), { _position, _orientation, entity->getScaledDimensions(),
-                                                                  _mirrorScreen ? Mirrors::Mode::Screen : Mirrors::Mode::Picture });
-            }
-            if (_reflectionProbe) {
-                // the probe moves and its box resizes with the entity
-                _reflectionProbe->position = _position;
-                _reflectionProbe->orientation = _orientation;
-                _reflectionProbe->boxSize = entity->getScaledDimensions();
-                _reflectionProbe->touch();
-            }
+// Main thread, at the end of the update (a post-update lambda). The values are computed as before; they reach the
+// draw through a scene transaction, which the render thread applies at the start of a render frame, before any pass.
+// Written straight into the members from here, a write could land between two passes of one picture: the shadow
+// pass drew one update and the main pass the next (vehicle master plan entry 59).
+void ShapeEntityRenderer::queueDrawnValues(const TypedEntityPointer& entity) {
+    glm::vec3 position;
+    glm::vec3 dimensions;
+    glm::quat orientation;
+    Transform renderTransform;
+    withWriteLock([&] {
+        position = entity->getWorldPosition();
+        dimensions = entity->getUnscaledDimensions();  // get unscaled to avoid scaling twice
+        orientation = entity->getWorldOrientation();
+        renderTransform = getModelTransform();  // contains parent scale, if this entity scales with its parent
+        if (_shape == entity::Sphere) {
+            renderTransform.postScale(SPHERE_ENTITY_SCALE);
+        }
+
+        renderTransform.postScale(dimensions);
+        if (_mirror) {
+            Mirrors::instance().setSurface(entity->getID(), { position, orientation, entity->getScaledDimensions(),
+                                                              _mirrorScreen ? Mirrors::Mode::Screen : Mirrors::Mode::Picture });
+        }
+        if (_reflectionProbe) {
+            // the probe moves and its box resizes with the entity
+            _reflectionProbe->position = position;
+            _reflectionProbe->orientation = orientation;
+            _reflectionProbe->boxSize = entity->getScaledDimensions();
+            _reflectionProbe->touch();
+        }
+    });
+
+    const ItemID itemID = _renderItemID;
+    if (!Item::isValidID(itemID)) {
+        return;  // not in the scene (removed in this frame): nothing draws it
+    }
+    if (itemID == _queuedItemID && renderTransform == _queuedRenderTransform && position == _queuedPosition &&
+        dimensions == _queuedDimensions && orientation == _queuedOrientation) {
+        return;  // a render update that moved nothing (a colour change)
+    }
+    auto scene = AbstractViewStateInterface::instance()->getMain3DScene();
+    if (!scene) {
+        return;
+    }
+
+    // The queued update holds the renderer by a shared pointer, never raw: a world can make and delete Shapes within
+    // one frame, and an update can wait in the queue across frames.
+    Pointer self = std::static_pointer_cast<ShapeEntityRenderer>(shared_from_this());
+    render::Transaction transaction;
+    transaction.updateItem<PayloadProxyInterface>(itemID, [self, renderTransform, position, dimensions, orientation](PayloadProxyInterface&) {
+        self->withWriteLock([&] {
+            self->_renderTransform = renderTransform;
+            self->_position = position;
+            self->_dimensions = dimensions;
+            self->_orientation = orientation;
         });
     });
+    scene->enqueueTransaction(std::move(transaction));
+
+    _queuedItemID = itemID;
+    _queuedRenderTransform = renderTransform;
+    _queuedPosition = position;
+    _queuedDimensions = dimensions;
+    _queuedOrientation = orientation;
 }
 
 void ShapeEntityRenderer::doRenderUpdateAsynchronousTyped(const TypedEntityPointer& entity) {
