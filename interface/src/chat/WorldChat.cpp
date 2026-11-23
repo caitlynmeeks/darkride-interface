@@ -32,6 +32,7 @@
 #include "avatar/AvatarManager.h"
 #include "avatar/MyAvatar.h"
 #include "scripting/ChatScriptingInterface.h"
+#include "ui/AiMark.h"
 
 namespace {
     // as many lines as the old in-world chat kept in sight, and more
@@ -51,7 +52,7 @@ namespace {
 
     QPointer<WorldChat> theWorldChat;
 
-    // the line under a resident's name, as the nametag draws it: "✦ language model · hosted by caitlyn", or for a
+    // the line under a resident's name, as the nametag draws it: "✦ AI · language model · hosted by caitlyn", or for a
     // bot "⚙ bot · hosted by madders" (U+2699 alone: with U+FE0F it is drawn as a colour emoji)
     QString markLine(const QJsonObject& profile) {
         QString host = profile.value("host").toString();
@@ -61,8 +62,7 @@ namespace {
             return QString::fromUtf8("⚙ bot") + hosted;
         }
         if (kind == "ai" || (kind.isEmpty() && profile.value("ai").toBool())) {
-            QString word = profile.value("aiWord").toString();
-            return QString::fromUtf8("✦ ") + (word.isEmpty() ? QString("AI resident") : word) + hosted;
+            return aiMark(profile.value("aiWord").toString()) + hosted;
         }
         return QString();
     }

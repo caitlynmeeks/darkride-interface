@@ -43,10 +43,6 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 0
 
-    function plain(text) {
-        return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    }
-
     // one of `actions`, loaded with it as `more`
     Component {
         id: actionRow
@@ -110,7 +106,7 @@ ColumnLayout {
         id: defaultTile
         CollectionTile {
             title: entry.title || ""
-            subtitle: collection.plain(entry.subtitle)
+            subtitle: entry.subtitle || ""
             picture: entry.picture || ""
             dim: !!entry.dim
             checked: !!entry.checked

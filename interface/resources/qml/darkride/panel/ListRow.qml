@@ -261,8 +261,11 @@ Item {
 
                 Text {
                     visible: row.detail !== ""
-                    width: row.wrapLabel ? labelTexts.width : implicitWidth
-                    elide: row.wrapLabel ? Text.ElideRight : Text.ElideNone
+                    // never wider than the card: a detail too long for the row is cut at its end, not drawn past the edge
+                    width: row.wrapLabel ? labelTexts.width
+                        : Math.min(implicitWidth, Math.max(0, row.width - 2 * Theme.cardPadding - row.indent
+                            - (labelTexts.pictureShown ? row.iconSize + labelColumn.spacing : 0)))
+                    elide: Text.ElideRight
                     text: row.detail
                     textFormat: row.detailFormat
                     color: Theme.secondaryText

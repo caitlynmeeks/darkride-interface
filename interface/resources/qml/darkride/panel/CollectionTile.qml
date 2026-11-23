@@ -2,9 +2,10 @@
 //  CollectionTile.qml
 //  qml/darkride/panel
 //
-//  One thing as a tile in a CollectionView's Tiles: its picture across the top, its title, a line under it (rich text:
-//  it may carry a link, linkActivated), then the page's own controls in a row at the bottom (content), and a status
-//  line when there is one. A click anywhere else says clicked(); checked draws a tick in the picture's corner.
+//  One thing as a tile in a CollectionView's Tiles: its picture across the top, its title, a line under it (plain text;
+//  rich text when asked, to carry a link: linkActivated), then the page's own controls in a row at the bottom
+//  (content), and a status line when there is one. A click anywhere else says clicked(); checked draws a tick in the
+//  picture's corner.
 //
 //  Copyright 2026 Darkride.
 //
@@ -19,7 +20,9 @@ Rectangle {
     id: tile
 
     property string title: ""
-    property string subtitle: ""        // rich text
+    property string subtitle: ""        // plain text: drawn as typed, and cut with "…" when too long
+    // Text.RichText only for a subtitle that carries a link (linkActivated); its maker escapes every word it puts in
+    property int subtitleFormat: Text.PlainText
     property url picture: ""
     property string placeholder: title
     property real pictureRatio: 0.75
@@ -111,7 +114,7 @@ Rectangle {
                 visible: tile.subtitle !== ""
                 width: parent.width
                 text: tile.subtitle
-                textFormat: Text.RichText
+                textFormat: tile.subtitleFormat
                 color: Theme.secondaryText
                 font.pixelSize: Theme.detailSize
                 elide: Text.ElideRight

@@ -9,6 +9,8 @@
 
 #include "Panels.h"
 
+#include "AiMark.h"
+
 #include <algorithm>
 
 #include <QtGui/QGuiApplication>
@@ -227,6 +229,10 @@ void Panels::testClosePage(const QString& name) {
 
 void Panels::toggle(const QString& name) {
     QMetaObject::invokeMethod(this, [this, name] { change(name, Change::Toggle); });
+}
+
+QString Panels::aiMark(const QString& hostsWord) const {
+    return ::aiMark(hostsWord);
 }
 
 void Panels::showProfile(const QString& username) {
