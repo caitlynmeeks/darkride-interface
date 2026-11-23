@@ -285,21 +285,16 @@ Page {
         function message(username) {
             Friends.openDirectMessage(username);
         }
-        // what kind of account a friend is, for their row's detail: "⚙ bot" (scripted logic, not AI), "AI resident",
-        // or "" for a person. kind comes first: metaverse also sends a bot ai true, for older clients (Caity, 10-25)
+        // what kind of account a friend is, said short wherever friends are listed: "\u2726 AI", "\u2699 bot" (scripted logic,
+        // not AI), or "" for a person; the profile card has the room for the whole mark (root.aiMark). kind comes first:
+        // metaverse also sends a bot ai true, for older clients (Caity, 10-25)
         function kindWord(friend) {
-            return friend.kind === "bot" ? "\u2699 bot" : friend.ai ? root.aiMark("") : "";
+            return friend.kind === "bot" ? "\u2699 bot" : friend.ai ? "\u2726 AI" : "";
         }
-        // a friend's line under their name in a row or on a card: the kind first, then where, so a narrow row cuts
-        // the end of the place and never the mark: "\u2726 AI resident · In Lantern Quay"; a person's is where alone
+        // a friend's line under their name in a row, a tile or a list card: the kind first, then where, so a narrow one
+        // cuts the end of the place and never the mark: "\u2726 AI · In Lantern Quay"; a person's is where alone
         function detail(friend) {
             return (kindWord(friend) ? kindWord(friend) + " · " : "") + where(friend);
-        }
-        // the same line on a tile: "\u2726 AI · In Lantern Quay", "\u2699 bot · In Moth Garden"; the mark is short there
-        // ("\u2726 AI"), so in a tile's width it stays whole and the place takes the cut
-        function tileLine(friend) {
-            var mark = friend.kind === "bot" ? "\u2699 bot" : friend.ai ? "\u2726 AI" : "";
-            return (mark ? mark + " · " : "") + where(friend);
         }
         // for the rows drawn by an inline component, which can't reach the page's id
         function showProfile(username) {
@@ -395,7 +390,7 @@ Page {
         id: friendTile
         property var friend: ({})
         title: friend.username || ""
-        subtitle: friends.tileLine(friend)
+        subtitle: friends.detail(friend)
         picture: friends.picture(friend)
         pictureRatio: 1
         onClicked: friends.showProfile(friend.username)
