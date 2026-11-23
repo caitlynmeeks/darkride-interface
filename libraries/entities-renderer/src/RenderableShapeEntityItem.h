@@ -64,7 +64,7 @@ private:
 
     // Main thread only: the four values last queued and the render item they were queued for. An update whose values
     // equal these queues nothing (exact equality; a not-a-number never equals itself, so it queues each time).
-    void queueDrawnValues(const TypedEntityPointer& entity);
+    void queueDrawnValues();
     Transform _queuedRenderTransform;
     glm::vec3 _queuedPosition;
     glm::vec3 _queuedDimensions;

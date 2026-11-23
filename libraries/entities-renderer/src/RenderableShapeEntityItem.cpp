@@ -188,13 +188,14 @@ void ShapeEntityRenderer::doRenderUpdateSynchronousTyped(const ScenePointer& sce
     });
 
     // the renderer is held weakly, as a Model holds itself (Model::updateRenderItems): a renderer gone before the
-    // lambdas run is skipped
+    // lambdas run is skipped. The capture is the weak pointer alone (16 bytes), so the std::function holding it
+    // allocates nothing; the entity is the renderer's own
     void* key = (void*)this;
     std::weak_ptr<ShapeEntityRenderer> weakSelf = std::static_pointer_cast<ShapeEntityRenderer>(shared_from_this());
-    AbstractViewStateInterface::instance()->pushPostUpdateLambda(key, [weakSelf, entity]() {
+    AbstractViewStateInterface::instance()->pushPostUpdateLambda(key, [weakSelf]() {
         auto self = weakSelf.lock();
         if (self) {
-            self->queueDrawnValues(entity);
+            self->queueDrawnValues();
         }
     });
 }
@@ -203,7 +204,8 @@ void ShapeEntityRenderer::doRenderUpdateSynchronousTyped(const ScenePointer& sce
 // draw through a scene transaction, which the render thread applies at the start of a render frame, before any pass.
 // Written straight into the members from here, a write could land between two passes of one picture: the shadow
 // pass drew one update and the main pass the next (vehicle master plan entry 59).
-void ShapeEntityRenderer::queueDrawnValues(const TypedEntityPointer& entity) {
+void ShapeEntityRenderer::queueDrawnValues() {
+    const auto entity = asTypedEntity<ShapeEntityItem>();
     glm::vec3 position;
     glm::vec3 dimensions;
     glm::quat orientation;
