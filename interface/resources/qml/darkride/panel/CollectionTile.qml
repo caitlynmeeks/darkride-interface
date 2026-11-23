@@ -19,7 +19,9 @@ Rectangle {
     id: tile
 
     property string title: ""
-    property string subtitle: ""        // rich text
+    property string subtitle: ""        // rich text, unless subtitleFormat says otherwise
+    // Text.PlainText for a subtitle made of words from elsewhere (a world's name): drawn as typed, and cut with "…"
+    property int subtitleFormat: Text.RichText
     property url picture: ""
     property string placeholder: title
     property real pictureRatio: 0.75
@@ -111,7 +113,7 @@ Rectangle {
                 visible: tile.subtitle !== ""
                 width: parent.width
                 text: tile.subtitle
-                textFormat: Text.RichText
+                textFormat: tile.subtitleFormat
                 color: Theme.secondaryText
                 font.pixelSize: Theme.detailSize
                 elide: Text.ElideRight

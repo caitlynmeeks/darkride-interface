@@ -295,10 +295,11 @@ Page {
         function detail(friend) {
             return (kindWord(friend) ? kindWord(friend) + " · " : "") + where(friend);
         }
-        // the same on a tile, which has room for little under the name: "\u2726 AI" or "\u2699 bot" in place of where
-        // (the row and the profile say where); a person's is where, as before
+        // the same line on a tile: "\u2726 AI · In Lantern Quay", "\u2699 bot · In Moth Garden"; the mark is short there
+        // ("\u2726 AI"), so in a tile's width it stays whole and the place takes the cut
         function tileLine(friend) {
-            return friend.kind === "bot" ? "\u2699 bot" : friend.ai ? "\u2726 AI" : where(friend);
+            var mark = friend.kind === "bot" ? "\u2699 bot" : friend.ai ? "\u2726 AI" : "";
+            return (mark ? mark + " · " : "") + where(friend);
         }
         // for the rows drawn by an inline component, which can't reach the page's id
         function showProfile(username) {
@@ -355,6 +356,8 @@ Page {
         property var friend: ({})
         label: friend.username || ""
         detail: friends.detail(friend)
+        // the buttons stay at the right whatever the line says: a long place is cut in the room left of them
+        wrapLabel: true
         icon: friends.picture(friend)
         clickable: true
         onClicked: friends.showProfile(friend.username)
@@ -393,6 +396,7 @@ Page {
         property var friend: ({})
         title: friend.username || ""
         subtitle: friends.tileLine(friend)
+        subtitleFormat: Text.PlainText   // a world's name is drawn as typed, never read as markup
         picture: friends.picture(friend)
         pictureRatio: 1
         onClicked: friends.showProfile(friend.username)
