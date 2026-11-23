@@ -161,7 +161,10 @@ bool ShapeEntityRenderer::needsRenderUpdate() const {
 bool ShapeEntityRenderer::needsRenderUpdateFromTypedEntity(const TypedEntityPointer& entity) const {
     // the zone-culling visibility is compared by needsRenderUpdate, not here: this says only whether the entity
     // itself has changed (EntityRenderer::entityHasChanged)
-    // main thread: compared with the size last queued (_dimensions is the render thread's since entry 59)
+    // compared with the size last queued, which the main thread writes (_dimensions is the render thread's since
+    // entry 59). Read unlocked, as _dimensions was: the per-frame check is on the main thread, but the entity's
+    // change handler can call this from the thread that changed the entity, where a stale read costs at most one
+    // extra or one missed ask (the per-frame check still catches it)
     if (!Item::isValidID(_queuedItemID) || _queuedDimensions != entity->getScaledDimensions()) {
         return true;
     }
