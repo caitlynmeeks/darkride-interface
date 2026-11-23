@@ -38,15 +38,15 @@ Page {
 
     readonly property string tabSetting: "io.darkride.peoplePanel.tab"
 
-    // The mark of an AI resident, the same words wherever one is shown (the name tag, Local Chat, here): the sign and
-    // "AI" first, then its host's own word for it, "resident" when there is none: "\u2726 AI tour guide". A word that
-    // already starts with the whole word "AI" is shown as typed. Whatever the word says, the line says AI.
+    // The mark of an AI resident, the same words wherever one is shown (the name tag, Local Chat, here): the sign, then
+    // "AI" with a separator of its own, then its host's own word for it: "\u2726 AI · tour guide"; "\u2726 AI resident"
+    // when there is no word. The line says AI whatever the word says: a word that already starts with the whole word
+    // "AI" (with or without the separator, as the server may send it) has that taken off first, so "AI" is never said
+    // twice. interface/src/chat/AiMark.h is the same rule.
     function aiMark(word) {
-        var own = (word || "").trim();
-        if (!own) {
-            return "\u2726 AI resident";
-        }
-        return (/^ai(?![A-Za-z0-9])/i.test(own) ? "\u2726 " : "\u2726 AI ") + own;
+        var own = (word || "").trim().replace(/^(ai(?![A-Za-z0-9])[\s\u00b7\-\u2013\u2014:,.;!?\/|]*)+/i, "").trim();
+        // no word, or the server's own "AI resident" for no word: the plain mark, without the separator
+        return own && own.toLowerCase() !== "resident" ? "\u2726 AI · " + own : "\u2726 AI resident";
     }
 
     header: [
@@ -609,7 +609,7 @@ Page {
                         }
                         // what kind of account: an AI resident, or a bot (scripted logic, not AI; Caity, 10-25: metaverse sends
                         // kind "bot", and ai true for older clients, so kind comes first); a person gets no line
-                        // One line while it fits: "\u2726 AI tour guide · hosted by Ana". When it doesn't, the host goes
+                        // One line while it fits: "\u2726 AI · tour guide · hosted by Ana". When it doesn't, the host goes
                         // to a line of its own without the dot: the mark stays whole, and of the host's line only the
                         // end of the name is ever cut
                         Column {
