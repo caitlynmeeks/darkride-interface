@@ -198,6 +198,55 @@ QLabel* label(const char* name, const QString& text) {
     return result;
 }
 
+// A title too long for one line is broken at the space nearest its middle, so no word is left alone on a line of
+// its own. Only where two lines hold it: a title that fits stays whole, and a longer one wraps as the label wraps.
+QString balanced(const QString& title, const QFontMetrics& metrics, int width) {
+    // a very long title is left to the label (each space below is one measurement)
+    static const int MAX_BALANCED_LENGTH = 200;
+    if (title.size() > MAX_BALANCED_LENGTH || title.contains('\n') || metrics.horizontalAdvance(title) <= width) {
+        return title;
+    }
+    int best = -1;
+    int bestDifference = 0;
+    for (int at = title.indexOf(' '); at > 0; at = title.indexOf(' ', at + 1)) {
+        const int first = metrics.horizontalAdvance(title.left(at));
+        const int second = metrics.horizontalAdvance(title.mid(at + 1));
+        const int difference = qAbs(first - second);
+        if (first <= width && second <= width && (best < 0 || difference < bestDifference)) {
+            best = at;
+            bestDifference = difference;
+        }
+    }
+    return best < 0 ? title : title.left(best) + QChar('\n') + title.mid(best + 1);
+}
+
+// A popup's title, in its layout. The label is in the popup first, so its font is the popup's sheet's when the
+// title is measured.
+void addTitle(QBoxLayout* layout, QLabel* title, int width) {
+    layout->addWidget(title);
+    title->ensurePolished();
+    title->setText(balanced(title->text(), title->fontMetrics(), width));
+}
+
+// A popup's text under its title. An empty line in it parts two paragraphs, drawn about half a line apart.
+void addText(QBoxLayout* layout, const QString& text) {
+    static const int PARAGRAPH_GAP = 7;
+    static const int MAX_PARAGRAPHS = 8;   // a text with more keeps the rest in its last label, empty lines and all
+    const QString paragraphBreak = QStringLiteral("\n\n");
+    QStringList paragraphs = text.split(paragraphBreak, Qt::SkipEmptyParts);
+    if (paragraphs.size() > MAX_PARAGRAPHS) {
+        const QString rest = QStringList(paragraphs.mid(MAX_PARAGRAPHS - 1)).join(paragraphBreak);
+        paragraphs = paragraphs.mid(0, MAX_PARAGRAPHS - 1);
+        paragraphs.append(rest);
+    }
+    for (int i = 0; i < paragraphs.size(); i++) {
+        if (i > 0) {
+            layout->addSpacing(PARAGRAPH_GAP);
+        }
+        layout->addWidget(label("text", paragraphs[i]));
+    }
+}
+
 }
 
 Alert::Alert(const QPixmap& picture, const QString& title, const QString& text, const QString& details,
@@ -220,10 +269,10 @@ Alert::Alert(const QPixmap& picture, const QString& title, const QString& text, 
     pictureLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(pictureLabel);
     layout->addSpacing(12);
-    layout->addWidget(label("title", title));
+    addTitle(layout, label("title", title), width() - margins.left() - margins.right());
     if (!text.isEmpty()) {
         layout->addSpacing(6);
-        layout->addWidget(label("text", text));
+        addText(layout, text);
     }
     if (field) {
         layout->addSpacing(10);
@@ -394,6 +443,7 @@ Banner::Banner(const QPixmap& picture, const QString& title, const QString& text
     layout->addWidget(pictureLabel, 0, Qt::AlignVCenter);
     auto words = new QVBoxLayout();
     words->setSpacing(2);
+    layout->addLayout(words, 1);   // before its labels go in: they are the banner's children from then on
     auto titleLabel = new QLabel(title);
     titleLabel->setTextFormat(Qt::PlainText);   // outside words stay words (label() above)
     titleLabel->setObjectName("bannerTitle");
@@ -402,9 +452,9 @@ Banner::Banner(const QPixmap& picture, const QString& title, const QString& text
     textLabel->setTextFormat(Qt::PlainText);
     textLabel->setObjectName("bannerText");
     textLabel->setWordWrap(true);
-    words->addWidget(titleLabel);
+    addTitle(words, titleLabel, width() - margins.left() - margins.right() - 40 - layout->spacing());
     words->addWidget(textLabel);
-    layout->addLayout(words, 1);
+    titleLabel->setVisible(!title.isEmpty());   // a sentence alone: no empty line above it
     fitHeight(this);
     if (anchor) {
         const QRect area = anchor->window()->geometry();
@@ -450,10 +500,10 @@ Notice::Notice(const QPixmap& picture, const QString& title, const QString& text
     pictureLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(pictureLabel);
     layout->addSpacing(12);
-    layout->addWidget(label("title", title));
+    addTitle(layout, label("title", title), width() - margins.left() - margins.right());
     if (!text.isEmpty()) {
         layout->addSpacing(6);
-        layout->addWidget(label("text", text));
+        addText(layout, text);
     }
     fitHeight(this);
     // where an alert would be

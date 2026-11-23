@@ -47,6 +47,9 @@ public:
     virtual void render(gpu::Batch& batch, const ViewFrustum& frustum, bool forward) const;
 
     static void render(gpu::Batch& batch, const ViewFrustum& frustum, const Skybox& skybox, bool forward);
+    // the pipeline render() draws with (render thread only; made at the first call). For the pipeline build-ahead
+    // drain job, which asks for the forward one before the sky's first draw.
+    static const gpu::PipelinePointer& pipelineFor(bool forward);
 
     const UniformBufferView& getSchemaBuffer() const { return _schemaBuffer; }
 

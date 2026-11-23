@@ -70,7 +70,6 @@
 using namespace std;
 
 QSharedPointer<OffscreenUi> getOffscreenUI();   // Application.cpp's
-extern DisplayPluginList getDisplayPlugins();   // the statically provided display plug-ins (plugins/src); updateDisplayMode reads them
 
 // constants only the display reads, and the active plug-in's setting (declared in ApplicationConstants.h: the shutdown writes it)
 static const unsigned int THROTTLED_SIM_FRAMERATE = 15;
@@ -572,7 +571,7 @@ void Display::updateDisplayMode() {
     }
 
     // Once time initialization code that depends on the UI being available
-    auto displayPlugins = getDisplayPlugins();
+    auto displayPlugins = PluginManager::getInstance()->getDisplayPlugins();
 
     // Default to the first item on the list, in case none of the menu items match
 

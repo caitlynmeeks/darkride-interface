@@ -95,6 +95,8 @@ private:
 
     // the entity's colour as the base material; Material entities layer over it through _materials["0"]
     std::shared_ptr<graphics::Material> _material { std::make_shared<graphics::Material>() };
+    // pipeline build-ahead: called once, by the constructor (RenderableTrackEntityItem.cpp)
+    void askAhead(bool castsShadow);
     glm::vec3 _color { NAN };
 
     uint64_t _meshVersion { 0 };

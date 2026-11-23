@@ -166,7 +166,22 @@ public:
     void setCauterized(bool cauterized) { _cauterized = cauterized; }
     // the model's impostor switch (Model::setImpostorSwitch): this part draws only in the views where it says the
     // model shows rather than its card
-    void setImpostorSwitch(const std::shared_ptr<ImpostorSwitch>& impostorSwitch) { _impostorSwitch = impostorSwitch; }
+    void setImpostorSwitch(const std::shared_ptr<ImpostorSwitch>& impostorSwitch) {
+        _impostorSwitch = impostorSwitch;
+        _lastAskedKeyBits = NEVER_ASKED;   // the fade twins are asked for a part with a switch: its next update asks
+    }
+
+    // PIPELINE BUILD-AHEAD (entry 57; gpu/BuildAhead.h): called at the end of setShapeKey, its one caller (so
+    // every path that sets a part's key is covered and none of the callers changes). The part asks for the pipelines its draws will need when its shape key is first valid and when
+    // it changes, never at an update that leaves the key as it was. This test reads the part's own members only:
+    // no lock, no atomic, no virtual call, and no call at all unless the key differs from the one last asked.
+    // _asksAhead is fixed when the part is made, from the start-up record (false on a backend that does not build
+    // ahead: one never-taken branch an update). An invalid key asks nothing and does not change "last asked".
+    void askAheadIfKeyChanged() {
+        if (_asksAhead && _shapeKey.isValid() && (uint32_t)_shapeKey._flags.to_ulong() != _lastAskedKeyBits) {
+            askAhead();
+        }
+    }
 
     // automatic LODs (AUTOMATIC-LODS.md 3.3): the part's triangles in full and in each level of its mesh, and the level
     // the main view draws now, 0 for the full mesh (read from the main thread by LODManager.describeEntity)
@@ -208,7 +223,25 @@ private:
     render::ShapeKey _plainShapeKey{ render::ShapeKey::Builder::invalid() };   // _shapeKey without the shader's own pipeline (bindPlainPipeline)
     bool _prevUseDualQuaternionSkinning{ false };
     bool _cauterized{ false };
+    // pipeline build-ahead (askAheadIfKeyChanged). All three sit in the six bytes that were padding between the two
+    // bools above and the pointer below: the part does not grow and no other member moves.
+    bool _asksAhead { false };
+    // how many times this part has asked (askAhead). At MAX_ASKS it stops asking for the rest of its life: a real
+    // part has one to three keys, while a script that flips a part's material every frame would otherwise take the
+    // list's lock at every flip for pairs that are all known. Past it, a new key's pipeline is made at its first
+    // draw, as without build-ahead.
+    // _ownContent: the part's model is the client's own (Model::setOwnContent), copied ONCE, in the constructor,
+    // and written nowhere else: its asks carry the keep-over-a-world-change mark and an opaque key's translucent
+    // twin. It shares _asksMade's byte (both are set in the constructor), so the part still does not grow.
+    uint8_t _asksMade : 7;
+    uint8_t _ownContent : 1;
+    static const uint8_t MAX_ASKS { 8 };
+    static const uint32_t NEVER_ASKED { 0xFFFFFFFFu };   // not a shape key's bits (a key has fewer than 32 flags)
+    uint32_t _lastAskedKeyBits { NEVER_ASKED };
     std::shared_ptr<ImpostorSwitch> _impostorSwitch;
+
+    // pipeline build-ahead: the slow path of askAheadIfKeyChanged, never inlined into the update
+    Q_NEVER_INLINE void askAhead();
 
     static const uint32_t INDICES_PER_TRIANGLE { 3 };
     // the level a view draws: the coarsest whose error looks small enough from its camera; the shadow pass takes the

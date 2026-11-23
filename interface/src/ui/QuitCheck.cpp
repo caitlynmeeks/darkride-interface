@@ -119,8 +119,10 @@ QString saveTerrain() {
 // mary's words (11-08 16:41): one file named, several counted, as macOS does
 bool ask(const QStringList& scripts, const QString& terrainReason) {
     const int count = scripts.size();
-    const QString scriptsText = count == 1 && !scripts.first().isEmpty() ? scripts.first()
-                                                                         : QString::number(count) + " scripts";
+    // one script as the Code panel words it: its name in quotes, as one plain short line (ui/ShownName.h)
+    const QString name = count == 1 ? scripts.first() : QString();
+    const QString scriptsText = !name.isEmpty() ? name : count == 1 ? QString("1 script")
+                                                                    : QString::number(count) + " scripts";
     QString title;
     QString text;
     if (terrainReason.isEmpty()) {
@@ -188,8 +190,7 @@ bool mayQuit() {
     }
     asking = true;
     const QString terrainReason = saveTerrain();
-    const QStringList scripts =
-        DependencyManager::isSet<CodeEditor>() ? DependencyManager::get<CodeEditor>()->unsavedNames() : QStringList();
+    const QStringList scripts = unsavedScriptNames();
     const bool nothing = scripts.isEmpty() && terrainReason.isEmpty();
     if (nothing) {
         qCDebug(interfaceapp) << "QuitCheck: nothing unsaved";
@@ -200,6 +201,24 @@ bool mayQuit() {
         goingAheadNow = true;
     }
     return yes;
+}
+
+QStringList unsavedScriptNames() {
+    return DependencyManager::isSet<CodeEditor>() ? DependencyManager::get<CodeEditor>()->unsavedNames() : QStringList();
+}
+
+void closeAfterSaving(std::function<void()> exit) {
+    if (!goingAheadNow && !qApp->isAboutToQuit() && !asking) {
+        asking = true;   // a quit asked for meanwhile waits for this one
+        saveTerrain();   // once, 15 s at most; saved or not (the log says which), the app closes
+        asking = false;
+        goingAheadNow = true;
+    }
+    if (exit) {
+        exit();
+    } else {
+        QCoreApplication::exit(0);   // what quit() is; no window is asked first
+    }
 }
 
 void askThenQuit() {

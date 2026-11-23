@@ -9,14 +9,29 @@
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
 #include "Context.h"
 #include "Loader.h"
+#include "CardChoice.h"
 
 #include <vulkan/vulkan_beta.h>   // the portability subset's structures
 
+// the process's own memory figures (readMemory)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/resource.h>
+#endif
+
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 
 namespace vkutil {
 
@@ -24,14 +39,51 @@ static std::string failed(const char* what, VkResult result) {
     return std::string(what) + " = " + std::to_string((int)result);
 }
 
+// Where the library's lines go (Context.h): null = stdout. One pointer, set once at start; read at every line.
+static std::atomic<LogFunction> logFunction { nullptr };
+
+void setLogFunction(LogFunction function) {
+    logFunction.store(function, std::memory_order_release);
+}
+
+void logLine(const char* format, ...) {
+    static const char PREFIX[] = "vk: ";
+    static const size_t PREFIX_LENGTH = sizeof(PREFIX) - 1;
+    char fixed[1024];
+    memcpy(fixed, PREFIX, PREFIX_LENGTH);
+    va_list arguments;
+    va_start(arguments, format);
+    va_list again;
+    va_copy(again, arguments);
+    const int needed = vsnprintf(fixed + PREFIX_LENGTH, sizeof(fixed) - PREFIX_LENGTH, format, arguments);
+    va_end(arguments);
+    std::string longer;   // only a line that does not fit the fixed buffer (a validation message can be long)
+    const char* line = fixed;
+    if (needed < 0) {
+        memcpy(fixed + PREFIX_LENGTH, "(a line that could not be formatted)", 37);
+    } else if ((size_t)needed >= sizeof(fixed) - PREFIX_LENGTH) {
+        longer.resize(PREFIX_LENGTH + (size_t)needed + 1);
+        memcpy(&longer[0], PREFIX, PREFIX_LENGTH);
+        vsnprintf(&longer[PREFIX_LENGTH], (size_t)needed + 1, format, again);
+        longer.resize(PREFIX_LENGTH + (size_t)needed);
+        line = longer.c_str();
+    }
+    va_end(again);
+    if (const LogFunction function = logFunction.load(std::memory_order_acquire)) {
+        function(line);
+    } else {
+        fputs(line, stdout);
+        fputc('\n', stdout);
+        fflush(stdout);
+    }
+}
+
 static std::atomic<uint32_t> validationErrorCount { 0 };
-// made at first use, never at launch (the client carries this library whether or not Vulkan is chosen)
-struct ValidationLabel {
-    std::mutex mutex;
-    std::string text;
-};
-static ValidationLabel& validationLabel() {
-    static ValidationLabel label;
+// What the calling thread is making. One for each thread: the layer reports an error on the thread whose call raised
+// it, so threads that make objects at the same time never name each other's, and the layer's callback takes no lock.
+// Made at a thread's first use, never at launch (the client carries this library whether or not Vulkan is chosen).
+static std::string& validationLabel() {
+    static thread_local std::string label;
     return label;
 }
 
@@ -40,20 +92,15 @@ uint32_t validationErrors() {
 }
 
 void setValidationLabel(const std::string& label) {
-    ValidationLabel& current = validationLabel();
-    std::lock_guard<std::mutex> guard(current.mutex);
-    current.text = label;
+    validationLabel() = label;
 }
 
 static VKAPI_ATTR VkBool32 VKAPI_CALL validationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
                                                         const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         ++validationErrorCount;
-        ValidationLabel& current = validationLabel();
-        std::lock_guard<std::mutex> guard(current.mutex);
-        printf("VKVALIDATION ERROR [%s] %s: %s\n", current.text.c_str(), (data && data->pMessageIdName) ? data->pMessageIdName : "",
-               (data && data->pMessage) ? data->pMessage : "");
-        fflush(stdout);
+        logLine("VKVALIDATION ERROR [%s] %s: %s", validationLabel().c_str(), (data && data->pMessageIdName) ? data->pMessageIdName : "",
+                (data && data->pMessage) ? data->pMessage : "");
     }
     return VK_FALSE;
 }
@@ -72,10 +119,26 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
     // validationMessage, so a run can count them and stop on one
     bool debugUtils = false;
     {
+        static const char VALIDATION_LAYER[] = "VK_LAYER_KHRONOS_validation";
+        // A layer's extensions are asked for by the layer's name ONLY when the library lists that layer. A loader
+        // answers a name it does not know with an error; a driver opened with no loader in between (the Mac product:
+        // MoltenVK itself, Loader.h) is not made to be asked for a name it does not list, and MoltenVK reads through
+        // a null layer there (the first product start on the Mac, 11-21, ended by that read).
+        bool layerListed = false;
+        uint32_t layerCount = 0;
+        if (vkEnumerateInstanceLayerProperties && vkEnumerateInstanceLayerProperties(&layerCount, nullptr) == VK_SUCCESS && layerCount > 0) {
+            std::vector<VkLayerProperties> listed(layerCount);
+            const VkResult listResult = vkEnumerateInstanceLayerProperties(&layerCount, listed.data());
+            if (listResult == VK_SUCCESS || listResult == VK_INCOMPLETE) {
+                for (uint32_t i = 0; i < layerCount && i < (uint32_t)listed.size(); ++i) {
+                    layerListed = layerListed || strcmp(listed[i].layerName, VALIDATION_LAYER) == 0;
+                }
+            }
+        }
         uint32_t layerExtensions = 0;
-        if (vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &layerExtensions, nullptr) == VK_SUCCESS && layerExtensions > 0) {
+        if (layerListed && vkEnumerateInstanceExtensionProperties(VALIDATION_LAYER, &layerExtensions, nullptr) == VK_SUCCESS && layerExtensions > 0) {
             std::vector<VkExtensionProperties> ofLayer(layerExtensions);
-            vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &layerExtensions, ofLayer.data());
+            vkEnumerateInstanceExtensionProperties(VALIDATION_LAYER, &layerExtensions, ofLayer.data());
             for (const auto& e : ofLayer) {
                 debugUtils = debugUtils || strcmp(e.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
             }
@@ -83,7 +146,7 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
         // not a switch of ours: the Vulkan loader's own variable, which the loader itself reads to turn the layer on;
         // read here only to know whether to listen for its errors
         const char* layers = getenv("VK_INSTANCE_LAYERS");
-        debugUtils = debugUtils && layers && strstr(layers, "VK_LAYER_KHRONOS_validation");
+        debugUtils = debugUtils && layers && strstr(layers, VALIDATION_LAYER);
         if (debugUtils) {
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
@@ -116,9 +179,9 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
             messenger = VK_NULL_HANDLE;
         }
     }
-    if (messenger != VK_NULL_HANDLE) {
-        printf("VKVALIDATION on: the validation layer's errors are counted\n");
-    }
+    // said in both cases, so a log shows whether "0 validation errors" could have been anything else
+    logLine("VKVALIDATION %s", messenger != VK_NULL_HANDLE ? "on: the validation layer's errors are counted"
+            : "off: the validation layer is not loaded (VK_INSTANCE_LAYERS), so no error can be counted");
     return true;
 }
 
@@ -126,29 +189,36 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
     vkEnumeratePhysicalDevices(instance, &devicesSeen, nullptr);
     std::vector<VkPhysicalDevice> devices(devicesSeen);
     vkEnumeratePhysicalDevices(instance, &devicesSeen, devices.data());
-    int best = -1;
-    for (VkPhysicalDevice candidate : devices) {
+    // each card's name, kind and the first of its queue families that draws and can present to the window; then
+    // the one rule (CardChoice.h), which also reads a card asked for by name
+    std::vector<CardCandidate> cards(devices.size());
+    std::vector<uint32_t> cardFamily(devices.size(), 0);
+    for (size_t at = 0; at < devices.size(); ++at) {
         VkPhysicalDeviceProperties candidateProperties;
-        vkGetPhysicalDeviceProperties(candidate, &candidateProperties);
-        const int score = candidateProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+        vkGetPhysicalDeviceProperties(devices[at], &candidateProperties);
+        cards[at].name = candidateProperties.deviceName;
+        cards[at].discrete = candidateProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+        cards[at].usable = false;
         uint32_t families = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, nullptr);
+        vkGetPhysicalDeviceQueueFamilyProperties(devices[at], &families, nullptr);
         std::vector<VkQueueFamilyProperties> queues(families);
-        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, queues.data());
-        for (uint32_t i = 0; i < families; ++i) {
+        vkGetPhysicalDeviceQueueFamilyProperties(devices[at], &families, queues.data());
+        for (uint32_t i = 0; i < families && !cards[at].usable; ++i) {
             VkBool32 presents = VK_FALSE;
-            vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface, &presents);
-            if ((queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presents == VK_TRUE && score > best) {
-                physical = candidate;
-                family = i;
-                best = score;
+            vkGetPhysicalDeviceSurfaceSupportKHR(devices[at], i, surface, &presents);
+            if ((queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presents == VK_TRUE) {
+                cards[at].usable = true;
+                cardFamily[at] = i;
             }
         }
     }
-    if (physical == VK_NULL_HANDLE) {
-        error = "no device can present to the window";
+    const int picked = pickCard(cards, askedCard());
+    if (picked < 0) {
+        error = askedCard().empty() ? std::string("no device can present to the window") : cardNotFound(cards, askedCard());
         return false;
     }
+    physical = devices[picked];
+    family = cardFamily[picked];
     vkGetPhysicalDeviceProperties(physical, &properties);
 
     uint32_t extensionCount = 0;
@@ -166,7 +236,14 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         if (strcmp(e.extensionName, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) == 0) {
             dynamicRendering = true;
         }
+        // A read-only report of this process's share of each memory heap (readMemory), turned on wherever it is
+        // offered. Nothing drawn changes with it.
+        if (strcmp(e.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0) {
+            extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+            memoryBudget = true;
+        }
     }
+    logLine("memory budget (VK_EXT_memory_budget): %s", memoryBudget ? "offered, on" : "not offered");
     // Rendering without render pass objects (Vulkan 1.3's, an extension on 1.2): a target is named when drawing to it
     // begins, which is how the gpu library's batches name theirs.
     if (!dynamicRendering) {
@@ -212,6 +289,10 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
     features.sampleRateShading = offeredFeatures.sampleRateShading;
     features.textureCompressionBC = offeredFeatures.textureCompressionBC;
     features.textureCompressionETC2 = offeredFeatures.textureCompressionETC2;
+    // Buffer reads and writes in shaders stay inside the bound range. On wherever the device has it; there is no
+    // switch. The start's line says which, so a report can quote it.
+    features.robustBufferAccess = offeredFeatures.robustBufferAccess;
+    logLine("robust buffer access: %s", features.robustBufferAccess ? "ON" : "not offered");
     info.pEnabledFeatures = &features;
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queueInfo;
@@ -223,6 +304,19 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         return false;
     }
     volkLoadDevice(device);   // the device's functions straight from the device (one device in a process)
+    // the device's answers on formats, once (Context.h, formatAnswers): 184 queries of the physical device, here and
+    // nowhere later
+    formatAnswers.clear();
+    formatAnswers.reserve((size_t)VK_FORMAT_ASTC_12x12_SRGB_BLOCK);
+    for (int format = (int)VK_FORMAT_R4G4_UNORM_PACK8; format <= (int)VK_FORMAT_ASTC_12x12_SRGB_BLOCK; ++format) {
+        VkFormatProperties answer {};
+        vkGetPhysicalDeviceFormatProperties(physical, (VkFormat)format, &answer);
+        FormatAnswer kept;
+        kept.format = (VkFormat)format;
+        kept.optimalTiling = answer.optimalTilingFeatures;
+        kept.buffer = answer.bufferFeatures;
+        formatAnswers.push_back(kept);
+    }
     vkGetDeviceQueue(device, family, 0, &queue);
     beginRendering = (PFN_vkCmdBeginRenderingKHR)vkGetDeviceProcAddr(device, "vkCmdBeginRenderingKHR");
     endRendering = (PFN_vkCmdEndRenderingKHR)vkGetDeviceProcAddr(device, "vkCmdEndRenderingKHR");
@@ -276,6 +370,175 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         return false;
     }
     return true;
+}
+
+// Images and buffers made through the allocator and not yet freed, by kind (readHeld): counted where each is made
+// and freed, a few relaxed integer adds, never at a draw.
+static std::atomic<uint32_t> heldImages { 0 };
+static std::atomic<uint32_t> heldKeptBuffers { 0 };
+static std::atomic<uint32_t> heldStagingBuffers { 0 };
+static std::atomic<uint64_t> heldImageBytes { 0 };
+static std::atomic<uint64_t> heldKeptBufferBytes { 0 };
+static std::atomic<uint64_t> heldStagingBufferBytes { 0 };
+static std::atomic<uint64_t> heldStagingBufferPeakBytes { 0 };
+static std::atomic<uint64_t> heldStagingBuffersMade { 0 };
+
+HeldReading readHeld() {
+    HeldReading held;
+    held.images = heldImages.load();
+    held.keptBuffers = heldKeptBuffers.load();
+    held.stagingBuffers = heldStagingBuffers.load();
+    held.imageBytes = heldImageBytes.load();
+    held.keptBufferBytes = heldKeptBufferBytes.load();
+    held.stagingBufferBytes = heldStagingBufferBytes.load();
+    held.stagingBufferPeakBytes = heldStagingBufferPeakBytes.load();
+    held.stagingBuffersMade = heldStagingBuffersMade.load();
+    return held;
+}
+
+VkResult createImageCounted(VmaAllocator allocator, const VkImageCreateInfo* info, const VmaAllocationCreateInfo* allocationInfo,
+                            VkImage* image, VmaAllocation* allocation, VmaAllocationInfo* made) {
+    VmaAllocationInfo own {};
+    const VkResult result = vmaCreateImage(allocator, info, allocationInfo, image, allocation, &own);
+    if (result == VK_SUCCESS) {
+        ++heldImages;
+        heldImageBytes += own.size;
+    }
+    if (made) {
+        *made = own;
+    }
+    return result;
+}
+
+void destroyImageCounted(VmaAllocator allocator, VkImage image, VmaAllocation allocation) {
+    if (allocation != VK_NULL_HANDLE) {
+        VmaAllocationInfo own {};
+        vmaGetAllocationInfo(allocator, allocation, &own);
+        --heldImages;
+        heldImageBytes -= own.size;
+    }
+    vmaDestroyImage(allocator, image, allocation);
+}
+
+MemoryReading readMemory(const Context& context, bool withAllocator) {
+    const auto start = std::chrono::steady_clock::now();
+    MemoryReading reading;
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS_EX counters {};
+    counters.cb = sizeof(counters);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) {
+        reading.privateBytes = (uint64_t)counters.PrivateUsage;
+        reading.privatePeakBytes = (uint64_t)counters.PeakPagefileUsage;
+        reading.workingSetBytes = (uint64_t)counters.WorkingSetSize;
+        reading.workingSetPeakBytes = (uint64_t)counters.PeakWorkingSetSize;
+    }
+    // the working set's private part: PROCESS_MEMORY_COUNTERS_EX2 (Windows 10 / 11 22H2 with the 2023-09 update), laid
+    // out here so an older SDK's headers do; an older system refuses the size and the figure stays 0
+    struct CountersEx2 {
+        PROCESS_MEMORY_COUNTERS_EX ex;
+        SIZE_T PrivateWorkingSetSize;
+        ULONG64 SharedCommitUsage;
+    };
+    CountersEx2 counters2 {};
+    counters2.ex.cb = sizeof(counters2);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters2), sizeof(counters2))) {
+        reading.privateWorkingSetBytes = (uint64_t)counters2.PrivateWorkingSetSize;
+    }
+#elif defined(__APPLE__)
+    task_vm_info_data_t info {};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
+        reading.privateBytes = (uint64_t)info.phys_footprint;
+        reading.workingSetBytes = (uint64_t)info.resident_size;
+        if (count >= TASK_VM_INFO_REV1_COUNT && info.ledger_phys_footprint_peak > 0) {
+            reading.privatePeakBytes = (uint64_t)info.ledger_phys_footprint_peak;
+        }
+    }
+    struct rusage usage {};
+    if (getrusage(RUSAGE_SELF, &usage) == 0) {
+        reading.workingSetPeakBytes = (uint64_t)usage.ru_maxrss;   // bytes on macOS
+    }
+#endif
+    if (context.physical != VK_NULL_HANDLE) {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT budget { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT };
+        VkPhysicalDeviceMemoryProperties2 properties { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2 };
+        if (context.memoryBudget) {
+            properties.pNext = &budget;
+        }
+        vkGetPhysicalDeviceMemoryProperties2(context.physical, &properties);
+        reading.budgetOffered = context.memoryBudget;
+        reading.heapCount = properties.memoryProperties.memoryHeapCount < VK_MAX_MEMORY_HEAPS
+            ? properties.memoryProperties.memoryHeapCount : VK_MAX_MEMORY_HEAPS;
+        for (uint32_t heap = 0; heap < reading.heapCount; ++heap) {
+            MemoryReading::Heap& out = reading.heaps[heap];
+            out.size = properties.memoryProperties.memoryHeaps[heap].size;
+            out.deviceLocal = (properties.memoryProperties.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+            if (context.memoryBudget) {
+                out.usage = budget.heapUsage[heap];
+                out.budget = budget.heapBudget[heap];
+                reading.deviceLocalUsage += out.deviceLocal ? out.usage : 0;
+            }
+        }
+    }
+    if (withAllocator && context.allocator != VK_NULL_HANDLE) {
+        VmaStats stats {};
+        vmaCalculateStats(context.allocator, &stats);
+        reading.allocatorRead = true;
+        reading.allocatorUsedBytes = stats.total.usedBytes;
+        reading.allocatorUnusedBytes = stats.total.unusedBytes;
+        reading.allocatorAllocations = stats.total.allocationCount;
+    }
+    reading.held = readHeld();
+    reading.readMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    return reading;
+}
+
+std::string describeMemory(const MemoryReading& reading) {
+    const double MB = 1048576.0;
+    char text[320];
+    snprintf(text, sizeof(text), "private %.1f MB (peak %.1f), working set %.1f MB (peak %.1f)", (double)reading.privateBytes / MB,
+             (double)reading.privatePeakBytes / MB, (double)reading.workingSetBytes / MB, (double)reading.workingSetPeakBytes / MB);
+    std::string line = text;
+#if defined(_WIN32)
+    // Windows: "private" above is commit (it counts memory committed and never touched); this is the touched part
+    if (reading.privateWorkingSetBytes > 0) {
+        snprintf(text, sizeof(text), ", working set's private part %.1f MB", (double)reading.privateWorkingSetBytes / MB);
+        line += text;
+    } else {
+        line += ", working set's private part not given by this system";
+    }
+#endif
+    if (!reading.budgetOffered) {
+        line += ", GPU heaps: memory budget not offered";
+    } else {
+        for (uint32_t heap = 0; heap < reading.heapCount; ++heap) {
+            snprintf(text, sizeof(text), ", GPU heap %u %s %.1f of %.1f MB", heap, reading.heaps[heap].deviceLocal ? "device-local" : "shared",
+                     (double)reading.heaps[heap].usage / MB, (double)reading.heaps[heap].budget / MB);
+            line += text;
+        }
+    }
+    if (reading.allocatorRead) {
+        snprintf(text, sizeof(text), ", our allocator: %.1f MB in %u images and buffers (+%.1f MB free in its blocks)",
+                 (double)reading.allocatorUsedBytes / MB, reading.allocatorAllocations, (double)reading.allocatorUnusedBytes / MB);
+        line += text;
+        // by kind, counted where each is made and freed (the heaps' budgets are in the "GPU heap" figures above)
+        const HeldReading& held = reading.held;
+        snprintf(text, sizeof(text), ": images %u = %.1f MB, kept buffers %u = %.1f MB, staging buffers %u = %.1f MB (most at once"
+                 " %.1f MB, %llu made so far)", held.images, (double)held.imageBytes / MB, held.keptBuffers,
+                 (double)held.keptBufferBytes / MB, held.stagingBuffers, (double)held.stagingBufferBytes / MB,
+                 (double)held.stagingBufferPeakBytes / MB, (unsigned long long)held.stagingBuffersMade);
+        line += text;
+    }
+    snprintf(text, sizeof(text), "; read in %.3f ms", reading.readMs);
+    return line + text;
+}
+
+const Context::FormatAnswer& Context::formatAnswer(VkFormat format) const {
+    static const FormatAnswer NOTHING;
+    // the list is in the formats' order (createDevice): a binary search by value
+    const auto found = std::lower_bound(formatAnswers.begin(), formatAnswers.end(), format,
+                                        [](const FormatAnswer& answer, VkFormat wanted) { return (int)answer.format < (int)wanted; });
+    return (found != formatAnswers.end() && found->format == format) ? *found : NOTHING;
 }
 
 void Context::destroy() {
@@ -348,7 +611,7 @@ bool createImage(const Context& context, VkFormat format, VkExtent2D extent, VkS
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VmaAllocationCreateInfo allocation {};
     allocation.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-    if (vmaCreateImage(context.allocator, &info, &allocation, &image.image, &image.allocation, nullptr) != VK_SUCCESS) {
+    if (createImageCounted(context.allocator, &info, &allocation, &image.image, &image.allocation, nullptr) != VK_SUCCESS) {
         return false;
     }
     image.format = format;
@@ -377,7 +640,7 @@ void destroyImage(const Context& context, Image& image) {
         vkDestroyImageView(context.device, image.view, nullptr);
     }
     if (image.image != VK_NULL_HANDLE) {
-        vmaDestroyImage(context.allocator, image.image, image.allocation);
+        destroyImageCounted(context.allocator, image.image, image.allocation);
     }
     image = Image();
 }
@@ -403,11 +666,33 @@ bool createBuffer(const Context& context, VkDeviceSize size, VkBufferUsageFlags 
     }
     buffer.mapped = made.pMappedData;
     buffer.size = size;
+    buffer.heldBytes = made.size;
+    // a staging buffer: one the CPU writes that is only a copy's source (an upload's bytes on their way to an image)
+    buffer.staging = access == BufferAccess::CPU_WRITES && (usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0
+        && (usage & ~(VkBufferUsageFlags)VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0;
+    if (buffer.staging) {
+        ++heldStagingBuffers;
+        ++heldStagingBuffersMade;
+        const uint64_t now = (heldStagingBufferBytes += made.size);
+        uint64_t peak = heldStagingBufferPeakBytes.load();
+        while (now > peak && !heldStagingBufferPeakBytes.compare_exchange_weak(peak, now)) {
+        }
+    } else {
+        ++heldKeptBuffers;
+        heldKeptBufferBytes += made.size;
+    }
     return true;
 }
 
 void destroyBuffer(const Context& context, Buffer& buffer) {
     if (buffer.buffer != VK_NULL_HANDLE) {
+        if (buffer.staging) {
+            --heldStagingBuffers;
+            heldStagingBufferBytes -= buffer.heldBytes;
+        } else {
+            --heldKeptBuffers;
+            heldKeptBufferBytes -= buffer.heldBytes;
+        }
         vmaDestroyBuffer(context.allocator, buffer.buffer, buffer.allocation);
     }
     buffer = Buffer();

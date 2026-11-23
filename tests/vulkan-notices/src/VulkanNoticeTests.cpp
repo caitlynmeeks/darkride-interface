@@ -1,0 +1,253 @@
+//
+//  VulkanNoticeTests.cpp
+//  tests/vulkan-notices/src
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#include "VulkanNoticeTests.h"
+
+#include <QtTest/QtTest>
+
+#include "graphics/VulkanSetting.h"
+#include "ui/ShownName.h"
+#include "ui/VulkanNoticeText.h"
+
+QTEST_MAIN(VulkanNoticeTests)
+
+using Kind = graphics::BackendStartNotice::Kind;
+
+// each failed start has its own title, a sentence and the one button; the other two kinds have no dialog
+void VulkanNoticeTests::testStartDialogs() {
+    QStringList titles;
+    for (Kind kind : { Kind::NoVulkanHere, Kind::CouldNotStart, Kind::HungLastTime }) {
+        vulkannotice::Dialog dialog;
+        QVERIFY(vulkannotice::startDialogFor(kind, dialog));
+        QVERIFY(!dialog.title.isEmpty());
+        QVERIFY(dialog.body.contains("usual graphics (OpenGL)"));
+        QVERIFY(dialog.body.contains("the Vulkan setting is off"));
+        QCOMPARE(dialog.button, QString("Continue"));
+        QVERIFY(!titles.contains(dialog.title));
+        titles.append(dialog.title);
+    }
+    vulkannotice::Dialog untouched { "t", "b", "k" };
+    QVERIFY(!vulkannotice::startDialogFor(Kind::None, untouched));
+    QVERIFY(!vulkannotice::startDialogFor(Kind::RunningWithoutPanels, untouched));
+    QCOMPARE(untouched.title, QString("t"));
+
+    const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
+    QCOMPARE(lost.button, QString("Close Darkride"));
+    // the setting is off before the dialog shows, and the body says what the next start will be
+    QCOMPARE(lost.body, QString("Darkride needs to close. The Vulkan setting is now off, so when you open it again it uses "
+                                "its usual graphics (OpenGL)."));
+
+    const vulkannotice::Dialog picture = vulkannotice::pictureLostDialog();
+    QCOMPARE(picture.title, QString("Vulkan couldn't redraw the window"));
+    QCOMPARE(picture.body, QString("This happened after the window or display changed. ") + lost.body);
+    QCOMPARE(picture.button, lost.button);
+    QVERIFY(picture.title != lost.title);
+}
+
+void VulkanNoticeTests::testClosingDialogSaysTheMicrophone() {
+    const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
+    const vulkannotice::Dialog on = vulkannotice::withMicrophone(lost, false);
+    const vulkannotice::Dialog muted = vulkannotice::withMicrophone(lost, true);
+    QCOMPARE(on.body, lost.body + "\n\nYour microphone is on: people nearby can hear you.");   // its own paragraph
+    QCOMPARE(muted.body, lost.body + "\n\nYour microphone is muted.");
+    QCOMPARE(on.title, lost.title);
+    QCOMPARE(on.button, lost.button);
+    // the order: the dialog's own sentences, the microphone, the unsaved scripts last
+    const vulkannotice::Dialog all = vulkannotice::withUnsavedScripts(
+        vulkannotice::withMicrophone(vulkannotice::pictureLostDialog(), false), { "seat.js", "door.js" });
+    QCOMPARE(all.body, QString("This happened after the window or display changed. Darkride needs to close. The Vulkan "
+                               "setting is now off, so when you open it again it uses its usual graphics (OpenGL).\n\nYour "
+                               "microphone is on: people nearby can hear you. Your changes to 2 scripts since you last "
+                               "saved will be lost."));
+}
+
+void VulkanNoticeTests::testDetailsAreCappedPlainLines() {
+    QCOMPARE(vulkannotice::detailsText({}), QString());
+    QCOMPARE(vulkannotice::detailsText({ "step: surface", "card: Example GPU" }),
+             QString("step: surface\ncard: Example GPU"));
+
+    // a line from outside can't bring a line break or a control character, and stays one capped line
+    const QString text = vulkannotice::detailsText({ QString("driver: a\nb\tc") + QChar(0x1b) + "[31m",
+                                                     QString(1000, 'x'), "   ", "<b>bold</b>" });
+    const QStringList lines = text.split('\n');
+    QCOMPARE(lines.size(), 3);                                  // the blank line is dropped
+    QCOMPARE(lines[0], QString("driver: a b c [31m"));
+    QCOMPARE(lines[1].size(), vulkannotice::MAX_DETAIL_LINE_LENGTH);
+    QCOMPARE(lines[2], QString("<b>bold</b>"));                 // kept as written: shown as plain text
+
+    QStringList many;
+    for (int i = 0; i < 50; i++) {
+        many.append(QString("line %1").arg(i));
+    }
+    QCOMPARE(vulkannotice::detailsText(many).split('\n').size(), vulkannotice::MAX_DETAIL_LINES);
+}
+
+// a world can make the signal come again and again (shaders changed, a second world): the fixed sentence, once
+void VulkanNoticeTests::testShadersLineOnceASession() {
+    QStringList shown;
+    int lost = 0;
+    vulkannotice::Listener listener([&](const QString& line) { shown.append(line); },
+                                    [&](const vulkannotice::Dialog&, const QString&) { lost++; });
+    graphics::VulkanNotices notices;
+    listener.listenTo(&notices);
+
+    notices.noteShadersDrawnPlain(3);
+    QCOMPARE(shown, QStringList({ vulkannotice::shadersPlainLine() }));
+    QCOMPARE(notices.shadersDrawnPlainCount(), 3);
+
+    // positive control for the next row: the signal really is sent again after a new arrival
+    QSignalSpy again(&notices, &graphics::VulkanNotices::shadersDrewPlain);
+    notices.noteShadersDrawnPlain(0);
+    notices.noteShadersDrawnPlain(7);
+    QCOMPARE(again.count(), 1);
+    QCOMPARE(shown.size(), 1);          // ... and the line is not shown a second time
+    QVERIFY(!shown[0].contains("7"));   // nothing of the world's own, no count
+    QCOMPARE(lost, 0);
+}
+
+void VulkanNoticeTests::testGpuLostOnce() {
+    int lines = 0;
+    QList<QPair<vulkannotice::Dialog, QString>> lost;
+    vulkannotice::Listener listener([&](const QString&) { lines++; },
+                                    [&](const vulkannotice::Dialog& dialog, const QString& details) {
+                                        lost.append({ dialog, details });
+                                    });
+    graphics::VulkanNotices notices;
+    listener.listenTo(&notices);
+
+    notices.noteGpuLost({ "step: present", "card: Example GPU\nsecond line" });
+    QCOMPARE(lost.size(), 1);
+    QCOMPARE(lost[0].first.title, vulkannotice::gpuLostDialog().title);
+    QCOMPARE(lost[0].second, QString("step: present\ncard: Example GPU second line"));
+
+    // sent by hand a second time (the class itself sends it once): still one dialog
+    emit notices.gpuLost({ "again" });
+    QCOMPARE(lost.size(), 1);
+    // ... and the other closing signal after it shows nothing either: one closing dialog in a run
+    emit notices.pictureLost({ "later" });
+    QCOMPARE(lost.size(), 1);
+    QCOMPARE(lines, 0);
+}
+
+void VulkanNoticeTests::testPictureLostOnce() {
+    QList<QPair<vulkannotice::Dialog, QString>> closing;
+    vulkannotice::Listener listener([](const QString&) {},
+                                    [&](const vulkannotice::Dialog& dialog, const QString& details) {
+                                        closing.append({ dialog, details });
+                                    });
+    graphics::VulkanNotices notices;
+    QVERIFY(!notices.pictureLostHasReceiver());       // nothing listening: the app would close with no dialog
+    QVERIFY(!notices.microphoneMutedForThisRun());    // false until the loss's handler says so
+    listener.listenTo(&notices);
+    QVERIFY(notices.pictureLostHasReceiver());
+    QVERIFY(notices.gpuLostHasReceiver());
+
+    notices.notePictureLost({ "step: new window", "card: Example GPU\tname" });
+    QCOMPARE(closing.size(), 1);
+    QCOMPARE(closing[0].first.title, vulkannotice::pictureLostDialog().title);
+    QCOMPARE(closing[0].first.body, vulkannotice::pictureLostDialog().body);
+    QCOMPARE(closing[0].second, QString("step: new window\ncard: Example GPU name"));
+
+    notices.noteGpuLost({ "after" });                 // the class sends one of the two, once
+    emit notices.gpuLost({ "by hand" });              // ... and by hand the listener still shows one
+    emit notices.pictureLost({ "again" });
+    QCOMPARE(closing.size(), 1);
+}
+
+void VulkanNoticeTests::testNothingWithoutASignal() {
+    int calls = 0;
+    vulkannotice::Listener listener([&](const QString&) { calls++; },
+                                    [&](const vulkannotice::Dialog&, const QString&) { calls++; });
+    listener.listenTo(nullptr);     // no notices object: nothing to listen to, no crash
+    graphics::VulkanNotices notices;
+    listener.listenTo(&notices);
+    notices.noteShadersDrawnPlain(0);
+    QCOMPARE(calls, 0);
+}
+
+// a name from a world is shown as one short plain line in quotes
+void VulkanNoticeTests::testShownName() {
+    const QChar open(0x201C), close(0x201D), ellipsis(0x2026);
+    QCOMPARE(shownname::plain("seat.js"), QString("seat.js"));
+    QCOMPARE(shownname::quoted("seat.js"), open + QString("seat.js") + close);
+    QCOMPARE(shownname::quoted(""), QString());
+    QCOMPARE(shownname::quoted(QString(" \n") + QChar(0x200B)), QString());   // nothing left to show
+
+    // a tag stays as written (the label is plain text); a line break and a tab part words; a direction override, a
+    // zero-width joiner and an escape character leave nothing behind
+    const QString odd = QString("<b>a</b>\nb\tc") + QChar(0x202E) + "d" + QChar(0x200D) + "e" + QChar(0x1b) + "[1m";
+    QCOMPARE(shownname::plain(odd), QString("<b>a</b> b cde [1m"));
+
+    // 300 characters with all of that: one line, capped, start and end kept around one ellipsis
+    const QString longName = odd + QString(300, 'x') + "name.js";
+    const QString cut = shownname::plain(longName);
+    QCOMPARE(cut.size(), shownname::MAX_LENGTH);
+    QCOMPARE(cut.count(ellipsis), 1);
+    QVERIFY(cut.startsWith("<b>a</b> b cde [1m"));
+    QVERIFY(cut.endsWith("name.js"));
+    for (const QChar c : cut) {
+        QVERIFY(c.isPrint());
+    }
+    QCOMPARE(shownname::plain(QString(shownname::MAX_LENGTH, 'y')), QString(shownname::MAX_LENGTH, 'y'));   // fits
+
+    // characters outside the first plane count as one each and are never cut in half
+    const QString face = QString(QChar(0xD83D)) + QChar(0xDE00);
+    QString faces;
+    for (int i = 0; i < 60; i++) {
+        faces += face;
+    }
+    const QString cutFaces = shownname::plain(faces);
+    QCOMPARE(int(cutFaces.toUcs4().size()), shownname::MAX_LENGTH);
+    QCOMPARE(cutFaces.count(face), shownname::MAX_LENGTH - 1);
+
+    // a name's own double quotes can't close the quotes it stands in
+    QCOMPARE(shownname::quoted(QString("a") + close + " was saved. " + open + "b\"c"),
+             open + QString("a' was saved. 'b'c") + close);
+
+    QCOMPARE(shownname::plain(QString("a") + QChar(0x201E) + QChar(0x201F) + QChar(0x2033) + QChar(0xFF02) + "b"),
+             QString("a''''b"));   // the look-alikes too
+
+    // a script in a thing's own field: only the thing's name is inside the quotes
+    QCOMPARE(shownname::scriptIn("Cube", false), QString("the script in ") + open + "Cube" + close);
+    QCOMPARE(shownname::scriptIn("Cube", true), QString("the server script in ") + open + "Cube" + close);
+    QCOMPARE(shownname::scriptIn(QString(QChar(0x202E)), false), QString("a script"));
+    const QString inLong = shownname::scriptIn(longName, true);
+    QVERIFY(inLong.startsWith(QString("the server script in ") + open));
+    QCOMPARE(inLong.size(), int(QString("the server script in ").size()) + shownname::MAX_LENGTH + 2);
+}
+
+// the closing dialogs' last sentence: one script named, several counted, none = the dialog as it was
+void VulkanNoticeTests::testUnsavedScriptsLine() {
+    const QChar open(0x201C), close(0x201D);
+    QCOMPARE(vulkannotice::unsavedScriptsLine({}), QString());
+    // the names come worded by the Code panel (shownname::quoted or scriptIn)
+    QCOMPARE(vulkannotice::unsavedScriptsLine({ shownname::quoted("seat.js") }),
+             QString("Your changes to ") + open + "seat.js" + close + " since you last saved will be lost.");
+    QCOMPARE(vulkannotice::unsavedScriptsLine({ shownname::scriptIn("Cube", false) }),
+             QString("Your changes to the script in ") + open + "Cube" + close + " since you last saved will be lost.");
+    QCOMPARE(vulkannotice::unsavedScriptsLine({ "seat.js", "door.js", "" }),
+             QString("Your changes to 3 scripts since you last saved will be lost."));
+    QCOMPARE(vulkannotice::unsavedScriptsLine({ "" }),
+             QString("Your changes to 1 script since you last saved will be lost."));   // a name with nothing to show
+
+    const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
+    const vulkannotice::Dialog same = vulkannotice::withUnsavedScripts(lost, {});
+    QCOMPARE(same.body, lost.body);
+    const vulkannotice::Dialog told = vulkannotice::withUnsavedScripts(lost, { shownname::quoted("a\nb") });
+    QCOMPARE(told.title, lost.title);
+    QCOMPARE(told.button, lost.button);
+    QVERIFY(told.body.startsWith(lost.body + "\n\nYour changes to "));   // last, never first; a paragraph of its own
+    QCOMPARE(told.body.count('\n'), 2);   // the paragraph break and nothing a name brought
+    // after the microphone's sentence it goes on in the same paragraph: one break in the body
+    const vulkannotice::Dialog both = vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(lost, true),
+                                                                       { shownname::quoted("seat.js") });
+    QVERIFY(both.body.contains("Your microphone is muted. Your changes to "));
+    QCOMPARE(both.body.count('\n'), 2);
+}

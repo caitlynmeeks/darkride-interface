@@ -50,6 +50,7 @@
 
 #include <StartupProfiler.h>
 
+#include <gpu/BackendChoice.h>
 #include <gpu/Batch.h>
 #include <gpu/Context.h>
 #include <gpu/gl/GLBackend.h>
@@ -80,9 +81,13 @@ void GraphicsEngine::initializeGPU(GLWidget* glwidget) {
     // Requires the window context, because that's what's used in the actual rendering
     // and the GPU backend will make things like the VAO which cannot be shared across
     // contexts
-    glwidget->makeCurrent();
-    gpu::Context::init<gpu::gl::GLBackend>();
-    glwidget->makeCurrent();
+    // (Start-up, once. A backend chosen in place of OpenGL was started for this view in Application::initializeGL,
+    // with its own gpu::Context::init; the view then has no OpenGL context to make current: gpu/BackendChoice.h)
+    if (!gpu::backendChoice().startBackend) {
+        glwidget->makeCurrent();
+        gpu::Context::init<gpu::gl::GLBackend>();
+        glwidget->makeCurrent();
+    }
     _gpuContext = std::make_shared<gpu::Context>();
 
 #if defined(Q_OS_ANDROID) || defined(DISABLE_PROCEDURAL_DEFAULT_SKYBOX)

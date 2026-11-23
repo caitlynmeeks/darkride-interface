@@ -250,6 +250,12 @@ void KtxStorage::releaseOpenKtxFiles() {
 }
 
 PixelsPointer KtxStorage::getMipFace(uint16 level, uint8 face) const {
+    const PixelsPointer view = getMipFaceView(level, face);
+    return view ? view->toMemoryStorage() : PixelsPointer();
+}
+
+// the mip's bytes as a view of the file's mapping (the view keeps the mapping alive)
+PixelsPointer KtxStorage::getMipFaceView(uint16 level, uint8 face) const {
     auto faceOffset = _ktxDescriptor->getMipFaceTexelsOffset(level, face);
     auto faceSize = _ktxDescriptor->getMipFaceTexelsSize(level, face);
     storage::StoragePointer storageView;
@@ -272,7 +278,7 @@ PixelsPointer KtxStorage::getMipFace(uint16 level, uint8 face) const {
                     << "out of valid file " << QString::fromStdString(_filename);
         return PixelsPointer();
     }
-    return storageView->toMemoryStorage();
+    return storageView;
 }
 
 Size KtxStorage::getMipFaceSize(uint16 level, uint8 face) const {

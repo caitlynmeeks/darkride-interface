@@ -61,6 +61,7 @@ public:
     QStringList disabledDisplays;          // --disable-displays a,b
     QStringList disabledInputs;            // --disable-inputs a,b
     QString graphicsBackend;               // --graphics-backend vulkan|opengl, or DARKRIDE_GRAPHICS_BACKEND in the environment (the option wins); empty = not asked (see graphics/GraphicsBackendChoice.h)
+    QString graphicsCard;                  // --graphics-card <text>, the command line only (no environment name); empty = not asked: with Vulkan, the card whose name holds the text (libraries/vk CardChoice.h)
     bool noAudioInput { false };           // --noAudioInput: no microphone is opened, so macOS asks no permission (test clients)
 };
 

@@ -80,7 +80,9 @@ void Skybox::render(gpu::Batch& batch, const ViewFrustum& frustum, bool forward)
 
 static std::map<bool, gpu::PipelinePointer> _pipelines;
 
-void Skybox::render(gpu::Batch& batch, const ViewFrustum& viewFrustum, const Skybox& skybox, bool forward) {
+// The sky's two pipelines (deferred, forward). RENDER THREAD ONLY: made at the first call, from the sky's draw
+// or from the pipeline build-ahead drain job (entry 57), which asks for the forward one before the sky first draws.
+const gpu::PipelinePointer& Skybox::pipelineFor(bool forward) {
     if (_pipelines.empty()) {
         static const std::vector<std::tuple<bool, uint32_t>> keys = {
             std::make_tuple(false, shader::graphics::program::skybox),
@@ -96,6 +98,11 @@ void Skybox::render(gpu::Batch& batch, const ViewFrustum& viewFrustum, const Sky
             _pipelines[std::get<0>(key)] = gpu::Pipeline::create(gpu::Shader::createProgram(std::get<1>(key)), state);
         }
     }
+    return _pipelines[forward];
+}
+
+void Skybox::render(gpu::Batch& batch, const ViewFrustum& viewFrustum, const Skybox& skybox, bool forward) {
+    const gpu::PipelinePointer& pipeline = pipelineFor(forward);
 
     // Render
     glm::mat4 projMat;
@@ -111,7 +118,7 @@ void Skybox::render(gpu::Batch& batch, const ViewFrustum& viewFrustum, const Sky
     batch.setViewTransform(viewTransform);
     batch.setModelTransform(Transform()); // only for Mac
 
-    batch.setPipeline(_pipelines[forward]);
+    batch.setPipeline(pipeline);
     skybox.prepare(batch);
     batch.draw(gpu::TRIANGLE_STRIP, 4);
 

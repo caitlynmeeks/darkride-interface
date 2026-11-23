@@ -15,6 +15,7 @@
 #include <PerfStat.h>
 #include <PathUtils.h>
 #include <ViewFrustum.h>
+#include <gpu/BackendChoice.h>
 #include <gpu/Context.h>
 #include <gpu/Texture.h>
 #include <graphics/ShaderConstants.h>
@@ -151,6 +152,20 @@ void RenderForwardTask::build(JobModel& task, const render::Varying& input, rend
     // The clusters and the shadows go to the forward pipelines' batch setter, which binds them at every pipeline change
     const auto frameLightingInputs = SetFrameLighting::Inputs(lightClusters, shadowFrame, lightingModel).asVarying();
     task.addJob<SetFrameLighting>("SetFrameLighting", frameLightingInputs);
+
+    // Entry 57: the drain of the pipeline build-ahead list, only where the backend builds ahead (OpenGL: no job, the
+    // task is as it was). HERE AND NOWHERE LATER: after the job that makes the frame's framebuffer, before
+    // PrepareForward sets and clears it (RenderCommonTask.h, BuildPipelinesAhead). Its shadow plumber carries the
+    // shadow tasks' state values (cull back, depth test greater-or-equal: RenderShadowTask::build and the lights'
+    // task), not the default state of the warm-up job's above: the Vulkan pipeline is keyed by the state's content.
+    if (gpu::backendChoice().buildsPipelinesAhead) {
+        ShapePlumberPointer buildAheadShadowPlumber = std::make_shared<ShapePlumber>();
+        auto shadowState = std::make_shared<gpu::State>();
+        shadowState->setCullMode(gpu::State::CULL_BACK);
+        shadowState->setDepthTest(true, true, gpu::GREATER_EQUAL);
+        initZPassPipelines(*buildAheadShadowPlumber, shadowState, fadeEffect->getBatchSetter(), fadeEffect->getItemUniformSetter());
+        task.addJob<BuildPipelinesAhead>("BuildPipelinesAhead", scaledPrimaryFramebuffer, shapePlumber, buildAheadShadowPlumber);
+    }
 
     // Prepare Forward Framebuffer pass 
     const auto prepareForwardInputs = PrepareForward::Inputs(scaledPrimaryFramebuffer, lightFrame).asVarying();

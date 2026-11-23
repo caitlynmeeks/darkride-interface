@@ -34,6 +34,10 @@ void PluginManager::setDisplayPluginProvider(const DisplayPluginProvider& provid
     _displayPluginProvider = provider;
 }
 
+void PluginManager::setLoadedDisplayPluginsWanted(const LoadedDisplayPluginsWanted& wanted) {
+    _loadedDisplayPluginsWanted = wanted;
+}
+
 void PluginManager::setInputPluginProvider(const InputPluginProvider& provider) {
     _inputPluginProvider = provider;
 }
@@ -231,14 +235,26 @@ DisplayPluginList PluginManager::getAllDisplayPlugins() {
         _displayPlugins = _displayPluginProvider();
 
 
-        // Now grab the dynamic plugins
+        // Now grab the dynamic plugins. They go into the list unless the application says the provider's list is
+        // whole (asked here, once, after the provider has answered: setLoadedDisplayPluginsWanted); then only their
+        // names are kept.
+        const bool listThem = !_loadedDisplayPluginsWanted || _loadedDisplayPluginsWanted();
         for (auto loader : getLoadedPlugins()) {
             DisplayProvider* displayProvider = qobject_cast<DisplayProvider*>(loader->instance());
             if (displayProvider) {
                 for (auto displayPlugin : displayProvider->getDisplayPlugins()) {
-                    _displayPlugins.push_back(displayPlugin);
+                    if (listThem) {
+                        _displayPlugins.push_back(displayPlugin);
+                    } else {
+                        _displayPluginNamesLeftOut << displayPlugin->getName();
+                    }
                 }
             }
+        }
+        if (!listThem) {
+            // (a debug line: an application may turn its info lines off, and a test row looks for this one)
+            qCDebug(plugins) << "Display plugins: the loaded libraries' display plugins are left out of the list:"
+                            << _displayPluginNamesLeftOut;
         }
         for (auto plugin : _displayPlugins) {
             connect(plugin.get(), &Plugin::deviceConnected, this, deviceAddedCallback, Qt::QueuedConnection);
