@@ -17,6 +17,8 @@
 #include <QThread>
 #include <QThreadPool>
 
+#include <mutex>
+#include <set>
 #include <unordered_map>
 
 #include <glm/gtx/transform.hpp>
@@ -35,6 +37,7 @@
 #include <graphics-scripting/Forward.h>
 #include <graphics/BufferViewHelpers.h>
 #include <DualQuaternion.h>
+#include <gpu/BackendChoice.h>
 
 #include <glm/gtc/packing.hpp>
 
@@ -1928,12 +1931,15 @@ void Model::applyMaterialMapping() {
         }
 
         std::weak_ptr<Model> weakSelf = shared_from_this();
+        const std::string mappedName = mapping.first;
         auto materialLoaded = [networkMaterialResource, shapeIDs, priorityMapPerResource, renderItemsKey, primitiveMode, useDualQuaternionSkinning,
-                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf]() {
+                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf, mappedName]() {
             std::shared_ptr<Model> self = weakSelf.lock();
             if (!self || networkMaterialResource->isFailed() || networkMaterialResource->parsedMaterials.names.size() == 0) {
                 return;
             }
+            // read once per material load, never per frame or draw (BackendChoice.h)
+            const bool buildsTextShaders = gpu::backendChoice().buildsTextShaders;
             render::Transaction transaction;
             std::shared_ptr<NetworkMaterial> networkMaterial;
             {
@@ -1951,6 +1957,36 @@ void Model::applyMaterialMapping() {
                 if (!foundMaterialName) {
                     networkMaterial = networkMaterialResource->parsedMaterials.networkMaterials[networkMaterialResource->parsedMaterials.names[0]];
                 }
+            }
+            // Graphics that can't build a shader material's code would draw it as a blank template (white, lit). Left
+            // out, the model's own material for that part shows instead: the default avatar's own materials are made
+            // for this (the Lightling's dark skin and glowing lines without the shader's pulse). The .fst's materialMap
+            // only; a material entity keeps its own rule.
+            if (networkMaterial && networkMaterial->isProcedural() && !buildsTextShaders) {
+                // Said once per model for the first few models, then once that more aren't named, and counted: the
+                // addresses come from what a world sends, so neither the set nor the log may grow with them.
+                // Debug, not info: the app hides hifi.* info lines unless Verbose Logging is on. The address and the
+                // material's name are a world's text, so they're printed quoted (a line break can't start a line).
+                static const size_t NAMED_MODELS = 20;
+                static std::mutex loggedMutex;
+                static std::set<QString> named;
+                static uint64_t leftOut = 0;
+                const QString modelURL = self->getURL().toDisplayString();
+                std::lock_guard<std::mutex> lock(loggedMutex);
+                ++leftOut;
+                if (named.size() < NAMED_MODELS) {
+                    if (named.insert(modelURL).second) {
+                        qCDebug(renderutils) << "Model" << modelURL << "- its shader materials (the first:"
+                            << QString::fromStdString(mappedName) << ") are left out: these graphics (Vulkan) can't build"
+                            " shader materials yet, so the model's own materials show there. With Vulkan off, the shader"
+                            " materials draw. Shader materials left out so far, all models:" << leftOut;
+                        if (named.size() == NAMED_MODELS) {
+                            qCDebug(renderutils) << "Further models' shader materials are left out the same way; they"
+                                " aren't named in the log from here.";
+                        }
+                    }
+                }
+                return;
             }
             for (auto shapeID : shapeIDs) {
                 if (shapeID < modelMeshRenderItemIDs.size()) {
