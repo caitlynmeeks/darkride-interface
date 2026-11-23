@@ -43,7 +43,32 @@ QByteArray repoFile(const char* fromSourceFolder) {
     return file.open(QFile::ReadOnly) ? file.readAll() : QByteArray();
 }
 
+// A shader text's fetch, stood in: made with an address nothing asks for (no cache, no request is started), then
+// ended by hand the two ways a real one ends
+struct TestTextFetch : public NetworkShader {
+    TestTextFetch() : NetworkShader(QUrl("https://text-fetch.invalid/shader.fs")) {}
+    void arrive(const QByteArray& text) {
+        _source = QString::fromUtf8(text);
+        _loaded = true;
+    }
+    void fail() { _failedToLoad = true; }
+};
+
 struct TestProcedural : public Procedural {
+    // as setProceduralData leaves a material whose fragment text has a web address
+    void setFetch(const NetworkShaderPointer& fetch, int version) {
+        _data.version = (uint8_t)version;
+        _data.fragmentShaderUrl = fetch->getURL();
+        _networkFragmentShader = fetch;
+        _fragmentShaderPath.clear();
+        _fragmentShaderSource.clear();
+        _fragmentShaderModified = 0;
+        _shaderDirty = true;
+        _enabled = true;
+    }
+
+    int textLength() const { return (int)_fragmentShaderSource.size(); }
+
     TestProcedural() {
         _vertexSourceId = shader::render_utils::vertex::simple_procedural;
         _vertexSourceSkinnedId = shader::render_utils::vertex::simple_procedural_deformed;
@@ -260,4 +285,106 @@ void ProceduralBuiltTextTests::stateOfALocalText() {
         TestProcedural material;   // not enabled, no text at all
         QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::NOT_BUILT);
     }
+}
+
+void ProceduralBuiltTextTests::stateOfAFetchedText() {
+    const QByteArray body = repoFile(BODY_FILE);
+    {
+        auto fetch = QSharedPointer<TestTextFetch>::create();
+        TestProcedural material;
+        material.setFetch(fetch, LIGHTLING_VERSION);
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::PENDING);
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::PENDING);   // asked twice: still no answer
+        QCOMPARE(material.fragmentTextResource().data(), (Resource*)fetch.data());
+        fetch->arrive(body);
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::BUILT);
+    }
+    {
+        auto fetch = QSharedPointer<TestTextFetch>::create();
+        TestProcedural material;
+        material.setFetch(fetch, LIGHTLING_VERSION);
+        fetch->arrive(QByteArray::fromStdString(OTHER_TEXT));
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::NOT_BUILT);
+    }
+    {
+        auto fetch = QSharedPointer<TestTextFetch>::create();
+        TestProcedural material;
+        material.setFetch(fetch, LIGHTLING_VERSION);
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::PENDING);
+        fetch->fail();
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::NOT_BUILT);
+    }
+    {
+        auto fetch = QSharedPointer<TestTextFetch>::create();   // the right text for another material version
+        TestProcedural material;
+        material.setFetch(fetch, 2);
+        fetch->arrive(body);
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::NOT_BUILT);
+    }
+}
+
+// The answer is for the address the material holds now: a fetch for an address it no longer has changes nothing when
+// it ends, whichever text it brings.
+void ProceduralBuiltTextTests::addressChangedWhileFetching() {
+    const QByteArray body = repoFile(BODY_FILE);
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString otherPath = folder.filePath("other.fs");
+    {
+        QFile file(otherPath);
+        QVERIFY(file.open(QFile::WriteOnly));
+        file.write(QByteArray::fromStdString(OTHER_TEXT));
+    }
+    // the Lightling's text on its way, the address changed to another text: the old fetch's end can't make it built
+    {
+        auto oldFetch = QSharedPointer<TestTextFetch>::create();
+        TestProcedural material;
+        material.setFetch(oldFetch, LIGHTLING_VERSION);
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::PENDING);
+        ProceduralData changed;
+        changed.version = LIGHTLING_VERSION;
+        changed.fragmentShaderUrl = QUrl::fromLocalFile(otherPath);
+        material.setProceduralData(changed);
+        QVERIFY(!material.fragmentTextResource());
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::NOT_BUILT);
+        oldFetch->arrive(body);
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::NOT_BUILT);
+        gpu::backendChoice().buildsTextShaders = false;
+        auto fragment = material.fragmentOf(OPAQUE_KEY);
+        gpu::backendChoice().buildsTextShaders = true;
+        QVERIFY(fragment);
+        QCOMPARE(fragment->getSource().name, nameOfId(shader::render_utils::fragment::simple_procedural));
+    }
+    // another text on its way, the address changed to the Lightling's: built, and the old fetch's end can't undo it
+    {
+        auto oldFetch = QSharedPointer<TestTextFetch>::create();
+        TestProcedural material;
+        material.setFetch(oldFetch, LIGHTLING_VERSION);
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::PENDING);
+        ProceduralData changed;
+        changed.version = LIGHTLING_VERSION;
+        changed.fragmentShaderUrl = QUrl::fromLocalFile(sourcePath(BODY_FILE));
+        material.setProceduralData(changed);
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::BUILT);
+        oldFetch->arrive(QByteArray::fromStdString(OTHER_TEXT));
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::BUILT);
+        oldFetch->fail();
+        QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::BUILT);
+    }
+}
+
+void ProceduralBuiltTextTests::aLongTextIsNotEncoded() {
+    // a megabyte of text: not built, and (by the code's size test, not seen here) never encoded or hashed
+    auto fetch = QSharedPointer<TestTextFetch>::create();
+    TestProcedural material;
+    material.setFetch(fetch, LIGHTLING_VERSION);
+    fetch->arrive(QByteArray(1024 * 1024, 'x'));
+    QCOMPARE(material.builtTextState(), Procedural::BuiltTextState::NOT_BUILT);
+    QCOMPARE(material.textLength(), 1024 * 1024);
+    // one character longer than the Lightling's own text
+    auto longer = QSharedPointer<TestTextFetch>::create();
+    TestProcedural other;
+    other.setFetch(longer, LIGHTLING_VERSION);
+    longer->arrive(repoFile(BODY_FILE) + "x");
+    QCOMPARE(other.builtTextState(), Procedural::BuiltTextState::NOT_BUILT);
 }

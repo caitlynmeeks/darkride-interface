@@ -28,6 +28,7 @@
 #include <shared/QtHelpers.h>
 #include <GeometryUtil.h>
 #include <PathUtils.h>
+#include <SharedUtil.h>
 #include <PerfStat.h>
 #include <ViewFrustum.h>
 #include <GLMHelpers.h>
@@ -1937,8 +1938,11 @@ void Model::applyMaterialMapping() {
         // every caller holds the pointer while it runs, the function itself only a weak one.
         auto materialLoadedPointer = std::make_shared<std::function<void()>>();
         std::weak_ptr<std::function<void()>> weakMaterialLoaded = materialLoadedPointer;
+        // when this mapping first found its shader material's text still on its way (0: it never did)
+        auto textAwaitedSince = std::make_shared<std::atomic<quint64>>(0);
         *materialLoadedPointer = [networkMaterialResource, shapeIDs, priorityMapPerResource, renderItemsKey, primitiveMode, useDualQuaternionSkinning,
-                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf, mappedName, weakMaterialLoaded]() {
+                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf, mappedName, weakMaterialLoaded,
+                textAwaitedSince]() {
             std::shared_ptr<Model> self = weakSelf.lock();
             if (!self || networkMaterialResource->isFailed() || networkMaterialResource->parsedMaterials.names.size() == 0) {
                 return;
@@ -1976,6 +1980,8 @@ void Model::applyMaterialMapping() {
                 auto shaderMaterial = std::static_pointer_cast<graphics::ProceduralMaterial>(networkMaterial);
                 builtText = shaderMaterial->builtTextState();
                 if (builtText == Procedural::BuiltTextState::PENDING) {
+                    quint64 never = 0;
+                    textAwaitedSince->compare_exchange_strong(never, usecTimestampNow());
                     auto runAgain = weakMaterialLoaded.lock();
                     auto textFetch = shaderMaterial->fragmentTextResource();
                     if (runAgain && textFetch) {
@@ -1992,6 +1998,22 @@ void Model::applyMaterialMapping() {
                         }
                     }
                     return;
+                }
+            }
+            // How long the model's own material stood in for a shader material that then went on (its text arrived
+            // after the model): said for the first few, counted for all. Debug, as the line below.
+            if (builtText == Procedural::BuiltTextState::BUILT) {
+                const quint64 since = textAwaitedSince->exchange(0);
+                if (since != 0) {
+                    static const uint32_t SAID_WAITS = 20;
+                    static std::atomic<uint32_t> waits { 0 };
+                    const uint32_t count = ++waits;
+                    if (count <= SAID_WAITS) {
+                        qCDebug(renderutils) << "Model" << self->getURL().toDisplayString() << "- its shader material"
+                            << QString::fromStdString(mappedName) << "went on" << (usecTimestampNow() - since) / 1000
+                            << "ms after the model's own material showed in its place (its text arrived then)."
+                            " Such waits so far:" << count;
+                    }
                 }
             }
             if (networkMaterial && networkMaterial->isProcedural() && !buildsTextShaders

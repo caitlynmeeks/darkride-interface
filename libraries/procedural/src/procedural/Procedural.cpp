@@ -284,12 +284,12 @@ void Procedural::readFragmentText() {
             file.open(QIODevice::ReadOnly);
             _fragmentShaderSource = QTextStream(&file).readAll();
             _shaderDirty = true;
-                    _fragmentShaderModified = lastModified;
+            _fragmentShaderModified = lastModified;
         }
     } else if (_fragmentShaderSource.isEmpty() && _networkFragmentShader && _networkFragmentShader->isLoaded()) {
         _fragmentShaderSource = _networkFragmentShader->_source;
         _shaderDirty = true;
-        }
+    }
 }
 
 const shader::BuiltText* procedural::findBuiltText(const QByteArray& text, int version) {
@@ -312,16 +312,28 @@ const shader::BuiltText* procedural::findBuiltText(const QByteArray& text, int v
     return nullptr;
 }
 
-// The app's own build of this material's fragment text, when there is one: the text in hand is, byte for byte, a text
-// the app's shaders were built with, for the same material version, and nothing else of the material goes into the
-// program's text (no vertex text, no uniforms of its own). Looked up once a text (again whenever the text, the version
+// The app's own build of this material's fragment text, when there is one: the text in hand, as UTF-8, has the size
+// and the SHA-256 of a text the app's shaders were built with (the text is held decoded, so a file that differs only
+// in what the decode drops, such as a leading byte-order mark, can match too: a match only ever picks the app's own
+// shader), for the same material version, and nothing else of the material goes into the program's text (no vertex
+// text, no uniforms of its own). A text longer than the largest built one is never encoded or hashed: a world can
+// send a very large text. Looked up once a text (again whenever the text, the version
 // or the uniforms' names change: wherever _shaderDirty empties the programs): one size compare for any other text, one
 // SHA-256 of a few KB for a text of a built size.
 const shader::BuiltText* Procedural::builtText() {
     if (!_builtTextLookedUp) {
         _builtTextLookedUp = true;
         _builtText = nullptr;
-        if (!_fragmentShaderSource.isEmpty() && _data.vertexShaderUrl.isEmpty() && _data.uniforms.isEmpty()) {
+        // (a QString's length never exceeds its UTF-8 size)
+        static const qsizetype LARGEST_BUILT_TEXT = []() {
+            uint32_t largest = 0;
+            for (const auto& built : shader::builtTexts()) {
+                largest = std::max(largest, built.bytes);
+            }
+            return (qsizetype)largest;
+        }();
+        if (!_fragmentShaderSource.isEmpty() && _fragmentShaderSource.size() <= LARGEST_BUILT_TEXT
+                && _data.vertexShaderUrl.isEmpty() && _data.uniforms.isEmpty()) {
             _builtText = procedural::findBuiltText(_fragmentShaderSource.toUtf8(), _data.version);
         }
     }

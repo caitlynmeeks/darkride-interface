@@ -28,6 +28,9 @@ private slots:
     void builtProgramWhereTextCantBeBuilt();
     void templateProgramOtherwise();
     void stateOfALocalText();
+    void stateOfAFetchedText();
+    void addressChangedWhileFetching();
+    void aLongTextIsNotEncoded();
     void cleanupTestCase();
 };
 

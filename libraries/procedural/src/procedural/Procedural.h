@@ -130,7 +130,8 @@ public:
     // Whether this material's fragment text is one the app was built with (shader::builtTexts()): asked by code that
     // must decide, on graphics that can't build a shader material's text, whether the material can draw at all.
     // PENDING while the text is still being fetched (fragmentTextResource() says when that ends); NOT_BUILT also for
-    // a failed fetch, no fragment text, a vertex text or uniforms of its own. Reads the text, so not for a draw path.
+    // a failed fetch, no fragment text, a vertex text or uniforms of its own. Takes the lock and may read a file's
+    // time and text: for a material's load, never a draw or a per-frame update.
     enum class BuiltTextState { PENDING, BUILT, NOT_BUILT };
     BuiltTextState builtTextState();
     // the fetch of the fragment text, null when the text is a local file or there is none
