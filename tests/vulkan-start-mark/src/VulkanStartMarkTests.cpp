@@ -25,8 +25,10 @@
 #include <DependencyManager.h>
 #include <SettingHandle.h>
 #include <SettingInterface.h>
+#include <SettingKey.h>
 #include <SettingManager.h>
 
+#include <graphics/VulkanSetting.h>
 #include <graphics/VulkanStartMark.h>
 #include <scripting/SettingsScriptingInterface.h>
 
@@ -266,6 +268,18 @@ void VulkanStartMarkTests::testAScriptCannotWriteTheMark() {
     QVERIFY(!graphics::readStartMark().found);
 }
 
+// and the settings' own rule names the key protected in the same three spellings: a script's READ of it is refused
+// by the same answer (ScriptSettingsInterface asks Setting::isProtected)
+void VulkanStartMarkTests::testTheMarkKeyIsProtected_data() {
+    spellings();
+}
+
+void VulkanStartMarkTests::testTheMarkKeyIsProtected() {
+    QFETCH(QString, key);
+    QVERIFY(Setting::isProtected(key));
+    QVERIFY(!Setting::isProtected(QStringLiteral("graphicsVulkanStartMark")));   // control: outside the private group
+}
+
 void VulkanStartMarkTests::testAScriptCannotClearTheMark_data() {
     spellings();
 }
@@ -287,6 +301,26 @@ void VulkanStartMarkTests::testTheClearIsInTheFile() {
     graphics::clearStartMark(true);
     QVERIFY(!fileBytes().contains("|frame|"));
     QVERIFY(!graphics::readStartMark().found);
+}
+
+// THE PAIR of a fall-back (the app's untickAndClearMarkSaved, graphics/GraphicsBackendChoice.cpp): the mark stored
+// empty without a save, then the untick's ONE waited save. Read back from the file's own bytes: neither is left.
+void VulkanStartMarkTests::testTheUntickAndTheClearAreOneSavedWrite() {
+    const QByteArray version = BuildInfo::VERSION.toUtf8();
+    graphics::setVulkanSettingTicked(true);
+    QVERIFY(graphics::writeStartMark(graphics::StartStage::View));     // its waited save writes the tick too
+    const QByteArray both = fileBytes();
+    QVERIFY(both.contains("|view|"));                                  // control: both are in the file
+    QVERIFY(both.contains("graphicsVulkanTickedForVersion\": \"" + version) || both.contains("graphicsVulkanTickedForVersion\":\"" + version));
+
+    graphics::clearStartMark(false);
+    QVERIFY(fileBytes().contains("|view|"));                           // not saved yet: the file still holds the mark
+    graphics::untickVulkanSettingAndSave();
+    const QByteArray after = fileBytes();
+    QVERIFY(!after.contains("|view|"));
+    QVERIFY(!after.contains("graphicsVulkanTickedForVersion\": \"" + version) && !after.contains("graphicsVulkanTickedForVersion\":\"" + version));
+    QVERIFY(!graphics::readStartMark().found);
+    QVERIFY(!graphics::vulkanSettingTicked());
 }
 
 // The unwaited clear: a read finds none at once; the file follows when the settings are next written.

@@ -13,7 +13,7 @@
 //  graphics (OpenGL).
 //
 //  This file is the record only: write, read, clear, and "does the start that wrote it still run". Nothing here
-//  decides anything and nothing here touches Vulkan. Nothing in the app calls it yet.
+//  decides anything and nothing here touches Vulkan. Its callers are in graphics/GraphicsBackendChoice.cpp.
 //
 //  Plain C++ for the app's own code on the main thread. Nothing is invokable: no slot, no property, no object, and
 //  the key sits under the settings' private group, which no script may write. With the build option

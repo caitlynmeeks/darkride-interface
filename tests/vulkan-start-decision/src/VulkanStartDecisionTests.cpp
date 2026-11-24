@@ -9,6 +9,10 @@
 
 #include "VulkanStartDecisionTests.h"
 
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+
 #include <graphics/VulkanStartDecision.h>
 
 QTEST_GUILESS_MAIN(VulkanStartDecisionTests)
@@ -763,4 +767,332 @@ void VulkanStartDecisionTests::testACleanQuitWithAFailedPanelOrAnOptionStart() {
         byOption.tick(finished, PanelState::Good);
     }
     QVERIFY(!byOption.quitClearsMark(finished, PanelState::Good));
+}
+
+// ---- the quit, whole (StartWatch::quit) ----
+
+void VulkanStartDecisionTests::testTheQuitActsOnItsOwnTicksAnswer() {
+    // 19 rises, then the quit: its own tick is the 20th rise = cleared, ONCE
+    StartWatch watch = tickedWatch();
+    uint64_t finished = 0;
+    QVERIFY(risingTicks(watch, finished, StartWatch::TICKS_TO_CLEAR - 1) == StartWatch::TickAnswer::GoOn);
+    finished += 15;
+    QVERIFY(watch.quit(finished, PanelState::Good) == StartWatch::QuitAnswer::Clear);
+    QVERIFY(watch.state() == StartWatch::State::Cleared);
+    finished += 15;
+    QVERIFY(watch.quit(finished, PanelState::Good) == StartWatch::QuitAnswer::Leave);   // no second clear
+    QVERIFY(!watch.quitClearsMark(finished, PanelState::Good));
+
+    // fewer rises, frames still finishing at the quit: rule (b) clears (the quit's tick answered GoOn)
+    StartWatch young = tickedWatch();
+    finished = 0;
+    risingTicks(young, finished, 8);
+    finished += 15;
+    QVERIFY(young.quit(finished, PanelState::Good) == StartWatch::QuitAnswer::Clear);
+    QVERIFY(young.state() == StartWatch::State::Cleared);
+
+    // control: frames stopped a second and more before the quit = the mark stays, and the watch is ended
+    StartWatch frozen = tickedWatch();
+    finished = 0;
+    risingTicks(frozen, finished, 8);
+    for (int i = 0; i < StartWatch::ZERO_TICKS_TO_RESTART; ++i) {
+        frozen.tick(finished, PanelState::Good);
+    }
+    QVERIFY(frozen.quit(finished, PanelState::Good) == StartWatch::QuitAnswer::Leave);
+    QVERIFY(frozen.state() == StartWatch::State::Ended);
+}
+
+void VulkanStartDecisionTests::testTheQuitNeverClearsForAFailedPanelTheLimitOrAnOption() {
+    // the quit's own tick reads a failed panel: the mark stays; the state says so, and nothing asks for a dialog
+    StartWatch failed = tickedWatch();
+    uint64_t finished = 0;
+    risingTicks(failed, finished, 8);
+    finished += 15;
+    QVERIFY(failed.quit(finished, PanelState::Failed) == StartWatch::QuitAnswer::Leave);
+    QVERIFY(failed.state() == StartWatch::State::PanelFailed);
+
+    // the quit's own tick is the limit's: the mark stays
+    StartWatch slow = tickedWatch();
+    for (int i = 0; i < StartWatch::LIMIT_TICKS - 1; ++i) {
+        QVERIFY(slow.tick(0, PanelState::Good) == StartWatch::TickAnswer::GoOn);
+    }
+    QVERIFY(slow.quit(0, PanelState::Good) == StartWatch::QuitAnswer::Leave);
+    QVERIFY(slow.state() == StartWatch::State::GaveUp);
+
+    // an Option start: never, at 19 rises (its tick answers EndTimer) or at any other count
+    StartWatch byOption;
+    byOption.begin(Who::Option, 0);
+    finished = 0;
+    risingTicks(byOption, finished, StartWatch::TICKS_TO_CLEAR - 1);
+    finished += 15;
+    QVERIFY(byOption.quit(finished, PanelState::Good) == StartWatch::QuitAnswer::Leave);
+    StartWatch byOptionYoung;
+    byOptionYoung.begin(Who::Option, 0);
+    finished = 0;
+    risingTicks(byOptionYoung, finished, 8);
+    finished += 15;
+    QVERIFY(byOptionYoung.quit(finished, PanelState::Good) == StartWatch::QuitAnswer::Leave);
+
+    // a watch that never began (OpenGL): nothing
+    StartWatch none;
+    QVERIFY(none.quit(100, PanelState::Good) == StartWatch::QuitAnswer::Leave);
+    QVERIFY(none.state() == StartWatch::State::NotBegun);
+}
+
+void VulkanStartDecisionTests::testTheQuitAfterTheWatchEnded() {
+    // the single shot pending: the mark stays, and the shot can no longer fire a clear
+    StartWatch pending = tickedWatch();
+    uint64_t finished = 0;
+    risingTicks(pending, finished, 8);
+    QVERIFY(pending.gate() > 0);
+    finished += 300;
+    QVERIFY(pending.quit(finished, PanelState::Good) == StartWatch::QuitAnswer::Leave);
+    QVERIFY(pending.state() == StartWatch::State::Ended);
+    QVERIFY(!pending.shotFired(finished + 15, PanelState::Good));
+
+    // the single shot left the mark, frames finished later: cleared; control: none later = the mark stays
+    StartWatch left = tickedWatch();
+    finished = 0;
+    risingTicks(left, finished, 8);
+    QVERIFY(left.gate() > 0);
+    QVERIFY(!left.shotFired(finished, PanelState::Good));   // no rise at its one sample
+    QVERIFY(left.quit(finished, PanelState::Good) == StartWatch::QuitAnswer::Leave);
+    StartWatch leftThenRan = tickedWatch();
+    finished = 0;
+    risingTicks(leftThenRan, finished, 8);
+    QVERIFY(leftThenRan.gate() > 0);
+    QVERIFY(!leftThenRan.shotFired(finished, PanelState::Good));
+    QVERIFY(leftThenRan.quit(finished + 600, PanelState::Good) == StartWatch::QuitAnswer::Clear);
+    QVERIFY(leftThenRan.state() == StartWatch::State::Cleared);
+
+    // the single shot reads a FAILED panel: the mark is left for good. A clean quit later, with frames finishing
+    // and a panel state the caller can no longer ask (NotKnown) or that reads good, does not clear it (qa).
+    for (const PanelState atTheQuit : { PanelState::NotKnown, PanelState::Good, PanelState::Failed }) {
+        StartWatch failedAtTheShot = tickedWatch();
+        finished = 0;
+        risingTicks(failedAtTheShot, finished, 8);
+        QVERIFY(failedAtTheShot.gate() > 0);
+        QVERIFY(!failedAtTheShot.shotFired(finished + 15, PanelState::Failed));
+        QVERIFY(failedAtTheShot.state() == StartWatch::State::PanelFailed);
+        QVERIFY(!failedAtTheShot.quitClearsMark(finished + 600, atTheQuit));
+        QVERIFY(failedAtTheShot.quit(finished + 600, atTheQuit) == StartWatch::QuitAnswer::Leave);
+        QVERIFY(failedAtTheShot.state() == StartWatch::State::PanelFailed);
+    }
+    // A LOSS ends the watch from every state that could still clear: after the single shot left the mark, and
+    // after the limit, a loss and then the app's quit (frames finished since) leave the mark (security).
+    StartWatch lostAfterTheShot = tickedWatch();
+    finished = 0;
+    risingTicks(lostAfterTheShot, finished, 8);
+    QVERIFY(lostAfterTheShot.gate() > 0);
+    QVERIFY(!lostAfterTheShot.shotFired(finished, PanelState::Good));
+    QVERIFY(lostAfterTheShot.state() == StartWatch::State::ShotLeft);
+    QVERIFY(lostAfterTheShot.quitClearsMark(finished + 600, PanelState::Good));   // control: without the loss it would clear
+    lostAfterTheShot.end();
+    QVERIFY(lostAfterTheShot.state() == StartWatch::State::Ended);
+    QVERIFY(lostAfterTheShot.quit(finished + 600, PanelState::Good) == StartWatch::QuitAnswer::Leave);
+    StartWatch lostAfterTheLimit = tickedWatch();
+    for (int i = 0; i < StartWatch::LIMIT_TICKS; ++i) {
+        lostAfterTheLimit.tick(0, PanelState::Good);
+    }
+    QVERIFY(lostAfterTheLimit.state() == StartWatch::State::GaveUp);
+    QVERIFY(lostAfterTheLimit.quitClearsMark(600, PanelState::Good));            // control
+    lostAfterTheLimit.end();
+    QVERIFY(lostAfterTheLimit.quit(600, PanelState::Good) == StartWatch::QuitAnswer::Leave);
+
+    // control: the same shot with the state not yet known leaves the mark too, but a later clean quit may clear
+    StartWatch notKnownAtTheShot = tickedWatch();
+    finished = 0;
+    risingTicks(notKnownAtTheShot, finished, 8);
+    QVERIFY(notKnownAtTheShot.gate() > 0);
+    QVERIFY(!notKnownAtTheShot.shotFired(finished + 15, PanelState::NotKnown));
+    QVERIFY(notKnownAtTheShot.state() == StartWatch::State::ShotLeft);
+    QVERIFY(notKnownAtTheShot.quit(finished + 600, PanelState::NotKnown) == StartWatch::QuitAnswer::Clear);
+}
+
+// ---- the callers, read from the source ----
+
+namespace {
+
+// a source file of the tree this test was built from (the build folder lies inside it); empty when not found
+QByteArray sourceText(const QString& path) {
+    QDir root(QCoreApplication::applicationDirPath());
+    bool there = false;
+    for (int up = 0; up < 10 && !there; ++up) {
+        there = root.exists(path) && root.exists("tests/vulkan-start-decision/src/VulkanStartDecisionTests.cpp");
+        if (!there && !root.cdUp()) {
+            break;
+        }
+    }
+    QFile file(root.filePath(path));
+    return (there && file.open(QIODevice::ReadOnly)) ? file.readAll() : QByteArray();
+}
+
+// from `opening` to the first line that is a lone closing brace: a function's whole text
+QByteArray bodyOf(const QByteArray& text, const char* opening) {
+    const int from = text.indexOf(opening);
+    if (from < 0) {
+        return QByteArray();
+    }
+    const int to = text.indexOf("\n}\n", from);
+    return to < 0 ? QByteArray() : text.mid(from, to - from);
+}
+
+const char* const CHOICE = "interface/src/graphics/GraphicsBackendChoice.cpp";
+
+}
+
+void VulkanStartDecisionTests::testTheCallersReadFinishedFramesOnly() {
+    const QByteArray choice = sourceText(CHOICE);
+    if (choice.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // every number the watch is handed is gpu::vk::lastFinishedFrame(), loaded at the call: the view's start, the
+    // tick, the single shot, the quit. Control of the pattern: the tick's own line is found by its whole text.
+    QCOMPARE(choice.count("gpu::vk::lastFinishedFrame()"), 4);
+    QCOMPARE(choice.count("startWatch.begin(startWho, gpu::vk::lastFinishedFrame());"), 1);
+    QCOMPARE(choice.count("startWatch.tick(gpu::vk::lastFinishedFrame(), panelStateNow(true));"), 1);
+    QCOMPARE(choice.count("startWatch.shotFired(gpu::vk::lastFinishedFrame(), panelStateNow(false));"), 1);
+    QCOMPARE(choice.count("startWatch.quit(gpu::vk::lastFinishedFrame(), panelStateNow(false));"), 1);
+    QCOMPARE(choice.count("startWatch.tick("), 1);
+    QCOMPARE(choice.count("startWatch.begin("), 1);
+    // never the present loop's round count, which rises with no frame drawn: the record's slot is filled for the
+    // display path as before and nothing in this file CALLS it or reads its fields
+    QCOMPARE(choice.count("presentsDone"), 0);
+    QCOMPARE(choice.count("presentProgress"), 2);   // both in the one line that fills the slot:
+    QCOMPARE(choice.count("choice.presentProgress = &vkdisplay::presentProgress;"), 1);
+    QCOMPARE(choice.count("presentRate"), 0);
+    // a run whose panels are not drawn the view's own way (Windows; OpenGL panels) hands the watch Good, first
+    const QByteArray panel = bodyOf(choice, "sd::PanelState panelStateNow(bool mayLookUp) {");
+    QVERIFY(!panel.isEmpty());
+    const int notOnMetal = panel.indexOf("if (!hifi::qml::panelsOnMetal()) {\n        return sd::PanelState::Good;\n    }");
+    QVERIFY(notOnMetal > 0);
+    QVERIFY(panel.indexOf("startWatchSource()") > notOnMetal);
+    // and only a timer tick may look the producer up
+    QCOMPARE(choice.count("panelStateNow(true)"), 1);
+}
+
+void VulkanStartDecisionTests::testTheCallersClearTheMarkOnlyWhereTheRulesSay() {
+    const QByteArray choice = sourceText(CHOICE);
+    if (choice.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // every clear of the mark in the app, by count, then each at its place
+    QCOMPARE(choice.count("clearStartMark("), 7);
+    QCOMPARE(choice.count("graphics::clearStartMark(false);"), 6);
+    QCOMPARE(choice.count("graphics::clearStartMark(true);"), 1);
+    // the tick: only under the rules' ClearMark, which an Option start is never answered (the rules' own row:
+    // testAnOptionStartNeverClearsAMark), so a mark planted before an option start is still there after its five
+    // seconds. EndTimer and GaveUp end the timers and touch no mark.
+    const QByteArray tick = bodyOf(choice, "void startWatchTick() {");
+    QVERIFY(!tick.isEmpty());
+    QCOMPARE(tick.count("clearStartMark("), 1);
+    const int clearCase = tick.indexOf("case sd::StartWatch::TickAnswer::ClearMark:");
+    const int endCase = tick.indexOf("case sd::StartWatch::TickAnswer::EndTimer:");
+    const int cleared = tick.indexOf("graphics::clearStartMark(false);");
+    QVERIFY(clearCase > 0 && cleared > clearCase && endCase > cleared);
+    QVERIFY(!tick.contains("untick"));
+    // the single shot and the quit: only on the rules' own answer
+    const QByteArray gate = bodyOf(choice, "void graphics::startWatchWorldPresented(bool presented) {");
+    QVERIFY(gate.contains("const bool clear = startWatch.shotFired("));
+    QVERIFY(gate.indexOf("if (clear) {\n            graphics::clearStartMark(false);") > 0);
+    QCOMPARE(gate.count("clearStartMark("), 1);
+    const QByteArray quit = bodyOf(choice, "void graphics::startWatchQuit() {");
+    QVERIFY(quit.indexOf("if (answer == sd::StartWatch::QuitAnswer::Clear) {\n        graphics::clearStartMark(false);") > 0);
+    QCOMPARE(quit.count("clearStartMark("), 1);
+    // the saved clear: only after the system alert returned shown
+    const QByteArray view = bodyOf(choice, "void afterViewCouldNotStart(bool markNotSaved) {");
+    const int alert = view.indexOf("shown = systemalert::mac::showClosingAlert(");
+    const int ifShown = view.indexOf("if (shown) {\n        graphics::clearStartMark(true);");
+    QVERIFY(alert > 0 && ifShown > alert);
+    QVERIFY(view.indexOf("bool shown = false;") > 0 && view.indexOf("bool shown = false;") < alert);
+    // a start whose device stopped answering: no clear at all
+    const QByteArray stopped = bodyOf(choice, "[[noreturn]] void endLaunchAfterFailedStart() {");
+    QVERIFY(!stopped.isEmpty());
+    QCOMPARE(stopped.count("clearStartMark("), 0);
+    // the closing dialog's clear: only in the exit its button asks, only when a dialog was really sent
+    const QByteArray exit = bodyOf(choice, "void graphics::exitAfterLoss() {");
+    QVERIFY(exit.indexOf("if (clearMarkWhenTheDialogCloses) {") > 0);
+    QCOMPARE(choice.count("clearMarkWhenTheDialogCloses = true;"), 1);
+    const QByteArray panel = bodyOf(choice, "void afterPanelCouldNotStart() {");
+    const int asksDialog = panel.indexOf("if (plan.askClosingDialog) {");
+    QVERIFY(asksDialog > 0 && panel.indexOf("clearMarkWhenTheDialogCloses = true;") > asksDialog);
+    QVERIFY(panel.indexOf("clearMarkWhenTheDialogCloses = true;") < panel.indexOf("notices->noteStartCannotGoOn("));
+    QCOMPARE(choice.count("clearMarkWhenTheDialogCloses = (startWho == sd::Who::Tick);"), 1);
+    // the pair "untick + clear in one saved write": the mark stored empty FIRST (not saved), then the untick's one
+    // waited save writes both (its file half: tests/vulkan-start-mark, testTheUntickAndTheClearAreOneSavedWrite)
+    const QByteArray pair = bodyOf(choice, "void untickAndClearMarkSaved() {");
+    const int markEmptied = pair.indexOf("graphics::clearStartMark(false);");
+    const int unticked = pair.indexOf("graphics::untickVulkanSettingAndSave();");
+    QVERIFY(markEmptied > 0 && unticked > markEmptied);
+    // an untick only by a plan's or a decision's word, or the loss's own (unchanged)
+    QCOMPARE(choice.count("graphics::untickVulkanSettingAndSave();"), 6);
+}
+
+void VulkanStartDecisionTests::testNothingAfterTheGateWaitsUnticksOrCloses() {
+    const QByteArray choice = sourceText(CHOICE);
+    const QByteArray startup = sourceText("interface/src/ApplicationStartup.cpp");
+    if (choice.isEmpty() || startup.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    const QByteArray gate = bodyOf(choice, "void graphics::startWatchWorldPresented(bool presented) {");
+    QVERIFY(!gate.isEmpty());
+    for (const char* never : { "untick", "exitAfterLoss", "clearStartMark(true)", "noteStartCannotGoOn", "afterPanelCouldNotStart",
+                               "panelStateNow(true)", "_Exit", "saveAll", "writeStartMark" }) {
+        QVERIFY2(!gate.contains(never), never);
+    }
+    // the timer is stopped, deleted and its pointer null at the gate, whatever the rules answer
+    const int asked = gate.indexOf("const int shotMs = startWatch.gate();");
+    const int gone = gate.indexOf("delete startWatchTimer;\n        startWatchTimer = nullptr;");
+    const int shot = gate.indexOf("startWatchShot = new QTimer();");
+    QVERIFY(asked > 0 && gone > asked && shot > gone);
+    QVERIFY(gate.contains("startWatchShot->setSingleShot(true);"));
+    QCOMPARE(choice.count("startWatchShot = new QTimer();"), 1);
+    QCOMPARE(choice.count("startWatchTimer = new QTimer();"), 1);
+    // every end leaves both pointers null
+    const QByteArray ends = bodyOf(choice, "void endStartWatchTimers() {");
+    QVERIFY(ends.contains("startWatchTimer = nullptr;") && ends.contains("startWatchShot = nullptr;"));
+    const QByteArray tick = bodyOf(choice, "void startWatchTick() {");
+    QCOMPARE(tick.count("endStartWatchTimers();"), 4);   // ClearMark, EndTimer, GaveUp, PanelFailed
+    QVERIFY(bodyOf(choice, "void endStartWatchAtALoss() {").contains("endStartWatchTimers();"));
+    QVERIFY(bodyOf(choice, "void graphics::startWatchQuit() {").contains("endStartWatchTimers();"));
+    // the application's one line at the gate, beside the build-ahead's
+    QCOMPARE(startup.count("graphics::startWatchWorldPresented(physicsEnabled);"), 1);
+    const int told = startup.indexOf("graphics::buildAheadWorldPresented(physicsEnabled);");
+    const int watch = startup.indexOf("graphics::startWatchWorldPresented(physicsEnabled);");
+    QVERIFY(told > 0 && watch > told && watch - told < 250);
+}
+
+void VulkanStartDecisionTests::testEveryExitOfAStartHandsItsLineToTheLogFirst() {
+    const QByteArray choice = sourceText(CHOICE);
+    if (choice.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    QCOMPARE(choice.count("std::_Exit("), 2);
+    QCOMPARE(choice.count("syncLogBeforeExit();\n    std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);"), 2);
+    const QByteArray sync = bodyOf(choice, "void syncLogBeforeExit() {");
+    QVERIFY(sync.contains("qApp->getLogger()->sync();"));
+    QVERIFY(sync.indexOf("QCoreApplication::instance() && qApp->getLogger()") > 0);
+}
+
+void VulkanStartDecisionTests::testTheQuitIsTheRulesQuit() {
+    const QByteArray choice = sourceText(CHOICE);
+    const QByteArray shutdown = sourceText("interface/src/ApplicationShutdown.cpp");
+    if (choice.isEmpty() || shutdown.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // right after the shutdown's first line, before any step that runs events
+    const int first = shutdown.indexOf("_shutdownBegun = true;");
+    const int quit = shutdown.indexOf("graphics::startWatchQuit();");
+    const int notice = shutdown.indexOf("showClosingNotice(_window);", first);
+    QVERIFY(first > 0 && quit > first && notice > quit);
+    QCOMPARE(shutdown.count("graphics::startWatchQuit();"), 1);
+    // and it asks the rules' quit(), which runs the tick and acts on its answer: no tick and no rule (b) of its own
+    const QByteArray body = bodyOf(choice, "void graphics::startWatchQuit() {");
+    QVERIFY(!body.isEmpty());
+    QCOMPARE(body.count("startWatch.quit("), 1);
+    QVERIFY(!body.contains("quitClearsMark") && !body.contains(".tick("));
+    for (const char* never : { "untick", "exitAfterLoss", "clearStartMark(true)", "noteStartCannotGoOn", "panelStateNow(true)" }) {
+        QVERIFY2(!body.contains(never), never);
+    }
+    QCOMPARE(choice.count("quitClearsMark"), 0);
 }

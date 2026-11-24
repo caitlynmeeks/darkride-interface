@@ -69,7 +69,10 @@ void VulkanSettingTests::init() {
 
 void VulkanSettingTests::testOfferedOnThisPlatform() {
 #if defined(Q_OS_MAC) || defined(Q_OS_WIN)
-    QVERIFY(graphics::vulkanSettingOffered());
+    // offered only where the panels and menus are drawn in Vulkan. Pinned BY VALUE until a platform's lift (the
+    // lift's commit changes these two lines and adds the row for the platform not lifted): no item anywhere.
+    QVERIFY(!graphics::PANELS_DRAWN_IN_VULKAN);
+    QVERIFY(!graphics::vulkanSettingOffered());
 #else
     QVERIFY(!graphics::vulkanSettingOffered());
 #endif
@@ -122,6 +125,13 @@ void VulkanSettingTests::testTheStartNoticeIsNone() {
     const graphics::BackendStartNotice notice = graphics::backendStartNotice();
     QVERIFY(notice.kind == graphics::BackendStartNotice::Kind::None);
     QVERIFY(notice.details.isEmpty());
+    // what the start's decision sets is what the menu is answered, kind and details, until it is set again
+    graphics::setBackendStartNotice(graphics::BackendStartNotice::Kind::HungLastTime, { QStringLiteral("Step: view") });
+    QVERIFY(graphics::backendStartNotice().kind == graphics::BackendStartNotice::Kind::HungLastTime);
+    QCOMPARE(graphics::backendStartNotice().details, QStringList({ QStringLiteral("Step: view") }));
+    graphics::setBackendStartNotice(graphics::BackendStartNotice::Kind::None, QStringList());
+    QVERIFY(graphics::backendStartNotice().kind == graphics::BackendStartNotice::Kind::None);
+    QVERIFY(graphics::backendStartNotice().details.isEmpty());
 }
 
 void VulkanSettingTests::testNoticesShadersDrawnPlain() {
@@ -194,6 +204,10 @@ void VulkanSettingTests::testALossHasAReceiverOnlyWhenConnected() {
     QVERIFY(!notices.pictureLostHasReceiver());
     connect(&notices, &graphics::VulkanNotices::pictureLost, &receiver, [](const QStringList&) {});
     QVERIFY(notices.pictureLostHasReceiver());
+    // the start that cannot go on: its own signal's receiver, not the losses'
+    QVERIFY(!notices.startCannotGoOnHasReceiver());
+    connect(&notices, &graphics::VulkanNotices::startCannotGoOn, &receiver, [](const QStringList&) {});
+    QVERIFY(notices.startCannotGoOnHasReceiver());
 }
 
 // false in a new object and after either loss was noted; true only once its own note was called
@@ -251,6 +265,21 @@ void VulkanSettingTests::testTheUntickIsSavedAtOnce() {
     QVERIFY(!graphics::vulkanSettingTicked());
     const QByteArray unticked = fileBytes();
     QVERIFY2(!unticked.contains(version), unticked.constData());
+}
+
+// The untick beats a tick stored through ANOTHER handle after the app's first read (the menu's own handle, a
+// second window's): afterwards a fresh handle reads off and the file holds no tick.
+void VulkanSettingTests::testTheUntickBeatsAValueStoredThroughAnotherHandle() {
+    QVERIFY(!graphics::vulkanSettingTicked());                         // the first read: off
+    Setting::Handle<QString> another(TICK_KEY, QString());
+    another.set(BuildInfo::VERSION);                                   // stored behind the first reader's back
+    QVERIFY(graphics::vulkanSettingTicked());                          // control: the other handle's value counts
+    graphics::untickVulkanSettingAndSave();
+    QVERIFY(Setting::Handle<QString>(TICK_KEY, QString()).get().isEmpty());   // a fresh handle
+    QVERIFY(!graphics::vulkanSettingTicked());
+    QFile file(QSettings().fileName());
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(!file.readAll().contains(BuildInfo::VERSION.toUtf8()));
 }
 
 void VulkanSettingTests::testTheExitCodeAfterALoss() {

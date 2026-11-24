@@ -46,6 +46,15 @@ private slots:
     void testACleanQuitWithTheSingleShotPending();         // D24b
     void testACleanQuitAfterTheSingleShotLeftTheMark();    // D25
     void testACleanQuitWithAFailedPanelOrAnOptionStart();
+    void testTheQuitActsOnItsOwnTicksAnswer();             // the quit's tick is the 20th rise: cleared ONCE
+    void testTheQuitNeverClearsForAFailedPanelTheLimitOrAnOption();
+    void testTheQuitAfterTheWatchEnded();                  // D23, D24b, D25 through quit()
+    // the callers, read from the source (skipped when the source tree is not above the test's folder)
+    void testTheCallersReadFinishedFramesOnly();           // qa: lastFinishedFrame(), never the round count
+    void testTheCallersClearTheMarkOnlyWhereTheRulesSay(); // security: an option start's five seconds leave a mark
+    void testNothingAfterTheGateWaitsUnticksOrCloses();    // performance T3, physics (c)
+    void testEveryExitOfAStartHandsItsLineToTheLogFirst();
+    void testTheQuitIsTheRulesQuit();
 };
 
 #endif // hifi_VulkanStartDecisionTests_h

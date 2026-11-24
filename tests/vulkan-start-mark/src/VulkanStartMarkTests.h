@@ -25,9 +25,12 @@ private slots:
     void testTheReadChecksEveryField();
     void testAScriptCannotWriteTheMark_data();         // M5
     void testAScriptCannotWriteTheMark();
+    void testTheMarkKeyIsProtected_data();
+    void testTheMarkKeyIsProtected();
     void testAScriptCannotClearTheMark_data();
     void testAScriptCannotClearTheMark();
     void testTheClearIsInTheFile();                    // M6
+    void testTheUntickAndTheClearAreOneSavedWrite();   // D6's file half
     void testTheUnwaitedClearReadsEmptyAtOnce();
     void testWhetherTheWriterStillRuns();              // M9
     void testTheWriteIsQuickOnALargeSettingsFile();    // M8 (last: it leaves a large file)

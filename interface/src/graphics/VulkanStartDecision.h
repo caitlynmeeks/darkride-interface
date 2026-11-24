@@ -12,8 +12,8 @@
 //
 //  This file is the RULES ONLY, as plain functions and one small state machine. Nothing here opens a Vulkan
 //  library, reads or writes a setting, makes a timer, shows a dialog or ends the app: every outside step is handed
-//  in (a function pointer or a plain value), so each rule is tested without a window or a GPU. Nothing in the app
-//  calls it yet; the calls come with the next commit.
+//  in (a function pointer or a plain value), so each rule is tested without a window or a GPU. Its callers are in
+//  graphics/GraphicsBackendChoice.cpp.
 //
 //  Plain C++ for the app's own code on the main thread. Nothing is invokable: no slot, no property, no object of
 //  this file is ever handed to a script engine or a QML context. No object with a constructor lives at file scope.
@@ -182,7 +182,8 @@ public:
         NotBegun,
         Watching,      // the timer is alive
         Cleared,       // rule (a) was met, or the single shot cleared, for a Tick start: its mark is gone
-        PanelFailed,   // the timer is gone; planAfterPanelFailure says what follows
+        PanelFailed,   // the timer is gone; planAfterPanelFailure says what follows (read by a tick), or nothing
+                       // does (read by the single shot or by the quit's own tick): the mark is left either way
         GaveUp,        // the limit: the timer is gone, the mark left
         ShotPending,   // the arrival gate ended the timer before rule (a); one single shot is still to fire
         ShotLeft,      // the single shot fired and left the mark
@@ -212,9 +213,12 @@ public:
 
     // The single shot fired. True = clear the mark (unwaited): the number rose since the timer's last tick AND the
     // panel state is good. False = leave it; nothing else is done (after the gate nothing here may close the app).
+    // A panel state read as FAILED here ends the watch as PanelFailed: the mark stays whatever a quit reads later.
     bool shotFired(uint64_t finished, PanelState panel);
 
-    // A loss, or the app closing by another path: the timer and a pending single shot go; the mark is left.
+    // A loss, or the app closing by another path: the timer and a pending single shot go; THE MARK IS LEFT, also
+    // by the quit that follows (a watch that gave up, or whose single shot left the mark, is ended here too, so
+    // rule (b) can no longer clear for it).
     void end();
 
     // RULE (b): a clean quit asked by the person. True = clear the mark with the quit's own save. The caller runs
@@ -226,6 +230,19 @@ public:
     //   ShotPending: never (its ticks stopped at the gate and may be seconds old);
     //   anything else: nothing to clear.
     bool quitClearsMark(uint64_t finished, PanelState panel) const;
+
+    // THE QUIT, WHOLE: what the app's quit calls, once, with the number and the panel state it has just loaded.
+    // It runs the one tick() a still-watching quit owes and ACTS ON THAT TICK'S ANSWER, then asks rule (b):
+    //   the tick answered ClearMark (the quit's tick was the last rise needed): Clear, once;
+    //   the tick answered PanelFailed or GaveUp, or the Option's EndTimer: Leave (a failed panel found at the quit
+    //   gets no closing dialog: the app is closing already, and the mark stays for the next start);
+    //   otherwise quitClearsMark() decides.
+    // Whatever the answer, the watch is ended: the caller stops and deletes its timer and a pending single shot.
+    enum class QuitAnswer {
+        Leave,
+        Clear    // with the quit's own settings save: an unwaited clear, nothing else
+    };
+    QuitAnswer quit(uint64_t finished, PanelState panel);
 
     State state() const { return _state; }
     Who who() const { return _who; }

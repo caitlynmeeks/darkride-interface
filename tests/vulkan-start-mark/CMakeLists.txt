@@ -15,6 +15,8 @@ macro (setup_testcase_dependencies)
   target_sources(${TARGET_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/interface/src/graphics/VulkanStartMark.cpp"
     "${CMAKE_SOURCE_DIR}/interface/src/graphics/VulkanStartMark.h"
+    "${CMAKE_SOURCE_DIR}/interface/src/graphics/VulkanSetting.cpp"
+    "${CMAKE_SOURCE_DIR}/interface/src/graphics/VulkanSetting.h"
     "${CMAKE_SOURCE_DIR}/interface/src/scripting/SettingsScriptingInterface.cpp"
     "${CMAKE_SOURCE_DIR}/interface/src/scripting/SettingsScriptingInterface.h")
   target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/interface/src")

@@ -74,6 +74,35 @@ constexpr bool TLS_WARMUP_JOINED = false;
 #endif
 // Generous: the slow case is a cold Windows start, the system's root certificates read for the first time after a boot
 const int TLS_WARMUP_JOIN_TIMEOUT_MS = 15000;
+
+// THE JOIN, in one place, because it can be asked twice in a start: before the Vulkan probe of a start asked by the
+// Vulkan checkbox (graphics::chooseBackend's beforeProbe), and where it always was, before the Application is
+// built. The semaphore is released once, so only the FIRST call waits; a second call answers at once from what the
+// first one found (a second real wait would sit out its whole timeout and say "NOT FINISHED" falsely). Windows
+// only (TLS_WARMUP_JOINED); elsewhere nothing calls it. The main thread's alone.
+struct TlsJoin {
+    std::shared_ptr<TlsWarmup> warmup;   // set by main() when the warm-up is started
+    bool asked { false };
+    bool finished { false };             // the warm-up was over when the wait returned
+    qint64 waitMs { 0 };
+};
+TlsJoin& tlsJoin() {
+    static TlsJoin join;
+    return join;
+}
+void joinTlsWarmup() {
+    TlsJoin& join = tlsJoin();
+    if (join.asked || !join.warmup) {
+        return;
+    }
+    join.asked = true;
+    QElapsedTimer timer;
+    timer.start();
+    const int step = StartupProfiler::begin("main: join the TLS warm-up (a wait only while it still runs)");
+    join.finished = join.warmup->done.tryAcquire(1, TLS_WARMUP_JOIN_TIMEOUT_MS);
+    StartupProfiler::end(step);
+    join.waitMs = timer.elapsed();
+}
 }
 
 int main(int argc, const char* argv[]) {
@@ -160,6 +189,7 @@ int main(int argc, const char* argv[]) {
     // warm-up each waiting on a lock inside the backend, until the deadlock watchdog ended the process). Nothing
     // between here and the join uses TLS. Elsewhere a first use that comes sooner waits on the backend's own lock.
     auto tlsWarmup = std::make_shared<TlsWarmup>();
+    tlsJoin().warmup = tlsWarmup;
     QThreadPool::globalInstance()->start([tlsWarmup] {
         tlsWarmup->started = true;
         QSslConfiguration::defaultConfiguration();
@@ -173,10 +203,15 @@ int main(int argc, const char* argv[]) {
     if (singleInstance.anotherIsRunning()) {
         return EXIT_SUCCESS;
     }
-    // The graphics backend asked for, if any. With nothing asked this returns at its first test (OpenGL, as always).
-    // Asking for Vulkan only looks for a Vulkan library and a GPU and says so in the log; the client still draws
-    // with OpenGL (graphics/GraphicsBackendChoice.h). Here, so that a launch handed to a running client never probes.
-    graphics::chooseBackend(options.graphicsBackend);
+    // The graphics backend of this launch (graphics/GraphicsBackendChoice.h; the rules are VulkanStartDecision.h's).
+    // With nothing asked by the start option and nothing ticked: OpenGL, and nothing of Vulkan is touched. Here, so
+    // that a launch handed to a running client never probes. On Windows a start asked by the Vulkan checkbox joins
+    // the TLS warm-up before the Vulkan library is first opened (no other thread is inside Qt's TLS set-up while
+    // driver and overlay libraries load); every other start joins where it always did, below.
+    StartupProfiler::phase("main: graphics decision");
+    graphics::chooseBackend(options.graphicsBackend, TLS_WARMUP_JOINED ? &joinTlsWarmup : nullptr);
+    // (its own phase, so "main: graphics decision" times chooseBackend alone)
+    StartupProfiler::phase("main: graphics API, scripts path");
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     // The Mac's panels when Vulkan was chosen for the view (master plan entry 61): Qt Quick draws them with Metal into
     // shared surfaces, since the view has no OpenGL to sample a panel's texture with. The run's ONE value for that
@@ -246,12 +281,9 @@ int main(int argc, const char* argv[]) {
         qint64 tlsJoinWaitMs = 0;
         QString tlsJoinTimedOut;  // empty when the join found the warm-up finished, or there was no join
         if (TLS_WARMUP_JOINED) {
-            QElapsedTimer tlsJoinTimer;
-            tlsJoinTimer.start();
-            int tlsJoinStep = StartupProfiler::begin("main: join the TLS warm-up (a wait only while it still runs)");
-            const bool tlsWarmedUp = tlsWarmup->done.tryAcquire(1, TLS_WARMUP_JOIN_TIMEOUT_MS);
-            StartupProfiler::end(tlsJoinStep);
-            tlsJoinWaitMs = tlsJoinTimer.elapsed();
+            joinTlsWarmup();   // answers at once when a start asked by the Vulkan checkbox joined before its probe
+            const bool tlsWarmedUp = tlsJoin().finished;
+            tlsJoinWaitMs = tlsJoin().waitMs;
             // Nothing but the warm-up has used TLS yet, so a warm-up still running is slow or stuck on its own, not
             // deadlocked with this thread. The main thread goes on; its first TLS use waits on the backend's lock.
             if (!tlsWarmedUp) {

@@ -34,9 +34,11 @@
 #include <utility>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
 #include <QtCore/QEvent>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
+#include <QtCore/QTimeZone>
 #include <QtWidgets/QWidget>
 
 #include <AudioClient.h>
@@ -46,7 +48,14 @@
 
 #include "Application.h"
 #include "ClientOptions.h"
+#include "DeadlockWatchdog.h"
 #include "VulkanSetting.h"
+#include "VulkanStartDecision.h"
+#include "VulkanStartMark.h"
+#if DARKRIDE_VULKAN_SETTING && defined(Q_OS_MACOS)
+#include "ui/SystemAlertMac.h"
+#include "ui/VulkanNoticeText.h"   // the closing words (editor-ui's): the alert shows them unchanged
+#endif
 
 #include <gpu/BackendChoice.h>
 #include <gpu/BuildAhead.h>
@@ -57,6 +66,13 @@
 #include <vk/CardChoice.h>
 #include <vk/Loader.h>
 #include <gpu/vk/VKCompiledIn.h>
+#include <gpu/vk/VKLive.h>          // lastFinishedFrame: the start's watch reads it (one atomic load)
+#include <qml/PanelPictures.h>
+#include <shared/FileLogger.h>
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <shared/SharedSurfaceSource.h>
+#include <ui/OffscreenUi.h>
+#endif
 #if DARKRIDE_VULKAN_BACKEND && DARKRIDE_VULKAN_SETTING
 #include <gpu/vk/VKShader.h>   // textShaderCounts: the shaders drawn plain in place of a builder's code
 #endif
@@ -144,6 +160,28 @@ QString& startError() {
 // Main thread, start-up, each once.
 
 bool viewStarted = false;
+
+// THE START'S DECISION AND ITS WATCH: the state (its code is further down, "THE START'S DECISION AND ITS WATCH").
+namespace sd = graphics::startdecision;
+
+// WHO asked for Vulkan in this launch (the Vulkan checkbox or the start option). Written in chooseBackend, before
+// the Application exists; put back to Nobody wherever the launch gives Vulkan up and goes on with OpenGL.
+sd::Who startWho = sd::Who::Nobody;
+
+// The watch's memory (plain members, no constructor) and its two timers.
+//  startWatchTimer: four ticks a second from the view's start until the FIRST of: the rule met, a failed panel of
+//   the 2D layer, the 120 s limit, the arrival gate, a loss, the quit. A tick is loads only (startWatchTick).
+//  startWatchShot: THE ONE MAIN-THREAD TIMER OF THIS WORK THAT CAN FIRE WHILE A WORLD IS PRESENTED: once in a run,
+//   at most, within five seconds of the first arrival, and only for a start asked by the checkbox (an Option start
+//   has no mark and gets none: no kit, ride or walled test client ever has one alive). Its firing is two loads and
+//   at most the UNWAITED clear of the mark: no waited save, no untick, no dialog, no close.
+sd::StartWatch startWatch;
+QTimer* startWatchTimer = nullptr;
+QTimer* startWatchShot = nullptr;
+
+// The closing dialog of this run was really sent for a start asked by the checkbox: the mark is cleared when its
+// button ends the app (exitAfterLoss), never before. Close-at-once paths leave the mark for the next start.
+bool clearMarkWhenTheDialogCloses = false;
 
 // ---- A LOST PICTURE (gpu/BackendChoice.h, viewLost; VulkanDisplayPlugin.h) ----
 
@@ -245,7 +283,10 @@ void closeAtOnce(const char* why) {
 // the app.
 void afterTheUntick(const gpu::ViewLoss& loss);
 
+void endStartWatchAtALoss();
+
 void viewLostOnMain(const gpu::ViewLoss& loss) {
+    endStartWatchAtALoss();   // the watch's timers go and the mark is left; nothing else
 #if DARKRIDE_VULKAN_SETTING
     graphics::untickVulkanSettingAndSave();
 #endif
@@ -295,6 +336,9 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
         }
     }
     const QStringList details = graphics::lossDetails(QString::fromLatin1(loss.place), loss.result, probedCard(), probedDriver());
+    // the closing dialog is really sent from here on: a start asked by the checkbox has its mark cleared when the
+    // dialog's button ends the app (the untick is on disk since viewLostOnMain, and the loss is said in this launch)
+    clearMarkWhenTheDialogCloses = (startWho == sd::Who::Tick);
     if (gpuKind) {
         notices->noteGpuLost(details);
     } else {
@@ -314,35 +358,322 @@ void viewLost(const gpu::ViewLoss& loss) {
     QMetaObject::invokeMethod(app, [copy] { viewLostOnMain(copy); }, Qt::QueuedConnection);
 }
 
+// ---- THE START'S DECISION AND ITS WATCH --------------------------------------------------------------------------
+// The rules are graphics/VulkanStartDecision.h's (plain functions, unit-tested alone); the record is
+// graphics/VulkanStartMark.h's. Here are their callers and the outside steps they are handed: the settings, the
+// probe, one main-thread timer, the Mac's system alert, the exits. Everything below is the main thread's alone.
+// (the decision's and the watch's state is declared near the top of this namespace: the loss's code reads it)
+
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// The 2D layer's producer of shared pictures, taken ONCE (as soon as the 2D layer's surface has one) and held for
+// the watch's own use; dropped when the watch's last timer goes. Made at the first call, never at launch. The drop
+// is a count's drop only, on the main thread: the 2D layer's surface holds its own pointer until the shutdown, so
+// the producer is never let go here.
+std::shared_ptr<SharedSurfaceSource>& startWatchSource() {
+    static std::shared_ptr<SharedSurfaceSource> source;
+    return source;
+}
+#endif
+
+// THE 2D LAYER'S PANEL STATE, for the watch. Where this run's panels are not drawn in the view's own way (every
+// run but the Mac's with Vulkan chosen) there is no such state to ask: Good. Otherwise: the producer's own answer,
+// MetalSurfacePool::startState: one acquire load of an atomic (a second, relaxed, only when it has failed); no
+// lock. mayLookUp: until the producer's pointer is held, a TIMER tick may ask the 2D layer's surface for it (a
+// DependencyManager look-up and one call, main thread; a few ticks during start-up, before the desktop exists);
+// the single shot and the quit never look up: with no pointer held they read NotKnown.
+sd::PanelState panelStateNow(bool mayLookUp) {
+    if (!hifi::qml::panelsOnMetal()) {
+        return sd::PanelState::Good;
+    }
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    std::shared_ptr<SharedSurfaceSource>& source = startWatchSource();
+    if (!source && mayLookUp) {
+        if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
+            source = offscreenUi->sharedSurfaceSource();
+        }
+    }
+    if (source) {
+        int failedWidth = 0;
+        int failedHeight = 0;
+        switch (source->startState(failedWidth, failedHeight)) {
+            case SharedSurfaceSource::Start::Starting:
+                return sd::PanelState::NotKnown;
+            case SharedSurfaceSource::Start::Failed:
+                return sd::PanelState::Failed;
+            case SharedSurfaceSource::Start::Started:
+                return sd::PanelState::Good;
+        }
+    }
+#else
+    Q_UNUSED(mayLookUp);
+#endif
+    return sd::PanelState::NotKnown;
+}
+
+// Both timers stopped and gone, both pointers null, the producer's pointer dropped. Safe from inside a timer's own
+// slot (deleteLater) and with nothing started.
+void endStartWatchTimers() {
+    if (startWatchTimer) {
+        startWatchTimer->stop();
+        startWatchTimer->deleteLater();
+        startWatchTimer = nullptr;
+    }
+    if (startWatchShot) {
+        startWatchShot->stop();
+        startWatchShot->deleteLater();
+        startWatchShot = nullptr;
+    }
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    startWatchSource().reset();
+#endif
+}
+
+// The untick and the mark's clear in ONE saved write: the mark is stored empty (not saved), then the untick stores
+// the tick empty and has the settings written now, and waits.
+void untickAndClearMarkSaved() {
+    graphics::clearStartMark(false);
+    graphics::untickVulkanSettingAndSave();
+}
+
+// The outside steps of sd::decideStart and sd::runEarlySteps.
+bool tickedForThisVersion() {
+    return graphics::vulkanSettingTicked();
+}
+
+bool writeMarkStep(graphics::StartStage stage) {
+    return graphics::writeStartMark(stage);
+}
+
+// What the probe found, kept for chooseBackend's lines; and whether it ran at all.
+vkutil::ProbeResult& probeFound() {
+    static vkutil::ProbeResult found;
+    return found;
+}
+bool probeRan = false;
+QString& probeTook() {
+    static QString took;
+    return took;
+}
+// Windows, a start asked by the checkbox: the TLS warm-up is joined before the probe (main.cpp hands the function in)
+void (*beforeProbeStep)() = nullptr;
+
+// THE PROBE: the first call into a Vulkan library of the process. For a start asked by the checkbox the mark is on
+// disk by now (sd::runEarlySteps calls the mark's writer first and never comes here when it failed).
+sd::ProbeAnswer probeStep() {
+    if (startWho == sd::Who::Tick && beforeProbeStep) {
+        beforeProbeStep();
+    }
+    QElapsedTimer timer;
+    timer.start();
+    probeFound() = vkutil::probeVulkan("Darkride");
+    probeTook() = QString::number(timer.nsecsElapsed() / 1.0e6, 'f', 1);
+    probeRan = true;
+    const vkutil::ProbeResult& found = probeFound();
+    sd::ProbeAnswer answer;
+    answer.usable = found.library && found.instance && !found.gpuName.empty();
+    answer.panelsCanBeDrawn = found.panelsExtension;
+    return answer;
+}
+
+// The found mark's fields as the notice's details: each was checked at the read (VulkanStartMark.h), so these are
+// plain words and numbers of our own, three lines.
+QStringList markDetails(const graphics::StartMark& mark) {
+    QStringList details;
+    details << QStringLiteral("Step: ") + mark.stage;
+    details << QStringLiteral("Version: ") + mark.version;
+    details << QStringLiteral("Time: ") + (mark.time > 0
+        ? QDateTime::fromSecsSinceEpoch(mark.time, QTimeZone::UTC).toString(QStringLiteral("yyyy-MM-dd HH:mm")) + QStringLiteral(" UTC")
+        : QStringLiteral("unknown"));
+    return details;
+}
+
+// Before every std::_Exit of a start: _Exit runs nothing, and the log file's writer only queues a line to its own
+// thread (FileLogger::addMessage), so the line just written is handed to the file here. Nothing where the
+// application object or its logger does not exist yet.
+void syncLogBeforeExit() {
+    if (QCoreApplication::instance() && qApp->getLogger()) {
+        qApp->getLogger()->sync();
+    }
+    fflush(stdout);
+    fflush(stderr);
+}
+
 // A START WHOSE DEVICE STOPPED ANSWERING (vkdisplay::startDeviceStoppedAnswering): the start has taken nothing down,
 // so the launch cannot go on to OpenGL on the same window. THIS LAUNCH ENDS HERE, as a start that met a lost device
-// always did, now with the setting unticked and saved first (a build with the setting), so the next launch uses its
-// usual graphics. One fixed line, to the log and, flushed, to the terminal.
+// always did. A start asked by the checkbox is unticked and saved first, so the next launch uses its usual
+// graphics; THE MARK IS LEFT, so that launch says what happened. A start asked by the option stores nothing. One
+// fixed line, to the log and, flushed, to the terminal.
 [[noreturn]] void endLaunchAfterFailedStart() {
-#if DARKRIDE_VULKAN_SETTING
-    graphics::untickVulkanSettingAndSave();
-#endif
+    const sd::ViewFailurePlan plan = sd::planAfterViewFailure(startWho, sd::ViewFailure::DeviceStoppedAnswering,
+                                                              hifi::qml::panelsOnMetal(), !unattendedStart);
+    if (plan.untickAndSave) {
+        graphics::untickVulkanSettingAndSave();
+    }
     static const char* const LINE = "Graphics backend: Vulkan could not start and its graphics device stopped answering; "
                                     "this launch ends here, and the next one uses the usual graphics (OpenGL)";
     qCritical().noquote().nospace() << LINE << " (exit code " << graphics::EXIT_CODE_AFTER_LOSS << ")";
     fprintf(stderr, "%s (exit code %d)\n", LINE, graphics::EXIT_CODE_AFTER_LOSS);
-    fflush(stdout);
-    fflush(stderr);
+    syncLogBeforeExit();
     std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);
+}
+
+// THE VIEW COULD NOT START, CLEANLY (nothing left behind), or its display plug-ins were asked for too soon (the
+// backstop below). By sd::planAfterViewFailure:
+//  - this launch's panels still on OpenGL (Windows): the launch goes on with OpenGL. A start asked by the checkbox
+//    is unticked and its mark cleared in one saved write, and the notice is CouldNotStart. Returns.
+//  - the panels are Metal's already (the Mac): there is no OpenGL to go back to, so THE LAUNCH ENDS HERE, for the
+//    option too (never an OpenGL view over Metal panels). Asked by the checkbox: untick + save; with a person
+//    there the system's own alert (ui/SystemAlertMac.h; the watchdog paused around it; nothing of ours runs while
+//    it waits); only if its button was pressed is the mark cleared (saved). Otherwise the mark is left and the
+//    next start says it. Does not return.
+// markNotSaved: the failure is that the mark for the view's stage could not be put on disk (the view was not
+// tried). Nothing of Vulkan's failed: no untick where the launch goes on (the notice is SettingsNotSaved); where
+// it must end, no alert (its words say the setting is off) and the older mark, if the disk kept it, is left.
+void afterViewCouldNotStart(bool markNotSaved) {
+    const sd::ViewFailurePlan plan = sd::planAfterViewFailure(startWho, sd::ViewFailure::Clean, hifi::qml::panelsOnMetal(),
+                                                              !unattendedStart);
+    if (!plan.endLaunch) {
+        if (markNotSaved) {
+            graphics::setBackendStartNotice(graphics::BackendStartNotice::Kind::SettingsNotSaved, QStringList());
+        } else {
+            if (plan.untickAndSave) {
+                if (plan.clearMarkInThatSave) {
+                    graphics::clearStartMark(false);
+                }
+                graphics::untickVulkanSettingAndSave();
+            }
+            if (plan.notice != graphics::BackendStartNotice::Kind::None) {
+                QStringList details = graphics::lossDetails(QStringLiteral("the view's start"), 0, probedCard(), probedDriver());
+                details.removeAt(1);   // no result number belongs to a start that failed cleanly
+                graphics::setBackendStartNotice(plan.notice, details);
+            }
+        }
+        startWho = sd::Who::Nobody;
+        return;
+    }
+    if (plan.untickAndSave) {
+        graphics::untickVulkanSettingAndSave();
+    }
+    bool shown = false;
+#if DARKRIDE_VULKAN_SETTING && defined(Q_OS_MACOS)
+    if (plan.showSystemAlert && !markNotSaved) {
+        const vulkannotice::Dialog words = vulkannotice::startCannotGoOnDialog();
+        static const int ALERT_SECONDS = 120;
+        DeadlockWatchdogThread::withPause([&] {
+            shown = systemalert::mac::showClosingAlert(words.title, words.body, words.button, ALERT_SECONDS);
+        });
+    }
+#endif
+    if (shown) {
+        graphics::clearStartMark(true);   // said to a person in this launch, the untick on disk: the next start is silent
+    }
+    static const char* const LINE = "Graphics backend: Vulkan could not start for the view and this launch's panels and "
+                                    "menus cannot be drawn without it; this launch ends here";
+    const QString why = startError().isEmpty() ? QString() : QStringLiteral(" (%1)").arg(startError());
+    qCritical().noquote().nospace() << LINE << why << " (exit code " << graphics::EXIT_CODE_AFTER_LOSS << ")";
+    fprintf(stderr, "%s (exit code %d)\n", LINE, graphics::EXIT_CODE_AFTER_LOSS);
+    syncLogBeforeExit();
+    std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);
+}
+
+// THE 2D LAYER'S OWN PANEL COULD NOT START (a tick of the watch read it; the timer is gone by now and no world is
+// presented yet). By sd::planAfterPanelFailure. A start asked by the checkbox is unticked and saved. The closing
+// dialog is asked only with a person there, before any world was asked for and before the microphone started, and
+// with something connected to show it; these are read here, from the app's own state, never from anything a
+// script or a world can set:
+//  - a world asked for: DomainSession::startingLocationChosen() (set before the start's first address is asked);
+//  - the microphone started: the audio client exists. Its thread is started before the view (ApplicationStartup.cpp,
+//    audioIO->startThread()) and nothing on this thread can say when its input opened, so an audio client that
+//    exists COUNTS AS STARTED: in the app as it is, this path therefore always closes at once.
+//    (So the first fact cannot decide anything today. If the second one is ever relaxed, the first is NOT enough
+//    as it stands: a link handed over by a second launch, DomainSession::goToHandedOffUrl, or a dropped Snap,
+//    Application::acceptSnapshot, can ask for a world before a starting location is chosen.)
+// Everything else, and every start asked by the option: one line, the app closes with EXIT_CODE_AFTER_LOSS, the
+// mark is left and the next start says it. No vehicle is told anything: no world has been presented to drive in.
+void afterPanelCouldNotStart() {
+    graphics::VulkanNotices* const notices = graphics::vulkanNotices();
+    const bool worldAskedFor = qApp->getDomainSession().startingLocationChosen();
+    const bool microphoneStarted = DependencyManager::isSet<AudioClient>();
+    const sd::PanelFailurePlan plan = sd::planAfterPanelFailure(startWho, !unattendedStart, worldAskedFor, microphoneStarted,
+                                                                notices->startCannotGoOnHasReceiver());
+    if (plan.untickAndSave) {
+        graphics::untickVulkanSettingAndSave();
+    }
+    if (plan.askClosingDialog) {
+        clearMarkWhenTheDialogCloses = true;
+        notices->noteStartCannotGoOn(graphics::lossDetails(QStringLiteral("the panels' and menus' start"), 0, probedCard(), probedDriver()));
+        return;
+    }
+    static const char* const LINE = "Graphics backend: Vulkan's panels and menus could not start; Darkride closes now";
+    qCritical().noquote().nospace() << LINE << " (exit code " << graphics::EXIT_CODE_AFTER_LOSS << ")";
+    fprintf(stderr, "%s (exit code %d)\n", LINE, graphics::EXIT_CODE_AFTER_LOSS);
+    fflush(stderr);
+    graphics::exitAfterLoss();
+}
+
+// ONE TICK OF THE WATCH (four a second, the main thread): one acquire load of the last finished frame (the
+// number of the newest frame drawn, handed over AND finished on the GPU; never the present loop's round count),
+// the panel state's load, and the rules' compares. Nothing else unless the answer ends the timer.
+void startWatchTick() {
+    const sd::StartWatch::TickAnswer answer = startWatch.tick(gpu::vk::lastFinishedFrame(), panelStateNow(true));
+    switch (answer) {
+        case sd::StartWatch::TickAnswer::GoOn:
+            return;
+        case sd::StartWatch::TickAnswer::ClearMark:
+            endStartWatchTimers();
+            graphics::clearStartMark(false);   // unwaited: the settings' usual writer has it within seconds
+            qInfo().noquote() << "Graphics backend: Vulkan start: frames are being shown; the start mark is cleared";
+            return;
+        case sd::StartWatch::TickAnswer::EndTimer:
+            endStartWatchTimers();
+            return;
+        case sd::StartWatch::TickAnswer::GaveUp:
+            endStartWatchTimers();
+            qWarning().noquote() << "Graphics backend: Vulkan start: the limit passed without steady frames and started panels; the start's watch ends";
+            return;
+        case sd::StartWatch::TickAnswer::PanelFailed:
+            endStartWatchTimers();
+            afterPanelCouldNotStart();
+            return;
+    }
+}
+
+// The view has started: the watch begins, for the checkbox and for the option (an option start has no mark; its
+// watch runs for the 2D layer's answer alone and never touches a mark).
+void beginStartWatch() {
+    startWatch.begin(startWho, gpu::vk::lastFinishedFrame());
+    startWatchTimer = new QTimer();
+    startWatchTimer->setInterval(1000 / sd::StartWatch::TICKS_A_SECOND);
+    QObject::connect(startWatchTimer, &QTimer::timeout, startWatchTimer, [] { startWatchTick(); });
+    startWatchTimer->start();
 }
 
 // startBackend: the Vulkan view's start and nothing else (VulkanDisplayPlugin.h, "THE START"). On success, and only
 // then, the record's answers that differ from OpenGL's are set: once, before the graphics engine starts.
 bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {
+    const bool ticked = (startWho == sd::Who::Tick);
+    // the mark says "view" on disk before the view's start is tried; not on disk = the view is not tried
+    if (ticked && !graphics::writeStartMark(graphics::StartStage::View)) {
+        startError() = QStringLiteral("the start mark could not be saved before the view's start");
+        afterViewCouldNotStart(true);   // returns only where the launch can go on with OpenGL
+        return false;
+    }
     std::string error;
     if (!vkdisplay::startView(viewWindow, hooks, error)) {
         if (vkdisplay::startDeviceStoppedAnswering()) {
             endLaunchAfterFailedStart();
         }
         startError() = QString::fromStdString(error);
+        afterViewCouldNotStart(false);   // returns only where the launch can go on with OpenGL
         return false;   // nothing left behind; the caller empties the record and calls backendCouldNotStart
     }
     viewStarted = true;
+    // the mark says "frame" from here until the watch clears it. A write that fails here is said and the start
+    // goes on: the view is up, and the mark of the stage before is what the disk still holds.
+    if (ticked && !graphics::writeStartMark(graphics::StartStage::Frame)) {
+        qWarning().noquote() << "Graphics backend: Vulkan start: the start mark could not be saved after the view's start";
+    }
+    beginStartWatch();
     gpu::BackendChoice& choice = gpu::backendChoice();
     choice.buildsTextShaders = false;      // no shader is built from text at run time on Vulkan at this step
     choice.secondCameraPictures = false;   // its display path cannot read the second camera's picture back
@@ -363,6 +694,8 @@ bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {
 // the view on OpenGL.
 DisplayPluginList makeVulkanDisplayPlugins() {
     if (!viewStarted) {
+        startError() = QStringLiteral("its display plug-ins were asked for before the view's start");
+        afterViewCouldNotStart(false);   // returns only where the launch can go on with OpenGL
         gpu::BackendChoice& choice = gpu::backendChoice();
         const gpu::BackendChoice given = std::move(choice);   // holds this call's own slot until the return
         choice = gpu::BackendChoice();
@@ -378,6 +711,12 @@ DisplayPluginList makeVulkanDisplayPlugins() {
     return plugins;
 }
 
+// A loss, on the main thread: the watch is over, its timers go, and the mark is left as it is.
+void endStartWatchAtALoss() {
+    startWatch.end();
+    endStartWatchTimers();
+}
+
 #endif
 
 }   // namespace
@@ -390,6 +729,12 @@ void graphics::exitAfterLoss() {
     // (VulkanSetting.h is not read in this shape: this file's unit test builds it without the setting's switch)
     QCoreApplication::exit(44);
 #else
+    if (clearMarkWhenTheDialogCloses) {
+        // the closing dialog was sent and its button ends the app now: the start mark goes with the quit's own
+        // save (unwaited here). A close at once never sets this.
+        clearMarkWhenTheDialogCloses = false;
+        graphics::clearStartMark(false);
+    }
     QCoreApplication::exit(graphics::EXIT_CODE_AFTER_LOSS);
     static bool asking = false;   // main thread only; one timer however many callers
     if (asking) {
@@ -677,12 +1022,14 @@ void graphics::backendCouldNotStart() {
     qWarning().noquote() << choiceLine();
 }
 
-void graphics::chooseBackend(const QString& asked) {
+void graphics::chooseBackend(const QString& asked, void (*beforeProbe)()) {
     // said at every start of a build that can run Vulkan, whatever is asked (the web helpers inherit the app's
     // environment either way); ApplicationStartup says them again once the log file exists
     for (const QString& note : graphics::startUpNotes()) {
         qInfo().noquote() << note;
     }
+#if !DARKRIDE_VULKAN_BACKEND
+    (void)beforeProbe;
     if (asked.isEmpty()) {
         return;   // nothing asked: OpenGL, and nothing of Vulkan is touched
     }
@@ -694,8 +1041,6 @@ void graphics::chooseBackend(const QString& asked) {
         qInfo().noquote() << choiceLine();
         return;
     }
-
-#if !DARKRIDE_VULKAN_BACKEND
     // Vulkan asked of a build that cannot run it: refused here, the one place the asking is read (the start option
     // and the DARKRIDE_GRAPHICS_BACKEND variable both arrive as "asked"). One fixed sentence, to the terminal and
     // the log, never a dialog; no Vulkan library is looked for.
@@ -705,23 +1050,75 @@ void graphics::chooseBackend(const QString& asked) {
     qInfo().noquote() << REFUSAL;
     qInfo().noquote() << choiceLine();
 #else
-    // Vulkan asked: is there a Vulkan library, and which GPU would it be. No device is created and no window is
-    // touched here; the instance is destroyed again inside the probe. Found, the record is filled (the one place),
-    // and the view's start (Application::initializeGL) tries Vulkan first; that start failing, or the backstop
-    // above, puts the launch back on OpenGL.
-    // A card asked for by name (--graphics-card, the command line only): handed to the Vulkan library before the
-    // probe, so the probe and the view's device read the same text. A text that is not 1 to 64 plain characters is
-    // not guessed at: no Vulkan in this run.
+    // THE DECISION (graphics/VulkanStartDecision.h, decideStart: the whole table is there). What is handed in:
+    //  - asked: the start option's text. Its only two sources are the command line and the
+    //    DARKRIDE_GRAPHICS_BACKEND variable (ClientOptions.cpp, options.graphicsBackend): no link, no message from a
+    //    second launch and no file association carries it.
+    //  - a launch that ends before a view (--protocolVersion <file>) reads and stores nothing, whatever is ticked.
+    //  - the Vulkan checkbox and the start mark are read ONLY with nothing asked, in a build with the setting, on a
+    //    platform whose panels and menus are drawn in Vulkan (VulkanSetting.h, PANELS_DRAWN_IN_VULKAN).
+    sd::Inputs inputs;
+    inputs.asked = sd::readAsked(asked);
+    inputs.launchMakesAView = ClientOptions::get().protocolVersionFile.isEmpty();
+    inputs.buildCanRunVulkan = true;
+    inputs.panelsDrawnInVulkan = DARKRIDE_VULKAN_SETTING && graphics::PANELS_DRAWN_IN_VULKAN;
+    inputs.tickedForThisVersion = &tickedForThisVersion;
+    inputs.readMark = &graphics::readStartMark;
+    inputs.markWriterStillRuns = &graphics::markWriterStillRuns;
+    const sd::Decision decision = sd::decideStart(inputs);
+    if (decision.optionNotKnown) {
+        choiceLine() = QStringLiteral("Graphics backend: OpenGL (the backend asked for is not one this client knows: opengl or vulkan)");
+        qInfo().noquote() << choiceLine();
+        return;
+    }
+    if (decision.store == sd::Store::UntickAndClearMark) {
+        // the last start with Vulkan left its mark: it never got as far as steady frames. One saved write, then
+        // the notice; this launch and the next draw with OpenGL.
+        untickAndClearMarkSaved();
+        graphics::setBackendStartNotice(decision.notice, markDetails(decision.mark));
+        qWarning().noquote().nospace() << "Graphics choice: the last start with Vulkan did not finish (step " << decision.mark.stage
+                                       << "); the Vulkan setting is now off and this start uses OpenGL";
+        return;
+    }
+    if (decision.path != sd::Path::TryVulkan) {
+        return;   // OpenGL, and nothing of Vulkan is touched
+    }
+    startWho = decision.who;
+
+    // Is there a Vulkan library, and which GPU would it be. No device is created and no window is touched here;
+    // the instance is destroyed again inside the probe. Found, the record is filled (the one place), and the
+    // view's start (Application::initializeGL) tries Vulkan first.
+    // A card asked for by name (--graphics-card, the command line only): handed to the Vulkan library's side
+    // before the probe (a stored text; no library is opened by it), so the probe and the view's device read the
+    // same text. A text that is not 1 to 64 plain characters is not guessed at: no Vulkan in this run, and nothing
+    // is stored or said for the checkbox (no mark was written).
     const QString cardAsked = ClientOptions::get().graphicsCard;
     if (!cardAsked.isEmpty() && !vkutil::setAskedCard(cardAsked.toUtf8().toStdString())) {
         choiceLine() = graphics::lines::cardTextRefused();
         qInfo().noquote() << choiceLine();
+        startWho = sd::Who::Nobody;
         return;
     }
-    QElapsedTimer timer;
-    timer.start();
-    const vkutil::ProbeResult found = vkutil::probeVulkan("Darkride");
-    const QString took = QString::number(timer.nsecsElapsed() / 1.0e6, 'f', 1);
+    // THE ORDERED STEPS BEFORE THE VIEW (sd::runEarlySteps): for the checkbox the mark is written to disk FIRST
+    // and the probe is never called without it; then the probe, the first call into a Vulkan library.
+    beforeProbeStep = beforeProbe;
+    sd::EarlySteps steps;
+    steps.writeMark = &writeMarkStep;
+    steps.probe = &probeStep;
+    steps.untickAndClearMarkSaved = &untickAndClearMarkSaved;
+    const sd::EarlyResult early = sd::runEarlySteps(startWho, steps);
+    if (early.notice != graphics::BackendStartNotice::Kind::None) {
+        graphics::setBackendStartNotice(early.notice, QStringList());
+    }
+    if (!probeRan) {
+        // the mark could not be put on disk: Vulkan was not touched, the checkbox is as the person left it
+        choiceLine() = QStringLiteral("Graphics backend: Vulkan asked, the settings could not be saved before it was tried; OpenGL");
+        qWarning().noquote() << choiceLine();
+        startWho = sd::Who::Nobody;
+        return;
+    }
+    const vkutil::ProbeResult& found = probeFound();
+    const QString took = probeTook();
 
     QString line;
     if (!found.library) {
@@ -735,6 +1132,11 @@ void graphics::chooseBackend(const QString& asked) {
         if (!found.instance || found.gpuName.empty()) {
             line = QStringLiteral("Graphics backend: Vulkan asked, a Vulkan library and no usable GPU (%1), layers %2, probe %3 ms; OpenGL")
                 .arg(QString::fromStdString(found.error), layerNames, took);
+        } else if (!early.vulkanChosen) {
+            // the Mac: the picked GPU does not offer what the panels and menus need; said before Qt Quick's
+            // graphics are named (main.cpp), so this launch carries on whole, on OpenGL
+            line = QStringLiteral("Graphics backend: Vulkan asked, %1 does not offer what the panels and menus need (VK_EXT_metal_objects), layers %2, probe %3 ms; OpenGL")
+                .arg(QString::fromStdString(found.gpuName), layerNames, took);
         } else {
             // naming the backend here is also what keeps it in the app where our libraries are static (VKCompiledIn.h)
             // NOT a "Graphics backend:" line (GraphicsBackendChoice.h): the choice, said once; the view's start writes
@@ -759,7 +1161,65 @@ void graphics::chooseBackend(const QString& asked) {
             unattendedStart = !ClientOptions::get().testScript.isEmpty();
         }
     }
+    if (!early.vulkanChosen) {
+        startWho = sd::Who::Nobody;   // this launch draws with OpenGL: nothing later acts for the checkbox or the option
+    }
     choiceLine() = line;
     qInfo().noquote() << line;
+#endif
+}
+
+// THE ARRIVAL GATE (a world is presented), the first one of a run: the watch's timer is stopped and deleted here,
+// whatever its count. For a start asked by the checkbox whose five seconds are not over, ONE single shot takes its
+// place (the header; startWatchShot above) and the delay asked is said once, so a ride's read can name the one
+// frame it lands in. With OpenGL, at every later arrival, and with false: one pointer test.
+void graphics::startWatchWorldPresented(bool presented) {
+#if !DARKRIDE_VULKAN_BACKEND
+    (void)presented;
+#else
+    if (!presented || !startWatchTimer) {
+        return;
+    }
+    const int shotMs = startWatch.gate();
+    if (startWatchTimer) {
+        startWatchTimer->stop();
+        delete startWatchTimer;
+        startWatchTimer = nullptr;
+    }
+    if (shotMs < 0) {
+        endStartWatchTimers();   // nothing is left alive: the producer's pointer goes too
+        return;
+    }
+    qInfo().noquote().nospace() << "Graphics backend: Vulkan start: the watch ends at the arrival; one check of the start mark in "
+                                << shotMs << " ms";
+    startWatchShot = new QTimer();
+    startWatchShot->setSingleShot(true);
+    QObject::connect(startWatchShot, &QTimer::timeout, startWatchShot, [] {
+        // two loads, the rules' compares, and at most the unwaited clear; then this timer is gone for good
+        const bool clear = startWatch.shotFired(gpu::vk::lastFinishedFrame(), panelStateNow(false));
+        endStartWatchTimers();
+        if (clear) {
+            graphics::clearStartMark(false);
+        }
+    });
+    startWatchShot->start(shotMs);
+#endif
+}
+
+// A CLEAN QUIT (Application::onAboutToQuit, right after the shutdown's first line). The rules' quit() runs the one
+// tick a still-watching quit owes, acts on that tick's answer and applies rule (b): the mark is cleared only when
+// frames were finishing recently, 20 or more in the run, and the panel state has not failed; never for a start
+// asked by the option; never with the single shot pending. The clear is unwaited: the quit's own save of the
+// settings writes it (Setting::cleanupSettingsSaveThread's saveAll). One load, no dialog, no close, no wait.
+void graphics::startWatchQuit() {
+#if DARKRIDE_VULKAN_BACKEND
+    if (startWatch.state() == sd::StartWatch::State::NotBegun) {
+        return;   // OpenGL, or a view that never started
+    }
+    const sd::StartWatch::QuitAnswer answer = startWatch.quit(gpu::vk::lastFinishedFrame(), panelStateNow(false));
+    endStartWatchTimers();
+    if (answer == sd::StartWatch::QuitAnswer::Clear) {
+        graphics::clearStartMark(false);
+    }
 #endif
 }

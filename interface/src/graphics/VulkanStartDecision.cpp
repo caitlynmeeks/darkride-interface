@@ -201,6 +201,12 @@ bool StartWatch::shotFired(uint64_t finished, PanelState panel) {
     if (_state != State::ShotPending) {
         return false;
     }
+    if (panel == PanelState::Failed) {
+        // The mark is left FOR GOOD: no clean quit later may clear it (the caller holds no panel state to ask by
+        // then). Nothing else is done here: after the gate nothing of this work may close the app.
+        _state = State::PanelFailed;
+        return false;
+    }
     if (finished > _last && panel == PanelState::Good) {
         _state = State::Cleared;
         return true;
@@ -211,7 +217,9 @@ bool StartWatch::shotFired(uint64_t finished, PanelState panel) {
 }
 
 void StartWatch::end() {
-    if (_state == State::Watching || _state == State::ShotPending) {
+    // from every state that could still clear a mark later: a watch that gave up or whose single shot left the
+    // mark would otherwise let the quit that follows a loss clear it
+    if (_state == State::Watching || _state == State::ShotPending || _state == State::GaveUp || _state == State::ShotLeft) {
         _state = State::Ended;
     }
 }
@@ -237,4 +245,30 @@ bool StartWatch::quitClearsMark(uint64_t finished, PanelState panel) const {
             return false;
     }
     return false;
+}
+
+StartWatch::QuitAnswer StartWatch::quit(uint64_t finished, PanelState panel) {
+    QuitAnswer answer = QuitAnswer::Leave;
+    if (_state == State::Watching) {
+        switch (tick(finished, panel)) {
+            case TickAnswer::ClearMark:
+                answer = QuitAnswer::Clear;   // _state is Cleared: nothing below clears a second time
+                break;
+            case TickAnswer::GoOn:
+                answer = quitClearsMark(finished, panel) ? QuitAnswer::Clear : QuitAnswer::Leave;
+                break;
+            case TickAnswer::EndTimer:
+            case TickAnswer::PanelFailed:
+            case TickAnswer::GaveUp:
+                break;   // Leave. (GaveUp at this very tick: nothing has finished since the number it holds.)
+        }
+    } else if (quitClearsMark(finished, panel)) {
+        answer = QuitAnswer::Clear;
+    }
+    if (answer == QuitAnswer::Clear) {
+        _state = State::Cleared;
+    } else if (_state == State::Watching || _state == State::ShotPending) {
+        _state = State::Ended;   // the timer and a pending single shot are gone; the other states say what they found
+    }
+    return answer;
 }

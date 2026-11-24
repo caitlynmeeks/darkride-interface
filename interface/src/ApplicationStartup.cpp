@@ -709,6 +709,8 @@ void Application::connectServices() {
         }
         // and the pipeline build-ahead list, false as well as true (with OpenGL: one pointer read)
         graphics::buildAheadWorldPresented(physicsEnabled);
+        // and the Vulkan start's watch: its timer ends at the first arrival (with OpenGL, and later: one pointer test)
+        graphics::startWatchWorldPresented(physicsEnabled);
     });
     connect(&domainHandler, &DomainHandler::connectedToDomain, &_display, &Display::updateWindowTitle);
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [] { StartupProfiler::instant("connected to a domain"); });

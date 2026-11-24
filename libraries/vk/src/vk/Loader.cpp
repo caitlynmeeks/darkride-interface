@@ -33,6 +33,7 @@
 #error "DARKRIDE_VULKAN_SDK_LOADER is defined as 0 or 1 by libraries/vk/CMakeLists.txt"
 #endif
 
+#include <cstring>
 #include <mutex>
 
 namespace vkutil {
@@ -166,6 +167,21 @@ ProbeResult probeVulkan(const char* applicationName) {
         result.driverVersion = std::to_string(properties.driverVersion) + ", Vulkan "
             + std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(properties.apiVersion))
             + "." + std::to_string(VK_VERSION_PATCH(properties.apiVersion));
+#if defined(__APPLE__)
+        // the panels' extension, on the picked card (a list that cannot be read is "not offered")
+        result.panelsExtension = false;
+        uint32_t extensionCount = 0;
+        if (vkEnumerateDeviceExtensionProperties(devices[picked], nullptr, &extensionCount, nullptr) == VK_SUCCESS && extensionCount > 0) {
+            std::vector<VkExtensionProperties> extensions(extensionCount);
+            if (vkEnumerateDeviceExtensionProperties(devices[picked], nullptr, &extensionCount, extensions.data()) == VK_SUCCESS) {
+                for (uint32_t i = 0; i < extensionCount; ++i) {
+                    if (strcmp(extensions[i].extensionName, "VK_EXT_metal_objects") == 0) {
+                        result.panelsExtension = true;
+                    }
+                }
+            }
+        }
+#endif
     } else if (cards.empty()) {
         result.error = "the Vulkan library lists no GPU";
     } else {
