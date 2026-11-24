@@ -600,6 +600,59 @@ void ProceduralBuiltTextTests::oneLiveWaitWhateverIsAwaited() {
     QCOMPARE(calls, 1);
 }
 
+// avatars' row for the model's material lines (11-24): the owner of a wait is ONE materialMap line, not the model.
+// Two lines of one model, each waiting for its own text (the Lightling's body and face), both get their one run;
+// one wait shared by the two would drop the first line's for the second's.
+void ProceduralBuiltTextTests::eachMaterialLineKeepsItsOwnWait() {
+    const QSharedPointer<CountedFetch> bodyText(new CountedFetch()), faceText(new CountedFetch());
+    int bodyRuns = 0, faceRuns = 0;
+    {
+        // as Model::applyMaterialMapping keeps them: one wait a line, the model holding them all
+        std::vector<std::shared_ptr<procedural::OneFetchWait>> lines;
+        lines.push_back(std::make_shared<procedural::OneFetchWait>());
+        lines.push_back(std::make_shared<procedural::OneFetchWait>());
+        QVERIFY(lines[0]->await(bodyText, [&bodyRuns]() { ++bodyRuns; }));
+        QVERIFY(lines[1]->await(faceText, [&faceRuns]() { ++faceRuns; }));
+        QCOMPARE(bodyText->waiting(), 1);
+        QCOMPARE(faceText->waiting(), 1);
+        // the material file loads again while both texts are still on their way: no line connects twice
+        QVERIFY(!lines[0]->await(bodyText, [&bodyRuns]() { ++bodyRuns; }));
+        QVERIFY(!lines[1]->await(faceText, [&faceRuns]() { ++faceRuns; }));
+        QCOMPARE(bodyText->waiting() + faceText->waiting(), 2);
+        faceText->end(true);                // the later line's text arrives first
+        QCOMPARE(faceRuns, 1);
+        QCOMPARE(bodyRuns, 0);
+        bodyText->end(true);
+        QCOMPARE(bodyRuns, 1);
+        QCOMPARE(faceRuns, 1);
+    }
+    {
+        // the fault this row guards against: ONE wait for the whole model loses the body's run
+        procedural::OneFetchWait model;
+        const QSharedPointer<CountedFetch> body(new CountedFetch()), face(new CountedFetch());
+        int runs = 0;
+        QVERIFY(model.await(body, [&runs]() { ++runs; }));
+        QVERIFY(model.await(face, [&runs]() { ++runs; }));
+        body->end(true);
+        QCOMPARE(runs, 0);
+    }
+    {
+        // the model leaves the scene (or maps its lines anew) with both texts still on their way: its waits go
+        const QSharedPointer<CountedFetch> body(new CountedFetch()), face(new CountedFetch());
+        int runs = 0;
+        std::vector<std::shared_ptr<procedural::OneFetchWait>> lines;
+        lines.push_back(std::make_shared<procedural::OneFetchWait>());
+        lines.push_back(std::make_shared<procedural::OneFetchWait>());
+        QVERIFY(lines[0]->await(body, [&runs]() { ++runs; }));
+        QVERIFY(lines[1]->await(face, [&runs]() { ++runs; }));
+        lines.clear();
+        QCOMPARE(body->waiting() + face->waiting(), 0);
+        body->end(true);
+        face->end(true);
+        QCOMPARE(runs, 0);
+    }
+}
+
 // performance's and physics' row for commit 5's SHOULD (11-24): the count an asker compares moves when the text's
 // address, the version or the uniforms' NAMES change, and stays when only uniform VALUES change (a script that
 // writes values into userData every frame makes no new ask).

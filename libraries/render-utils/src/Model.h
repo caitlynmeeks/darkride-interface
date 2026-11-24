@@ -42,6 +42,7 @@
 #define SKIN_DQ
 
 class ImpostorSwitch;
+namespace procedural { class OneFetchWait; }
 class AbstractViewStateInterface;
 
 class ViewFrustum;
@@ -423,6 +424,8 @@ protected:
     std::unordered_map<unsigned int, quint16> _priorityMap; // only used for materialMapping
     std::unordered_map<unsigned int, std::vector<graphics::MaterialLayer>> _materialMapping; // generated during applyMaterialMapping
     std::mutex _materialMappingMutex;
+    // one per materialMap line whose shader material may wait for its text (applyMaterialMapping); main thread
+    std::vector<std::shared_ptr<procedural::OneFetchWait>> _materialTextWaits;
     void applyMaterialMapping();
 
     const QVector<float>& getBlendshapeCoefficients() const { return _blendshapeCoefficients; }
