@@ -80,7 +80,8 @@ QString roleColor(const QString& role) {
 }
 
 // Two sentences, centred, no mark, no button (the panels' empty state without its symbol): the title at the panels'
-// body size and strong weight, the line at their detail size in the secondary colour. Real text in the app's font,
+// body size and strong weight, the line at their detail size (11.5, drawn at 12: a sheet takes whole pixels, and it
+// is the sentence people need) in the secondary colour. Real text in the app's font,
 // which is the skin's when a skin sets one.
 class CouldNotStartCard : public QWidget {
 public:
@@ -117,7 +118,7 @@ private:
             "QWidget#DockCouldNotStartCard { background: %1; }\n"
             "QWidget#DockCouldNotStartCard QLabel { background: transparent; }\n"
             "QWidget#DockCouldNotStartCard QLabel#title { color: %2; font-size: 14px; font-weight: 600; }\n"
-            "QWidget#DockCouldNotStartCard QLabel#line { color: %3; font-size: 11px; }\n")
+            "QWidget#DockCouldNotStartCard QLabel#line { color: %3; font-size: 12px; }\n")
             .arg(roleColor("background"), roleColor("text"), roleColor("secondaryText")));
     }
 
