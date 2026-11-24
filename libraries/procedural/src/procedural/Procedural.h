@@ -134,6 +134,9 @@ public:
     // time and text: for a material's load, never a draw or a per-frame update.
     enum class BuiltTextState { PENDING, BUILT, NOT_BUILT };
     BuiltTextState builtTextState();
+    // How many times the shader's identity (text address, version, uniform names) has changed; any thread, no lock.
+    // Equal to an earlier reading = nothing an ask ahead depends on has changed since.
+    uint32_t shaderChangeCount() const { return _shaderChangeCount.load(std::memory_order_relaxed); }
     // The pipeline a draw with this key will set, for the pipeline build-ahead list (gpu/BuildAhead.h); made now if it
     // isn't yet (objects only: nothing is compiled here). ONLY for one of the app's built texts on graphics that
     // can't build a material's text, from the text in hand (ask builtTextState() first, where the material is
@@ -228,7 +231,9 @@ protected:
     // cleared by that draw) and the programs made before the change are let go by the next draw or ask ahead,
     // whichever comes first (_pipelinesStale, cleared there). The ONE way either is set: never write _shaderDirty
     // alone (protected, not private, for the unit tests' stand-in material, which changes the text in place).
-    void shaderChanged() { _shaderDirty = true; _pipelinesStale = true; }
+    // Each call is also counted (shaderChangeCount) for an asker that wants to know whether anything changed since
+    // it last asked, without taking this material's lock or reading its text.
+    void shaderChanged() { _shaderDirty = true; _pipelinesStale = true; ++_shaderChangeCount; }
 
 private:
     void setupUniforms();
@@ -241,6 +246,7 @@ private:
     // keys whose pipeline pipelineAhead made and no draw has used yet (a few at most; emptied with the programs)
     std::vector<ProceduralProgramKey> _madeAheadNotDrawn;
     bool _pipelinesStale{ true };
+    std::atomic<uint32_t> _shaderChangeCount{ 0 };
 
     // the built table's entry for the fragment text in hand, looked up once a text (see builtText())
     const shader::BuiltText* _builtText{ nullptr };
@@ -290,6 +296,7 @@ public:
     uint64_t getFadeStartTime() const { return _procedural.getFadeStartTime(); }
     bool hasVertexShader() const { return _procedural.hasVertexShader(); }
     Procedural::BuiltTextState builtTextState() { return _procedural.builtTextState(); }
+    uint32_t shaderChangeCount() const { return _procedural.shaderChangeCount(); }
     gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key) { return _procedural.pipelineAhead(key); }
     QSharedPointer<Resource> fragmentTextResource() const { return _procedural.fragmentTextResource(); }
     void prepare(gpu::Batch& batch,

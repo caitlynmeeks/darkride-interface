@@ -28,6 +28,7 @@
 #include <material-networking/TextureCache.h>
 #include <procedural/ShaderConstants.h>
 #include <procedural/Procedural.h>
+#include <procedural/OneFetchWait.h>
 #include <shaders/Shaders.h>
 
 QTEST_MAIN(ProceduralBuiltTextTests)
@@ -551,4 +552,92 @@ void ProceduralBuiltTextTests::onlyLoadedChannelsAreBound() {
         }
     }
     gpu::backendChoice().buildsTextShaders = true;
+}
+
+namespace {
+// a fetch that never ends by itself, and says how many are connected to its end
+class CountedFetch : public Resource {
+public:
+    int waiting() const { return receivers(SIGNAL(finished(bool))); }
+    void end(bool success) { emit finished(success); }
+};
+}
+
+// security's row for commit 5's MUST (11-24): a world that makes an entity wait for two fetches in turn, the first
+// never ending, leaves ONE live connection, not one for every turn.
+void ProceduralBuiltTextTests::oneLiveWaitWhateverIsAwaited() {
+    const QSharedPointer<CountedFetch> a(new CountedFetch()), b(new CountedFetch());
+    int calls = 0;
+    const auto count = [&calls]() { ++calls; };
+    {
+        procedural::OneFetchWait wait;
+        QVERIFY(!wait.waiting());
+        QVERIFY(wait.await(a, count));
+        QVERIFY(wait.waiting());
+        QVERIFY(!wait.await(a, count));     // the very fetch awaited already: nothing new
+        QCOMPARE(a->waiting(), 1);
+        for (int turn = 0; turn < 50; ++turn) {
+            QVERIFY(wait.await(b, count));
+            QCOMPARE(a->waiting() + b->waiting(), 1);
+            QVERIFY(wait.await(a, count));
+            QCOMPARE(a->waiting() + b->waiting(), 1);
+        }
+        QCOMPARE(a->waiting(), 1);
+        QCOMPARE(b->waiting(), 0);
+        b->end(true);                       // a fetch no longer awaited calls nothing
+        QCOMPARE(calls, 0);
+        a->end(false);                      // the awaited one calls once, ended well or badly
+        QCOMPARE(calls, 1);
+        QVERIFY(!wait.await(QSharedPointer<Resource>(), count));   // a null fetch only drops
+        QCOMPARE(a->waiting(), 0);
+        QVERIFY(!wait.waiting());
+        QVERIFY(wait.await(b, count));
+        QCOMPARE(b->waiting(), 1);
+    }
+    QCOMPARE(b->waiting(), 0);              // the owner gone: its wait went with it
+    a->end(true);
+    b->end(true);
+    QCOMPARE(calls, 1);
+}
+
+// performance's and physics' row for commit 5's SHOULD (11-24): the count an asker compares moves when the text's
+// address, the version or the uniforms' NAMES change, and stays when only uniform VALUES change (a script that
+// writes values into userData every frame makes no new ask).
+void ProceduralBuiltTextTests::changeCountMovesOnlyWithTheShadersIdentity() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString path = folder.filePath("plain.fs");
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("vec3 getProceduralColor() { return vec3(1.0); }\n");
+    }
+    Procedural material;
+    ProceduralData data;
+    data.version = 3;
+    data.fragmentShaderUrl = QUrl::fromLocalFile(path);
+    data.uniforms.insert("speed", 1.0);
+    material.setProceduralData(data);
+    const uint32_t first = material.shaderChangeCount();
+    QVERIFY(first > 0);
+
+    material.setProceduralData(data);                   // the same data again
+    QCOMPARE(material.shaderChangeCount(), first);
+    for (int frame = 0; frame < 100; ++frame) {         // a value written every frame
+        data.uniforms.insert("speed", 2.0 + frame);
+        material.setProceduralData(data);
+    }
+    QCOMPARE(material.shaderChangeCount(), first);
+
+    data.uniforms.insert("tint", 0.5);                  // a new uniform name
+    material.setProceduralData(data);
+    const uint32_t named = material.shaderChangeCount();
+    QVERIFY(named != first);
+    data.version = 2;                                   // another version
+    material.setProceduralData(data);
+    const uint32_t versioned = material.shaderChangeCount();
+    QVERIFY(versioned != named);
+    data.fragmentShaderUrl = QUrl::fromLocalFile(folder.filePath("other.fs"));   // another address
+    material.setProceduralData(data);
+    QVERIFY(material.shaderChangeCount() != versioned);
 }

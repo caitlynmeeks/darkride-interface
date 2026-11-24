@@ -400,7 +400,7 @@ void ShapeEntityRenderer::doRenderUpdateAsynchronousTyped(const TypedEntityPoint
 // them under the loading screen or within its budget and not at the Shape's first draw (93 ms measured for one, in
 // view, on the Mac). Every material of one built text shares the Pipeline objects, so a hundred such Shapes ask the
 // same two pairs and the list answers Equal. A text still on its way: one connection to its fetch, which ends with
-// the fetch; it holds the material weakly and nothing of this renderer. A deferred view (none on Vulkan today), a
+// the fetch or when this renderer waits for another or goes; it holds the material weakly and nothing of this renderer. A deferred view (none on Vulkan today), a
 // wire draw and a material laid over the Shape's own make theirs at a draw, as before.
 namespace {
 void askBuiltShaderPipelinesAhead(const std::shared_ptr<graphics::ProceduralMaterial>& material) {
@@ -421,16 +421,23 @@ void ShapeEntityRenderer::askShaderPipelinesAhead() {
     if (!gpu::backendChoice().buildsPipelinesAhead || gpu::backendChoice().buildsTextShaders) {
         return;
     }
+    // Nothing of the shader's identity (text address, version, uniform names) has changed since this renderer last
+    // asked: out, before the material's lock or its text is touched. This is called at every change of userData,
+    // and a script may write uniform VALUES there every frame; builtTextState() below takes the material's lock and,
+    // for a text at a local path, checks the file's time (and reads it when it changed).
+    const uint32_t changeCount = _material->shaderChangeCount();
+    if (_shaderPipelinesAsked && changeCount == _shaderChangeCountAsked) {
+        return;
+    }
+    _shaderPipelinesAsked = true;
+    _shaderChangeCountAsked = changeCount;
     switch (_material->builtTextState()) {
         case Procedural::BuiltTextState::BUILT:
+            _shaderTextWait.drop();
             askBuiltShaderPipelinesAhead(_material);
             break;
         case Procedural::BuiltTextState::PENDING: {
             const QSharedPointer<Resource> textFetch = _material->fragmentTextResource();
-            if (!textFetch || _shaderTextAwaited.toStrongRef() == textFetch) {
-                break;   // no fetch to wait for, or this renderer waits for this very fetch already
-            }
-            _shaderTextAwaited = textFetch;
             const std::weak_ptr<graphics::ProceduralMaterial> weakMaterial = _material;
             const auto whenFetched = [weakMaterial]() {
                 const auto material = weakMaterial.lock();
@@ -438,7 +445,11 @@ void ShapeEntityRenderer::askShaderPipelinesAhead() {
                     askBuiltShaderPipelinesAhead(material);
                 }
             };
-            QObject::connect(textFetch.data(), &Resource::finished, textFetch.data(), [whenFetched](bool) { whenFetched(); });
+            // one live connection for this renderer: a wait for another fetch drops the one before (a world that
+            // writes two addresses in turn, the first never answering, piles nothing on the hung fetch)
+            if (!_shaderTextWait.await(textFetch, whenFetched)) {
+                break;   // no fetch to wait for, or this renderer waits for this very fetch already
+            }
             // the fetch may have ended between the question and the connection (an equal ask twice costs nothing)
             if (_material->builtTextState() != Procedural::BuiltTextState::PENDING) {
                 whenFetched();
@@ -446,6 +457,7 @@ void ShapeEntityRenderer::askShaderPipelinesAhead() {
             break;
         }
         case Procedural::BuiltTextState::NOT_BUILT:
+            _shaderTextWait.drop();
             break;
     }
 }

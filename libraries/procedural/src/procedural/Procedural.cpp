@@ -324,9 +324,9 @@ bool sameStateValues(const gpu::State::Data& a, const gpu::State::Data& b) {
 //   the pipeline build-ahead list (gpu/BuildAhead.h) tells two asks apart by their Pipeline OBJECT, so a Pipeline per
 //   material would add pairs to it for every material: with one object, fifty of the same avatar ask the same few
 //   pairs, and the list answers Equal.
-// The shared Pipeline holds the State object of the material that made it: a material's states are set where it is
-// constructed and never after, and a material whose values differ (a sky's) gets a Pipeline of its own here, by
-// value. Weak pointers: the table keeps nothing alive, and holds at most one entry for each pair the build made (a
+// The shared Pipeline holds a State of its OWN, copied from the asking material's values: no material can change it
+// afterwards, whatever is later written to that material's states, and a material whose values differ (a sky's)
+// gets a Pipeline of its own here, by value. Weak pointers: the table keeps nothing alive, and holds at most one entry for each pair the build made (a
 // few), each with a pipeline for each set of state values in use (one or two). Its own lock, taken with the
 // material's lock held and never the other way round; held for the look-up and, when something is new, its making
 // (objects only: nothing is compiled and no device object is made).
@@ -365,7 +365,7 @@ gpu::PipelinePointer sharedBuiltPipeline(uint32_t vertexSourceId, uint32_t built
         ++known;
     }
     if (!pipeline) {
-        pipeline = gpu::Pipeline::create(program, state);
+        pipeline = gpu::Pipeline::create(program, std::make_shared<gpu::State>(state->getValues()));
         kept.pipelines.push_back(pipeline);
     }
     return pipeline;
