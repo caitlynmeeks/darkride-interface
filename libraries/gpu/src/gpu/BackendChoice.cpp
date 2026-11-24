@@ -11,6 +11,11 @@
 //
 #include "BackendChoice.h"
 
+std::atomic<uint32_t>& gpu::ownTextProgramsDrawnPlain() {
+    static std::atomic<uint32_t> count { 0 };
+    return count;
+}
+
 gpu::BackendChoice& gpu::backendChoice() {
     static BackendChoice choice;   // made at the first call (start-up, main thread), never at library load
     return choice;

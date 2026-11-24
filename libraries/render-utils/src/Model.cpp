@@ -40,6 +40,7 @@
 #include <DualQuaternion.h>
 #include <gpu/BackendChoice.h>
 #include <procedural/Procedural.h>
+#include <procedural/OneFetchWait.h>
 
 #include <glm/gtc/packing.hpp>
 
@@ -1315,6 +1316,7 @@ void Model::removeFromScene(const render::ScenePointer& scene, render::Transacti
         _modelMeshMaterialNames.clear();
     }
     _priorityMap.clear();
+    _materialTextWaits.clear();     // out of the scene: no materialMap line waits for its shader text any more
 
     _addedToScene = false;
 
@@ -1914,6 +1916,10 @@ void Model::applyMaterialMapping() {
         shouldInvalidatePayloadShapeKeyMap[shape._meshIndex] = shouldInvalidatePayloadShapeKey(shape._meshIndex);
     }
 
+    // The waits of the lines mapped before go: a model put into the scene again maps its lines anew, and a shader
+    // text whose fetch never ends would otherwise gather one more connection at every such turn.
+    _materialTextWaits.clear();
+
     auto& materialMapping = getMaterialMapping();
     for (auto& mapping : materialMapping) {
         auto networkMaterialResource = mapping.second;
@@ -1940,9 +1946,16 @@ void Model::applyMaterialMapping() {
         std::weak_ptr<std::function<void()>> weakMaterialLoaded = materialLoadedPointer;
         // when this mapping first found its shader material's text still on its way (0: it never did)
         auto textAwaitedSince = std::make_shared<std::atomic<quint64>>(0);
+        // ONE live connection to the end of this LINE's shader text fetch (OneFetchWait). The owner is the line, not
+        // the model: a model's lines wait for different texts at once (the Lightling's body and face), and one wait
+        // for the whole model would drop the body's for the face's. The model keeps the waits (they go with it, with
+        // its leaving the scene, and with the next mapping); this function holds its own only weakly.
+        auto textWait = std::make_shared<procedural::OneFetchWait>();
+        _materialTextWaits.push_back(textWait);
+        std::weak_ptr<procedural::OneFetchWait> weakTextWait = textWait;
         *materialLoadedPointer = [networkMaterialResource, shapeIDs, priorityMapPerResource, renderItemsKey, primitiveMode, useDualQuaternionSkinning,
                 modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf, mappedName, weakMaterialLoaded,
-                textAwaitedSince]() {
+                textAwaitedSince, weakTextWait]() {
             std::shared_ptr<Model> self = weakSelf.lock();
             if (!self || networkMaterialResource->isFailed() || networkMaterialResource->parsedMaterials.names.size() == 0) {
                 return;
@@ -1984,26 +1997,30 @@ void Model::applyMaterialMapping() {
                     const bool stampedHere = textAwaitedSince->compare_exchange_strong(never, usecTimestampNow());
                     auto runAgain = weakMaterialLoaded.lock();
                     auto textFetch = shaderMaterial->fragmentTextResource();
-                    if (runAgain && textFetch) {
+                    auto wait = weakTextWait.lock();    // none: the model left the scene or mapped its lines anew
+                    if (runAgain && textFetch && wait) {
                         auto ran = std::make_shared<std::atomic<bool>>(false);
-                        // the connection ends with its one run, so it doesn't hold this function for as long as the
-                        // model and the fetch both live
-                        auto connection = std::make_shared<QMetaObject::Connection>();
-                        auto once = [runAgain, ran, connection]() {
+                        // The slot holds nothing of the connection itself (a handle kept inside its own slot would
+                        // be a loop if the fetch went away unfinished) and this function only weakly its wait, so
+                        // the connection ends with the fetch, the model or the model's leaving the scene, whichever
+                        // comes first; a signal after the one run costs one call that does nothing.
+                        auto once = [runAgain, ran]() {
                             if (!ran->exchange(true)) {
-                                QObject::disconnect(*connection);
                                 (*runAgain)();
                             }
                         };
-                        *connection = QObject::connect(textFetch.data(), &Resource::finished, self.get(),
-                                                       [once](bool) { once(); });
-                        // the fetch may have ended between the question and the connection: no wait happened then,
-                        // so the stamp this call made goes before the run (a wait of about 0 ms isn't said or counted)
-                        if (shaderMaterial->builtTextState() != Procedural::BuiltTextState::PENDING) {
-                            if (stampedHere) {
-                                textAwaitedSince->store(0);
+                        // Not made when this line waits for this very fetch already (the material file loaded
+                        // again while its text was still on its way): the connection there brings the one run.
+                        if (wait->await(textFetch, once)) {
+                            // the fetch may have ended between the question and the connection: no wait happened
+                            // then, so the stamp this call made goes before the run (a wait of about 0 ms isn't
+                            // said or counted)
+                            if (shaderMaterial->builtTextState() != Procedural::BuiltTextState::PENDING) {
+                                if (stampedHere) {
+                                    textAwaitedSince->store(0);
+                                }
+                                once();
                             }
-                            once();
                         }
                     }
                     return;

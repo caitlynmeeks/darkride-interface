@@ -14,11 +14,13 @@
 #include <string>
 #include <vector>
 
+#include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QJsonObject>
 #include <QtCore/QTemporaryDir>
 
 #include <DependencyManager.h>
+#include <PathUtils.h>
 #include <Trace.h>
 #include <gpu/BackendChoice.h>
 #include <gpu/Batch.h>
@@ -28,6 +30,7 @@
 #include <material-networking/TextureCache.h>
 #include <procedural/ShaderConstants.h>
 #include <procedural/Procedural.h>
+#include <procedural/OneFetchWait.h>
 #include <shaders/Shaders.h>
 
 QTEST_MAIN(ProceduralBuiltTextTests)
@@ -96,7 +99,7 @@ struct TestProcedural : public Procedural {
         _fragmentShaderPath.clear();
         _fragmentShaderSource.clear();
         _fragmentShaderModified = 0;
-        _shaderDirty = true;
+        shaderChanged();
         _enabled = true;
     }
 
@@ -114,7 +117,7 @@ struct TestProcedural : public Procedural {
     void setText(const QByteArray& fragment, int version) {
         _data.version = (uint8_t)version;
         _fragmentShaderSource = QString::fromUtf8(fragment);
-        _shaderDirty = true;
+        shaderChanged();
     }
 
     void setUniformNames(const QStringList& names) {
@@ -123,7 +126,7 @@ struct TestProcedural : public Procedural {
             uniforms[name] = 1.0;
         }
         _data.uniforms = uniforms;
-        _shaderDirty = true;
+        shaderChanged();
     }
 
     void setLocalFile(const QString& path, int version) {
@@ -131,7 +134,7 @@ struct TestProcedural : public Procedural {
         _fragmentShaderPath = path;
         _fragmentShaderSource.clear();
         _fragmentShaderModified = 0;
-        _shaderDirty = true;
+        shaderChanged();
         _enabled = true;
     }
 
@@ -141,6 +144,17 @@ struct TestProcedural : public Procedural {
         gpu::Batch batch("ProceduralBuiltTextTests");
         prepare(batch, glm::vec3(0.0f), glm::vec3(1.0f), glm::quat(), 0, key);
         return texturesSetIn(batch);
+    }
+
+    void enable() { _enabled = true; }
+    void setTheAppsOwn(bool own) { _fragmentIsTheApps = own; }
+
+    // the pipeline a draw with this key sets
+    gpu::PipelinePointer drawnWith(const ProceduralProgramKey& key) {
+        gpu::Batch batch("ProceduralBuiltTextTests");
+        prepare(batch, glm::vec3(0.0f), glm::vec3(1.0f), glm::quat(), 0, key);
+        auto pipeline = _proceduralPipelines.find(key);
+        return pipeline == _proceduralPipelines.end() ? gpu::PipelinePointer() : pipeline->second;
     }
 
     gpu::ShaderPointer fragmentOf(const ProceduralProgramKey& key) {
@@ -255,14 +269,15 @@ void ProceduralBuiltTextTests::templateProgramOtherwise() {
     }
 
     gpu::backendChoice().buildsTextShaders = false;
-    // another text
+    // another text: the template as the app was built with it, and NOTHING of the material in the program (its
+    // text is never compiled by such graphics, so it never reaches a shader there)
     {
         TestProcedural material;
         material.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
         auto fragment = material.fragmentOf(OPAQUE_KEY);
         QVERIFY(fragment);
         QCOMPARE(fragment->getSource().name, templateName);
-        QCOMPARE(fragment->getSource().replacements.count(BLOCK), (size_t)1);
+        QVERIFY(fragment->getSource().replacements.empty());
     }
     // the Lightling's text for another material version
     {
@@ -551,4 +566,324 @@ void ProceduralBuiltTextTests::onlyLoadedChannelsAreBound() {
         }
     }
     gpu::backendChoice().buildsTextShaders = true;
+}
+
+// A material with a text of its own (a builder's shader, the Alt-camera's pointer) on graphics that can't build
+// text: its pipeline is made ahead ONLY when the asker says own texts too, it is the very object the first draw
+// then sets (so a pipeline built for it ahead is the one the draw finds), it is ONE object for every such material
+// (the plain template, nothing of a material in it), and nothing is made ahead where text is built (OpenGL), for
+// a material with no text, or by an asker that did not say so (a model's part, as before).
+void ProceduralBuiltTextTests::anOwnTextIsMadeAheadWhenAsked() {
+    gpu::backendChoice().buildsTextShaders = false;
+    {
+        TestProcedural material;
+        material.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
+        material.enable();
+        QVERIFY(!material.pipelineAhead(FORWARD_KEY));          // not asked for own texts: none, as before
+        // the app's "shaders show plain" count moves at a plain program's FIRST DRAW, never at its making ahead
+        // (the Alt-camera's pointer is asked ahead at every start and may never be shown)
+        const uint32_t countedAtStart = gpu::ownTextProgramsDrawnPlain().load();
+        const gpu::PipelinePointer ahead = material.pipelineAhead(FORWARD_KEY, true);
+        QVERIFY(ahead);
+        QVERIFY(ahead->getProgram());
+        QCOMPARE(material.pipelineAhead(FORWARD_KEY, true), ahead);     // asked again: the same object
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedAtStart);        // made ahead, not drawn: not counted
+        QCOMPARE(material.drawnWith(FORWARD_KEY), ahead);               // the draw sets the one made ahead
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedAtStart + 1);    // its first draw: counted
+        QCOMPARE(material.drawnWith(FORWARD_KEY), ahead);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedAtStart + 1);    // drawn again: not again
+        const gpu::PipelinePointer translucent = material.pipelineAhead(TRANSPARENT_KEY, true);
+        QVERIFY(translucent);
+        QVERIFY(translucent != ahead);
+        // the text changes: still the plain template, so still the one shared pipeline
+        material.setText(QByteArray::fromStdString(OTHER_TEXT) + "\n// changed\n", LIGHTLING_VERSION);
+        QCOMPARE(material.pipelineAhead(FORWARD_KEY, true), ahead);
+
+        // ANOTHER material with another text, a version of its own and a uniform of its own: the same program and
+        // Pipeline object (one pipeline for the backend to build, however many such materials), whether it asks
+        // ahead or just draws; nothing of either material is in the program; each program is counted for the
+        // app's "shaders show plain" notice once it is drawn (the one only asked ahead is not, until its draw)
+        const uint32_t countedBefore = gpu::ownTextProgramsDrawnPlain().load();
+        TestProcedural other;
+        other.setText("vec3 getProceduralColor() { return vec3(0.0, 1.0, 0.0); }\n", 2);
+        other.setUniformNames({ "speed" });
+        other.enable();
+        QCOMPARE(other.drawnWith(FORWARD_KEY), ahead);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 1);
+        QCOMPARE(other.pipelineAhead(TRANSPARENT_KEY, true), translucent);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 1);
+        QCOMPARE(other.drawnWith(TRANSPARENT_KEY), translucent);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 2);
+        // a pipeline made ahead and let go by a change of the text before any draw was never on screen: not counted
+        other.setText("vec3 getProceduralColor() { return vec3(0.0, 0.0, 1.0); }\n", 2);
+        QVERIFY(other.pipelineAhead(FORWARD_KEY, true));
+        other.setText("vec3 getProceduralColor() { return vec3(0.0, 1.0, 1.0); }\n", 2);
+        QVERIFY(other.pipelineAhead(TRANSPARENT_KEY, true));
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 2);
+        QCOMPARE(other.drawnWith(FORWARD_KEY), ahead);          // made at this draw (the changed text's): counted
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 3);
+        for (const auto& shader : ahead->getProgram()->getShaders()) {
+            QVERIFY(shader);
+            QVERIFY(shader->getSource().replacements.empty());
+        }
+        // a built text's program is not the plain one
+        TestProcedural built;
+        built.setText(repoFile(BODY_FILE), LIGHTLING_VERSION);
+        built.enable();
+        QVERIFY(built.pipelineAhead(FORWARD_KEY) != ahead);
+    }
+    {
+        TestProcedural noText;
+        noText.enable();
+        QVERIFY(!noText.pipelineAhead(FORWARD_KEY, true));
+    }
+    // The plain pair outlives the last material that drew it (held for the launch): the next such material gets the
+    // very same program and Pipeline, so nothing is compiled again in view. A built text's pair is NOT held: it
+    // goes with its last material.
+    {
+        std::weak_ptr<gpu::Pipeline> plainSeen;
+        std::weak_ptr<gpu::Shader> plainProgramSeen;
+        std::weak_ptr<gpu::Pipeline> builtSeen;
+        {
+            TestProcedural first;
+            first.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
+            first.enable();
+            const gpu::PipelinePointer plain = first.pipelineAhead(FORWARD_KEY, true);
+            QVERIFY(plain);
+            plainSeen = plain;
+            plainProgramSeen = plain->getProgram();
+            TestProcedural built;
+            built.setText(repoFile(BODY_FILE), LIGHTLING_VERSION);
+            built.enable();
+            builtSeen = built.pipelineAhead(FORWARD_KEY);
+            QVERIFY(!builtSeen.expired());
+        }
+        QVERIFY(!plainSeen.expired());
+        QVERIFY(!plainProgramSeen.expired());
+        QVERIFY(builtSeen.expired());
+        TestProcedural later;
+        later.setText("vec3 getProceduralColor() { return vec3(1.0, 1.0, 0.0); }\n", 2);
+        later.enable();
+        QCOMPARE(later.drawnWith(FORWARD_KEY), plainSeen.lock());
+        QCOMPARE(later.drawnWith(FORWARD_KEY)->getProgram(), plainProgramSeen.lock());
+    }
+    // one of the app's built texts: the same answer with or without the word
+    {
+        TestProcedural built;
+        built.setText(repoFile(BODY_FILE), LIGHTLING_VERSION);
+        built.enable();
+        const gpu::PipelinePointer plain = built.pipelineAhead(FORWARD_KEY);
+        QVERIFY(plain);
+        QCOMPARE(built.pipelineAhead(FORWARD_KEY, true), plain);
+    }
+    gpu::backendChoice().buildsTextShaders = true;
+    {
+        TestProcedural material;
+        material.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
+        material.enable();
+        QVERIFY(!material.pipelineAhead(FORWARD_KEY, true));    // graphics that build text: at the draw, as before
+    }
+}
+
+namespace {
+// a fetch that never ends by itself, and says how many are connected to its end
+class CountedFetch : public Resource {
+public:
+    int waiting() const { return receivers(SIGNAL(finished(bool))); }
+    void end(bool success) { emit finished(success); }
+};
+}
+
+// security's row for commit 5's MUST (11-24): a world that makes an entity wait for two fetches in turn, the first
+// never ending, leaves ONE live connection, not one for every turn.
+// The app's own shader files (the Alt-camera's pointer) never raise the "shaders show plain" count: the place of
+// the file decides, by its canonical path; and such a material is drawn exactly as any other own text (the same
+// shared plain pipeline), only not counted.
+void ProceduralBuiltTextTests::theAppsOwnShaderFileIsNotCounted() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto write = [](const QString& path) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        file.write("vec3 getProceduralColor() { return vec3(1.0); }\n");
+        return true;
+    };
+    QVERIFY(QDir(folder.path()).mkpath("scripts/system/assets/shaders"));
+    QVERIFY(QDir(folder.path()).mkpath("elsewhere"));
+    const QString inside = folder.path() + "/scripts/system/assets/shaders/emissive.fs";
+    const QString outside = folder.path() + "/elsewhere/mine.fs";
+    QVERIFY(write(inside));
+    QVERIFY(write(outside));
+    // before the scripts folder is this one: a file here is nobody's
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(inside)));
+    PathUtils::defaultScriptsLocation(folder.path() + "/scripts");
+    QVERIFY(procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(inside)));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(outside)));
+    // a path that leaves the folder again, a link inside it to a file outside, a file that is not there, a
+    // neighbour whose name only starts the same, a file on another host and any network address: not the app's
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(folder.path() + "/scripts/../elsewhere/mine.fs")));
+#ifndef Q_OS_WIN   // (a Windows link made by Qt is a shortcut file, not a link the file system follows)
+    QVERIFY(QFile::link(outside, folder.path() + "/scripts/system/linked.fs"));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(folder.path() + "/scripts/system/linked.fs")));
+#endif
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(folder.path() + "/scripts/system/missing.fs")));
+    QVERIFY(QDir(folder.path()).mkpath("scripts-of-a-world"));
+    QVERIFY(write(folder.path() + "/scripts-of-a-world/theirs.fs"));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(folder.path() + "/scripts-of-a-world/theirs.fs")));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl("file://otherhost" + inside)));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl("https://example.invalid/scripts/system/assets/shaders/emissive.fs")));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl()));
+    QVERIFY(procedural::isTheAppsOwnShaderFile(QUrl("qrc:///shaders/own.fs")));
+
+    gpu::backendChoice().buildsTextShaders = false;
+    {
+        const uint32_t countedBefore = gpu::ownTextProgramsDrawnPlain().load();
+        TestProcedural world;
+        world.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
+        world.enable();
+        const gpu::PipelinePointer plain = world.drawnWith(FORWARD_KEY);
+        QVERIFY(plain);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 1);
+        TestProcedural pointer;
+        pointer.setText("vec3 getProceduralColor() { return vec3(0.5); }\n", 2);
+        pointer.setTheAppsOwn(true);
+        pointer.enable();
+        QCOMPARE(pointer.pipelineAhead(FORWARD_KEY, true), plain);      // the same shared pipeline, made ahead
+        QCOMPARE(pointer.drawnWith(FORWARD_KEY), plain);                // shown: its first draw
+        QCOMPARE(pointer.drawnWith(TRANSPARENT_KEY)->getProgram() != nullptr, true);    // made at a draw
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 1);     // neither is counted
+    }
+    gpu::backendChoice().buildsTextShaders = true;
+}
+
+void ProceduralBuiltTextTests::oneLiveWaitWhateverIsAwaited() {
+    const QSharedPointer<CountedFetch> a(new CountedFetch()), b(new CountedFetch());
+    int calls = 0;
+    const auto count = [&calls]() { ++calls; };
+    {
+        procedural::OneFetchWait wait;
+        QVERIFY(!wait.waiting());
+        QVERIFY(wait.await(a, count));
+        QVERIFY(wait.waiting());
+        QVERIFY(!wait.await(a, count));     // the very fetch awaited already: nothing new
+        QCOMPARE(a->waiting(), 1);
+        for (int turn = 0; turn < 50; ++turn) {
+            QVERIFY(wait.await(b, count));
+            QCOMPARE(a->waiting() + b->waiting(), 1);
+            QVERIFY(wait.await(a, count));
+            QCOMPARE(a->waiting() + b->waiting(), 1);
+        }
+        QCOMPARE(a->waiting(), 1);
+        QCOMPARE(b->waiting(), 0);
+        b->end(true);                       // a fetch no longer awaited calls nothing
+        QCOMPARE(calls, 0);
+        a->end(false);                      // the awaited one calls once, ended well or badly
+        QCOMPARE(calls, 1);
+        QVERIFY(!wait.await(QSharedPointer<Resource>(), count));   // a null fetch only drops
+        QCOMPARE(a->waiting(), 0);
+        QVERIFY(!wait.waiting());
+        QVERIFY(wait.await(b, count));
+        QCOMPARE(b->waiting(), 1);
+    }
+    QCOMPARE(b->waiting(), 0);              // the owner gone: its wait went with it
+    a->end(true);
+    b->end(true);
+    QCOMPARE(calls, 1);
+}
+
+// avatars' row for the model's material lines (11-24): the owner of a wait is ONE materialMap line, not the model.
+// Two lines of one model, each waiting for its own text (the Lightling's body and face), both get their one run;
+// one wait shared by the two would drop the first line's for the second's.
+void ProceduralBuiltTextTests::eachMaterialLineKeepsItsOwnWait() {
+    const QSharedPointer<CountedFetch> bodyText(new CountedFetch()), faceText(new CountedFetch());
+    int bodyRuns = 0, faceRuns = 0;
+    {
+        // as Model::applyMaterialMapping keeps them: one wait a line, the model holding them all
+        std::vector<std::shared_ptr<procedural::OneFetchWait>> lines;
+        lines.push_back(std::make_shared<procedural::OneFetchWait>());
+        lines.push_back(std::make_shared<procedural::OneFetchWait>());
+        QVERIFY(lines[0]->await(bodyText, [&bodyRuns]() { ++bodyRuns; }));
+        QVERIFY(lines[1]->await(faceText, [&faceRuns]() { ++faceRuns; }));
+        QCOMPARE(bodyText->waiting(), 1);
+        QCOMPARE(faceText->waiting(), 1);
+        // the material file loads again while both texts are still on their way: no line connects twice
+        QVERIFY(!lines[0]->await(bodyText, [&bodyRuns]() { ++bodyRuns; }));
+        QVERIFY(!lines[1]->await(faceText, [&faceRuns]() { ++faceRuns; }));
+        QCOMPARE(bodyText->waiting() + faceText->waiting(), 2);
+        faceText->end(true);                // the later line's text arrives first
+        QCOMPARE(faceRuns, 1);
+        QCOMPARE(bodyRuns, 0);
+        bodyText->end(true);
+        QCOMPARE(bodyRuns, 1);
+        QCOMPARE(faceRuns, 1);
+    }
+    {
+        // the fault this row guards against: ONE wait for the whole model loses the body's run
+        procedural::OneFetchWait model;
+        const QSharedPointer<CountedFetch> body(new CountedFetch()), face(new CountedFetch());
+        int runs = 0;
+        QVERIFY(model.await(body, [&runs]() { ++runs; }));
+        QVERIFY(model.await(face, [&runs]() { ++runs; }));
+        body->end(true);
+        QCOMPARE(runs, 0);
+    }
+    {
+        // the model leaves the scene (or maps its lines anew) with both texts still on their way: its waits go
+        const QSharedPointer<CountedFetch> body(new CountedFetch()), face(new CountedFetch());
+        int runs = 0;
+        std::vector<std::shared_ptr<procedural::OneFetchWait>> lines;
+        lines.push_back(std::make_shared<procedural::OneFetchWait>());
+        lines.push_back(std::make_shared<procedural::OneFetchWait>());
+        QVERIFY(lines[0]->await(body, [&runs]() { ++runs; }));
+        QVERIFY(lines[1]->await(face, [&runs]() { ++runs; }));
+        lines.clear();
+        QCOMPARE(body->waiting() + face->waiting(), 0);
+        body->end(true);
+        face->end(true);
+        QCOMPARE(runs, 0);
+    }
+}
+
+// performance's and physics' row for commit 5's SHOULD (11-24): the count an asker compares moves when the text's
+// address, the version or the uniforms' NAMES change, and stays when only uniform VALUES change (a script that
+// writes values into userData every frame makes no new ask).
+void ProceduralBuiltTextTests::changeCountMovesOnlyWithTheShadersIdentity() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString path = folder.filePath("plain.fs");
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("vec3 getProceduralColor() { return vec3(1.0); }\n");
+    }
+    Procedural material;
+    ProceduralData data;
+    data.version = 3;
+    data.fragmentShaderUrl = QUrl::fromLocalFile(path);
+    data.uniforms.insert("speed", 1.0);
+    material.setProceduralData(data);
+    const uint32_t first = material.shaderChangeCount();
+    QVERIFY(first > 0);
+
+    material.setProceduralData(data);                   // the same data again
+    QCOMPARE(material.shaderChangeCount(), first);
+    for (int frame = 0; frame < 100; ++frame) {         // a value written every frame
+        data.uniforms.insert("speed", 2.0 + frame);
+        material.setProceduralData(data);
+    }
+    QCOMPARE(material.shaderChangeCount(), first);
+
+    data.uniforms.insert("tint", 0.5);                  // a new uniform name
+    material.setProceduralData(data);
+    const uint32_t named = material.shaderChangeCount();
+    QVERIFY(named != first);
+    data.version = 2;                                   // another version
+    material.setProceduralData(data);
+    const uint32_t versioned = material.shaderChangeCount();
+    QVERIFY(versioned != named);
+    data.fragmentShaderUrl = QUrl::fromLocalFile(folder.filePath("other.fs"));   // another address
+    material.setProceduralData(data);
+    QVERIFY(material.shaderChangeCount() != versioned);
 }

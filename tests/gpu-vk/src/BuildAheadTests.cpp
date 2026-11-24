@@ -543,7 +543,41 @@ void BuildAheadTests::testAModelPartAsksOnceAKeyFromTheOnePlaceItsKeyIsSet() {
     QVERIFY(modelHeader.indexOf("void setOwnContent()") < modelHeader.indexOf("public slots:"));
     QCOMPARE(model.count("OwnContent") + cauterized.count("OwnContent"), 0);
     QCOMPARE(sourceText("interface/src/avatar/MySkeletonModel.cpp").count("setOwnContent();"), 1);
-    QCOMPARE(payload.count("list->ask("), 5);          // the four above and own content's translucent twin
+    // A SHADER OF ITS OWN THAT THIS BACKEND DRAWS (commit 5 of the built shader texts, eea74e7401; this row was
+    // written 11-24 after FINAL's readiness check read 6 asks against the 5 below): ONE more ask statement, in the
+    // same function, so it is still once a key from the one place the key is set (askAhead's one caller above, its
+    // last-asked line first, MAX_ASKS and the list's room before it). It gives the list the material's OWN
+    // pipeline objects, never a key number: a copy of the part's pair with byShapeKey off and no key bits, the
+    // pipeline from the part's own top material by Procedural::pipelineAhead with its one-argument form (null for
+    // any text the app was not built with), for exactly two fixed keys (opaque, translucent), a null never asked.
+    // It sits between the translucent twin and the shadow pairs and does not change `pair`. So one call asks at
+    // most 6 pairs (forward, its fade twin, the two own pipelines, shadow, its fade twin: a part with a shader of
+    // its own asks no translucent twin), and a part at most MAX_ASKS x 6 in its life; the list's own ceiling
+    // (MAX_PAIRS_A_VISIT, read in ask() itself) is not this function's to keep.
+    const int ownBlock = slowBody.indexOf("if (_shapeKey.hasOwnPipeline() && !_drawMaterials.empty() && _drawMaterials.top().material");
+    const int shadowBlock = slowBody.indexOf("if (_itemKey.isShadowCaster()) {");
+    QVERIFY(ownBlock > twin && shadowBlock > ownBlock);
+    const QByteArray ownBody = slowBody.mid(ownBlock, shadowBlock - ownBlock);
+    QCOMPARE(slowBody.count("list->ask(own);"), 1);
+    QCOMPARE(ownBody.count("list->ask("), 1);
+    QCOMPARE(ownBody.count("gpu::buildahead::Pair own = pair;"), 1);
+    QCOMPARE(slowBody.count("own.byShapeKey = false;"), 1);
+    QCOMPARE(ownBody.count("own.byShapeKey = false;"), 1);
+    QCOMPARE(ownBody.count("own.shapeKeyBits = 0;"), 1);
+    QVERIFY(!ownBody.contains("pair.") && !ownBody.contains("pair ="));   // the part's pair is read once (the copy), never written
+    QCOMPARE(ownBody.count("for (const bool translucent : { false, true }) {"), 1);
+    QCOMPARE(ownBody.count("for ("), 1);
+    QCOMPARE(slowBody.count("pipelineAhead("), 1);
+    QCOMPARE(ownBody.count("own.pipeline = procedural->pipelineAhead("), 1);
+    QCOMPARE(ownBody.count("own.pipeline ="), 1);
+    // the one-argument form: the key's closing bracket ends the call (no "own text too")
+    QVERIFY(ownBody.contains("ProceduralProgramKey(translucent, _shapeKey.isDeformed(), _shapeKey.isDualQuatSkinned(), true));"));
+    const int nullTest = ownBody.indexOf("if (own.pipeline) {");
+    QVERIFY(nullTest > 0 && ownBody.indexOf("list->ask(own);") > nullTest);
+    // SIX ask statements in the file and in the function: the four by key, own content's translucent twin, and the
+    // own pipeline's one (in its loop of two). A seventh, anywhere in the file, fails here.
+    QCOMPARE(payload.count("list->ask("), 6);
+    QCOMPARE(slowBody.count("list->ask("), 6);
     // every key given comes from the part's own key: no number from anywhere else is put into shapeKeyBits
     QCOMPARE(slowBody.count("pair.shapeKeyBits = "), 5);
     QCOMPARE(slowBody.count("pair.shapeKeyBits = (uint32_t)ShapeKey::Builder(key).withTranslucent().build()._flags.to_ulong();"), 1);

@@ -13,6 +13,7 @@
 
 #include <gpu/Texture.h>
 #include <procedural/Procedural.h>
+#include <procedural/OneFetchWait.h>
 #include <ReflectionProbeStage.h>
 #include <ShapeEntityItem.h>
 #include <TextureCache.h>
@@ -93,6 +94,16 @@ private:
     NetworkTexturePointer _reflectionProbeTexture;
     bool _reflectionProbePending { false };
     void removeReflectionProbe();
+
+    // Pipeline build-ahead for a Shape that draws one of the app's own built shader texts on graphics that can't
+    // build a material's text (Vulkan): see askShaderPipelinesAhead in the .cpp. The fetch of the shader's text this
+    // renderer waits for has ONE live connection, whatever the world writes (OneFetchWait), and nothing is asked again
+    // until the shader's identity changes (a script may write uniform values into userData every frame).
+    // Main thread only.
+    void askShaderPipelinesAhead();
+    procedural::OneFetchWait _shaderTextWait;
+    bool _shaderPipelinesAsked { false };
+    uint32_t _shaderChangeCountAsked { 0 };
 };
 
 } } 

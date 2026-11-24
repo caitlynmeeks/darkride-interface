@@ -36,6 +36,11 @@ private slots:
     void aLongTextIsNotEncoded();
     void aBuiltPickIsCounted();
     void onlyLoadedChannelsAreBound();
+    void anOwnTextIsMadeAheadWhenAsked();
+    void theAppsOwnShaderFileIsNotCounted();
+    void oneLiveWaitWhateverIsAwaited();
+    void eachMaterialLineKeepsItsOwnWait();
+    void changeCountMovesOnlyWithTheShadersIdentity();
     void cleanupTestCase();
 };
 
