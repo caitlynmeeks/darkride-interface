@@ -71,7 +71,7 @@
 #include <shared/FileLogger.h>
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <shared/SharedSurfaceSource.h>
-#include <ui/OffscreenUi.h>
+#include <OffscreenUi.h>
 #endif
 #if DARKRIDE_VULKAN_BACKEND && DARKRIDE_VULKAN_SETTING
 #include <gpu/vk/VKShader.h>   // textShaderCounts: the shaders drawn plain in place of a builder's code
