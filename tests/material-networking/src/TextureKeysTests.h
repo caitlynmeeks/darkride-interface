@@ -21,6 +21,7 @@ private slots:
     void testTheKeyIsOfItsAddressAndItsCarriedName();
     void testTheKeyIsNeverTheCarriedNameItself();
     void testThePartsAreKeptApart();
+    void testAWorldFilesKeyIsOfItsConnection();
     void testEveryPathOfTheCacheAsksTheOneFunction();
     void testTheCacheVersionMoved();
 };

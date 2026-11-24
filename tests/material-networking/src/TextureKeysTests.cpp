@@ -67,8 +67,7 @@ void TextureKeysTests::testTheKeyIsOfItsAddressAndItsCarriedName() {
 }
 
 void TextureKeysTests::testTheKeyIsNeverTheCarriedNameItself() {
-    // the client's own processed pictures are held under the hex of a 16-byte hash: a fetched file's key is not
-    // the hex of the name it carries, from any address tried here
+    // a fetched file's key is never the bytes it carries
     for (const QUrl& address : { ADDRESS_A, ADDRESS_B, QUrl("file:///tmp/wall.ktx"), QUrl() }) {
         for (const QByteArray& name : { NAME_1, NAME_2 }) {
             QVERIFY(QByteArray::fromStdString(texturekeys::forFetchedKtx(address, name)) != name.toHex());
@@ -81,6 +80,26 @@ void TextureKeysTests::testThePartsAreKeptApart() {
     const QUrl shortAddress("https://files.example/a");
     const QUrl longAddress("https://files.example/ab");
     QVERIFY(texturekeys::forFetchedKtx(shortAddress, QByteArray("bc")) != texturekeys::forFetchedKtx(longAddress, QByteArray("c")));
+}
+
+void TextureKeysTests::testAWorldFilesKeyIsOfItsConnection() {
+    const QUrl worldFile("atp:/textures/wall.ktx");
+    const QByteArray visit1 = QByteArray::fromHex("00112233445566778899aabbccddeeff");
+    const QByteArray visit2 = QByteArray::fromHex("ff112233445566778899aabbccddeeff");
+    QVERIFY(!texturekeys::namesOneFile(worldFile));
+    QVERIFY(!texturekeys::namesOneFile(QUrl("ATP:/textures/wall.ktx")));
+    QVERIFY(!texturekeys::namesOneFile(QUrl("atp:0123456789abcdef.ktx")));
+    QVERIFY(texturekeys::namesOneFile(ADDRESS_A));
+    QVERIFY(texturekeys::namesOneFile(QUrl("file:///tmp/wall.ktx")));
+    // the same address and carried name in two connections: two keys; in one connection: one key
+    QVERIFY(texturekeys::forFetchedKtx(worldFile, NAME_1, visit1) != texturekeys::forFetchedKtx(worldFile, NAME_1, visit2));
+    QCOMPARE(texturekeys::forFetchedKtx(worldFile, NAME_1, visit1), texturekeys::forFetchedKtx(worldFile, NAME_1, visit1));
+    // no connection value given: a value of this process stands in, never none
+    QVERIFY(texturekeys::forFetchedKtx(worldFile, NAME_1) != texturekeys::forFetchedKtx(worldFile, NAME_1, visit1));
+    QCOMPARE(texturekeys::forFetchedKtx(worldFile, NAME_1), texturekeys::forFetchedKtx(worldFile, NAME_1));
+    // an address that names one file: the connection is not in its key (its cache file is found again next run)
+    QCOMPARE(texturekeys::forFetchedKtx(ADDRESS_A, NAME_1, visit1), texturekeys::forFetchedKtx(ADDRESS_A, NAME_1, visit2));
+    QCOMPARE(texturekeys::forFetchedKtx(ADDRESS_A, NAME_1, visit1), texturekeys::forFetchedKtx(ADDRESS_A, NAME_1));
 }
 
 // Read from the source: no path of the texture cache makes a table key from a file's carried name by itself.
@@ -98,10 +117,24 @@ void TextureKeysTests::testEveryPathOfTheCacheAsksTheOneFunction() {
     QCOMPARE(cache.count(".toLocal8Bit().toHex()"), 0);
     // a file found again through the index is used only when its key is the one the rule gives for it
     QCOMPARE(cache.count("if (expected != hash) {"), 1);
-    // a file already under the key when a fetched one is written: of another length it is not built on, and one
-    // that could not be read is replaced
-    QCOMPARE(cache.count("file->getLength() != length"), 1);
+    // a file already under the key when a fetched one is written: one that could not be read is replaced; and the
+    // texture is built from the file the cache hands back, never from the bytes just made beside another file
     QCOMPARE(cache.count("KTXCache::Metadata(filename, length), unreadableFile)"), 1);
+    QCOMPARE(cache.count("texture = gpu::Texture::unserialize(file, filename);"), 1);
+    QCOMPARE(cache.count("gpu::Texture::build(newKtxDescriptor)"), 0);
+    // the world's own files: the fetch's key carries the connection it was asked in, taken when the texture object
+    // is made; the value is made anew when the client leaves a world; the index never holds such an address
+    QCOMPARE(cache.count("texturekeys::forFetchedKtx(activeUrl, carriedName, connectionValue);"), 1);
+    QCOMPARE(cache.count("texturekeys::forFetchedKtx(_activeUrl, carriedName, _connectionValue);"), 1);
+    QCOMPARE(cache.count("auto connectionValue = _connectionValue;"), 1);
+    QCOMPARE(cache.count("&DomainHandler::disconnectedFromDomain"), 1);
+    QCOMPARE(cache.count("texturekeys::newConnectionValue();"), 1);
+    QCOMPARE(cache.count("TextureIndex::lookup("), 1);
+    QCOMPARE(cache.count("texturekeys::namesOneFile(_activeUrl) ? TextureIndex::lookup(_activeUrl)"), 1);
+    QCOMPARE(cache.count("TextureIndex::remember("), 1);
+    QCOMPARE(cache.count("if (texturekeys::namesOneFile(activeUrl)) {\n            TextureIndex::remember(activeUrl, "), 1);
+    const QByteArray cacheHeader = sourceText("libraries/material-networking/src/material-networking/TextureCache.h");
+    QCOMPARE(cacheHeader.count("const QByteArray _connectionValue { texturekeys::connectionValue() };"), 1);
 }
 
 void TextureKeysTests::testTheCacheVersionMoved() {

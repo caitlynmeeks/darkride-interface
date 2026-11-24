@@ -16,6 +16,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <QCryptographicHash>
+#include <QtCore/QRandomGenerator>
 #include <QImageReader>
 #include <QRunnable>
 #include <QThreadPool>
@@ -36,6 +37,7 @@
 
 #include <image/TextureProcessing.h>
 
+#include <NodeList.h>
 #include <NumericalConstants.h>
 #include <shared/NsightHelpers.h>
 #include <shared/FileUtils.h>
@@ -105,7 +107,36 @@ static const float SKYBOX_LOAD_PRIORITY { 10.1f }; // Make sure skybox loads fir
 static const float AMBIENT_MAP_LOAD_PRIORITY{ 10.0f }; // Make sure ambient loads high too
 static const float HIGH_MIPS_LOAD_PRIORITY { 9.0f }; // Make sure high mips loads after skybox but before models
 
+namespace texturekeys {
+static std::mutex connectionValueMutex;
+static QByteArray currentConnectionValue;
+
+static QByteArray makeConnectionValue() {
+    quint32 words[4];
+    QRandomGenerator::system()->fillRange(words);
+    return QByteArray(reinterpret_cast<const char*>(words), sizeof(words));
+}
+
+QByteArray connectionValue() {
+    std::lock_guard<std::mutex> lock(connectionValueMutex);
+    if (currentConnectionValue.isEmpty()) {
+        currentConnectionValue = makeConnectionValue();
+    }
+    return currentConnectionValue;
+}
+
+void newConnectionValue() {
+    std::lock_guard<std::mutex> lock(connectionValueMutex);
+    currentConnectionValue = makeConnectionValue();
+}
+}  // namespace texturekeys
+
 TextureCache::TextureCache() {
+    // a new value for the world's own files' keys each time the client leaves a world (TextureKeys.h)
+    if (DependencyManager::isSet<NodeList>()) {
+        connect(&DependencyManager::get<NodeList>()->getDomainHandler(), &DomainHandler::disconnectedFromDomain,
+            this, [] { texturekeys::newConnectionValue(); }, Qt::DirectConnection);
+    }
     _ktxCache->initialize();
 #if defined(DISABLE_KTX_CACHE)
     _ktxCache->wipe();
@@ -602,7 +633,8 @@ void NetworkTexture::makeRequest() {
         // a texture this client loaded before: the index remembers the source hash the KTX cache holds it under, so
         // the texture is built from the cached file with no request (finishLoadFromIndex); an entry whose file is
         // gone is forgotten and the texture loads from the network as before (TextureIndex.h)
-        auto remembered = TextureIndex::lookup(_activeUrl);
+        // (an address of the world's own files is never in the index: TextureKeys.h)
+        auto remembered = texturekeys::namesOneFile(_activeUrl) ? TextureIndex::lookup(_activeUrl) : TextureIndex::Entry { std::string(), 0 };
         if (!remembered.hash.empty()) {
             auto textureCache = DependencyManager::get<TextureCache>();
             auto ktxFile = textureCache->_ktxCache->getFile(remembered.hash);
@@ -758,7 +790,7 @@ void NetworkTexture::makeLocalRequest() {
         if (found != ktxDescriptor->keyValues.end() && found->_value.size() == gpu::SOURCE_HASH_BYTES) {
             carriedName = QByteArray(reinterpret_cast<const char*>(found->_value.data()), gpu::SOURCE_HASH_BYTES);
         }
-        hash = texturekeys::forFetchedKtx(_activeUrl, carriedName);
+        hash = texturekeys::forFetchedKtx(_activeUrl, carriedName, _connectionValue);
 
         auto textureCache = DependencyManager::get<TextureCache>();
         texture = textureCache->getTextureByHash(hash);
@@ -1068,8 +1100,9 @@ void NetworkTexture::handleFinishedInitialLoad() {
     auto self = _self;
     auto url = _url;
     auto activeUrl = _activeUrl;
+    auto connectionValue = _connectionValue;
     DependencyManager::get<StatTracker>()->incrementStat("PendingProcessing");
-    QtConcurrent::run(QThreadPool::globalInstance(), [self, ktxHeaderData, ktxHighMipData, url, activeUrl] {
+    QtConcurrent::run(QThreadPool::globalInstance(), [self, ktxHeaderData, ktxHighMipData, url, activeUrl, connectionValue] {
         PROFILE_RANGE_EX(resource_parse_image, "NetworkTexture - Processing Initial Data", 0xffff0000, 0, { { "url", url.toString() } });
         DependencyManager::get<StatTracker>()->decrementStat("PendingProcessing");
         CounterStat counter("Processing");
@@ -1133,9 +1166,11 @@ void NetworkTexture::handleFinishedInitialLoad() {
         } else {
             // the tables' key: the address this file was fetched from and the source name it carries (TextureKeys.h)
             const QByteArray carriedName(reinterpret_cast<const char*>(found->_value.data()), gpu::SOURCE_HASH_BYTES);
-            hash = filename = texturekeys::forFetchedKtx(activeUrl, carriedName);
+            hash = filename = texturekeys::forFetchedKtx(activeUrl, carriedName, connectionValue);
         }
-        TextureIndex::remember(activeUrl, hash, header->bytesOfKeyValueData);
+        if (texturekeys::namesOneFile(activeUrl)) {
+            TextureIndex::remember(activeUrl, hash, header->bytesOfKeyValueData);
+        }
 
         auto textureCache = DependencyManager::get<TextureCache>();
 
@@ -1176,19 +1211,16 @@ void NetworkTexture::handleFinishedInitialLoad() {
                 NetworkTexture::handBackImage(static_cast<NetworkTexture*>(resource.data()), nullptr, 0, 0);
                 return;
             }
-            // the cache hands back a file that was already under the key (another load of this address wrote it
-            // between the look above and this write): one of another length is not this texture's backing
-            if (file->getLength() != length) {
-                qCWarning(materialnetworking) << url << " the cache holds another file under this texture's key";
+            // The texture is built FROM THE FILE the cache handed back, never from the bytes just made: the cache
+            // may hand back a file that was already under the key (another load of this address wrote it between
+            // the look above and this write), and a texture's sizes and its backing file's must be one and the same
+            // header. A mip of the download that does not fit that file's own sizes is refused where it is stored.
+            texture = gpu::Texture::unserialize(file, filename);
+            if (!texture) {
+                qCWarning(materialnetworking) << url << " the cache file under this texture's key could not be read";
                 NetworkTexture::handBackImage(static_cast<NetworkTexture*>(resource.data()), nullptr, 0, 0);
                 return;
             }
-
-            auto newKtxDescriptor = memKtx->toDescriptor();
-
-            texture = gpu::Texture::build(newKtxDescriptor);
-            texture->setKtxBacking(file);
-            texture->setSource(filename);
 
             auto& images = originalKtxDescriptor->images;
             size_t imageSizeRemaining = ktxHighMipData.size();
