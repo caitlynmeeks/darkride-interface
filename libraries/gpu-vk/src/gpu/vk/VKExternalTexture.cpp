@@ -45,7 +45,6 @@
 
 #include <QtCore/QDebug>
 
-#include <CoreFoundation/CFBase.h>
 #include <dispatch/dispatch.h>
 // the structure that names a shared surface to Vulkan, by its extension's own names: this file is compiled without
 // the platform define (libraries/vk has it for volk's table), so vulkan.h did not take vulkan_metal.h in
@@ -63,6 +62,11 @@ extern "C" {
 size_t IOSurfaceGetWidth(IOSurfaceRef surface);
 size_t IOSurfaceGetHeight(IOSurfaceRef surface);
 uint32_t IOSurfaceGetID(IOSurfaceRef surface);
+// (CoreFoundation's header is not taken in either: its MacTypes.h declares a global "Duration", and so does
+// libraries/shared's Profile.h, which gpu/Context.h takes in. The two calls used, as CFBase.h declares them:
+// CFTypeRef is const void*)
+const void* CFRetain(const void* cf);
+void CFRelease(const void* cf);
 }
 
 namespace gpu { namespace vk { void noteDeviceObjectDied(); } }
@@ -166,7 +170,7 @@ void changeLevels(VkCommandBuffer commands, VkImage image, uint32_t firstLevel, 
 
 // a system queue's work: this file's retain of a shared surface, given up there and never on the 3D view's thread
 void releaseSurfaceOnQueue(void* surface) {
-    CFRelease((CFTypeRef)surface);
+    CFRelease((const void*)surface);
 }
 
 // A surface taken in is let go: its Vulkan image through the trash (a frame in flight may still copy from it), and
@@ -274,7 +278,7 @@ PanelState::Import* importFor(const vkutil::Context& context, PanelState& state,
         return nullptr;
     }
     // this file's own retain: the image outlives the hold the surface came with
-    made.surface = (IOSurfaceRef)CFRetain((CFTypeRef)surface);
+    made.surface = (IOSurfaceRef)CFRetain((const void*)surface);
     ++counts.imports;
     const uint64_t makingNs = nowNs() - makingStart;
     counts.importNsSum += makingNs;
