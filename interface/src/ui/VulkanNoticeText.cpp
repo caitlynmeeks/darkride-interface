@@ -59,7 +59,7 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
             return true;
         case Kind::HungLastTime:
             dialog = { QStringLiteral("Vulkan couldn't start last time"),
-                       QStringLiteral("Darkride closed while starting with Vulkan. It's using its usual graphics "
+                       QStringLiteral("Darkride didn't finish starting with Vulkan. It's using its usual graphics "
                                       "(OpenGL) now, and the Vulkan setting is off."),
                        QStringLiteral("Continue") };
             return true;
