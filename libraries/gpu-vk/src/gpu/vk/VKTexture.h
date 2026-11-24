@@ -147,6 +147,9 @@ public:
         uint64_t ownImageNsMax { 0 };
         uint64_t mostFramesAHoldWasOut { 0 };
         uint64_t deathsFoundBusy { 0 };      // an object's death that found the list's lock held and waited for it
+        // for the quit rows (endPanels' two log lines print them)
+        uint64_t importsDestroyed { 0 };     // retired surface images the trash has destroyed
+        uint64_t endMisses { 0 };            // endPanels found the list's lock held: nothing was given back (0 or 1)
     };
     static const PanelCounts& panelCounts();
     PanelState* panel { nullptr };           // a panel's object only

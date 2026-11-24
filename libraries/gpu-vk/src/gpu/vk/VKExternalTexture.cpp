@@ -186,6 +186,7 @@ void retireImport(const vkutil::Context* device, PanelState::Import& taken) {
     destroyLater([device, dead] {
         vkDestroyImage(device->device, dead.image, nullptr);
         vkFreeMemory(device->device, dead.memory, nullptr);
+        ++counts.importsDestroyed;   // (the trash runs on the 3D view's thread, or at once on it when not live)
         dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), (void*)dead.surface, releaseSurfaceOnQueue);
     });
     ++counts.importsRetired;
@@ -598,21 +599,45 @@ void VKTexture::pollPanels(const vkutil::Context& context, VkCommandBuffer comma
 // The 3D view's thread, ONCE, last in its shutdown: after the last frame handed over was waited for and noted
 // finished (as emptyTrash, VKLive.h). Every hold whose frame is finished goes back (a try, as ever); what a busy
 // source keeps, and holds of a frame never finished, stay out and go with the process. No more panel is polled.
+// THE TRY THAT MISSES IS COUNTED AND SAID (security's MUST, 11-24): a panel texture ending on another thread at
+// this instant holds the lock; nothing is waited for and nothing is tried again, and that quit's counts say nothing
+// about a leak. TWO LOG LINES for the quit rows: the first here, always; the second from the trash, as its last
+// entry of this call, so it is printed only when the caller's emptyTrash has destroyed the images retired here.
 void VKTexture::endPanels(const vkutil::Context& context) {
     std::unique_lock<std::mutex> lock(registryMutex, std::try_to_lock);
     if (!lock.owns_lock()) {
+        ++counts.endMisses;
+        qInfo().nospace() << "Vulkan panels at the end: the list was busy (a panel's texture was ending on another thread), so"
+                             " nothing was given back: end misses " << counts.endMisses << "; this quit's counts are not to be judged";
         return;
     }
     registry.insert(registry.end(), newStates.begin(), newStates.end());
     newStates.clear();
     const uint64_t finished = lastFinishedFrame();
+    uint64_t stillOut = 0;
     for (PanelState* state : registry) {
-        if (state->holds.giveBackFinished(finished) == 0) {
+        const PanelHolds::Counts before = state->holds.counts();
+        const uint32_t out = state->holds.giveBackFinished(finished);
+        const PanelHolds::Counts after = state->holds.counts();
+        counts.givenBack += after.givenBack - before.givenBack;
+        counts.giveBacksBusy += after.giveBacksBusy - before.giveBacksBusy;
+        stillOut += out;
+        if (out == 0) {
             state->source.reset();
         }
         state->pictureWhole = false;
         retireImports(&context, *state);
     }
+    lock.unlock();
+    qInfo().nospace() << "Vulkan panels at the end: end misses " << counts.endMisses << "; pictures taken " << counts.pictures
+                      << ", given back " << counts.givenBack << ", still out " << stillOut << " (give-backs answered busy "
+                      << counts.giveBacksBusy << "); surfaces taken in " << counts.imports << ", retired " << counts.importsRetired
+                      << ", destroyed so far " << counts.importsDestroyed << "; frame " << frameNumber() << ", last finished "
+                      << finished << " (when they differ, what was retired here stays in the trash and goes with the device)";
+    destroyLater([] {
+        qInfo().nospace() << "Vulkan panels at the end: the trash was emptied: surfaces taken in " << counts.imports << ", retired "
+                          << counts.importsRetired << ", destroyed " << counts.importsDestroyed;
+    });
 }
 
 #endif
