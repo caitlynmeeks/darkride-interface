@@ -31,6 +31,8 @@ int made = 0;
 int released = 0;
 std::set<int> alive;      // the stand-ins made and not yet released
 bool releasedTwice = false;
+bool lockHeld = false;            // the test lock is held right now
+bool releasedUnderLock = false;   // a stand-in was released while it was
 
 // a stand-in for a shared surface: a move-only owner that counts what is made and what is released
 class FakeSurface {
@@ -67,6 +69,9 @@ private:
             if (alive.erase(_id) != 1) {
                 releasedTwice = true;
             }
+            if (lockHeld) {
+                releasedUnderLock = true;
+            }
             _id = 0;
         }
     }
@@ -78,11 +83,18 @@ struct TestMutex {
     static bool busy;
     static int locks;
     static int tries;
-    void lock() { ++locks; }
-    void unlock() {}
+    void lock() {
+        ++locks;
+        lockHeld = true;
+    }
+    void unlock() { lockHeld = false; }
     bool try_lock() {
         ++tries;
-        return !busy;
+        if (busy) {
+            return false;
+        }
+        lockHeld = true;
+        return true;
     }
 };
 bool TestMutex::busy = false;
@@ -126,9 +138,18 @@ void SurfaceMailboxTests::init() {
     released = 0;
     alive.clear();
     releasedTwice = false;
+    lockHeld = false;
+    releasedUnderLock = false;
     TestMutex::busy = false;
     TestMutex::locks = 0;
     TestMutex::tries = 0;
+}
+
+// after every row: no stand-in was released twice, and none while the lock was held
+void SurfaceMailboxTests::cleanup() {
+    QVERIFY(!releasedTwice);
+    QVERIFY(!releasedUnderLock);
+    QVERIFY(!lockHeld);
 }
 
 // before the first surfaces are made a frame may start (it is the one that makes them), and nothing can be drawn or taken
@@ -432,6 +453,76 @@ void SurfaceMailboxTests::testRemakeAfterClose() {
     QCOMPARE(mailbox.acquire(), -1);
 }
 
+// a give-back that finds the lock busy changes nothing and is counted; the caller keeps the hold and gives it back at
+// its next frame: the same result as if it had not been busy, for a surface of the present size and of an older one
+void SurfaceMailboxTests::testGiveBackBusyThenLate() {
+    {
+        Mailbox mailbox;
+        remake(mailbox);
+        uint32_t holds[2] = { 0, 0 };
+        int handles[2] = { 0, 0 };
+        for (int i = 0; i < 2; ++i) {
+            drawFrame(mailbox);
+            QCOMPARE(mailbox.tryTake(holds[i], handles[i]), Take::Picture);
+        }
+        FakeSurface retired;
+        TestMutex::busy = true;
+        const int locksBefore = TestMutex::locks;
+        QCOMPARE(mailbox.giveBack(holds[0], retired), GiveBack::Busy);
+        QCOMPARE(mailbox.giveBack(holds[1], retired), GiveBack::Busy);
+        QCOMPARE(TestMutex::locks, locksBefore);   // a try, never a waiting lock
+        QCOMPARE(mailbox.giveBacksBusy(), (uint64_t)2);
+        QCOMPARE(mailbox.givenBack(), (uint64_t)0);
+        QVERIFY(!retired);
+        TestMutex::busy = false;
+
+        QCOMPARE(mailbox.acquire(), 2);   // both are still held: one surface is free, no more
+        QCOMPARE(mailbox.acquire(), -1);
+        mailbox.unused(2);
+
+        QCOMPARE(mailbox.giveBack(holds[0], retired), GiveBack::Free);   // the next frame: present size
+        remake(mailbox);                                                  // the size changes with the other still held
+        QVERIFY(alive.count(handles[1]) == 1);
+        TestMutex::busy = true;
+        QCOMPARE(mailbox.giveBack(holds[1], retired), GiveBack::Busy);
+        QVERIFY(alive.count(handles[1]) == 1);
+        TestMutex::busy = false;
+        QCOMPARE(mailbox.giveBack(holds[1], retired), GiveBack::Retired);   // the next frame: an older size
+        QCOMPARE(retired.handle(), handles[1]);
+        QCOMPARE(mailbox.givenBack(), (uint64_t)2);
+        QCOMPARE(mailbox.giveBacksBusy(), (uint64_t)3);
+    }
+    QCOMPARE(made, 6);
+    QCOMPARE(released, 6);
+}
+
+// the objects a caller passes to receive surfaces are empty on entry; a caller that breaks that rule has its own
+// surface released after the lock is let go, never under it (cleanup() checks the tripwire)
+void SurfaceMailboxTests::testReceiversNotEmpty() {
+    Mailbox mailbox;
+    remake(mailbox);
+    drawFrame(mailbox);
+    uint32_t hold = 0;
+    int handle = 0;
+    QCOMPARE(mailbox.tryTake(hold, handle), Take::Picture);
+    {
+        Three dropped = makeThree();          // not empty
+        mailbox.remake(makeThree(), dropped); // the caller's three are released by the assignment, outside the lock
+        QCOMPARE(released, 3);
+        FakeSurface retired = FakeSurface::make();   // not empty
+        const int own = retired.handle();
+        QCOMPARE(mailbox.giveBack(hold, retired), GiveBack::Retired);
+        QCOMPARE(retired.handle(), handle);
+        QVERIFY(alive.count(own) == 0);
+        Three atClose = makeThree();
+        mailbox.close(atClose);
+        Three atRetire = makeThree();
+        mailbox.retireAll(atRetire);
+    }
+    QVERIFY(!releasedUnderLock);
+    QCOMPARE(made, released);
+}
+
 // the 3D view holds MAX_HOLDS pictures at most, over every size the panel had; one given back, one more can be taken
 void SurfaceMailboxTests::testHoldLimit() {
     Mailbox mailbox;
@@ -444,7 +535,9 @@ void SurfaceMailboxTests::testHoldLimit() {
     }
     remake(mailbox);
     QVERIFY(drawFrame(mailbox) >= 0);
+    QCOMPARE(mailbox.refusedAtHoldLimit(), (uint64_t)0);
     QCOMPARE(mailbox.tryTake(holds[Mailbox::MAX_HOLDS], handle), Take::Nothing);
+    QCOMPARE(mailbox.refusedAtHoldLimit(), (uint64_t)1);
     QVERIFY(mailbox.pictureWaiting());   // it waits; it is not lost
     FakeSurface retired;
     QCOMPARE(mailbox.giveBack(holds[0], retired), GiveBack::Retired);

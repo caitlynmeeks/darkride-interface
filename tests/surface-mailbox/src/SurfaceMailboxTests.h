@@ -17,6 +17,7 @@ class SurfaceMailboxTests : public QObject {
     Q_OBJECT
 private slots:
     void init();
+    void cleanup();
     void testBeforeTheFirstSurfaces();
     void testOneFrameRound();
     void testNewestPictureWins();
@@ -31,6 +32,8 @@ private slots:
     void testNeverGivenBack();
     void testTakeAfterCloseAnswersNothing();
     void testRemakeAfterClose();
+    void testGiveBackBusyThenLate();
+    void testReceiversNotEmpty();
     void testHoldLimit();
     void testDropUnfetched();
     void testRetireAllStopsDrawing();
