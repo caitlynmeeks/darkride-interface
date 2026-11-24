@@ -41,6 +41,14 @@
 
 #include "Profile.h"
 
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// the Mac's panels when Vulkan was chosen for the view (entry 61; the lines after graphics::chooseBackend below)
+#include <QtQuick/QQuickWindow>
+#include <QtQuick/QSGRendererInterface>
+#include <gpu/BackendChoice.h>
+#include <qml/PanelPictures.h>
+#endif
+
 #ifdef Q_OS_WIN
 #include <Windows.h>
 #endif
@@ -169,6 +177,20 @@ int main(int argc, const char* argv[]) {
     // Asking for Vulkan only looks for a Vulkan library and a GPU and says so in the log; the client still draws
     // with OpenGL (graphics/GraphicsBackendChoice.h). Here, so that a launch handed to a running client never probes.
     graphics::chooseBackend(options.graphicsBackend);
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // The Mac's panels when Vulkan was chosen for the view (master plan entry 61): Qt Quick draws them with Metal into
+    // shared surfaces, since the view has no OpenGL to sample a panel's texture with. The run's ONE value for that
+    // (qml/PanelPictures.h) and Qt Quick's graphics API are named together, here, once: before the application
+    // object below, so before any QQuickWindow, any panel surface and any thread that reads the value. With OpenGL
+    // chosen (the record's start function empty) neither is touched and the first panel surface names OpenGL as
+    // always (SharedObject.cpp). From here this run's panels cannot go back to OpenGL.
+    if (gpu::backendChoice().startBackend) {
+        hifi::qml::setPanelsOnMetal();
+        if (hifi::qml::panelsOnMetal()) {
+            QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);
+        }
+    }
+#endif
     // this needs to be done here in main, as the mechanism for setting the
     // scripts directory appears not to work.  See the bug report
     // https://highfidelity.fogbugz.com/f/cases/5759/Issues-changing-scripts-directory-in-ScriptsEngine
