@@ -457,3 +457,80 @@ void WebPanelFailedStartTests::testCardFit() {
     QCOMPARE(fitCard(0, 0, false).picture, Picture::None);
     QCOMPARE(fitCard(-5, 100, false).picture, Picture::None);
 }
+
+// a retry that never reports: at the back-off's limit the PANEL is failed too (at what the retry was built for),
+// told once, and is retried at another size like any failed panel
+void WebPanelFailedStartTests::testRetryOverdue() {
+    RetryBackoff backoff;
+    FailedStart panel(backoff);
+    QVERIFY(!panel.retryOverdue(0));                                         // nothing failed
+    panel.startFailed(640, 480, A);
+    QVERIFY(!panel.retryOverdue(0));                                         // failed, no retry under way
+    QCOMPARE(panel.retryAsk(800, 600, A, 1000), Ask::Build);
+    QVERIFY(!panel.retryOverdue(1001));
+    QVERIFY(!panel.retryOverdue(10999));                                     // 1 ms before the limit
+    QVERIFY(panel.retrying());
+    QVERIFY(panel.retryOverdue(11000));                                      // the limit: 10 s after the build's start
+    QVERIFY(panel.failed());
+    QVERIFY(panel.showsCard());
+    QVERIFY(!panel.retryOverdue(11001));                                     // told once
+    QVERIFY(!backoff.unresolved());
+    QCOMPARE(backoff.waitMs(), (uint64_t)2000);                              // doubled once, by the back-off's own settle
+    QVERIFY(panel.silences(800, 600, A));                                    // failed at what the retry was built for
+    QVERIFY(!panel.silences(640, 480, A));
+    QCOMPARE(panel.retryAsk(800, 600, A, 12000), Ask::Nothing);
+    QCOMPARE(panel.retryAsk(640, 480, A, 12000), Ask::Build);                // another size: retried by the clock
+
+    // a report in time: never overdue
+    RetryBackoff second;
+    FailedStart reports(second);
+    reports.startFailed(640, 480, A);
+    QCOMPARE(reports.retryAsk(800, 600, A, 0), Ask::Build);
+    reports.startFailed(800, 600, A);
+    QVERIFY(!reports.retryOverdue(20000));
+    QCOMPARE(second.waitMs(), (uint64_t)2000);
+}
+
+// twenty failed panels whose retries all WORK, each reporting at once: one build a second, never faster
+void WebPanelFailedStartTests::testTwentySucceeding() {
+    RetryBackoff backoff;
+    std::vector<std::unique_ptr<FailedStart>> panels;
+    for (int i = 0; i < 20; ++i) {
+        panels.push_back(std::make_unique<FailedStart>(backoff));
+        panels.back()->startFailed(640, 480, A);
+    }
+    std::vector<uint64_t> builds;
+    for (uint64_t now = 0; now <= 30000; now += 100) {
+        for (auto& panel : panels) {
+            if (panel->retryAsk(800, 600, A, now) == Ask::Build) {
+                builds.push_back(now);
+                panel->started();
+            }
+        }
+    }
+    QCOMPARE((int)builds.size(), 20);
+    for (size_t i = 0; i < builds.size(); ++i) {
+        QCOMPARE(builds[i], (uint64_t)(i * 1000));
+    }
+    QCOMPARE(backoff.waiting(), 0);
+    QCOMPARE(backoff.timerDelayMs(30000), RetryBackoff::NOT_ARMED);
+}
+
+// a clock that stands still builds nothing more; one that goes back (a steady clock never does) only holds
+// retries, it never lets one through early
+void WebPanelFailedStartTests::testClockStandsStillOrGoesBack() {
+    RetryBackoff backoff;
+    FailedStart first(backoff);
+    FailedStart second(backoff);
+    first.startFailed(640, 480, A);
+    second.startFailed(640, 480, B);
+    QCOMPARE(first.retryAsk(800, 600, A, 5000), Ask::Build);
+    first.startFailed(800, 600, A);
+    for (int i = 0; i < 100; ++i) {
+        QCOMPARE(second.retryAsk(800, 600, B, 5000), Ask::Wait);             // the clock stands still
+    }
+    QCOMPARE(second.retryAsk(800, 600, B, 100), Ask::Wait);                  // the clock went back
+    QCOMPARE(backoff.timerDelayMs(100), (int64_t)5900);
+    QCOMPARE(second.retryAsk(800, 600, B, 5999), Ask::Wait);
+    QCOMPARE(second.retryAsk(800, 600, B, 6000), Ask::Build);
+}

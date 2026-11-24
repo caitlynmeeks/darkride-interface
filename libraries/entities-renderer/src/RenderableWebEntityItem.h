@@ -104,7 +104,7 @@ protected:
     virtual bool wantsHandControllerPointerEvents() const override { return _inputMode != WebInputMode::NONE; }
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
     // a card takes no typing: a click on it focuses nothing
-    virtual bool wantsKeyboardFocus() const override { return _inputMode != WebInputMode::NONE && !_showsCard.load(); }
+    virtual bool wantsKeyboardFocus() const override { return _inputMode != WebInputMode::NONE && !(_failedStart && _showsCard.load()); }
 #else
     virtual bool wantsKeyboardFocus() const override { return _inputMode != WebInputMode::NONE; }
 #endif
@@ -187,6 +187,9 @@ private:
     std::atomic<bool> _awaitsStartReport { false };
     // the draw has asked the main thread for the update that takes the report (once a build)
     std::atomic<bool> _startReportWakeSent { false };
+    // a steady clock's time after which a retry with no answer is failed (0: no retry awaited); written on the
+    // main thread, read by the draw while it awaits the retry's answer
+    std::atomic<uint64_t> _retryOverdueAtMs { 0 };
     // main thread: "failed" answers that named an older size than the surface has (takePanelStartReport)
     int _olderFailedAnswers { 0 };
     // main thread, under the write lock: a retry's surface has not been given this entity's values yet

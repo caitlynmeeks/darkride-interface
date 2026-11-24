@@ -95,15 +95,17 @@ std::function<void()> WebEntityRenderer::_panelCouldNotStartOperator = nullptr;
 
 namespace {
 
-// the session's one back-off and the panels that wait for it; main thread only
+// The session's one back-off and the panels that wait for it; main thread only. Both are left alive at exit on
+// purpose: every failed panel's state holds a reference to the back-off, and a renderer deleted during the exit
+// must not find it destroyed.
 webpanel::RetryBackoff& retryBackoff() {
-    static webpanel::RetryBackoff backoff;
-    return backoff;
+    static auto* backoff = new webpanel::RetryBackoff;
+    return *backoff;
 }
 
 QSet<WebEntityRenderer*>& waitingPanels() {
-    static QSet<WebEntityRenderer*> panels;
-    return panels;
+    static auto* panels = new QSet<WebEntityRenderer*>;
+    return *panels;
 }
 
 // a steady clock: a wall clock set back would hold every retry
@@ -113,8 +115,9 @@ uint64_t steadyNowMs() {
 }
 
 // A surface's "failed" that names another size than the one it has now is an older try's (a spare surface made
-// ahead fails at its spare size and tries again at the entity's): the answer is waited for, this many updates at
-// most, then taken as it is.
+// ahead fails at its spare size and tries again at the entity's): the answer is waited for, then taken as it is.
+// The bound is in drawn frames: each such answer costs one more ask by the draw and one update, so 30 drawn frames
+// at most (a panel that is not drawn waits without cost).
 const int MAX_OLDER_FAILED_ANSWERS = 30;
 
 // the card's two pictures (mary; interface/resources/images) and their fill, #1c1c1f
@@ -202,6 +205,7 @@ void WebEntityRenderer::forgetFailedStart() {
     });
     setShowsCard(false);
     _awaitsStartReport.store(false);
+    _retryOverdueAtMs.store(0);
     _olderFailedAnswers = 0;
     waitingPanels().remove(this);
     armRetryTimer();
@@ -232,6 +236,7 @@ void WebEntityRenderer::takePanelStartReport(const TypedEntityPointer& entity) {
     }
     if (report.state == PanelStart::State::Started) {
         _awaitsStartReport.store(false);
+        _retryOverdueAtMs.store(0);
         _olderFailedAnswers = 0;
         withWriteLock([&] {
             _failedStart->started();
@@ -249,6 +254,7 @@ void WebEntityRenderer::takePanelStartReport(const TypedEntityPointer& entity) {
         return;
     }
     _awaitsStartReport.store(false);
+    _retryOverdueAtMs.store(0);
     _olderFailedAnswers = 0;
     letFailedPanelGo();
     makeCardPictures();
@@ -535,6 +541,15 @@ void WebEntityRenderer::doRenderUpdateSynchronousTyped(const ScenePointer& scene
             forgetFailedStart();   // no web page any more (nothing, or the app's own QML): nothing is failed
         } else {
             takePanelStartReport(entity);
+            // a retry with no answer by the back-off's limit: failed like the others, its surface let go (the
+            // clock is read only while a retry is under way)
+            if (_failedStart->retrying() &&
+                resultWithWriteLock<bool>([&] { return _failedStart->retryOverdue(steadyNowMs()); })) {
+                _awaitsStartReport.store(false);
+                _retryOverdueAtMs.store(0);
+                letFailedPanelGo();
+                armRetryTimer();
+            }
         }
     }
 #endif
@@ -557,11 +572,14 @@ void WebEntityRenderer::doRenderUpdateSynchronousTyped(const ScenePointer& scene
         // A failed panel (or one whose retry is under way: the card stays until the retry's first picture).
         if (_failedStart && _failedStart->showsCard()) {
             const glm::vec2 windowSize = getWindowSize(entity);
+            const bool wasWaiting = _failedStart->waiting();
             const auto ask = _failedStart->retryAsk((int)windowSize.x, (int)windowSize.y, newSourceURL, steadyNowMs());
-            if (_failedStart->waiting()) {
-                waitingPanels().insert(this);
-            } else {
-                waitingPanels().remove(this);
+            if (_failedStart->waiting() != wasWaiting) {   // the set is touched only when the answer changes
+                if (wasWaiting) {
+                    waitingPanels().remove(this);
+                } else {
+                    waitingPanels().insert(this);
+                }
             }
             _transparentBackground = entity->getTransparentBackground();   // the pass the card is drawn in
             _cardFit = webpanel::fitCard((int)windowSize.x, (int)windowSize.y, _transparentBackground);
@@ -582,6 +600,7 @@ void WebEntityRenderer::doRenderUpdateSynchronousTyped(const ScenePointer& scene
             }
             if (ask == webpanel::FailedStart::Ask::Build) {
                 _reapplyAfterRetry = true;   // the lines below build, as at first show
+                _retryOverdueAtMs.store(steadyNowMs() + webpanel::RetryBackoff::UNRESOLVED_LIMIT_MS);
             }
         }
 #endif
@@ -599,6 +618,7 @@ void WebEntityRenderer::doRenderUpdateSynchronousTyped(const ScenePointer& scene
             if (_failedStart && !_webSurface && _failedStart->retrying()) {
                 _failedStart->buildNotStarted();
                 _reapplyAfterRetry = false;
+                _retryOverdueAtMs.store(0);
             }
 #endif
         }
@@ -733,6 +753,12 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
         // only between a page's build and the main thread taking its answer: has the surface an answer yet
         if (_failedStart && _awaitsStartReport.load() && !_startReportWakeSent.load()) {
             startAnswered = _panelStartOperator(_webSurface).state != PanelStart::State::Starting;
+            // a retry with no answer at its limit: the main thread is asked the same way (the clock is read here
+            // only while a retry's answer is awaited)
+            const uint64_t overdueAtMs = _retryOverdueAtMs.load();
+            if (!startAnswered && overdueAtMs != 0 && steadyNowMs() >= overdueAtMs) {
+                startAnswered = true;
+            }
         }
 #endif
         return true;

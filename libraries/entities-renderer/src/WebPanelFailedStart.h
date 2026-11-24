@@ -63,6 +63,8 @@ public:
     // the wait the next retry build will be followed by
     uint64_t waitMs() const { return _waitMs; }
     bool unresolved() const { return _unresolved != 0; }
+    // whether this ticket's retry is the one still without a report
+    bool unresolvedIs(uint64_t ticket) const { return ticket != 0 && ticket == _unresolved; }
 
     // A retry build starts (allows() was true). The ticket names it in its report; never 0.
     uint64_t retryStarted(uint64_t nowMs) {
@@ -187,6 +189,25 @@ public:
         }
     }
 
+    // A retry that has had no report by the back-off's limit (asked while retrying, after settle has run for nowMs):
+    // the back-off has taken it as failed, and so does the panel, at the size and address the retry was built for.
+    // True ONCE; the caller then lets the retry's surface go. Without this the panel would stay "retrying" for
+    // ever: card up, never tried again.
+    bool retryOverdue(uint64_t nowMs) {
+        if (_phase != Phase::Retrying) {
+            return false;
+        }
+        _backoff.settle(nowMs);
+        if (_backoff.unresolvedIs(_ticket)) {
+            return false;
+        }
+        _phase = Phase::Failed;
+        _width = _retryWidth;
+        _height = _retryHeight;
+        _address = _retryAddress;
+        return true;
+    }
+
     // The entity no longer shows a web page (its address was emptied or refused, or it shows the app's own QML now):
     // nothing is failed any more, no card, no retry. A retry under way is abandoned.
     void forget() {
@@ -223,6 +244,10 @@ public:
         setWaiting(false);
         _ticket = _backoff.retryStarted(nowMs);
         _phase = Phase::Retrying;
+        // what the retry is built for: where it has failed, if it never reports (retryOverdue)
+        _retryWidth = width;
+        _retryHeight = height;
+        _retryAddress = address;
         return Ask::Build;
     }
 
@@ -241,6 +266,9 @@ private:
     int _width { 0 };
     int _height { 0 };
     QString _address;
+    int _retryWidth { 0 };         // what the retry under way was built for
+    int _retryHeight { 0 };
+    QString _retryAddress;
     uint64_t _ticket { 0 };        // the back-off's name for this panel's retry under way
     bool _waiting { false };
 };

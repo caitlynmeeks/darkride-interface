@@ -30,6 +30,9 @@ private slots:
     void testBuildNotStarted();
     void testForget();
     void testCardFit();
+    void testRetryOverdue();
+    void testTwentySucceeding();
+    void testClockStandsStillOrGoesBack();
 };
 
 #endif // hifi_WebPanelFailedStartTests_h
