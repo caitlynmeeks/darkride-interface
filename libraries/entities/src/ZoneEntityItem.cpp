@@ -508,10 +508,13 @@ uint32_t ZoneEntityItem::getSkyboxMode() const {
 
 void ZoneEntityItem::fetchCollisionGeometryResource() {
     QUrl hullURL(getCompoundShapeURL());
-    if (hullURL.isEmpty()) {
+    // a process that keeps no models has no shape to load: the zone answers as its box there, as it does everywhere
+    // until its shape has loaded (asked first: get() says in the log each time it finds nothing)
+    auto modelCache = DependencyManager::isSet<ModelCache>() ? DependencyManager::get<ModelCache>() : QSharedPointer<ModelCache>();
+    if (hullURL.isEmpty() || !modelCache) {
         _shapeResource.reset();
     } else {
-        _shapeResource = DependencyManager::get<ModelCache>()->getCollisionModelResource(hullURL);
+        _shapeResource = modelCache->getCollisionModelResource(hullURL);
     }
 }
 

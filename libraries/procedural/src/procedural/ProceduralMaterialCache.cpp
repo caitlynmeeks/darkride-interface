@@ -793,13 +793,18 @@ graphics::TextureMapPointer NetworkMaterial::fetchTextureMap(const QUrl& baseUrl
                                                              const HFMTexture& hfmTexture,
                                                              image::TextureUsage::Type type,
                                                              MapChannel channel) {
-    if (baseUrl.isEmpty()) {
+    // (a process that keeps no textures fetches none; asked first, as get() says in the log each time it finds nothing)
+    if (baseUrl.isEmpty() || !DependencyManager::isSet<TextureCache>()) {
+        return nullptr;
+    }
+    const auto textureCache = DependencyManager::get<TextureCache>();
+    if (!textureCache) {
         return nullptr;
     }
 
     const auto url = getTextureUrl(baseUrl, hfmTexture);
-    const auto texture = DependencyManager::get<TextureCache>()->getTexture(url, type, hfmTexture.content,
-                                                                            hfmTexture.maxNumPixels, hfmTexture.sourceChannel);
+    const auto texture = textureCache->getTexture(url, type, hfmTexture.content, hfmTexture.maxNumPixels,
+                                                  hfmTexture.sourceChannel);
     _textures[channel] = Texture{ hfmTexture.name, texture };
 
     auto map = std::make_shared<graphics::TextureMap>();
