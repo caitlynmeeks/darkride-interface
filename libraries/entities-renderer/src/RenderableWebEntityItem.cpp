@@ -760,7 +760,7 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
         // Panels drawn with Metal (Vulkan chosen): no picture is fetched here. The backend takes the page's pictures
         // from the source named on _texture (namePanelSource). With OpenGL chosen: this one load and one branch,
         // then the fetch as always.
-        if (!hifi::qml::panelsOnMetal())
+        if (!::hifi::qml::panelsOnMetal())
 #endif
         newTextureAvailable = _webSurface->fetchTexture(newTextureAndFence);
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
@@ -916,10 +916,10 @@ void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const Q
     // buildWebSurface runs ONLY while this renderer holds no surface: its two callers are the constructor (a new
     // object: _webSurface is null) and the update's `if (!_webSurface)` branch. The naming relies on it: a surface
     // acquired over a held one would never be named (namePanelSource refuses while the old one's kept copy is there).
-    if (hifi::qml::panelsOnMetal() && _webSurface) {
+    if (::hifi::qml::panelsOnMetal() && _webSurface) {
         namePanelSource();
         if (!_panelSource) {
-            _connections.push_back(QObject::connect(_webSurface.data(), &hifi::qml::OffscreenSurface::rootItemCreated, this,
+            _connections.push_back(QObject::connect(_webSurface.data(), &::hifi::qml::OffscreenSurface::rootItemCreated, this,
                                                     [this](QQuickItem*) { namePanelSource(); }));
         }
     }
