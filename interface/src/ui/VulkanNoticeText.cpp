@@ -68,6 +68,16 @@ Dialog gpuLostDialog() {
     return { QStringLiteral("Graphics stopped working"), closingBody(), QStringLiteral("Close Darkride") };
 }
 
+Dialog startedAgainDialog() {
+    return { QStringLiteral("Vulkan couldn't start"),
+             QStringLiteral("Darkride started again with its usual graphics (OpenGL), and the Vulkan setting is off."),
+             QStringLiteral("Continue") };
+}
+
+Dialog startCannotGoOnDialog() {
+    return { QStringLiteral("Vulkan couldn't start"), closingBody(), QStringLiteral("Close Darkride") };
+}
+
 Dialog pictureLostDialog() {
     return { QStringLiteral("Vulkan couldn't redraw the window"),
              QStringLiteral("This happened after the window or display changed. ") + closingBody(),

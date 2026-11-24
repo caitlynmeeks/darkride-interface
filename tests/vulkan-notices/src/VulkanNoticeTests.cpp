@@ -51,6 +51,24 @@ void VulkanNoticeTests::testStartDialogs() {
     QVERIFY(picture.title != lost.title);
 }
 
+// a late start failure: the launch that goes on says so with Continue; the one that can't go on closes, in the
+// closing dialogs' own words and with nothing added (no microphone, no scripts: it comes before the first picture)
+void VulkanNoticeTests::testLateStartDialogs() {
+    const vulkannotice::Dialog again = vulkannotice::startedAgainDialog();
+    QCOMPARE(again.title, QString("Vulkan couldn't start"));
+    QCOMPARE(again.body, QString("Darkride started again with its usual graphics (OpenGL), and the Vulkan setting is "
+                                 "off."));
+    QCOMPARE(again.button, QString("Continue"));
+
+    const vulkannotice::Dialog cannot = vulkannotice::startCannotGoOnDialog();
+    QCOMPARE(cannot.title, QString("Vulkan couldn't start"));
+    QCOMPARE(cannot.body, vulkannotice::gpuLostDialog().body);
+    QCOMPARE(cannot.button, QString("Close Darkride"));
+    QVERIFY(!cannot.body.contains("microphone"));
+    QVERIFY(!cannot.body.contains("\n"));          // one paragraph: the second one is the closing dialogs' additions
+    QVERIFY(!cannot.body.contains("script"));
+}
+
 void VulkanNoticeTests::testClosingDialogSaysTheMicrophone() {
     const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
     const vulkannotice::Dialog on = vulkannotice::withMicrophone(lost, false);

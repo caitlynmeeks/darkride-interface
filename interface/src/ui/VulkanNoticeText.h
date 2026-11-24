@@ -56,6 +56,16 @@ Dialog gpuLostDialog();
 // The view's picture could not be made again after a window or display change: the app has to close, the same way.
 Dialog pictureLostDialog();
 
+// A start with Vulkan failed late (the window was up already) and Darkride started again by itself, or the person
+// opened it again: this launch runs on OpenGL and goes on. Not shown by any caller yet: the start that reports it
+// comes with the panels step.
+Dialog startedAgainDialog();
+
+// A start with Vulkan failed late and Darkride could not start again: this launch has to close. It happens before the
+// first picture and before any world, so this dialog is shown AS IT IS: no microphone sentence (nobody can hear the
+// person yet) and no unsaved-scripts sentence (no script has been opened in this run). Not shown by any caller yet.
+Dialog startCannotGoOnDialog();
+
 // A dialog whose one button closes Darkride says, after its own sentences, whether the microphone is on: the view
 // has stopped drawing, and the person can't see that people nearby still hear them. The state as the dialog opens.
 QString microphoneLine(bool muted);
