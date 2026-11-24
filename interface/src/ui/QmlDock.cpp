@@ -47,6 +47,7 @@
 
 #include <QtCore/QTimer>
 
+#include "Application.h"
 #include "graphics/VulkanSetting.h"
 #include "PanelTheme.h"
 #include "VulkanNoticeText.h"
@@ -364,7 +365,9 @@ void QmlDock::makeContent() {
 // the dock for the rest of the session. One fixed line for the log: no panel's name, no address, nothing of a world.
 void QmlDock::showCouldNotStartCard() {
 #ifdef DOCK_COULD_NOT_START_CARD
-    if (_card) {
+    // It arrives queued, so it can land late: nothing is made once the app is closing, or once the view that failed
+    // has gone already (the panels' QML is let go at quit, Panels::releaseQml).
+    if (_card || !_view || qApp->isShutdownBegun()) {
         return;
     }
     qCDebug(interfaceapp) << "Vulkan notice: a docked panel's graphics could not start: a card is shown in its place";
