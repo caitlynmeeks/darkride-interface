@@ -24,20 +24,38 @@ namespace {
 
 const QString SHAPE_ADDRESS { "http://127.0.0.1/zone-shape-test.fbx" };
 
-// what was asked of the caches and what was sent out, as the process's own request observer reports them
+// the log's lines that say a cache was asked for and not there
+int missingCacheLines { 0 };
+QtMessageHandler otherHandler { nullptr };
+void countMissingCacheLines(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+    missingCacheLines += message.contains("No instance available") && message.contains("Cache") ? 1 : 0;
+    if (otherHandler) {
+        otherHandler(type, context, message);
+    }
+}
+
+// what was asked of the caches and what was sent out, as the process's own request observer reports them, and the lines
+// above while this lives
 struct RequestCount {
     int asked { 0 };
     int sent { 0 };
 
     RequestCount() {
+        missingCacheLines = 0;
+        otherHandler = qInstallMessageHandler(countMissingCacheLines);
         _connection = QObject::connect(DependencyManager::get<ResourceRequestObserver>().data(),
             &ResourceRequestObserver::resourceRequestEvent, [this](const QVariantMap& request) {
                 ++(request["extra"].toString().endsWith("ResourceRequest::send") ? sent : asked);
             });
     }
-    ~RequestCount() { QObject::disconnect(_connection); }
+    ~RequestCount() {
+        QObject::disconnect(_connection);
+        qInstallMessageHandler(otherHandler);
+    }
 
-    void print() const { qInfo("requests: %d asked of a cache, %d sent", asked, sent); }
+    void print() const {
+        qInfo("requests: %d asked of a cache, %d sent; %d line(s) of a cache not there", asked, sent, missingCacheLines);
+    }
 
 private:
     QMetaObject::Connection _connection;
@@ -101,6 +119,7 @@ void ZoneShapeTests::testWithoutAModelCacheAZoneAnswersAsItsBox() {
     requests.print();
     QCOMPARE(requests.asked, 0);
     QCOMPARE(requests.sent, 0);
+    QCOMPARE(missingCacheLines, 0);
 }
 
 void ZoneShapeTests::testWithAModelCacheTheShapeIsAsked() {
