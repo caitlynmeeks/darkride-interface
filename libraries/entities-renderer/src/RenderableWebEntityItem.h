@@ -15,6 +15,17 @@
 #include <WebEntityItem.h>
 #include "RenderableEntityItem.h"
 
+// A Web entity's panel that could not start is let go and shows a card (WebPanelFailedStart.h). Only where a panel
+// can fail that way: the Mac with Qt 6, and there only in a run whose app has given setPanelStartOperator a function
+// (a run that draws with Vulkan). Everywhere else none of it is compiled, or none of it is made.
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#define TIVOLI_WEB_PANEL_FAILED_START 1
+#include <atomic>
+#include <memory>
+#include <QtCore/QSize>
+#include "WebPanelFailedStart.h"
+#endif
+
 class OffscreenQmlSurface;
 class PointerEvent;
 
@@ -58,6 +69,23 @@ public:
         }
     }
 
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // How a web page's panel has started, as its surface tells it. Starting: no answer yet. Failed: it could not
+    // start at failedAt (the surface's own size then). Started: its first picture is ready.
+    struct PanelStart {
+        enum class State { Starting, Failed, Started };
+        State state { State::Starting };
+        QSize failedAt;
+    };
+    // Set ONCE by the app, at start, before the first Web entity, and only in a run whose panels can fail to start
+    // (Vulkan chosen); never set, nothing below exists in a renderer and every line is today's. The function is
+    // called on the main thread and on the render thread and must only read (atomics): no lock, no wait.
+    static void setPanelStartOperator(std::function<PanelStart(const QSharedPointer<OffscreenQmlSurface>&)> panelStartOperator) { _panelStartOperator = panelStartOperator; }
+    // Called on the main thread, at most ONCE in a session (the once is kept here), when a Web panel's card has been
+    // up for 2 s and one is still up. It carries nothing: no address, no name. The app passes it to its notices.
+    static void setPanelCouldNotStartOperator(std::function<void()> panelCouldNotStartOperator) { _panelCouldNotStartOperator = panelCouldNotStartOperator; }
+#endif
+
     virtual void setProxyWindow(QWindow* proxyWindow) override;
     virtual QObject* getEventHandler() override;
 
@@ -74,7 +102,12 @@ protected:
     Item::Bound getBound() override;
 
     virtual bool wantsHandControllerPointerEvents() const override { return _inputMode != WebInputMode::NONE; }
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // a card takes no typing: a click on it focuses nothing
+    virtual bool wantsKeyboardFocus() const override { return _inputMode != WebInputMode::NONE && !_showsCard.load(); }
+#else
     virtual bool wantsKeyboardFocus() const override { return _inputMode != WebInputMode::NONE; }
+#endif
 
     void handlePointerEventAsTouch(const PointerEvent& event);
     void handlePointerEventAsMouse(const PointerEvent& event);
@@ -126,6 +159,39 @@ private:
     static QSet<QUuid> _appSurfaces;
     bool _countedWebView { false };   // this surface is in the count of web views: false on an app surface
     static std::function<void(QSharedPointer<OffscreenQmlSurface>&, bool&, std::vector<QMetaObject::Connection>&)> _releaseWebSurfaceOperator;
+
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // main thread
+    void takePanelStartReport(const TypedEntityPointer& entity);
+    void letFailedPanelGo();
+    void forgetFailedStart();
+    void setShowsCard(bool shows);
+    void armRetryTimer();
+    static void makeCardPictures();
+    // render thread
+    void renderFailedCard(RenderArgs* args);
+
+    static std::function<PanelStart(const QSharedPointer<OffscreenQmlSurface>&)> _panelStartOperator;
+    static std::function<void()> _panelCouldNotStartOperator;
+
+    // Null unless the app set the panel start function before this renderer was made. Changed on the main thread
+    // under the write lock; its const questions are asked under the read lock (WebPanelFailedStart.h).
+    std::unique_ptr<webpanel::FailedStart> _failedStart;
+    // the card's place and picture for the panel's size now; written under the write lock, read by the draw under
+    // the read lock
+    webpanel::CardFit _cardFit;
+    // written on the main thread, read by the draw: the card is drawn in place of the page
+    std::atomic<bool> _showsCard { false };
+    // a page's surface was built and has not said yet how it started (set at the build, cleared when the main
+    // thread has taken the report); while it is set the draw asks the surface, once a frame
+    std::atomic<bool> _awaitsStartReport { false };
+    // the draw has asked the main thread for the update that takes the report (once a build)
+    std::atomic<bool> _startReportWakeSent { false };
+    // main thread: "failed" answers that named an older size than the surface has (takePanelStartReport)
+    int _olderFailedAnswers { 0 };
+    // main thread, under the write lock: a retry's surface has not been given this entity's values yet
+    bool _reapplyAfterRetry { false };
+#endif
 
 public slots:
     void emitScriptEvent(const QVariant& scriptMessage) override;

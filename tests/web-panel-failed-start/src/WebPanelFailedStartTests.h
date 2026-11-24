@@ -27,6 +27,9 @@ private slots:
     void testTwentyWaitingOneBuild();
     void testLateReports();
     void testLateSuccessAndAbandonedRetry();
+    void testBuildNotStarted();
+    void testForget();
+    void testCardFit();
 };
 
 #endif // hifi_WebPanelFailedStartTests_h

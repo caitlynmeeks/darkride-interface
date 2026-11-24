@@ -352,3 +352,108 @@ void WebPanelFailedStartTests::testLateSuccessAndAbandonedRetry() {
     QCOMPARE(stays.retryAsk(800, 600, B, 999), Ask::Wait);                   // the wait itself still stands
     QCOMPARE(stays.retryAsk(800, 600, B, 1000), Ask::Build);
 }
+
+// Build answered, no surface made (Web entities off, or too many web views): failed as before, nothing doubled, and
+// asked again only after the wait that began with the ask
+void WebPanelFailedStartTests::testBuildNotStarted() {
+    RetryBackoff backoff;
+    FailedStart panel(backoff);
+    panel.buildNotStarted();                                                 // nothing failed: nothing happens
+    QVERIFY(!panel.showsCard());
+    panel.startFailed(640, 480, A);
+    QCOMPARE(panel.retryAsk(800, 600, A, 0), Ask::Build);
+    panel.buildNotStarted();
+    QVERIFY(panel.failed());
+    QVERIFY(panel.showsCard());
+    QVERIFY(!backoff.unresolved());
+    QCOMPARE(backoff.waitMs(), (uint64_t)1000);
+    QVERIFY(panel.silences(640, 480, A));                                    // still failed at the size it failed at
+    QCOMPARE(panel.retryAsk(800, 600, A, 999), Ask::Wait);
+    QCOMPARE(panel.retryAsk(800, 600, A, 1000), Ask::Build);
+    panel.buildNotStarted();
+    QCOMPARE(backoff.waitMs(), (uint64_t)1000);                              // a hundred refusals double nothing
+}
+
+// the entity stops showing a web page: no card, no retry, no timer; a retry under way holds nobody
+void WebPanelFailedStartTests::testForget() {
+    RetryBackoff backoff;
+    FailedStart panel(backoff);
+    FailedStart other(backoff);
+    panel.startFailed(640, 480, A);
+    other.startFailed(640, 480, B);
+    QCOMPARE(panel.retryAsk(800, 600, A, 0), Ask::Build);
+    QCOMPARE(other.retryAsk(800, 600, B, 100), Ask::Wait);
+    panel.forget();
+    QVERIFY(!panel.showsCard());
+    QVERIFY(!panel.failed());
+    QVERIFY(!backoff.unresolved());
+    QCOMPARE(panel.retryAsk(800, 600, A, 200), Ask::Today);
+    QCOMPARE(backoff.waiting(), 1);                                          // other still waits
+    other.forget();
+    QCOMPARE(backoff.waiting(), 0);
+    QCOMPARE(backoff.timerDelayMs(300), RetryBackoff::NOT_ARMED);
+    QCOMPARE(backoff.waitMs(), (uint64_t)1000);
+}
+
+// which picture, where the quad is and what it samples (mary's rules, 11-24)
+void WebPanelFailedStartTests::testCardFit() {
+    using webpanel::CardFit;
+    using webpanel::fitCard;
+    using Picture = webpanel::CardFit::Picture;
+
+    // the picture's own shape: the quad covers the panel and samples the whole picture
+    CardFit fit = fitCard(1024, 512, false);
+    QCOMPARE(fit.picture, Picture::Full);
+    QCOMPARE(fit.quadHalfWidth, 0.5f);
+    QCOMPARE(fit.quadHalfHeight, 0.5f);
+    QCOMPARE(fit.texMinU, 0.0f);
+    QCOMPARE(fit.texMaxU, 1.0f);
+    QCOMPARE(fit.texMinV, 0.0f);
+    QCOMPARE(fit.texMaxV, 1.0f);
+
+    // a tall panel: the picture as wide as the panel, fill above and below (v runs past 0..1 by the same amount)
+    fit = fitCard(320, 480, false);
+    QCOMPARE(fit.picture, Picture::Full);
+    QCOMPARE(fit.texMinU, 0.0f);
+    QCOMPARE(fit.texMaxU, 1.0f);
+    QCOMPARE(fit.texMinV, -1.0f);                                            // 480 / 160 = 3 picture heights
+    QCOMPARE(fit.texMaxV, 2.0f);
+
+    // a wide panel: the picture as tall as the panel, fill left and right
+    fit = fitCard(1920, 480, false);
+    QCOMPARE(fit.texMinV, 0.0f);
+    QCOMPARE(fit.texMaxV, 1.0f);
+    QCOMPARE(fit.texMinU, -0.5f);                                            // 1920 / 960 = 2 picture widths
+    QCOMPARE(fit.texMaxU, 1.5f);
+
+    // the limits: 320 x 150 for the line, 160 x 80 for the title, fill under that
+    QCOMPARE(fitCard(320, 150, false).picture, Picture::Full);
+    QCOMPARE(fitCard(319, 150, false).picture, Picture::Title);
+    QCOMPARE(fitCard(320, 149, false).picture, Picture::Title);
+    QCOMPARE(fitCard(160, 80, false).picture, Picture::Title);
+    QCOMPARE(fitCard(159, 80, false).picture, Picture::Fill);
+    QCOMPARE(fitCard(160, 79, false).picture, Picture::Fill);
+    fit = fitCard(100, 60, false);
+    QCOMPARE(fit.quadHalfWidth, 0.5f);                                       // the fill covers the panel
+    QCOMPARE(fit.texMaxU, fit.texMinU);                                      // one texel: the fill colour
+    QCOMPARE(fit.texMaxV, fit.texMinV);
+
+    // a see-through page: the picture alone, at most 512 x 256 of the panel's pixels, never stretched
+    fit = fitCard(1920, 1080, true);
+    QCOMPARE(fit.picture, Picture::Full);
+    QCOMPARE(fit.quadHalfWidth, 0.5f * 512.0f / 1920.0f);
+    QCOMPARE(fit.quadHalfHeight, 0.5f * 256.0f / 1080.0f);
+    QCOMPARE(fit.texMinU, 0.0f);
+    QCOMPARE(fit.texMaxU, 1.0f);
+    QCOMPARE(fit.texMinV, 0.0f);
+    QCOMPARE(fit.texMaxV, 1.0f);
+    fit = fitCard(400, 150, true);                                           // smaller than the limit: fitted to the panel
+    QCOMPARE(fit.quadHalfWidth, 0.5f * 300.0f / 400.0f);
+    QCOMPARE(fit.quadHalfHeight, 0.5f);
+    QCOMPARE(fitCard(200, 100, true).picture, Picture::Title);
+    QCOMPARE(fitCard(159, 100, true).picture, Picture::None);                // nothing drawn: the page stays see-through
+
+    // no size: nothing
+    QCOMPARE(fitCard(0, 0, false).picture, Picture::None);
+    QCOMPARE(fitCard(-5, 100, false).picture, Picture::None);
+}

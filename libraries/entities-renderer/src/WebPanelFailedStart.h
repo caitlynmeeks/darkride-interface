@@ -18,9 +18,12 @@
 
 // What a Web entity's renderer remembers about a panel that could not start, and when it may try again. No surface, no
 // GPU object and no timer in here: the caller passes the time in, so every rule can be tested alone
-// (tests/web-panel-failed-start). Nothing uses these types yet.
+// (tests/web-panel-failed-start). Used by RenderableWebEntityItem.cpp, on the Mac with Qt 6 only.
 //
-// Every call is made on the main thread, from the Web entity renderer's own update. Nothing here locks.
+// Nothing here locks. Every call that CHANGES anything is made on the main thread, from the Web entity renderer's own
+// update, under that renderer's write lock. The const questions of FailedStart (failed, silences, showsCard) may be
+// asked from another thread under the renderer's read lock: an entity's change can be reported from any thread. The
+// back-off is touched on the main thread only.
 namespace webpanel {
 
 // One exponential back-off for the whole session, shared by every failed panel's retry builds (a retry build is a web
@@ -33,7 +36,10 @@ namespace webpanel {
 // retry is unresolved and no other retry build starts, whatever the wait says: else a late report would let the next
 // panel build before the wait has doubled. A retry with no report UNRESOLVED_LIMIT_MS after its start is taken as
 // failed (the wait doubles) and the next may start; its own report, if it still comes, doubles nothing again, and a
-// late first picture still puts the wait back to 1 s. The limit is 10 s (performance's ruling, 11-24). NOT MEASURED:
+// late first picture still puts the wait back to 1 s. The limit is 10 s (performance's ruling, 11-24). THIS IS THE
+// RULED FORM (performance, 11:09 11-24): a wait always counts from a build's START; at the 10 s mark the unreported
+// retry is failed and the wait is doubled for the NEXT build. It replaces performance's earlier words "after the
+// doubled wait from that moment". With every retry unreported, builds start at 0, 10, 20, 30, 40, 56 s. NOT MEASURED:
 // how long an honest start can take on a slow machine; one cut short costs only a wait doubled early.
 //
 // nowMs is a steady clock's time (never the wall clock: a clock set back would hold every retry).
@@ -171,6 +177,26 @@ public:
         setWaiting(false);
     }
 
+    // Build was answered but no surface was made (Web entities are switched off, or the limit of web views is
+    // reached): failed as before, at the size and address it failed at. Nothing doubles; the wait that began with the
+    // ask stands, so a refused build is asked for at most once a wait.
+    void buildNotStarted() {
+        if (_phase == Phase::Retrying) {
+            _backoff.retryAbandoned(_ticket);
+            _phase = Phase::Failed;
+        }
+    }
+
+    // The entity no longer shows a web page (its address was emptied or refused, or it shows the app's own QML now):
+    // nothing is failed any more, no card, no retry. A retry under way is abandoned.
+    void forget() {
+        if (_phase == Phase::Retrying) {
+            _backoff.retryAbandoned(_ticket);
+        }
+        _phase = Phase::Started;
+        setWaiting(false);
+    }
+
     // True while failed at exactly this size and address: the two Web-specific update askers answer "no". The base
     // entity check is never asked through here, so a failed panel carried on a vehicle is still refreshed and its card
     // rides with it.
@@ -227,6 +253,61 @@ inline bool webSpecificUpdateAsked(const FailedStart* state, int width, int heig
         return false;
     }
     return !hasSurface || surfaceSizeDiffers || contextPositionDiffers;
+}
+
+// How the card is drawn on a failed panel of width x height pixels (the panel's own page size). One quad, no shader
+// of its own. The two pictures are both 2:1 with the card's fill out to every edge, sampled with a clamp, so texture
+// coordinates outside 0..1 give the fill (mary's rules, 11:15 11-24):
+// - a page with its own background: the quad covers the panel; the picture is fitted inside it, centred, never
+//   stretched, and the rest is fill. 320 x 150 or more: title and line. Under that, and 160 x 80 or more: the title
+//   alone. Under that: fill only (every coordinate at the picture's first texel).
+// - a see-through page: only the fitted picture is drawn, centred and at most 512 x 256 of the panel's pixels, the
+//   rest stays see-through; under 160 x 80 nothing is drawn.
+// The quad's corners are in the panel's own unit square (-0.5 .. 0.5 both ways).
+struct CardFit {
+    enum class Picture { None, Fill, Title, Full };
+    Picture picture { Picture::None };
+    float quadHalfWidth { 0.5f };
+    float quadHalfHeight { 0.5f };
+    float texMinU { 0.0f }, texMinV { 0.0f }, texMaxU { 1.0f }, texMaxV { 1.0f };
+};
+
+inline CardFit fitCard(int width, int height, bool seeThrough) {
+    static constexpr float PICTURE_ASPECT = 2.0f;
+    static constexpr float SEE_THROUGH_MAX_WIDTH = 512.0f;
+    CardFit fit;
+    if (width <= 0 || height <= 0) {
+        return fit;
+    }
+    const bool full = width >= 320 && height >= 150;
+    const bool title = width >= 160 && height >= 80;
+    if (!full && !title) {
+        if (!seeThrough) {
+            fit.picture = CardFit::Picture::Fill;
+            fit.texMaxU = 0.0f;
+            fit.texMaxV = 0.0f;
+        }
+        return fit;
+    }
+    fit.picture = full ? CardFit::Picture::Full : CardFit::Picture::Title;
+    // the picture's size on the panel, in the panel's pixels
+    float fittedWidth = std::min((float)width, (float)height * PICTURE_ASPECT);
+    if (seeThrough) {
+        fittedWidth = std::min(fittedWidth, SEE_THROUGH_MAX_WIDTH);
+    }
+    const float fittedHeight = fittedWidth / PICTURE_ASPECT;
+    if (seeThrough) {
+        fit.quadHalfWidth = 0.5f * fittedWidth / (float)width;
+        fit.quadHalfHeight = 0.5f * fittedHeight / (float)height;
+    } else {
+        const float overU = 0.5f * (float)width / fittedWidth;
+        const float overV = 0.5f * (float)height / fittedHeight;
+        fit.texMinU = 0.5f - overU;
+        fit.texMaxU = 0.5f + overU;
+        fit.texMinV = 0.5f - overV;
+        fit.texMaxV = 0.5f + overV;
+    }
+    return fit;
 }
 
 }  // namespace webpanel
