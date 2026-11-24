@@ -67,6 +67,17 @@ void VulkanNoticeTests::testLateStartDialogs() {
     QCOMPARE(forKind.body, again.body);
     QCOMPARE(forKind.button, again.button);
 
+    // the settings could not be saved, so Vulkan was not tried: the launch goes on, and the dialog does NOT say the
+    // setting is off (it was left as it was), unlike every other start dialog
+    vulkannotice::Dialog notSaved;
+    QVERIFY(vulkannotice::startDialogFor(graphics::BackendStartNotice::Kind::SettingsNotSaved, notSaved));
+    QCOMPARE(notSaved.title, QString("Vulkan couldn't start"));
+    QCOMPARE(notSaved.body, QString("Darkride couldn't save its settings, so it's using its usual graphics (OpenGL). "
+                                    "Check that your disk isn't full, then restart Darkride."));
+    QCOMPARE(notSaved.button, QString("Continue"));
+    QVERIFY(!notSaved.body.contains("setting is off"));
+    QVERIFY(!notSaved.body.contains("setting is now off"));
+
     const vulkannotice::Dialog cannot = vulkannotice::startCannotGoOnDialog();
     QCOMPARE(cannot.title, QString("Vulkan couldn't start"));
     QCOMPARE(cannot.body, vulkannotice::gpuLostDialog().body);

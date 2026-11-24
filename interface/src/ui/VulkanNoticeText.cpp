@@ -66,6 +66,13 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
         case Kind::StartedAgainAfterFailure:
             dialog = startedAgainDialog();
             return true;
+        case Kind::SettingsNotSaved:
+            // the box is NOT said to be off: nothing of Vulkan's failed and the setting was left as it was
+            dialog = { QStringLiteral("Vulkan couldn't start"),
+                       QStringLiteral("Darkride couldn't save its settings, so it's using its usual graphics (OpenGL). "
+                                      "Check that your disk isn't full, then restart Darkride."),
+                       QStringLiteral("Continue") };
+            return true;
         case Kind::None:
         case Kind::RunningWithoutPanels:
             break;
