@@ -193,6 +193,10 @@ public:
     // a Shape entity was made): asks the list for the two pipelines an opaque, lit, back-culled simple shape's
     // instanced solid draw needs: the forward one for the view and the deferred one for the shadow maps.
     static void askSimpleShapePipelinesAhead(gpu::buildahead::List& list);
+    // ANY THREAD (content being made): asks the list for `pipeline` as a simple shape's plain solid draw sets it
+    // (renderShape with or without a colour: the solid format, the four vertex buffers, triangles, the forward
+    // target). For a Shape whose material brings its own pipeline (a shader material's built text).
+    static void askShapeMaterialPipelineAhead(gpu::buildahead::List& list, const gpu::PipelinePointer& pipeline);
     render::ShapePipelinePointer getShapePipelinePointer(bool transparent, bool unlit, bool forward,
         graphics::MaterialKey::CullFaceMode cullFaceMode = graphics::MaterialKey::CULL_BACK) { return _shapePipelines[std::make_tuple(transparent, unlit, forward, cullFaceMode)]; }
 

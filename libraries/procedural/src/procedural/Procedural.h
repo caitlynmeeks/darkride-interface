@@ -134,6 +134,11 @@ public:
     // time and text: for a material's load, never a draw or a per-frame update.
     enum class BuiltTextState { PENDING, BUILT, NOT_BUILT };
     BuiltTextState builtTextState();
+    // The pipeline a draw with this key will set, for the pipeline build-ahead list (gpu/BuildAhead.h); made now if it
+    // isn't yet (objects only: nothing is compiled here). ONLY for one of the app's built texts on graphics that
+    // can't build a material's text, from the text in hand (ask builtTextState() first, where the material is
+    // loaded); null otherwise. Takes the lock: for where content is made or its key changes, never a draw or frame.
+    gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key);
     // the fetch of the fragment text, null when the text is a local file or there is none
     QSharedPointer<Resource> fragmentTextResource() const;
     void setBoundOperator(const std::function<AABox()>& boundOperator) { _boundOperator = boundOperator; }
@@ -219,11 +224,23 @@ protected:
     glm::mat3 _entityOrientation;
     uint64_t _entityCreated;
 
+    // The text, the version or the uniforms' names changed: the next draw sets its uniforms up again (_shaderDirty,
+    // cleared by that draw) and the programs made before the change are let go by the next draw or ask ahead,
+    // whichever comes first (_pipelinesStale, cleared there). The ONE way either is set: never write _shaderDirty
+    // alone (protected, not private, for the unit tests' stand-in material, which changes the text in place).
+    void shaderChanged() { _shaderDirty = true; _pipelinesStale = true; }
+
 private:
     void setupUniforms();
-    // both with _mutex held
+    // all with _mutex held
     void readFragmentText();
     const shader::BuiltText* builtText();
+    gpu::PipelinePointer makePipeline(const ProceduralProgramKey& key, bool ahead);
+    void dropPipelinesIfStale();
+    void startClock();
+    // keys whose pipeline pipelineAhead made and no draw has used yet (a few at most; emptied with the programs)
+    std::vector<ProceduralProgramKey> _madeAheadNotDrawn;
+    bool _pipelinesStale{ true };
 
     // the built table's entry for the fragment text in hand, looked up once a text (see builtText())
     const shader::BuiltText* _builtText{ nullptr };
@@ -273,6 +290,7 @@ public:
     uint64_t getFadeStartTime() const { return _procedural.getFadeStartTime(); }
     bool hasVertexShader() const { return _procedural.hasVertexShader(); }
     Procedural::BuiltTextState builtTextState() { return _procedural.builtTextState(); }
+    gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key) { return _procedural.pipelineAhead(key); }
     QSharedPointer<Resource> fragmentTextResource() const { return _procedural.fragmentTextResource(); }
     void prepare(gpu::Batch& batch,
                  const glm::vec3& position,

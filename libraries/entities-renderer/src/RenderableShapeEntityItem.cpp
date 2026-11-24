@@ -248,6 +248,7 @@ void ShapeEntityRenderer::doRenderUpdateAsynchronousTyped(const TypedEntityPoint
             _proceduralData = userData;
             _material->setProceduralData(_proceduralData);
             materialChanged = true;
+            askShaderPipelinesAhead();
 
             auto userDataObject = QJsonDocument::fromJson(userData.toUtf8()).object();
             if (userDataObject.contains("billboardMode")) {
@@ -388,6 +389,65 @@ void ShapeEntityRenderer::doRenderUpdateAsynchronousTyped(const TypedEntityPoint
             }
         }
     });
+}
+
+// Pipeline build-ahead for a Shape's own shader (entry 57's list; option 1 of the shader materials on Vulkan). Called
+// where the Shape's shader data changes (its userData, in the update above: main thread, the write lock held), never
+// from a draw or a per-frame update. On OpenGL, and on any backend that builds no pipelines ahead: the first test and
+// out. Otherwise, ONLY for a material whose text is one the app was built with (any other draws nothing of its own
+// on such a backend): the two pipelines its draw will set (doRender: forward, opaque once faded in and translucent
+// while it fades in or its alpha is below one) are made as objects now and asked of the list, so the backend builds
+// them under the loading screen or within its budget and not at the Shape's first draw (93 ms measured for one, in
+// view, on the Mac). Every material of one built text shares the Pipeline objects, so a hundred such Shapes ask the
+// same two pairs and the list answers Equal. A text still on its way: one connection to its fetch, which ends with
+// the fetch; it holds the material weakly and nothing of this renderer. A deferred view (none on Vulkan today), a
+// wire draw and a material laid over the Shape's own make theirs at a draw, as before.
+namespace {
+void askBuiltShaderPipelinesAhead(const std::shared_ptr<graphics::ProceduralMaterial>& material) {
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!material || !list || !list->hasRoom()) {
+        return;
+    }
+    for (const bool translucent : { false, true }) {
+        const gpu::PipelinePointer pipeline = material->pipelineAhead(ProceduralProgramKey(translucent, false, false, true));
+        if (pipeline) {
+            GeometryCache::askShapeMaterialPipelineAhead(*list, pipeline);
+        }
+    }
+}
+}
+
+void ShapeEntityRenderer::askShaderPipelinesAhead() {
+    if (!gpu::backendChoice().buildsPipelinesAhead || gpu::backendChoice().buildsTextShaders) {
+        return;
+    }
+    switch (_material->builtTextState()) {
+        case Procedural::BuiltTextState::BUILT:
+            askBuiltShaderPipelinesAhead(_material);
+            break;
+        case Procedural::BuiltTextState::PENDING: {
+            const QSharedPointer<Resource> textFetch = _material->fragmentTextResource();
+            if (!textFetch || _shaderTextAwaited.toStrongRef() == textFetch) {
+                break;   // no fetch to wait for, or this renderer waits for this very fetch already
+            }
+            _shaderTextAwaited = textFetch;
+            const std::weak_ptr<graphics::ProceduralMaterial> weakMaterial = _material;
+            const auto whenFetched = [weakMaterial]() {
+                const auto material = weakMaterial.lock();
+                if (material && material->builtTextState() == Procedural::BuiltTextState::BUILT) {
+                    askBuiltShaderPipelinesAhead(material);
+                }
+            };
+            QObject::connect(textFetch.data(), &Resource::finished, textFetch.data(), [whenFetched](bool) { whenFetched(); });
+            // the fetch may have ended between the question and the connection (an equal ask twice costs nothing)
+            if (_material->builtTextState() != Procedural::BuiltTextState::PENDING) {
+                whenFetched();
+            }
+            break;
+        }
+        case Procedural::BuiltTextState::NOT_BUILT:
+            break;
+    }
 }
 
 bool ShapeEntityRenderer::isTransparent() const {

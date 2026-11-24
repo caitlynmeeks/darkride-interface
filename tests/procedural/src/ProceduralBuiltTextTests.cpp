@@ -96,7 +96,7 @@ struct TestProcedural : public Procedural {
         _fragmentShaderPath.clear();
         _fragmentShaderSource.clear();
         _fragmentShaderModified = 0;
-        _shaderDirty = true;
+        shaderChanged();
         _enabled = true;
     }
 
@@ -114,7 +114,7 @@ struct TestProcedural : public Procedural {
     void setText(const QByteArray& fragment, int version) {
         _data.version = (uint8_t)version;
         _fragmentShaderSource = QString::fromUtf8(fragment);
-        _shaderDirty = true;
+        shaderChanged();
     }
 
     void setUniformNames(const QStringList& names) {
@@ -123,7 +123,7 @@ struct TestProcedural : public Procedural {
             uniforms[name] = 1.0;
         }
         _data.uniforms = uniforms;
-        _shaderDirty = true;
+        shaderChanged();
     }
 
     void setLocalFile(const QString& path, int version) {
@@ -131,7 +131,7 @@ struct TestProcedural : public Procedural {
         _fragmentShaderPath = path;
         _fragmentShaderSource.clear();
         _fragmentShaderModified = 0;
-        _shaderDirty = true;
+        shaderChanged();
         _enabled = true;
     }
 

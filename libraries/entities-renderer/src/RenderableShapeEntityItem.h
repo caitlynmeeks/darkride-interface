@@ -81,6 +81,12 @@ private:
     NetworkTexturePointer _reflectionProbeTexture;
     bool _reflectionProbePending { false };
     void removeReflectionProbe();
+
+    // Pipeline build-ahead for a Shape that draws one of the app's own built shader texts on graphics that can't
+    // build a material's text (Vulkan): see askShaderPipelinesAhead in the .cpp. The fetch of the shader's text this
+    // renderer already waits for with a connection, so the same wait is never connected twice. Main thread only.
+    void askShaderPipelinesAhead();
+    QWeakPointer<Resource> _shaderTextAwaited;
 };
 
 } } 

@@ -16,7 +16,13 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QCryptographicHash>
 
+#include <algorithm>
 #include <atomic>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <utility>
+#include <vector>
 
 #include <gpu/Batch.h>
 #include <gpu/BackendChoice.h>
@@ -142,13 +148,13 @@ void Procedural::setProceduralData(const ProceduralData& proceduralData) {
 
     if (proceduralData.version != _data.version) {
         _data.version = proceduralData.version;
-        _shaderDirty = true;
+        shaderChanged();
     }
 
     if (proceduralData.uniforms != _data.uniforms) {
         // If the uniform keys changed, we need to recreate the whole shader to handle the reflection
         if (proceduralData.uniforms.keys() != _data.uniforms.keys()) {
-            _shaderDirty = true;
+            shaderChanged();
         }
         _data.uniforms = proceduralData.uniforms;
         _uniformsDirty = true;
@@ -174,7 +180,7 @@ void Procedural::setProceduralData(const ProceduralData& proceduralData) {
     if (proceduralData.fragmentShaderUrl != _data.fragmentShaderUrl) {
         _data.fragmentShaderUrl = proceduralData.fragmentShaderUrl;
 
-        _shaderDirty = true;
+        shaderChanged();
         _networkFragmentShader.reset();
         _fragmentShaderPath.clear();
         _fragmentShaderSource.clear();
@@ -203,7 +209,7 @@ void Procedural::setProceduralData(const ProceduralData& proceduralData) {
     if (proceduralData.vertexShaderUrl != _data.vertexShaderUrl) {
         _data.vertexShaderUrl = proceduralData.vertexShaderUrl;
 
-        _shaderDirty = true;
+        shaderChanged();
         _networkVertexShader.reset();
         _vertexShaderPath.clear();
         _vertexShaderSource.clear();
@@ -285,12 +291,12 @@ void Procedural::readFragmentText() {
             QFile file(_fragmentShaderPath);
             file.open(QIODevice::ReadOnly);
             _fragmentShaderSource = QTextStream(&file).readAll();
-            _shaderDirty = true;
+            shaderChanged();
             _fragmentShaderModified = lastModified;
         }
     } else if (_fragmentShaderSource.isEmpty() && _networkFragmentShader && _networkFragmentShader->isLoaded()) {
         _fragmentShaderSource = _networkFragmentShader->_source;
-        _shaderDirty = true;
+        shaderChanged();
     }
 }
 
@@ -298,6 +304,72 @@ namespace {
 // programs made from shader materials since the app started, and how many of them got the app's own built fragment
 std::atomic<uint32_t> programsMadeCount { 0 };
 std::atomic<uint32_t> builtProgramsMadeCount { 0 };
+
+// Whether two states draw the same way: every value, field by field (never the objects' addresses).
+bool sameStateValues(const gpu::State::Data& a, const gpu::State::Data& b) {
+    return a.depthBias == b.depthBias && a.depthBiasSlopeScale == b.depthBiasSlopeScale && a.depthTest == b.depthTest
+        && a.stencilActivation == b.stencilActivation && a.stencilTestFront == b.stencilTestFront
+        && a.stencilTestBack == b.stencilTestBack && a.sampleMask == b.sampleMask && a.blendFunction == b.blendFunction
+        && a.fillMode == b.fillMode && a.cullMode == b.cullMode && a.colorWriteMask == b.colorWriteMask
+        && a.flags == b.flags;
+}
+
+// ONE program object for each (vertex template, built fragment) pair, and ONE Pipeline object for each such program
+// and each set of state values, for as long as any material holds them. A built text's program takes nothing from
+// its material (no text, no uniform names of its own; the version is the built entry's), and nothing is written onto
+// a program after its making but what follows from its two sources (the compile's result and log, the backend's own
+// object), so every material that draws the text can share it. Why it matters, twice:
+//   the Vulkan backend keeps a drawing pipeline by its program's number, so a program object per material was a
+//   pipeline built per material (each Lightling's three parts, again for every Lightling in view);
+//   the pipeline build-ahead list (gpu/BuildAhead.h) tells two asks apart by their Pipeline OBJECT, so a Pipeline per
+//   material would add pairs to it for every material: with one object, fifty of the same avatar ask the same few
+//   pairs, and the list answers Equal.
+// The shared Pipeline holds the State object of the material that made it: a material's states are set where it is
+// constructed and never after, and a material whose values differ (a sky's) gets a Pipeline of its own here, by
+// value. Weak pointers: the table keeps nothing alive, and holds at most one entry for each pair the build made (a
+// few), each with a pipeline for each set of state values in use (one or two). Its own lock, taken with the
+// material's lock held and never the other way round; held for the look-up and, when something is new, its making
+// (objects only: nothing is compiled and no device object is made).
+gpu::PipelinePointer sharedBuiltPipeline(uint32_t vertexSourceId, uint32_t builtFragmentId,
+                                         const gpu::Shader::Source& vertexSource, const gpu::Shader::Source& fragmentSource,
+                                         const gpu::StatePointer& state) {
+    struct Kept {
+        std::weak_ptr<gpu::Shader> program;
+        std::vector<std::weak_ptr<gpu::Pipeline>> pipelines;
+    };
+    static std::mutex mutex;
+    static std::map<std::pair<uint32_t, uint32_t>, Kept> table;
+    std::lock_guard<std::mutex> lock(mutex);
+    Kept& kept = table[std::make_pair(vertexSourceId, builtFragmentId)];
+    gpu::ShaderPointer program = kept.program.lock();
+    if (!program) {
+        program = gpu::Shader::createProgram(gpu::Shader::createVertex(vertexSource), gpu::Shader::createPixel(fragmentSource));
+        kept.program = program;
+        kept.pipelines.clear();   // a pipeline holds its program: with the program gone, so are they all
+        // entries whose program has gone are dropped whenever one is made, so the table never outgrows the programs
+        // alive plus the one made now (a std::map: erasing others leaves `kept` valid)
+        for (auto entry = table.begin(); entry != table.end();) {
+            entry = entry->second.program.expired() ? table.erase(entry) : std::next(entry);
+        }
+    }
+    gpu::PipelinePointer pipeline;
+    for (auto known = kept.pipelines.begin(); known != kept.pipelines.end();) {
+        const gpu::PipelinePointer alive = known->lock();
+        if (!alive) {
+            known = kept.pipelines.erase(known);
+            continue;
+        }
+        if (!pipeline && alive->getState() && sameStateValues(alive->getState()->getValues(), state->getValues())) {
+            pipeline = alive;
+        }
+        ++known;
+    }
+    if (!pipeline) {
+        pipeline = gpu::Pipeline::create(program, state);
+        kept.pipelines.push_back(pipeline);
+    }
+    return pipeline;
+}
 }
 
 uint32_t procedural::builtProgramsMade() {
@@ -377,6 +449,218 @@ QSharedPointer<Resource> Procedural::fragmentTextResource() const {
     return _networkFragmentShader;
 }
 
+// The programs are this material's for the text, version and uniform names it had when they were made: once any of
+// those changes (shaderChanged) they are let go here, by whichever comes first, a draw (prepare) or an ask ahead
+// (pipelineAhead). One drop a change: a program made ahead after the change is the one the next draw finds.
+void Procedural::dropPipelinesIfStale() {
+    if (_pipelinesStale) {
+        _proceduralPipelines.clear();
+        _madeAheadNotDrawn.clear();
+        _builtTextLookedUp = false;
+        _pipelinesStale = false;
+    }
+}
+
+// The pipeline a draw with this key will set, made now if it isn't yet, for the pipeline build-ahead list
+// (gpu/BuildAhead.h): ONLY for a material that draws one of the app's own built texts on graphics that can't build
+// a material's text (Vulkan), and only from the text in hand: no file is read and no fetch is waited for here (the
+// caller asked builtTextState() where the material was loaded). Null for anything else, and then the pipeline is
+// made at the first draw, as before. Objects only: no shader is compiled and no device object is made here.
+gpu::PipelinePointer Procedural::pipelineAhead(const ProceduralProgramKey& key) {
+    if (gpu::backendChoice().buildsTextShaders) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (!_enabled || _fragmentShaderSource.isEmpty()) {
+        return nullptr;
+    }
+    dropPipelinesIfStale();
+    if (!builtText()) {
+        return nullptr;
+    }
+    const auto found = _proceduralPipelines.find(key);
+    if (found != _proceduralPipelines.end()) {
+        return found->second;
+    }
+    return makePipeline(key, true);
+}
+
+// With _mutex held: the clock the material's time inputs count from starts (again) now.
+void Procedural::startClock() {
+    _lastCompile = usecTimestampNow();
+    if (_firstCompile == 0) {
+        _firstCompile = _lastCompile;
+    }
+    _frameCount = 0;
+}
+
+// With _mutex held: makes this key's program and pipeline and keeps the pipeline (prepare's first draw with the key,
+// or pipelineAhead before it).
+gpu::PipelinePointer Procedural::makePipeline(const ProceduralProgramKey& key, bool ahead) {
+    // The templates stay in the app's table of shader sources and are only read here (const): this program's
+    // vertex and fragment sources are copies of their own, made before any replacement, so a builder's text never
+    // reaches the table, another material or another key of this one
+    const uint32_t vertexSourceId = key.isSkinnedDQ() ? _vertexSourceSkinnedDQId
+        : (key.isSkinned() ? _vertexSourceSkinnedId : _vertexSourceId);
+    gpu::Shader::Source vertexSource;
+    vertexSource = gpu::Shader::getVertexShaderSource(vertexSourceId);
+
+    const gpu::Shader::Source* fragmentTemplate = nullptr;
+    if (key.isTransparent()) {
+        const gpu::Shader::Source& transparentTemplate = gpu::Shader::getFragmentShaderSource(_transparentFragmentSourceId);
+        if (transparentTemplate.valid()) {
+            fragmentTemplate = &transparentTemplate;
+        }
+    }
+    if (!fragmentTemplate && key.isForward()) {
+        const gpu::Shader::Source& forwardTemplate = gpu::Shader::getFragmentShaderSource(_opaqueForwardFragmentSourceId);
+        if (forwardTemplate.valid()) {
+            fragmentTemplate = &forwardTemplate;
+        }
+    }
+    if (!fragmentTemplate) {
+        fragmentTemplate = &gpu::Shader::getFragmentShaderSource(_opaqueFragmentSourceId);
+    }
+    // Graphics that can't build a material's text (Vulkan) draw the app's own build of it when the text is one
+    // the app was built with: the same template with the same text and version put in, compiled with the app's
+    // other shaders, so the program takes nothing from text at run time. Any other text there, and every text on
+    // graphics that build text (OpenGL), goes the template's way below, as before.
+    const gpu::Shader::Source* builtFragment = nullptr;
+    const shader::BuiltText* builtPicked = nullptr;
+    uint32_t builtFragmentId = shader::INVALID_SHADER;
+    if (!gpu::backendChoice().buildsTextShaders) {
+        if (const shader::BuiltText* built = builtText()) {
+            const uint32_t builtId = key.isTransparent() ? built->fragmentTranslucent
+                : (key.isForward() ? built->fragmentForward : built->fragment);
+            const gpu::Shader::Source& builtSource = gpu::Shader::getFragmentShaderSource(builtId);
+            if (builtSource.valid()) {
+                builtFragment = &builtSource;
+                builtPicked = built;
+                builtFragmentId = builtId;
+            }
+        }
+    }
+    gpu::Shader::Source fragmentSource;
+    fragmentSource = builtFragment ? *builtFragment : *fragmentTemplate;
+
+    // Build the fragment and vertex shaders
+    auto versionDefine = "#define PROCEDURAL_V" + std::to_string(_data.version);
+    fragmentSource.replacements.clear();
+    if (!builtFragment) {
+        fragmentSource.replacements[PROCEDURAL_VERSION] = versionDefine;
+        if (!_fragmentShaderSource.isEmpty()) {
+            fragmentSource.replacements[PROCEDURAL_BLOCK] = _fragmentShaderSource.toStdString();
+        }
+    }
+    vertexSource.replacements.clear();
+    vertexSource.replacements[PROCEDURAL_VERSION] = versionDefine;
+    if (!_vertexShaderSource.isEmpty()) {
+        vertexSource.replacements[PROCEDURAL_BLOCK] = _vertexShaderSource.toStdString();
+    }
+
+    // First grab all the possible dialect/variant/reflections
+    std::vector<shader::Reflection*> allFragmentReflections;
+    for (auto dialectIt = fragmentSource.dialectSources.begin(); dialectIt != fragmentSource.dialectSources.end();
+         ++dialectIt) {
+        for (auto variantIt = (*dialectIt).second.variantSources.begin();
+             variantIt != (*dialectIt).second.variantSources.end(); ++variantIt) {
+            allFragmentReflections.push_back(&(*variantIt).second.reflection);
+        }
+    }
+    std::vector<shader::Reflection*> allVertexReflections;
+    for (auto dialectIt = vertexSource.dialectSources.begin(); dialectIt != vertexSource.dialectSources.end();
+         ++dialectIt) {
+        for (auto variantIt = (*dialectIt).second.variantSources.begin();
+             variantIt != (*dialectIt).second.variantSources.end(); ++variantIt) {
+            allVertexReflections.push_back(&(*variantIt).second.reflection);
+        }
+    }
+
+    // The channels and the inputs: GL 4.1 (macOS) has no binding qualifiers, and binds a program's textures and
+    // uniform buffers by name from its reflection, which the template's own did not list (its default block uses
+    // neither, so they were optimized out of it): until 2026-10-21 every procedural on macOS read all four
+    // channels from texture unit 0, whatever was bound there, and its inputs from uniform buffer 0
+    for (auto reflections : { &allFragmentReflections, &allVertexReflections }) {
+        for (auto reflection : *reflections) {
+            for (int i = 0; i < (int)MAX_PROCEDURAL_TEXTURE_CHANNELS; ++i) {
+                reflection->textures["iChannel" + std::to_string(i)] = procedural::slot::texture::Channel0 + i;
+            }
+            reflection->uniformBuffers["standardInputsBuffer"] = procedural::slot::buffer::Inputs;
+        }
+    }
+
+    // Then fill in every reflections the custom bindings of any userdata specified uniforms
+    int customSlot = procedural::slot::uniform::Custom;
+    for (const auto& key : _data.uniforms.keys()) {
+        std::string uniformName = key.toLocal8Bit().data();
+        for (auto reflection : allFragmentReflections) {
+            reflection->uniforms[uniformName] = customSlot;
+        }
+        for (auto reflection : allVertexReflections) {
+            reflection->uniforms[uniformName] = customSlot;
+        }
+        ++customSlot;
+    }
+
+    // Leave this here for debugging
+    //qCDebug(proceduralLog) << "FragmentShader:\n" << fragmentSource.getSource(shader::Dialect::glsl450, shader::Variant::Mono).c_str();
+    //qCDebug(proceduralLog) << "VertexShader:\n" << vertexSource.getSource(shader::Dialect::glsl450, shader::Variant::Mono).c_str();
+
+    // A built text's program and Pipeline are ONE object each for every material that draws it with these state
+    // values (sharedBuiltPipeline): nothing of this material is in them. Any other program is this material's own,
+    // as before.
+    const gpu::StatePointer& state = key.isTransparent() ? _transparentState : _opaqueState;
+    gpu::PipelinePointer madePipeline;
+    if (builtPicked) {
+        madePipeline = sharedBuiltPipeline(vertexSourceId, builtFragmentId, vertexSource, fragmentSource, state);
+    } else {
+        gpu::ShaderPointer vertexShader = gpu::Shader::createVertex(vertexSource);
+        gpu::ShaderPointer fragmentShader = gpu::Shader::createPixel(fragmentSource);
+        madePipeline = gpu::Pipeline::create(gpu::Shader::createProgram(vertexShader, fragmentShader), state);
+    }
+    _proceduralPipelines[key] = madePipeline;
+
+    // The material's clock (what its time inputs count from) starts at the key's FIRST DRAW, made ahead or not: a
+    // pipeline made ahead only notes its key, and prepare starts the clock when it first draws with it.
+    if (ahead) {
+        _madeAheadNotDrawn.push_back(key);
+    } else {
+        startClock();
+    }
+
+    // Which fragment this program got: said for the first few programs, counted for all (once a program made,
+    // never per frame or draw). The app's own build is named by the built table's name; of a material's own text
+    // only its length is said, never the text or its address (both are a world's). The clock is the one the
+    // material's time inputs count from (iGlobalTime is 0 at this moment), so a picture's place in a moving
+    // effect can be worked out from the log. Debug: the app hides hifi.* info lines unless Verbose Logging is on.
+    {
+        static const uint32_t SAID_PROGRAMS = 40;
+        const uint32_t made = ++programsMadeCount;
+        const uint32_t builtMade = builtPicked ? ++builtProgramsMadeCount : builtProgramsMadeCount.load();
+        if (made <= SAID_PROGRAMS) {
+            const QString kind = QString(key.isTransparent() ? "translucent" : (key.isForward() ? "forward" : "opaque"))
+                + (key.isSkinned() ? ", skinned" : "");
+            if (builtPicked) {
+                qCDebug(proceduralLog).noquote() << "Shader material program made: the app's built shader"
+                    << builtPicked->name << "picked, nothing built from text; program kind:" << kind
+                    << (ahead ? "(made ahead of its first draw, for the pipeline asked ahead: its clock starts at that draw)"
+                              : "(made at its first draw)")
+                    << "- Clock" << (ahead ? usecTimestampNow() : _lastCompile) / USECS_PER_MSEC << "ms. Programs so far:" << made
+                    << "of them with a built shader:" << builtMade;
+            } else {
+                qCDebug(proceduralLog).noquote() << "Shader material program made: from the material's own text of"
+                    << _fragmentShaderSource.size() << "characters; program kind:" << kind
+                    << "- Clock" << _lastCompile / USECS_PER_MSEC << "ms. Programs so far:" << made
+                    << "of them with a built shader:" << builtMade;
+            }
+            if (made == SAID_PROGRAMS) {
+                qCDebug(proceduralLog) << "Further shader material programs are counted, not said in the log.";
+            }
+        }
+    }
+    return madePipeline;
+}
+
 void Procedural::prepare(gpu::Batch& batch,
                          const glm::vec3& position,
                          const glm::vec3& size,
@@ -396,172 +680,33 @@ void Procedural::prepare(gpu::Batch& batch,
             QFile file(_vertexShaderPath);
             file.open(QIODevice::ReadOnly);
             _vertexShaderSource = QTextStream(&file).readAll();
-            _shaderDirty = true;
+            shaderChanged();
             _vertexShaderModified = lastModified;
         }
     } else if (_vertexShaderSource.isEmpty() && _networkVertexShader && _networkVertexShader->isLoaded()) {
         _vertexShaderSource = _networkVertexShader->_source;
-        _shaderDirty = true;
+        shaderChanged();
     }
 
-    if (_shaderDirty) {
-        _proceduralPipelines.clear();
-        _builtTextLookedUp = false;
-    }
+    dropPipelinesIfStale();
 
     auto pipeline = _proceduralPipelines.find(key);
     bool recompiledShader = false;
     if (pipeline == _proceduralPipelines.end()) {
-        // The templates stay in the app's table of shader sources and are only read here (const): this program's
-        // vertex and fragment sources are copies of their own, made before any replacement, so a builder's text never
-        // reaches the table, another material or another key of this one
-        gpu::Shader::Source vertexSource;
-        if (key.isSkinnedDQ()) {
-            vertexSource = gpu::Shader::getVertexShaderSource(_vertexSourceSkinnedDQId);
-        } else if (key.isSkinned()) {
-            vertexSource = gpu::Shader::getVertexShaderSource(_vertexSourceSkinnedId);
-        } else {
-            vertexSource = gpu::Shader::getVertexShaderSource(_vertexSourceId);
-        }
-
-        const gpu::Shader::Source* fragmentTemplate = nullptr;
-        if (key.isTransparent()) {
-            const gpu::Shader::Source& transparentTemplate = gpu::Shader::getFragmentShaderSource(_transparentFragmentSourceId);
-            if (transparentTemplate.valid()) {
-                fragmentTemplate = &transparentTemplate;
-            }
-        }
-        if (!fragmentTemplate && key.isForward()) {
-            const gpu::Shader::Source& forwardTemplate = gpu::Shader::getFragmentShaderSource(_opaqueForwardFragmentSourceId);
-            if (forwardTemplate.valid()) {
-                fragmentTemplate = &forwardTemplate;
-            }
-        }
-        if (!fragmentTemplate) {
-            fragmentTemplate = &gpu::Shader::getFragmentShaderSource(_opaqueFragmentSourceId);
-        }
-        // Graphics that can't build a material's text (Vulkan) draw the app's own build of it when the text is one
-        // the app was built with: the same template with the same text and version put in, compiled with the app's
-        // other shaders, so the program takes nothing from text at run time. Any other text there, and every text on
-        // graphics that build text (OpenGL), goes the template's way below, as before.
-        const gpu::Shader::Source* builtFragment = nullptr;
-        const shader::BuiltText* builtPicked = nullptr;
-        if (!gpu::backendChoice().buildsTextShaders) {
-            if (const shader::BuiltText* built = builtText()) {
-                const uint32_t builtId = key.isTransparent() ? built->fragmentTranslucent
-                    : (key.isForward() ? built->fragmentForward : built->fragment);
-                const gpu::Shader::Source& builtSource = gpu::Shader::getFragmentShaderSource(builtId);
-                if (builtSource.valid()) {
-                    builtFragment = &builtSource;
-                    builtPicked = built;
-                }
-            }
-        }
-        gpu::Shader::Source fragmentSource;
-        fragmentSource = builtFragment ? *builtFragment : *fragmentTemplate;
-
-        // Build the fragment and vertex shaders
-        auto versionDefine = "#define PROCEDURAL_V" + std::to_string(_data.version);
-        fragmentSource.replacements.clear();
-        if (!builtFragment) {
-            fragmentSource.replacements[PROCEDURAL_VERSION] = versionDefine;
-            if (!_fragmentShaderSource.isEmpty()) {
-                fragmentSource.replacements[PROCEDURAL_BLOCK] = _fragmentShaderSource.toStdString();
-            }
-        }
-        vertexSource.replacements.clear();
-        vertexSource.replacements[PROCEDURAL_VERSION] = versionDefine;
-        if (!_vertexShaderSource.isEmpty()) {
-            vertexSource.replacements[PROCEDURAL_BLOCK] = _vertexShaderSource.toStdString();
-        }
-
-        // First grab all the possible dialect/variant/reflections
-        std::vector<shader::Reflection*> allFragmentReflections;
-        for (auto dialectIt = fragmentSource.dialectSources.begin(); dialectIt != fragmentSource.dialectSources.end();
-             ++dialectIt) {
-            for (auto variantIt = (*dialectIt).second.variantSources.begin();
-                 variantIt != (*dialectIt).second.variantSources.end(); ++variantIt) {
-                allFragmentReflections.push_back(&(*variantIt).second.reflection);
-            }
-        }
-        std::vector<shader::Reflection*> allVertexReflections;
-        for (auto dialectIt = vertexSource.dialectSources.begin(); dialectIt != vertexSource.dialectSources.end();
-             ++dialectIt) {
-            for (auto variantIt = (*dialectIt).second.variantSources.begin();
-                 variantIt != (*dialectIt).second.variantSources.end(); ++variantIt) {
-                allVertexReflections.push_back(&(*variantIt).second.reflection);
-            }
-        }
-
-        // The channels and the inputs: GL 4.1 (macOS) has no binding qualifiers, and binds a program's textures and
-        // uniform buffers by name from its reflection, which the template's own did not list (its default block uses
-        // neither, so they were optimized out of it): until 2026-10-21 every procedural on macOS read all four
-        // channels from texture unit 0, whatever was bound there, and its inputs from uniform buffer 0
-        for (auto reflections : { &allFragmentReflections, &allVertexReflections }) {
-            for (auto reflection : *reflections) {
-                for (int i = 0; i < (int)MAX_PROCEDURAL_TEXTURE_CHANNELS; ++i) {
-                    reflection->textures["iChannel" + std::to_string(i)] = procedural::slot::texture::Channel0 + i;
-                }
-                reflection->uniformBuffers["standardInputsBuffer"] = procedural::slot::buffer::Inputs;
-            }
-        }
-
-        // Then fill in every reflections the custom bindings of any userdata specified uniforms
-        int customSlot = procedural::slot::uniform::Custom;
-        for (const auto& key : _data.uniforms.keys()) {
-            std::string uniformName = key.toLocal8Bit().data();
-            for (auto reflection : allFragmentReflections) {
-                reflection->uniforms[uniformName] = customSlot;
-            }
-            for (auto reflection : allVertexReflections) {
-                reflection->uniforms[uniformName] = customSlot;
-            }
-            ++customSlot;
-        }
-
-        // Leave this here for debugging
-        //qCDebug(proceduralLog) << "FragmentShader:\n" << fragmentSource.getSource(shader::Dialect::glsl450, shader::Variant::Mono).c_str();
-        //qCDebug(proceduralLog) << "VertexShader:\n" << vertexSource.getSource(shader::Dialect::glsl450, shader::Variant::Mono).c_str();
-
-        gpu::ShaderPointer vertexShader = gpu::Shader::createVertex(vertexSource);
-        gpu::ShaderPointer fragmentShader = gpu::Shader::createPixel(fragmentSource);
-        gpu::ShaderPointer program = gpu::Shader::createProgram(vertexShader, fragmentShader);
-
-        _proceduralPipelines[key] = gpu::Pipeline::create(program, key.isTransparent() ? _transparentState : _opaqueState);
-
-        _lastCompile = usecTimestampNow();
-        if (_firstCompile == 0) {
-            _firstCompile = _lastCompile;
-        }
-        _frameCount = 0;
+        makePipeline(key, false);
         recompiledShader = true;
-
-        // Which fragment this program got: said for the first few programs, counted for all (once a program made,
-        // never per frame or draw). The app's own build is named by the built table's name; of a material's own text
-        // only its length is said, never the text or its address (both are a world's). The clock is the one the
-        // material's time inputs count from (iGlobalTime is 0 at this moment), so a picture's place in a moving
-        // effect can be worked out from the log. Debug: the app hides hifi.* info lines unless Verbose Logging is on.
-        {
-            static const uint32_t SAID_PROGRAMS = 40;
-            const uint32_t made = ++programsMadeCount;
-            const uint32_t builtMade = builtPicked ? ++builtProgramsMadeCount : builtProgramsMadeCount.load();
-            if (made <= SAID_PROGRAMS) {
-                const QString kind = QString(key.isTransparent() ? "translucent" : (key.isForward() ? "forward" : "opaque"))
-                    + (key.isSkinned() ? ", skinned" : "");
-                if (builtPicked) {
-                    qCDebug(proceduralLog).noquote() << "Shader material program made: the app's built shader"
-                        << builtPicked->name << "picked, nothing built from text; program kind:" << kind
-                        << "- Clock" << _lastCompile / USECS_PER_MSEC << "ms. Programs so far:" << made
-                        << "of them with a built shader:" << builtMade;
-                } else {
-                    qCDebug(proceduralLog).noquote() << "Shader material program made: from the material's own text of"
-                        << _fragmentShaderSource.size() << "characters; program kind:" << kind
-                        << "- Clock" << _lastCompile / USECS_PER_MSEC << "ms. Programs so far:" << made
-                        << "of them with a built shader:" << builtMade;
-                }
-                if (made == SAID_PROGRAMS) {
-                    qCDebug(proceduralLog) << "Further shader material programs are counted, not said in the log.";
-                }
+    } else if (!_madeAheadNotDrawn.empty()) {
+        // the first draw with a pipeline made ahead: from here on exactly as if it had been made at this draw (the
+        // clock starts, the uniforms are set up); the list is empty for every material but in that one frame
+        const auto ahead = std::find(_madeAheadNotDrawn.begin(), _madeAheadNotDrawn.end(), key);
+        if (ahead != _madeAheadNotDrawn.end()) {
+            _madeAheadNotDrawn.erase(ahead);
+            startClock();
+            recompiledShader = true;
+            static std::atomic<uint32_t> said { 0 };
+            if (said.fetch_add(1) < 40) {
+                qCDebug(proceduralLog).noquote() << "Shader material program made ahead: first draw, its clock starts - Clock"
+                    << _lastCompile / USECS_PER_MSEC << "ms";
             }
         }
     }

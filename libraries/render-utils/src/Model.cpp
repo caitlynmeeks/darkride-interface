@@ -1986,17 +1986,16 @@ void Model::applyMaterialMapping() {
                     auto textFetch = shaderMaterial->fragmentTextResource();
                     if (runAgain && textFetch) {
                         auto ran = std::make_shared<std::atomic<bool>>(false);
-                        // the connection ends with its one run, so it doesn't hold this function for as long as the
-                        // model and the fetch both live
-                        auto connection = std::make_shared<QMetaObject::Connection>();
-                        auto once = [runAgain, ran, connection]() {
+                        // an ordinary connection: it ends with the fetch or the model, whichever goes first. The slot
+                        // holds nothing of the connection itself (a handle kept inside its own slot would be a loop
+                        // if the fetch went away unfinished); a signal after the one run costs one call that does
+                        // nothing
+                        auto once = [runAgain, ran]() {
                             if (!ran->exchange(true)) {
-                                QObject::disconnect(*connection);
                                 (*runAgain)();
                             }
                         };
-                        *connection = QObject::connect(textFetch.data(), &Resource::finished, self.get(),
-                                                       [once](bool) { once(); });
+                        QObject::connect(textFetch.data(), &Resource::finished, self.get(), [once](bool) { once(); });
                         // the fetch may have ended between the question and the connection: no wait happened then,
                         // so the stamp this call made goes before the run (a wait of about 0 ms isn't said or counted)
                         if (shaderMaterial->builtTextState() != Procedural::BuiltTextState::PENDING) {
