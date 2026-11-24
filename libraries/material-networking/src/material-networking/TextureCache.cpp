@@ -20,6 +20,7 @@
 #include <QImageReader>
 #include <QRunnable>
 #include <QThreadPool>
+#include <QtCore/QTimer>
 #include <QNetworkReply>
 #include <QPainter>
 #include <QUrlQuery>
@@ -132,7 +133,9 @@ void newConnectionValue() {
 }  // namespace texturekeys
 
 TextureCache::TextureCache() {
-    // a new value for the world's own files' keys each time the client leaves a world (TextureKeys.h)
+    // a new value for the world's own files' keys each time the client leaves a world (TextureKeys.h).
+    // Order matters, do not reorder: NodeList's own reset slot (NodeList.cpp, its constructor's connect to this
+    // signal) is connected first, so the old world's servers are removed before the value changes here.
     if (DependencyManager::isSet<NodeList>()) {
         connect(&DependencyManager::get<NodeList>()->getDomainHandler(), &DomainHandler::disconnectedFromDomain,
             this, [] { texturekeys::newConnectionValue(); }, Qt::DirectConnection);
@@ -744,8 +747,14 @@ void NetworkTexture::makeRequest() {
             uint16_t nextMip = _lowestKnownPopulatedMip - 1;
             // the request's range needs this level and the one after it in the file's description
             if (!_originalKtxDescriptor || (size_t)nextMip + 1 >= _originalKtxDescriptor->images.size()) {
+                // the state is final at once; the request slot goes back from the event loop, as a request's
+                // failure would give it back (Resource::makeRequest does the same), since a caller may still be
+                // setting the resource up and giving it back here would start the next pending request inside
+                // this one
                 _ktxResourceState = FAILED_TO_LOAD;
-                TextureCache::requestCompleted(_self);
+                QTimer::singleShot(0, this, [this] {
+                    TextureCache::requestCompleted(_self);
+                });
                 return;
             }
             _url.setFragment(QString::number(nextMip));
