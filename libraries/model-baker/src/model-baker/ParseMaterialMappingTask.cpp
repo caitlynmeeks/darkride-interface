@@ -60,8 +60,13 @@ void processMaterialMapping(MaterialMapping& materialMapping, const QJsonObject&
 
         } else if (mappingJSON.isString()) {
             auto mappingValue = mappingJSON.toString();
-            materialMapping.push_back(std::pair<std::string, NetworkMaterialResourcePointer>(mapping.toStdString(),
-                DependencyManager::get<MaterialCache>()->getMaterial(url.resolved(mappingValue))));
+            // (held for this call only: the cache goes on its own thread at shutdown, and it can go between run()'s
+            // question and here)
+            auto materialCache = DependencyManager::get<MaterialCache>();
+            if (materialCache) {
+                materialMapping.push_back(std::pair<std::string, NetworkMaterialResourcePointer>(mapping.toStdString(),
+                    materialCache->getMaterial(url.resolved(mappingValue))));
+            }
         }
     }
 }
@@ -70,6 +75,12 @@ void ParseMaterialMappingTask::run(const baker::BakeContextPointer& context, con
     const auto& mapping = input.get0();
     const auto& url = input.get1();
     MaterialMapping materialMapping;
+
+    // a mapping's materials are drawn and nothing else: the step is off in a process that keeps no materials
+    if (!DependencyManager::isSet<MaterialCache>()) {
+        output = materialMapping;
+        return;
+    }
 
     auto mappingIter = mapping.find("materialMap");
     if (mappingIter != mapping.end()) {
