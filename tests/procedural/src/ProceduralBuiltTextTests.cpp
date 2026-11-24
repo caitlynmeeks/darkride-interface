@@ -266,14 +266,15 @@ void ProceduralBuiltTextTests::templateProgramOtherwise() {
     }
 
     gpu::backendChoice().buildsTextShaders = false;
-    // another text
+    // another text: the template as the app was built with it, and NOTHING of the material in the program (its
+    // text is never compiled by such graphics, so it never reaches a shader there)
     {
         TestProcedural material;
         material.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
         auto fragment = material.fragmentOf(OPAQUE_KEY);
         QVERIFY(fragment);
         QCOMPARE(fragment->getSource().name, templateName);
-        QCOMPARE(fragment->getSource().replacements.count(BLOCK), (size_t)1);
+        QVERIFY(fragment->getSource().replacements.empty());
     }
     // the Lightling's text for another material version
     {
@@ -566,8 +567,9 @@ void ProceduralBuiltTextTests::onlyLoadedChannelsAreBound() {
 
 // A material with a text of its own (a builder's shader, the Alt-camera's pointer) on graphics that can't build
 // text: its pipeline is made ahead ONLY when the asker says own texts too, it is the very object the first draw
-// then sets (so a pipeline built for it ahead is the one the draw finds), and nothing is made ahead where text is
-// built (OpenGL), for a material with no text, or by an asker that did not say so (a model's part, as before).
+// then sets (so a pipeline built for it ahead is the one the draw finds), it is ONE object for every such material
+// (the plain template, nothing of a material in it), and nothing is made ahead where text is built (OpenGL), for
+// a material with no text, or by an asker that did not say so (a model's part, as before).
 void ProceduralBuiltTextTests::anOwnTextIsMadeAheadWhenAsked() {
     gpu::backendChoice().buildsTextShaders = false;
     {
@@ -583,11 +585,31 @@ void ProceduralBuiltTextTests::anOwnTextIsMadeAheadWhenAsked() {
         const gpu::PipelinePointer translucent = material.pipelineAhead(TRANSPARENT_KEY, true);
         QVERIFY(translucent);
         QVERIFY(translucent != ahead);
-        // the text changes: the pipelines made for the old text go, a new one is made for the new text
+        // the text changes: still the plain template, so still the one shared pipeline
         material.setText(QByteArray::fromStdString(OTHER_TEXT) + "\n// changed\n", LIGHTLING_VERSION);
-        const gpu::PipelinePointer afterChange = material.pipelineAhead(FORWARD_KEY, true);
-        QVERIFY(afterChange);
-        QVERIFY(afterChange != ahead);
+        QCOMPARE(material.pipelineAhead(FORWARD_KEY, true), ahead);
+
+        // ANOTHER material with another text, a version of its own and a uniform of its own: the same program and
+        // Pipeline object (one pipeline for the backend to build, however many such materials), whether it asks
+        // ahead or just draws; nothing of either material is in the program; each program given is counted for
+        // the app's "shaders show plain" notice
+        const uint32_t countedBefore = gpu::ownTextProgramsDrawnPlain().load();
+        TestProcedural other;
+        other.setText("vec3 getProceduralColor() { return vec3(0.0, 1.0, 0.0); }\n", 2);
+        other.setUniformNames({ "speed" });
+        other.enable();
+        QCOMPARE(other.drawnWith(FORWARD_KEY), ahead);
+        QCOMPARE(other.pipelineAhead(TRANSPARENT_KEY, true), translucent);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 2);
+        for (const auto& shader : ahead->getProgram()->getShaders()) {
+            QVERIFY(shader);
+            QVERIFY(shader->getSource().replacements.empty());
+        }
+        // a built text's program is not the plain one
+        TestProcedural built;
+        built.setText(repoFile(BODY_FILE), LIGHTLING_VERSION);
+        built.enable();
+        QVERIFY(built.pipelineAhead(FORWARD_KEY) != ahead);
     }
     {
         TestProcedural noText;

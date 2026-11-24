@@ -20,6 +20,7 @@
 #ifndef hifi_gpu_BackendChoice_h
 #define hifi_gpu_BackendChoice_h
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -56,6 +57,12 @@ struct ViewLoss {
     // the process's exit code after such a loss, whichever way it closes (a runner stops on the code)
     static const int EXIT_CODE = 44;
 };
+
+// How many shader material programs were given the app's plain template in place of the material's own text, on a
+// backend that can't build text (counted where such a program is given to a material, libraries/procedural; read
+// with the backend's own count for the app's "shaders show plain" notice). The run's count: it never falls. Any
+// thread.
+std::atomic<uint32_t>& ownTextProgramsDrawnPlain();
 
 struct BackendChoice {
     // Start the backend for this view: its device, its surface on the view's window, and the gpu::Context's backend

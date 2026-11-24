@@ -7,6 +7,7 @@
 //
 #include "VKShader.h"
 
+#include <gpu/BackendChoice.h>
 #include <gpu/Context.h>
 #include <shaders/Shaders.h>
 
@@ -354,7 +355,10 @@ TextShader gpu::vk::textShaderKind(const Shader::Source& source) {
 
 TextShaderCounts gpu::vk::textShaderCounts() {
     TextShaderCounts counts;
-    counts.builderText = builderTextShaders.load(std::memory_order_relaxed);
+    // a shader that carries a builder's code, counted here when it is made, plus the shader materials that were
+    // given the shared plain template with no code in it (counted where the material gets it: BackendChoice.h)
+    counts.builderText = builderTextShaders.load(std::memory_order_relaxed)
+        + gpu::ownTextProgramsDrawnPlain().load(std::memory_order_relaxed);
     counts.otherText = otherTextShaders.load(std::memory_order_relaxed);
     return counts;
 }

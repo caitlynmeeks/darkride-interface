@@ -403,8 +403,9 @@ void ShapeEntityRenderer::doRenderUpdateAsynchronousTyped(const TypedEntityPoint
 // the fetch or when this renderer waits for another or goes; it holds the material weakly and nothing of this renderer. A deferred view (none on Vulkan today), a
 // wire draw and a material laid over the Shape's own make theirs at a draw, as before.
 namespace {
-// ownTextToo: the text is not one of the app's built ones. Such a backend draws it with the plain template, through
-// the material's own two pipelines (not shared: one pair of asks a material, inside the list's room for a visit).
+// ownTextToo: the text is not one of the app's built ones. Such a backend draws it with the plain template, and every
+// such material shares that template's one program and Pipeline (Procedural::makePipeline), so however many Shapes
+// ask, the list takes the pair once and answers Equal after.
 void askShaderPipelinesAheadOf(const std::shared_ptr<graphics::ProceduralMaterial>& material, bool ownTextToo) {
     gpu::buildahead::List* const list = gpu::buildahead::list();
     if (!material || !list || !list->hasRoom()) {
@@ -463,8 +464,13 @@ void ShapeEntityRenderer::askShaderPipelinesAhead() {
             break;
         }
         case Procedural::BuiltTextState::NOT_BUILT:
-            // a text of the material's own (a builder's shader, the Alt-camera's pointer): drawn with the plain
-            // template through the material's own pipelines, asked here so the first sight does not make them
+            // a text of the material's own (a builder's shader, the Alt-camera's pointer): drawn with the shared
+            // plain template, asked here so no first sight makes its pipeline.
+            // WHAT WARMS THAT PAIR IN EVERY LAUNCH TODAY: the Alt-camera's pointer (scripts/system/inspect.js, a
+            // default script) is such a Shape, made invisible at the script's start, so this ask puts the pair's
+            // first compile (about 450 ms on a cold driver cache, Mac, 11-24) under the first loading screen. If
+            // that script stops making the pointer with a shader, or a launch runs no default scripts, the first
+            // own-text Shape of the launch pays that compile at its arrival instead: ask the pair at start then.
             _shaderTextWait.drop();
             askShaderPipelinesAheadOf(_material, true);
             break;

@@ -140,8 +140,8 @@ public:
     // The pipeline a draw with this key will set, for the pipeline build-ahead list (gpu/BuildAhead.h); made now if it
     // isn't yet (objects only: nothing is compiled here). Only on graphics that can't build a material's text, from
     // the text in hand (ask builtTextState() first, where the material is loaded): for one of the app's built
-    // texts, and, when ownTextToo is given, for any other text too (such graphics draw it with the plain template,
-    // through this material's own pipeline; without the ask its first draw makes that pipeline). Null otherwise.
+    // texts, and, when ownTextToo is given, for any other text too (such graphics draw it with the plain template's
+    // one shared pipeline; without an ask the first such material's first draw makes it). Null otherwise.
     // Takes the lock: for where content is made or its key changes, never a draw or frame.
     gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key, bool ownTextToo = false);
     // the fetch of the fragment text, null when the text is a local file or there is none
