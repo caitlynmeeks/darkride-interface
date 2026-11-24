@@ -452,9 +452,11 @@ bool WebEntityRenderer::needsRenderUpdateFromTypedEntity(const TypedEntityPointe
         // A failed panel has no page whose sound position could differ: at the size and address it failed at this
         // asker is silent, at another it asks (a retry is wanted). The base check is not asked through here: a move
         // still updates the entity, and its card rides.
-        if (_failedStart && _failedStart->failed()) {
-            const glm::vec2 windowSize = getWindowSize(entity);
-            return !_failedStart->silences((int)windowSize.x, (int)windowSize.y, entity->getSourceUrl());
+        if (_failedStart) {
+            const int asks = failedPanelAsks(entity);
+            if (asks >= 0) {
+                return asks != 0;
+            }
         }
 #endif
         if (_webSurface && uvec2(getWindowSize(entity)) != toGlm(_webSurface->size())) {
@@ -478,10 +480,11 @@ bool WebEntityRenderer::needsRenderUpdate() const {
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
         // a failed panel has no surface on purpose: "no surface" asks only when a retry is wanted (another size or
         // address than the failed one)
-        if (_failedStart && _failedStart->failed()) {
-            const auto entity = std::static_pointer_cast<WebEntityItem>(_entity);
-            const glm::vec2 windowSize = getWindowSize(entity);
-            return !_failedStart->silences((int)windowSize.x, (int)windowSize.y, entity->getSourceUrl());
+        if (_failedStart) {
+            const int asks = failedPanelAsksOfOwnEntity();
+            if (asks >= 0) {
+                return asks != 0;
+            }
         }
 #endif
         return !_webSurface;
@@ -491,6 +494,23 @@ bool WebEntityRenderer::needsRenderUpdate() const {
 
     return Parent::needsRenderUpdate();
 }
+
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+Q_NEVER_INLINE int WebEntityRenderer::failedPanelAsks(const TypedEntityPointer& entity) const {
+    if (!_failedStart->failed()) {
+        return -1;
+    }
+    const glm::vec2 windowSize = getWindowSize(entity);
+    return _failedStart->silences((int)windowSize.x, (int)windowSize.y, entity->getSourceUrl()) ? 0 : 1;
+}
+
+Q_NEVER_INLINE int WebEntityRenderer::failedPanelAsksOfOwnEntity() const {
+    if (!_failedStart->failed()) {
+        return -1;   // before the cast: a panel that has not failed pays no reference count
+    }
+    return failedPanelAsks(std::static_pointer_cast<WebEntityItem>(_entity));
+}
+#endif
 
 void WebEntityRenderer::onTimeout() {
     uint64_t lastRenderTime;
@@ -758,8 +778,9 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
 
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
         // Panels drawn with Metal (Vulkan chosen): no picture is fetched here. The backend takes the page's pictures
-        // from the source named on _texture (namePanelSource). With OpenGL chosen: this one load and one branch,
-        // then the fetch as always.
+        // from the source named on _texture (namePanelSource). With OpenGL chosen: this test (two loads,
+        // the global's address then its byte, and a branch), then the fetch as always; further down the draw also
+        // loads _failedStart (null with OpenGL) and branches, twice with a surface, once without.
         if (!::hifi::qml::panelsOnMetal())
 #endif
         newTextureAvailable = _webSurface->fetchTexture(newTextureAndFence);

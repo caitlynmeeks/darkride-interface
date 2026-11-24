@@ -172,6 +172,13 @@ private:
     static void makeCardPictures();
     // render thread
     void renderFailedCard(RenderArgs* args);
+    // The two update askers' question about a failed panel, OUT OF LINE AND NEVER INLINED (performance's row A2b, R9):
+    // inlined, its floats and shared pointer gave the askers a frame to set up and unwind on every call, a panel's
+    // or not, failed or not. Called only when _failedStart is not null (never with OpenGL chosen), under the
+    // caller's read lock. -1: the panel has not failed (the asker goes on); 0: failed, at the size and address it
+    // failed at (silent); 1: failed, at another size or address (a retry is wanted: the asker asks).
+    int failedPanelAsks(const TypedEntityPointer& entity) const;
+    int failedPanelAsksOfOwnEntity() const;
 
     static std::function<PanelStart(const SharedSurfaceSource&)> _panelStartOperator;
     static std::function<void()> _panelCouldNotStartOperator;

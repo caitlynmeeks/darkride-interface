@@ -139,9 +139,9 @@ void ApplicationOverlay::renderQmlUi(RenderArgs* renderArgs) {
 
 #if GPU_TEXTURE_SHARED_SURFACE_SOURCE
     // Panels drawn with Metal (Vulkan chosen; the header): the texture was made by the constructor and names the 2D
-    // layer's producer, from which the backend takes the pictures. Nothing is fetched, no lock is taken and nothing
-    // is looked up: the quad is drawn as below and that is all. With OpenGL chosen: this one load and one branch,
-    // then the lines as always.
+    // layer's producer, from which the backend takes the pictures. Nothing is fetched, no lock is taken and no
+    // surface is looked up: the quad is drawn as below and that is all. With OpenGL chosen: this test (two loads, the
+    // global's address then its byte, a compare and a branch), then the lines as always.
     if (hifi::qml::panelsOnMetal()) {
         auto geometryCache = DependencyManager::get<GeometryCache>();
         gpu::Batch& batch = *renderArgs->_batch;
