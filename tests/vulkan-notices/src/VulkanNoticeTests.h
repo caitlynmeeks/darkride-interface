@@ -20,6 +20,10 @@ private slots:
     void testLateStartDialogs();
     void testDetailsAreCappedPlainLines();
     void testShadersLineOnceASession();
+    void testPanelWords();
+    void testPanelLineOnceASession();
+    void testPanelLineWaitsForLoading();
+    void testPanelLineNotAfterClosing();
     void testGpuLostOnce();
     void testPictureLostOnce();
     void testClosingDialogSaysTheMicrophone();

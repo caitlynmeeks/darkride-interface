@@ -30,6 +30,18 @@ QString shadersPlainLine() {
     return QStringLiteral("Shaders in this world show plain with Vulkan for now.");
 }
 
+QString panelCardTitle() {
+    return QStringLiteral("Vulkan couldn't show this panel");
+}
+
+QString panelCardLine() {
+    return QStringLiteral("To see it, untick Developer > Render > Use Vulkan (experimental) and restart Darkride.");
+}
+
+QString panelCouldNotShowLine() {
+    return QStringLiteral("Vulkan couldn't show a panel. To see it, use the usual graphics (OpenGL).");
+}
+
 bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
     using Kind = graphics::BackendStartNotice::Kind;
     switch (kind) {
@@ -170,6 +182,25 @@ void Listener::listenTo(graphics::VulkanNotices* notices) {
             _showClosing(pictureLostDialog(), detailsText(details));
         }
     });
+}
+
+void Listener::panelCouldNotStart() {
+    if (_panelLineShown || _closingShown) {
+        return;
+    }
+    if (_isLoading && _isLoading()) {
+        _panelLineHeld = true;
+        return;
+    }
+    _panelLineShown = true;
+    _panelLineHeld = false;
+    _showLine(panelCouldNotShowLine());
+}
+
+void Listener::loadingEnded() {
+    if (_panelLineHeld) {
+        panelCouldNotStart();   // shown now, or held on if a world is loading again already
+    }
 }
 
 }   // namespace vulkannotice

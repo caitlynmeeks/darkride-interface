@@ -34,6 +34,100 @@
 #include "DockTitleBar.h"
 #include "InterfaceLogging.h"
 
+// the card in place of a panel whose graphics couldn't start: Qt 6's view, in a build with the Vulkan setting
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && DARKRIDE_VULKAN_SETTING
+#define DOCK_COULD_NOT_START_CARD 1
+#include <QtCore/QVariantMap>
+#include <QtGui/QColor>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QVBoxLayout>
+
+#include <DependencyManager.h>
+#include <gpu/BackendChoice.h>
+
+#include "PanelTheme.h"
+#include "VulkanNoticeText.h"
+
+namespace {
+
+// The colour of one of the panels' roles as the QML panels have it (panel/Theme.qml's palette): the skin's, else the
+// chosen theme file's, else the built-in scheme's. Only the three roles the card uses.
+QString roleColor(const QString& role) {
+    static const QHash<QString, QHash<QString, QString>> BUILT_IN {
+        { "graphite", { { "background", "#1c1c1f" }, { "text", "#ececf0" }, { "secondaryText", "#a1a1a9" } } },
+        { "midnight", { { "background", "#000000" }, { "text", "#ffffff" }, { "secondaryText", "#99ebebf5" } } },
+        { "dusk", { { "background", "#1b1828" }, { "text", "#eeeaf7" }, { "secondaryText", "#a9a3bf" } } },
+        { "daylight", { { "background", "#f2f2f7" }, { "text", "#1c1c1e" }, { "secondaryText", "#6c6c70" } } },
+    };
+    auto theme = DependencyManager::get<PanelTheme>();
+    QString scheme = theme ? theme->getScheme() : QString();
+    if (theme) {
+        const QColor skins(theme->getSkin().value("colors").toMap().value(role).toString());
+        if (skins.isValid()) {
+            return skins.name(QColor::HexArgb);
+        }
+        if (scheme == "custom") {
+            const QVariantMap custom = theme->getCustom();
+            const QColor customs(custom.value(role).toString());   // a theme file's colours are its own keys
+            if (customs.isValid()) {
+                return customs.name(QColor::HexArgb);
+            }
+            scheme = custom.value("base").toString();
+        }
+    }
+    const auto found = BUILT_IN.constFind(scheme);
+    return (found != BUILT_IN.constEnd() ? *found : BUILT_IN["graphite"]).value(role);
+}
+
+// Two sentences, centred, no mark, no button (the panels' empty state without its symbol): the title at the panels'
+// body size and strong weight, the line at their detail size in the secondary colour. Real text in the app's font,
+// which is the skin's when a skin sets one.
+class CouldNotStartCard : public QWidget {
+public:
+    explicit CouldNotStartCard(QWidget* parent) : QWidget(parent) {
+        setObjectName("DockCouldNotStartCard");
+        setAttribute(Qt::WA_StyledBackground);   // a plain QWidget draws its sheet's background only with this
+        setMinimumSize(320, 240);                // as the panel it stands for
+        _title = new QLabel(vulkannotice::panelCardTitle(), this);
+        _title->setObjectName("title");
+        _line = new QLabel(vulkannotice::panelCardLine(), this);
+        _line->setObjectName("line");
+        for (QLabel* label : { _title, _line }) {
+            label->setTextFormat(Qt::PlainText);
+            label->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
+            label->setWordWrap(true);
+        }
+        auto layout = new QVBoxLayout(this);
+        layout->setContentsMargins(24, 24, 24, 24);
+        layout->setSpacing(6);
+        layout->addStretch(1);
+        layout->addWidget(_title);
+        layout->addWidget(_line);
+        layout->addStretch(1);
+        updateLook();
+        if (auto theme = DependencyManager::get<PanelTheme>()) {
+            connect(theme.data(), &PanelTheme::changed, this, &CouldNotStartCard::updateLook);
+        }
+    }
+
+private:
+    void updateLook() {
+        // by its own name, so Build mode's sheet on the main window and the skin's don't colour it otherwise
+        setStyleSheet(QStringLiteral(
+            "QWidget#DockCouldNotStartCard { background: %1; }\n"
+            "QWidget#DockCouldNotStartCard QLabel { background: transparent; }\n"
+            "QWidget#DockCouldNotStartCard QLabel#title { color: %2; font-size: 14px; font-weight: 600; }\n"
+            "QWidget#DockCouldNotStartCard QLabel#line { color: %3; font-size: 11px; }\n")
+            .arg(roleColor("background"), roleColor("text"), roleColor("secondaryText")));
+    }
+
+    QLabel* _title { nullptr };
+    QLabel* _line { nullptr };
+};
+
+}   // namespace
+#endif
+
 // Return, Enter and "/" never leave a panel, whatever has its keyboard (a text field, a button, a row or nothing): in the 3D
 // view they open Local Chat (ui/ChatButton.cpp), and a text field doesn't take the Return that finishes it (Qt's design, so a
 // dialog hears it too), so that Return went on to the controls and chat opened, taking the keyboard from the field (Caity's
@@ -181,8 +275,8 @@ void QmlDock::setContextObject(const QString& name, QObject* object) {
 }
 
 void QmlDock::makeContent() {
-    if (_view) {
-        return;
+    if (_view || _card) {
+        return;   // made already, or its graphics couldn't start in this session: the card stays
     }
     auto offscreenUi = DependencyManager::get<OffscreenUi>();
     QQmlContext* desktop = offscreenUi ? offscreenUi->getSurfaceContext() : nullptr;
@@ -199,6 +293,16 @@ void QmlDock::makeContent() {
     _view->setFormat(format);
     _view->setResizeMode(QQuickView::SizeRootObjectToView);
     _view->setColor(Qt::black);   // what shows before the page's first frame, instead of white
+#ifdef DOCK_COULD_NOT_START_CARD
+    // Only in a run whose world draws with Vulkan (the record's display plugins are that backend's: emptied when
+    // the start fell back to OpenGL), where the card's words are true. Queued: Qt says it from inside the window's
+    // first drawing, and the card takes the view away.
+    if (gpu::backendChoice().makeDisplayPlugins) {
+        connect(_view, &QQuickWindow::sceneGraphError, this, [this](QQuickWindow::SceneGraphError, const QString&) {
+            QMetaObject::invokeMethod(this, [this]() { showCouldNotStartCard(); }, Qt::QueuedConnection);
+        });
+    }
+#endif
 #else
     _view = new DockQuickWidget(engine, this);
     _view->setResizeMode(QQuickWidget::SizeRootObjectToView);
@@ -228,6 +332,24 @@ void QmlDock::makeContent() {
 #endif
     qCDebug(interfaceapp) << objectName() << "made," << (isFloating() ? "floating" : "docked");
     emit contentMade();
+}
+
+// The panel's graphics couldn't start (see QmlDock.h): the page and its view go, as at quit, and the card stands in
+// the dock for the rest of the session. One fixed line for the log: no panel's name, no address, nothing of a world.
+void QmlDock::showCouldNotStartCard() {
+#ifdef DOCK_COULD_NOT_START_CARD
+    if (_card) {
+        return;
+    }
+    qCDebug(interfaceapp) << "Vulkan notice: a docked panel's graphics could not start: a card is shown in its place";
+    if (_away) {
+        _away = false;   // its page goes with the view, out of the VR screen's slot
+    }
+    releaseContent();
+    gl::ViewChangeGuard guard;
+    _card = new CouldNotStartCard(this);
+    setWidget(_card);
+#endif
 }
 
 QWindow* QmlDock::contentWindow() const {
@@ -318,6 +440,13 @@ QQuickItem* QmlDock::panel() const {
 }
 
 void QmlDock::releaseContent() {
+    if (_card && !_view) {
+        // at quit: the card goes too (it holds nothing of the QML engine's)
+        gl::ViewChangeGuard guard;
+        setWidget(nullptr);
+        delete _card;
+        return;
+    }
     if (!_view) {
         return;
     }

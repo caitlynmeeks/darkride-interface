@@ -26,6 +26,7 @@
 #include "InterfaceLogging.h"
 #include "MainWindow.h"
 #include "scripting/Audio.h"
+#include "scripting/WindowScriptingInterface.h"
 #include "graphics/GraphicsBackendChoice.h"
 #include "graphics/VulkanSetting.h"
 #include "ui/Popup.h"
@@ -39,6 +40,10 @@ namespace vulkanmenu {
 static const int LINE_MS = 7000;
 // the window is up and its first picture drawn before a start's notice comes
 static const int START_NOTICE_DELAY_MS = 2500;
+// the longest a loading screen holds the "couldn't show a panel" line back: the screen's own longest stay is a world
+// that is being started and then arrives (scripts/system/worldLoading.js: STARTING_LIMIT 660 s, then TIME_LIMIT 90 s),
+// and a script that keeps one up for longer doesn't keep the line away. The card itself never waits.
+static const int LOADING_HOLD_MS = (660 + 90 + 30) * 1000;
 
 static void showLine(const QString& line) {
     // the sentence alone: no title
@@ -216,6 +221,39 @@ void listenTo(graphics::VulkanNotices* notices) {
         },
         qApp);
     listener->listenTo(notices);
+
+    // THE CORNER'S LINE FOR A PANEL VULKAN COULDN'T SHOW NEVER COMES WHILE A WORLD LOADS: held until the loading
+    // screen goes. Whether one is up is the screen's own "up" (Window.setLoadingScreen, the system script's call);
+    // only that one true-or-false is read, never the world's name, author or picture. A script can make that call
+    // too, so "up" counts for LOADING_HOLD_MS at most: then the line shows, loading screen or not.
+    static bool loadingScreenUp = false;
+    static QTimer* holdLimit = nullptr;
+    auto window = DependencyManager::get<WindowScriptingInterface>();
+    if (holdLimit || !window) {
+        if (!window) {
+            qCWarning(interfaceapp) << "Vulkan notice: no loading screen to wait for";
+        }
+        return;
+    }
+    holdLimit = new QTimer(listener);
+    holdLimit->setSingleShot(true);
+    holdLimit->setInterval(LOADING_HOLD_MS);
+    listener->setLoadingCheck([]() { return loadingScreenUp && holdLimit->isActive(); });
+    QObject::connect(holdLimit, &QTimer::timeout, listener, [l = listener]() { l->loadingEnded(); });
+    QObject::connect(window.data(), &WindowScriptingInterface::loadingScreenChanged, listener,
+                     [l = listener](const QVariantMap& state) {
+        const bool up = state.value(QStringLiteral("up")).toBool();
+        if (up == loadingScreenUp) {
+            return;
+        }
+        loadingScreenUp = up;
+        if (up) {
+            holdLimit->start();
+        } else {
+            holdLimit->stop();
+            l->loadingEnded();
+        }
+    });
 }
 
 }   // namespace vulkanmenu

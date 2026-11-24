@@ -37,6 +37,13 @@ QString tickedLine();           // the small notice after a tick
 QString untickedLine();         // ... and after an untick
 QString shadersPlainLine();     // a builder's shader drew plain
 
+// One panel Vulkan couldn't show while the rest draws: a card stands in the panel's place with a title and one line
+// (the step that changes the cause), and the first such panel of a session also gets the corner's line, which only
+// points. The same sentences for a panel in a world (the renderer's card) and a docked one (ui/QmlDock.cpp).
+QString panelCardTitle();
+QString panelCardLine();
+QString panelCouldNotShowLine();
+
 // A failure's dialog: a short title, one sentence, the detail lines behind Details, and ONE button that names what
 // happens next.
 struct Dialog {
@@ -97,11 +104,24 @@ public:
     // Called once per notices object, by the app's own start-up code.
     void listenTo(graphics::VulkanNotices* notices);
 
+    // The corner's line for a panel Vulkan couldn't show: once a session, and never while a world is loading. The
+    // sender has already waited until a card stood 2 s (graphics::VulkanNotices), so a try that works at once says
+    // nothing. Told while a world loads, the line is held and shown by loadingEnded(); the caller asks whether one
+    // loads through setLoadingCheck (none set: never held) and calls loadingEnded() when the loading screen goes.
+    // After a closing dialog nothing more is said: the app is closing.
+    using IsLoading = std::function<bool()>;
+    void setLoadingCheck(IsLoading isLoading) { _isLoading = std::move(isLoading); }
+    void panelCouldNotStart();
+    void loadingEnded();
+
 private:
     ShowLine _showLine;
     ShowClosing _showClosing;
+    IsLoading _isLoading;
     bool _shadersLineShown { false };
     bool _closingShown { false };
+    bool _panelLineShown { false };
+    bool _panelLineHeld { false };
 };
 
 }   // namespace vulkannotice

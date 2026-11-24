@@ -133,6 +133,84 @@ void VulkanNoticeTests::testShadersLineOnceASession() {
     QCOMPARE(lost, 0);
 }
 
+// the card's and the corner's sentences, as the words file has them (team/mary, rows "One panel in the world" and
+// "The first panel of a session"): pinned, so a change of wording is a change of this test too
+void VulkanNoticeTests::testPanelWords() {
+    QCOMPARE(vulkannotice::panelCardTitle(), QString("Vulkan couldn't show this panel"));
+    QCOMPARE(vulkannotice::panelCardLine(),
+             QString("To see it, untick Developer > Render > Use Vulkan (experimental) and restart Darkride."));
+    QCOMPARE(vulkannotice::panelCouldNotShowLine(),
+             QString("Vulkan couldn't show a panel. To see it, use the usual graphics (OpenGL)."));
+}
+
+// told again and again (a second panel, a dock after a world's panel): the corner's line once
+void VulkanNoticeTests::testPanelLineOnceASession() {
+    QStringList shown;
+    int lost = 0;
+    vulkannotice::Listener listener([&](const QString& line) { shown.append(line); },
+                                    [&](const vulkannotice::Dialog&, const QString&) { lost++; });
+    listener.loadingEnded();                 // nothing held: nothing shown
+    QCOMPARE(shown.size(), 0);
+    listener.panelCouldNotStart();           // no loading check set: never held
+    QCOMPARE(shown, QStringList({ vulkannotice::panelCouldNotShowLine() }));
+    listener.panelCouldNotStart();
+    listener.loadingEnded();
+    QCOMPARE(shown.size(), 1);
+    QCOMPARE(lost, 0);
+}
+
+// while a world loads the line is held, and shown when the loading ends; a second load that began meanwhile holds it on
+void VulkanNoticeTests::testPanelLineWaitsForLoading() {
+    QStringList shown;
+    bool loading = true;
+    int asked = 0;
+    vulkannotice::Listener listener([&](const QString& line) { shown.append(line); },
+                                    [](const vulkannotice::Dialog&, const QString&) {});
+    listener.setLoadingCheck([&]() { asked++; return loading; });
+
+    listener.panelCouldNotStart();
+    QCOMPARE(asked, 1);                      // positive control: the check really was asked
+    QCOMPARE(shown.size(), 0);
+    listener.panelCouldNotStart();           // told twice while held: still one line later
+    listener.loadingEnded();                 // the screen went, but another load is up already
+    QCOMPARE(shown.size(), 0);
+
+    loading = false;
+    listener.loadingEnded();
+    QCOMPARE(shown, QStringList({ vulkannotice::panelCouldNotShowLine() }));
+    listener.loadingEnded();
+    listener.panelCouldNotStart();
+    QCOMPARE(shown.size(), 1);
+
+    // not loading when told: at once
+    QStringList other;
+    vulkannotice::Listener second([&](const QString& line) { other.append(line); },
+                                  [](const vulkannotice::Dialog&, const QString&) {});
+    second.setLoadingCheck([]() { return false; });
+    second.panelCouldNotStart();
+    QCOMPARE(other.size(), 1);
+}
+
+// the app is closing after a loss: no corner line over the closing dialog, held or new
+void VulkanNoticeTests::testPanelLineNotAfterClosing() {
+    QStringList shown;
+    int lost = 0;
+    bool loading = true;
+    vulkannotice::Listener listener([&](const QString& line) { shown.append(line); },
+                                    [&](const vulkannotice::Dialog&, const QString&) { lost++; });
+    listener.setLoadingCheck([&]() { return loading; });
+    graphics::VulkanNotices notices;
+    listener.listenTo(&notices);
+
+    listener.panelCouldNotStart();           // held
+    notices.noteGpuLost({ "step: present" });
+    QCOMPARE(lost, 1);                       // positive control: the closing dialog was asked for
+    loading = false;
+    listener.loadingEnded();
+    listener.panelCouldNotStart();
+    QCOMPARE(shown.size(), 0);
+}
+
 void VulkanNoticeTests::testGpuLostOnce() {
     int lines = 0;
     QList<QPair<vulkannotice::Dialog, QString>> lost;
