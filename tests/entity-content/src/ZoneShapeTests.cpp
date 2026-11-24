@@ -24,6 +24,25 @@ namespace {
 
 const QString SHAPE_ADDRESS { "http://127.0.0.1/zone-shape-test.fbx" };
 
+// what was asked of the caches and what was sent out, as the process's own request observer reports them
+struct RequestCount {
+    int asked { 0 };
+    int sent { 0 };
+
+    RequestCount() {
+        _connection = QObject::connect(DependencyManager::get<ResourceRequestObserver>().data(),
+            &ResourceRequestObserver::resourceRequestEvent, [this](const QVariantMap& request) {
+                ++(request["extra"].toString().endsWith("ResourceRequest::send") ? sent : asked);
+            });
+    }
+    ~RequestCount() { QObject::disconnect(_connection); }
+
+    void print() const { qInfo("requests: %d asked of a cache, %d sent", asked, sent); }
+
+private:
+    QMetaObject::Connection _connection;
+};
+
 std::shared_ptr<ZoneEntityItem> zoneAt(const glm::vec3& position) {
     EntityItemProperties properties;
     properties.setType(EntityTypes::Zone);
@@ -38,6 +57,14 @@ std::shared_ptr<ZoneEntityItem> zoneAt(const glm::vec3& position) {
 
 }
 
+void ZoneShapeTests::initTestCase() {
+    DependencyManager::set<ResourceRequestObserver>();
+}
+
+void ZoneShapeTests::cleanupTestCase() {
+    DependencyManager::destroy<ResourceRequestObserver>();
+}
+
 void ZoneShapeTests::testWithoutAModelCacheAZoneAnswersAsItsBox_data() {
     QTest::addColumn<int>("order");
     QTest::newRow("the type, then the address") << 0;
@@ -48,6 +75,7 @@ void ZoneShapeTests::testWithoutAModelCacheAZoneAnswersAsItsBox_data() {
 void ZoneShapeTests::testWithoutAModelCacheAZoneAnswersAsItsBox() {
     QFETCH(int, order);
     QVERIFY(!DependencyManager::isSet<ModelCache>());
+    RequestCount requests;
 
     auto zone = zoneAt(glm::vec3(10.0f, 0.0f, 0.0f));
     QVERIFY(zone);
@@ -70,26 +98,31 @@ void ZoneShapeTests::testWithoutAModelCacheAZoneAnswersAsItsBox() {
     QCOMPARE(zone->getCompoundShapeURL(), SHAPE_ADDRESS);
     QVERIFY(zone->contains(glm::vec3(10.0f, 0.0f, 0.0f)));
     QVERIFY(!zone->contains(glm::vec3(20.0f, 0.0f, 0.0f)));
+    requests.print();
+    QCOMPARE(requests.asked, 0);
+    QCOMPARE(requests.sent, 0);
 }
 
 void ZoneShapeTests::testWithAModelCacheTheShapeIsAsked() {
-    DependencyManager::set<ResourceRequestObserver>();
     DependencyManager::set<ResourceCacheSharedItems>();
     DependencyManager::set<ModelFormatRegistry>();
     DependencyManager::set<ModelCache>();
     ResourceCache::setRequestLimit(0);   // everything queues, so no request goes out
 
     {
+        RequestCount requests;
         auto zone = zoneAt(glm::vec3(0.0f));
         QVERIFY(zone);
         zone->setShapeType(SHAPE_TYPE_COMPOUND);
         zone->setCompoundShapeURL(SHAPE_ADDRESS);
         QCOMPARE(ResourceCache::getPendingRequestCount(), (uint32_t)1);
         QCOMPARE(ResourceCache::getLoadingRequestCount(), (uint32_t)0);
+        requests.print();
+        QCOMPARE(requests.asked, 1);
+        QCOMPARE(requests.sent, 0);
     }
 
     DependencyManager::destroy<ModelCache>();
     DependencyManager::destroy<ModelFormatRegistry>();
     DependencyManager::destroy<ResourceCacheSharedItems>();
-    DependencyManager::destroy<ResourceRequestObserver>();
 }

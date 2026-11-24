@@ -17,6 +17,8 @@
 class ZoneShapeTests : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase();
+    void cleanupTestCase();
     void testWithoutAModelCacheAZoneAnswersAsItsBox_data();
     void testWithoutAModelCacheAZoneAnswersAsItsBox();
     void testWithAModelCacheTheShapeIsAsked();

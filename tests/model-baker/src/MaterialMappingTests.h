@@ -17,6 +17,8 @@
 class MaterialMappingTests : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase();
+    void cleanupTestCase();
     void testWithoutAMaterialCacheTheMappingIsEmpty_data();
     void testWithoutAMaterialCacheTheMappingIsEmpty();
     void testWithAMaterialCacheEveryEntryIsKept();
