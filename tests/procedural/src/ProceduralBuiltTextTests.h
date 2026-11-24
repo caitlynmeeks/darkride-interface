@@ -37,6 +37,7 @@ private slots:
     void aBuiltPickIsCounted();
     void onlyLoadedChannelsAreBound();
     void anOwnTextIsMadeAheadWhenAsked();
+    void theAppsOwnShaderFileIsNotCounted();
     void oneLiveWaitWhateverIsAwaited();
     void eachMaterialLineKeepsItsOwnWait();
     void changeCountMovesOnlyWithTheShadersIdentity();

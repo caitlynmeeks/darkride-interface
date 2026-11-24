@@ -209,6 +209,9 @@ protected:
     NetworkShaderPointer _networkVertexShader;
     QString _fragmentShaderSource;
     QString _fragmentShaderPath;
+    // the fragment text is one of the app's own files (procedural::isTheAppsOwnShaderFile), set with the address:
+    // such a material never raises the "shaders show plain" count
+    bool _fragmentIsTheApps{ false };
     uint64_t _fragmentShaderModified{ 0 };
     NetworkShaderPointer _networkFragmentShader;
     bool _shaderDirty{ true };
@@ -276,6 +279,9 @@ const shader::BuiltText* findBuiltText(const QByteArray& text, int version);
 // How many programs made from shader materials got the app's own built fragment in place of one made from text, since
 // the app started (counted where a program is made, Procedural::prepare; the first few are also said in the log)
 uint32_t builtProgramsMade();
+// Whether this address is one of the app's own shader files (inside its installed scripts or resources, by
+// canonical path, or qrc): see Procedural.cpp.
+bool isTheAppsOwnShaderFile(const QUrl& url);
 }
 
 namespace graphics {

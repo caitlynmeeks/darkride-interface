@@ -30,6 +30,7 @@
 #include <NumericalConstants.h>
 #include <GLMHelpers.h>
 #include <NetworkingConstants.h>
+#include <PathUtils.h>
 #include <shaders/Shaders.h>
 
 #include "ShaderConstants.h"
@@ -183,6 +184,7 @@ void Procedural::setProceduralData(const ProceduralData& proceduralData) {
         shaderChanged();
         _networkFragmentShader.reset();
         _fragmentShaderPath.clear();
+        _fragmentIsTheApps = procedural::isTheAppsOwnShaderFile(_data.fragmentShaderUrl);
         _fragmentShaderSource.clear();
         // the time of the last read was the old file's: another file is read whatever its own time is (it need not
         // be newer than the one before it)
@@ -416,6 +418,36 @@ gpu::PipelinePointer sharedBuiltPipeline(uint32_t vertexSourceId, uint32_t built
     }
     return pipeline;
 }
+}
+
+// Whether a shader material's text is one of the app's OWN files: read from inside the app's installed scripts or
+// resources (the Alt-camera's pointer: scripts/system/assets/shaders/emissive.fs), never fetched. Only the place
+// decides, after links and ".." are resolved (the canonical path), so a file anywhere else on the disk (a builder's
+// shader edited live) and every network address is not the app's. A WORLD that names one of the app's own files as
+// its shader is treated the same, and that is right: the text is the app's. Used for ONE thing: such a material drawn with
+// the plain template does not raise the app's "shaders in this world show plain" notice, which is about a world's
+// shaders, not the app's own tools. It changes nothing about what is drawn or made.
+bool procedural::isTheAppsOwnShaderFile(const QUrl& url) {
+    if (url.scheme() == URL_SCHEME_QRC) {
+        return true;
+    }
+    if (!url.isLocalFile() || !url.host().isEmpty()) {
+        return false;
+    }
+    const QString path = QFileInfo(url.toLocalFile()).canonicalFilePath();
+    if (path.isEmpty()) {
+        return false;
+    }
+    // The scripts folder the app was installed with (or the one named at its start by the person running it), as a
+    // canonical path; empty when missing. Not on Android, where that folder is a cache the app writes to. Never the
+    // app's data, cache or download folders: a world can get bytes of its own into those.
+#if !defined(Q_OS_ANDROID)
+    const QString scripts = PathUtils::defaultScriptsLocation().toLocalFile();
+    if (!scripts.isEmpty() && path.startsWith(scripts + "/", PathUtils::getFSCaseSensitivity())) {
+        return true;
+    }
+#endif
+    return PathUtils::isAppResourceUrl(url);
 }
 
 uint32_t procedural::builtProgramsMade() {
@@ -695,9 +727,11 @@ gpu::PipelinePointer Procedural::makePipeline(const ProceduralProgramKey& key, b
         // once for each program of a material that is DRAWN plain, at that first draw, never where it is only made
         // ahead: a pipeline asked ahead for something not on screen (the Alt-camera's pointer, asked at every
         // start) shows nobody a plain shader, and must not raise the notice.
+        // Nor for the app's own shader files (the pointer itself, shown by Alt-click): the notice is about a
+        // world's shaders.
         if (ahead) {
             _plainMadeAheadNotDrawn.push_back(key);
-        } else {
+        } else if (!_fragmentIsTheApps) {
             gpu::ownTextProgramsDrawnPlain().fetch_add(1, std::memory_order_relaxed);
         }
     }
@@ -791,7 +825,9 @@ void Procedural::prepare(gpu::Batch& batch,
             if (plain != _plainMadeAheadNotDrawn.end()) {
                 // the plain template standing in for this material's own text is on screen from this draw on
                 _plainMadeAheadNotDrawn.erase(plain);
-                gpu::ownTextProgramsDrawnPlain().fetch_add(1, std::memory_order_relaxed);
+                if (!_fragmentIsTheApps) {
+                    gpu::ownTextProgramsDrawnPlain().fetch_add(1, std::memory_order_relaxed);
+                }
             }
             startClock();
             recompiledShader = true;

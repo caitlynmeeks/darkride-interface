@@ -14,11 +14,13 @@
 #include <string>
 #include <vector>
 
+#include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QJsonObject>
 #include <QtCore/QTemporaryDir>
 
 #include <DependencyManager.h>
+#include <PathUtils.h>
 #include <Trace.h>
 #include <gpu/BackendChoice.h>
 #include <gpu/Batch.h>
@@ -145,6 +147,7 @@ struct TestProcedural : public Procedural {
     }
 
     void enable() { _enabled = true; }
+    void setTheAppsOwn(bool own) { _fragmentIsTheApps = own; }
 
     // the pipeline a draw with this key sets
     gpu::PipelinePointer drawnWith(const ProceduralProgramKey& key) {
@@ -693,6 +696,68 @@ public:
 
 // security's row for commit 5's MUST (11-24): a world that makes an entity wait for two fetches in turn, the first
 // never ending, leaves ONE live connection, not one for every turn.
+// The app's own shader files (the Alt-camera's pointer) never raise the "shaders show plain" count: the place of
+// the file decides, by its canonical path; and such a material is drawn exactly as any other own text (the same
+// shared plain pipeline), only not counted.
+void ProceduralBuiltTextTests::theAppsOwnShaderFileIsNotCounted() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto write = [](const QString& path) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        file.write("vec3 getProceduralColor() { return vec3(1.0); }\n");
+        return true;
+    };
+    QVERIFY(QDir(folder.path()).mkpath("scripts/system/assets/shaders"));
+    QVERIFY(QDir(folder.path()).mkpath("elsewhere"));
+    const QString inside = folder.path() + "/scripts/system/assets/shaders/emissive.fs";
+    const QString outside = folder.path() + "/elsewhere/mine.fs";
+    QVERIFY(write(inside));
+    QVERIFY(write(outside));
+    // before the scripts folder is this one: a file here is nobody's
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(inside)));
+    PathUtils::defaultScriptsLocation(folder.path() + "/scripts");
+    QVERIFY(procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(inside)));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(outside)));
+    // a path that leaves the folder again, a link inside it to a file outside, a file that is not there, a
+    // neighbour whose name only starts the same, a file on another host and any network address: not the app's
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(folder.path() + "/scripts/../elsewhere/mine.fs")));
+#ifndef Q_OS_WIN   // (a Windows link made by Qt is a shortcut file, not a link the file system follows)
+    QVERIFY(QFile::link(outside, folder.path() + "/scripts/system/linked.fs"));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(folder.path() + "/scripts/system/linked.fs")));
+#endif
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(folder.path() + "/scripts/system/missing.fs")));
+    QVERIFY(QDir(folder.path()).mkpath("scripts-of-a-world"));
+    QVERIFY(write(folder.path() + "/scripts-of-a-world/theirs.fs"));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl::fromLocalFile(folder.path() + "/scripts-of-a-world/theirs.fs")));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl("file://otherhost" + inside)));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl("https://example.invalid/scripts/system/assets/shaders/emissive.fs")));
+    QVERIFY(!procedural::isTheAppsOwnShaderFile(QUrl()));
+    QVERIFY(procedural::isTheAppsOwnShaderFile(QUrl("qrc:///shaders/own.fs")));
+
+    gpu::backendChoice().buildsTextShaders = false;
+    {
+        const uint32_t countedBefore = gpu::ownTextProgramsDrawnPlain().load();
+        TestProcedural world;
+        world.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
+        world.enable();
+        const gpu::PipelinePointer plain = world.drawnWith(FORWARD_KEY);
+        QVERIFY(plain);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 1);
+        TestProcedural pointer;
+        pointer.setText("vec3 getProceduralColor() { return vec3(0.5); }\n", 2);
+        pointer.setTheAppsOwn(true);
+        pointer.enable();
+        QCOMPARE(pointer.pipelineAhead(FORWARD_KEY, true), plain);      // the same shared pipeline, made ahead
+        QCOMPARE(pointer.drawnWith(FORWARD_KEY), plain);                // shown: its first draw
+        QCOMPARE(pointer.drawnWith(TRANSPARENT_KEY)->getProgram() != nullptr, true);    // made at a draw
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 1);     // neither is counted
+    }
+    gpu::backendChoice().buildsTextShaders = true;
+}
+
 void ProceduralBuiltTextTests::oneLiveWaitWhateverIsAwaited() {
     const QSharedPointer<CountedFetch> a(new CountedFetch()), b(new CountedFetch());
     int calls = 0;
