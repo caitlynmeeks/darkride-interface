@@ -742,6 +742,12 @@ void NetworkTexture::makeRequest() {
             // Add a fragment to the base url so we can identify the section of the ktx being requested when debugging
             // The actual requested url is _activeUrl and will not contain the fragment
             uint16_t nextMip = _lowestKnownPopulatedMip - 1;
+            // the request's range needs this level and the one after it in the file's description
+            if (!_originalKtxDescriptor || (size_t)nextMip + 1 >= _originalKtxDescriptor->images.size()) {
+                _ktxResourceState = FAILED_TO_LOAD;
+                TextureCache::requestCompleted(_self);
+                return;
+            }
             _url.setFragment(QString::number(nextMip));
             startMipRangeRequest(nextMip, nextMip);
         }
@@ -863,6 +869,9 @@ void NetworkTexture::startMipRangeRequest(uint16_t low, uint16_t high) {
     }
 
     bool isHighMipRequest = low == NULL_MIP_LEVEL && high == NULL_MIP_LEVEL;
+    if (!isHighMipRequest && (!_originalKtxDescriptor || low > high || (size_t)high + 1 >= _originalKtxDescriptor->images.size())) {
+        return;   // makeRequest asks only for a level whose range is in the file's description
+    }
 
     _ktxMipRequest = DependencyManager::get<ResourceManager>()->createResourceRequest(
         this, _activeUrl, true, -1, "NetworkTexture::startMipRangeRequest");
