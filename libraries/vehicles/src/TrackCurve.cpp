@@ -20,7 +20,7 @@ namespace {
     const float SAMPLE_SPACING = 0.05f;        // metres between arc-length samples, about
     const int MIN_SAMPLES_PER_SEGMENT = 8;
     const int MAX_SAMPLES_PER_SEGMENT = 1024;
-    const float TANGENT_DU = 1.0e-3f;
+    const float MIN_DIRECTION_LENGTH2 = 1.0e-12f;   // (a micrometre) squared: under it there is no direction to take
     const float DEGENERATE_LENGTH2 = 1.0e-6f;
     const glm::vec3 WORLD_UP(0.0f, 1.0f, 0.0f);
     const glm::vec3 WORLD_FRONT(0.0f, 0.0f, -1.0f);
@@ -170,14 +170,41 @@ glm::vec3 TrackCurve::evaluate(int segment, float u) const {
     return (t[2] - x) / (t[2] - t[1]) * b1 + (x - t[1]) / (t[2] - t[1]) * b2;
 }
 
+// The direction of the segment at u: the derivative of the recursion in evaluate(), written out. The four points
+// are taken relative to the segment's own start first, so every difference below is between numbers the size of the
+// segment and not the size of the track's distance from its origin: a direction taken from two nearby positions
+// loses its digits on a short segment far out, and the car's heading then shakes at every step.
 glm::vec3 TrackCurve::tangentAt(int segment, float u) const {
-    float u0 = std::max(0.0f, u - TANGENT_DU);
-    float u1 = std::min(1.0f, u + TANGENT_DU);
-    glm::vec3 delta = evaluate(segment, u1) - evaluate(segment, u0);
-    if (glm::length2(delta) < 1.0e-16f) {
-        return WORLD_FRONT;
+    glm::vec3 origin = controlPoint(segment);
+    glm::vec3 p0 = controlPoint(segment - 1) - origin;
+    glm::vec3 p1(0.0f);
+    glm::vec3 p2 = controlPoint(segment + 1) - origin;
+    glm::vec3 p3 = controlPoint(segment + 2) - origin;
+    float t[4];
+    segmentKnots(segment, t);
+    float x = t[1] + glm::clamp(u, 0.0f, 1.0f) * (t[2] - t[1]);
+
+    glm::vec3 a1 = (t[1] - x) / (t[1] - t[0]) * p0 + (x - t[0]) / (t[1] - t[0]) * p1;
+    glm::vec3 a2 = (t[2] - x) / (t[2] - t[1]) * p1 + (x - t[1]) / (t[2] - t[1]) * p2;
+    glm::vec3 a3 = (t[3] - x) / (t[3] - t[2]) * p2 + (x - t[2]) / (t[3] - t[2]) * p3;
+    glm::vec3 da1 = (p1 - p0) / (t[1] - t[0]);
+    glm::vec3 da2 = (p2 - p1) / (t[2] - t[1]);
+    glm::vec3 da3 = (p3 - p2) / (t[3] - t[2]);
+    glm::vec3 b1 = (t[2] - x) / (t[2] - t[0]) * a1 + (x - t[0]) / (t[2] - t[0]) * a2;
+    glm::vec3 b2 = (t[3] - x) / (t[3] - t[1]) * a2 + (x - t[1]) / (t[3] - t[1]) * a3;
+    glm::vec3 db1 = (a2 - a1) / (t[2] - t[0]) + (t[2] - x) / (t[2] - t[0]) * da1 + (x - t[0]) / (t[2] - t[0]) * da2;
+    glm::vec3 db2 = (a3 - a2) / (t[3] - t[1]) + (t[3] - x) / (t[3] - t[1]) * da2 + (x - t[1]) / (t[3] - t[1]) * da3;
+    // per whole segment (the knot span multiplied in), so its length is in metres
+    glm::vec3 derivative = (b2 - b1) + (t[2] - x) * db1 + (x - t[1]) * db2;
+    if (glm::length2(derivative) >= MIN_DIRECTION_LENGTH2) {
+        return glm::normalize(derivative);
     }
-    return glm::normalize(delta);
+    // the curve stands still here (a doubled point, a track that turns back through a point): the way to the next
+    // point, and where that is no way either, the world's front
+    if (glm::length2(p2) >= MIN_DIRECTION_LENGTH2) {
+        return glm::normalize(p2);
+    }
+    return WORLD_FRONT;
 }
 
 float TrackCurve::bankAt(int segment, float u) const {
