@@ -402,15 +402,9 @@ MetalRenderHandler::~MetalRenderHandler() {
 }
 
 bool MetalRenderHandler::canStartFrame() const {
-    const int failed = _failed.load(std::memory_order_acquire);
-    if (failed != NOT_FAILED) {
-        if (failed == FAILED_FOR_LIFE) {
-            return false;
-        }
-        // failed (or empty) at a size: nothing until the size changes; then ONE try at the new size
-        if (_sizeChanges.load(std::memory_order_acquire) == _failedAtChange.load(std::memory_order_acquire)) {
-            return false;
-        }
+    // failed for life: never. Failed (or empty) at a size: nothing until the size changes; then ONE frame
+    if (!_parked.allowsFrame()) {
+        return false;
     }
     if (_holdFrames.load(std::memory_order_acquire)) {
         return false;
@@ -421,8 +415,8 @@ bool MetalRenderHandler::canStartFrame() const {
 void MetalRenderHandler::frameStarted() {
     _pool->frameStarted();
     ++_framesStarted;
-    const int failed = _failed.load(std::memory_order_relaxed);
-    if (failed == FAILED_FOR_LIFE || failed == FAILED_AT_SIZE) {
+    const PanelParkedSize::State failed = _parked.state();
+    if (failed == PanelParkedSize::FAILED_FOR_LIFE || failed == PanelParkedSize::FAILED_AT_SIZE) {
         ++_framesStartedWhileFailed;   // expected: one for each size change of a panel that failed at a size
     }
 }
@@ -470,7 +464,7 @@ void MetalRenderHandler::letMainGo() {
 void MetalRenderHandler::failForLife(const char* why) {
     // the size first, the state after it (the pool's order); then this handler's own state for the tick
     _pool->setStartFailed(_shared->getSize());
-    _failed.store(FAILED_FOR_LIFE, std::memory_order_release);
+    _parked.failedForLife();
     qCWarning(qmlLogging).nospace() << "Panel " << _pool->serial() << " could not start: " << why << ". It draws nothing.";
 }
 
@@ -529,7 +523,7 @@ void MetalRenderHandler::remakeNow() {
     @autoreleasepool {
         // The count of size changes is read BEFORE the sizes: if the size moves between these reads, a failure is
         // parked at the older count, the main thread's tick sees a newer one and one more try is made.
-        const uint32_t change = _sizeChanges.load(std::memory_order_acquire);
+        const uint32_t change = _parked.changeNow();
         const QSize size = _shared->getSize();
         const QSize pixelSize = _shared->getPixelSize();
         // Qt's window keeps a copy of the last render target, which names a surface's Metal texture: it is taken off
@@ -541,23 +535,21 @@ void MetalRenderHandler::remakeNow() {
         _impl->pixelSize = pixelSize;
         if (pixelSize.isEmpty()) {
             // nothing to draw into, and nothing failed: no frame is started until the size changes
-            _failedAtChange.store(change, std::memory_order_release);
-            _failed.store(EMPTY_SIZE, std::memory_order_release);
+            _parked.park(PanelParkedSize::EMPTY_SIZE, change);
         } else {
             ++_impl->sizesTried;
             const char* why = "";
             const bool made = _pool->remake(_impl->device, (__bridge void*)_impl->commandQueue, pixelSize, why);
             _impl->floor.made(_impl->clock.elapsed());
             if (made) {
-                _failed.store(NOT_FAILED, std::memory_order_release);
+                _parked.made();
                 _retrySync.store(true, std::memory_order_release);   // the first frame at the new size syncs
             } else {
                 // tried ONCE at this size; the next size change tries again. No sync is asked: nothing is posted for
                 // a failed panel.
                 _impl->firstPicture = false;
                 _pool->setStartFailed(size);
-                _failedAtChange.store(change, std::memory_order_release);
-                _failed.store(FAILED_AT_SIZE, std::memory_order_release);
+                _parked.park(PanelParkedSize::FAILED_AT_SIZE, change);
                 qCWarning(qmlLogging).nospace() << "Panel " << _pool->serial() << " has no shared surfaces at "
                                                 << pixelSize.width() << "x" << pixelSize.height() << ": " << why;
             }
@@ -581,7 +573,12 @@ void MetalRenderHandler::qmlRender(bool sceneGraphSync) {
         }
         return;
     }
-    if (_shared->getPixelSize() != _impl->pixelSize) {
+    // The count of size changes is read BEFORE the size (as in remakeNow): a frame that finds the same size and
+    // nothing to draw into parks the panel again at this count (PanelParkedSize::frameArrived).
+    const uint32_t change = _parked.changeNow();
+    const bool sizeIsNew = _shared->getPixelSize() != _impl->pixelSize;
+    const PanelParkedSize::Frame frame = _parked.frameArrived(change, sizeIsNew, _pool->ready());
+    if (frame == PanelParkedSize::Frame::NewSize) {
         // A NEW SIZE. Frames and syncs are held off FIRST, then the main thread is let go, and only then is anything
         // let go or made: the main thread's wait here is no longer than an ordinary sync's, and it never waits for
         // the new surfaces or their clear. The sync this frame came with is asked again when the surfaces are there.
@@ -592,8 +589,9 @@ void MetalRenderHandler::qmlRender(bool sceneGraphSync) {
         scheduleRemake();
         return;
     }
-    if (!_pool->ready()) {
-        // failed or empty at this size: the tick starts no frame for it, so this is a frame posted just before
+    if (frame == PanelParkedSize::Frame::Nothing) {
+        // failed or empty at this size: a frame posted just before the panel was parked, or the ONE frame the tick
+        // lets through after the size went away and came back (the panel is parked again, at this frame's count)
         if (sceneGraphSync) {
             letMainGo();
         }

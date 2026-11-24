@@ -24,6 +24,8 @@
 
 #include <shared/SharedSurfaceSource.h>
 
+#include "PanelParkedSize.h"
+
 class QQuickRenderTarget;
 
 namespace hifi { namespace qml { namespace impl {
@@ -131,7 +133,7 @@ public:
     // made). One load when none is owed; true once when one is.
     bool takeRetrySync();
     // From setSize: the count a failed panel's tick compares.
-    void sizeChanged() { _sizeChanges.fetch_add(1, std::memory_order_release); }
+    void sizeChanged() { _parked.sizeChanged(); }
     // The panel is paused (it goes back to the app's cache of spare panels, or is hidden for good): a finished
     // picture nobody fetched is dropped, on the panel's thread. One posted event, nothing waited for.
     void paused();
@@ -146,20 +148,17 @@ private:
     void failForLife(const char* why);
     void letMainGo();   // wakes the main thread waiting in a sync, under the panel's lock
 
-    enum Failed : int { NOT_FAILED = 0, FAILED_FOR_LIFE, FAILED_AT_SIZE, EMPTY_SIZE };
-
     SharedObject* const _shared;
     const std::shared_ptr<MetalSurfacePool> _pool;
     struct Impl;   // the panel's thread's own: the Metal objects, the size, the counts
     const std::unique_ptr<Impl> _impl;
 
+    // failed for life, failed or empty at a size, and the count of size changes (PanelParkedSize.h: its own threads'
+    // rules, and its unit rows)
+    PanelParkedSize _parked;
     // written by the panel's thread, read by the main thread's tick
-    std::atomic<int> _failed { NOT_FAILED };
-    std::atomic<uint32_t> _failedAtChange { 0 };
     std::atomic<bool> _retrySync { false };
     std::atomic<bool> _holdFrames { false };   // new surfaces are being made, or wait for their floor: no frame, no sync
-    // written by the main thread (setSize), read by both
-    std::atomic<uint32_t> _sizeChanges { 0 };
     // the main thread's alone
     uint64_t _framesStarted { 0 };
     uint64_t _framesStartedWhileFailed { 0 };
