@@ -14,8 +14,12 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QDateTime>
+#include <QtCore/QCryptographicHash>
+
+#include <atomic>
 
 #include <gpu/Batch.h>
+#include <gpu/BackendChoice.h>
 #include <SharedUtil.h>
 #include <NumericalConstants.h>
 #include <GLMHelpers.h>
@@ -273,17 +277,8 @@ bool Procedural::compilationFailed(const ProceduralProgramKey& key) const {
            pipeline->second->getProgram()->compilationHasFailed();
 }
 
-void Procedural::prepare(gpu::Batch& batch,
-                         const glm::vec3& position,
-                         const glm::vec3& size,
-                         const glm::quat& orientation,
-                         const uint64_t& created,
-                         const ProceduralProgramKey key) {
-    std::lock_guard<std::mutex> lock(_mutex);
-    _entityDimensions = size;
-    _entityPosition = position;
-    _entityOrientation = glm::mat3_cast(orientation);
-    _entityCreated = created;
+// The fragment text from its file (when the file is newer than the text in hand) or from its finished fetch
+void Procedural::readFragmentText() {
     if (!_fragmentShaderPath.isEmpty()) {
         auto lastModified = (uint64_t)QFileInfo(_fragmentShaderPath).lastModified().toMSecsSinceEpoch();
         if (lastModified > _fragmentShaderModified) {
@@ -297,6 +292,103 @@ void Procedural::prepare(gpu::Batch& batch,
         _fragmentShaderSource = _networkFragmentShader->_source;
         _shaderDirty = true;
     }
+}
+
+namespace {
+// programs made from shader materials since the app started, and how many of them got the app's own built fragment
+std::atomic<uint32_t> programsMadeCount { 0 };
+std::atomic<uint32_t> builtProgramsMadeCount { 0 };
+}
+
+uint32_t procedural::builtProgramsMade() {
+    return builtProgramsMadeCount.load();
+}
+
+const shader::BuiltText* procedural::findBuiltText(const QByteArray& text, int version) {
+    const shader::BuiltText* sameSize = nullptr;
+    for (const auto& built : shader::builtTexts()) {
+        if (built.version == version && built.bytes == (uint32_t)text.size()) {
+            sameSize = &built;
+            break;
+        }
+    }
+    if (!sameSize || text.isEmpty()) {
+        return nullptr;
+    }
+    const QByteArray digest = QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex();
+    for (const auto& built : shader::builtTexts()) {
+        if (built.version == version && built.bytes == (uint32_t)text.size() && digest == built.sha256) {
+            return &built;
+        }
+    }
+    return nullptr;
+}
+
+// The app's own build of this material's fragment text, when there is one: the text in hand, as UTF-8, has the size
+// and the SHA-256 of a text the app's shaders were built with (the text is held decoded, so a file that differs only
+// in what the decode drops, such as a leading byte-order mark, can match too: a match only ever picks the app's own
+// shader), for the same material version, and nothing else of the material goes into the program's text (no vertex
+// text, no uniforms of its own). A text longer than the largest built one is never encoded or hashed: a world can
+// send a very large text. Looked up once a text (again whenever the text, the version
+// or the uniforms' names change: wherever _shaderDirty empties the programs): one size compare for any other text, one
+// SHA-256 of a few KB for a text of a built size.
+const shader::BuiltText* Procedural::builtText() {
+    if (!_builtTextLookedUp) {
+        _builtTextLookedUp = true;
+        _builtText = nullptr;
+        // (a QString's length never exceeds its UTF-8 size)
+        static const qsizetype LARGEST_BUILT_TEXT = []() {
+            uint32_t largest = 0;
+            for (const auto& built : shader::builtTexts()) {
+                largest = std::max(largest, built.bytes);
+            }
+            return (qsizetype)largest;
+        }();
+        if (!_fragmentShaderSource.isEmpty() && _fragmentShaderSource.size() <= LARGEST_BUILT_TEXT
+                && _data.vertexShaderUrl.isEmpty() && _data.uniforms.isEmpty()) {
+            _builtText = procedural::findBuiltText(_fragmentShaderSource.toUtf8(), _data.version);
+        }
+    }
+    return _builtText;
+}
+
+Procedural::BuiltTextState Procedural::builtTextState() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (!_enabled) {
+        return BuiltTextState::NOT_BUILT;
+    }
+    if (_fragmentShaderPath.isEmpty()) {
+        if (!_networkFragmentShader || _networkFragmentShader->isFailed()) {
+            return BuiltTextState::NOT_BUILT;
+        }
+        if (!_networkFragmentShader->isLoaded()) {
+            return BuiltTextState::PENDING;
+        }
+    }
+    readFragmentText();
+    if (_shaderDirty) {
+        _builtTextLookedUp = false;   // the text, the version or the uniforms' names changed since the last draw
+    }
+    return builtText() ? BuiltTextState::BUILT : BuiltTextState::NOT_BUILT;
+}
+
+QSharedPointer<Resource> Procedural::fragmentTextResource() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _networkFragmentShader;
+}
+
+void Procedural::prepare(gpu::Batch& batch,
+                         const glm::vec3& position,
+                         const glm::vec3& size,
+                         const glm::quat& orientation,
+                         const uint64_t& created,
+                         const ProceduralProgramKey key) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _entityDimensions = size;
+    _entityPosition = position;
+    _entityOrientation = glm::mat3_cast(orientation);
+    _entityCreated = created;
+    readFragmentText();
 
     if (!_vertexShaderPath.isEmpty()) {
         auto lastModified = (uint64_t)QFileInfo(_vertexShaderPath).lastModified().toMSecsSinceEpoch();
@@ -314,6 +406,7 @@ void Procedural::prepare(gpu::Batch& batch,
 
     if (_shaderDirty) {
         _proceduralPipelines.clear();
+        _builtTextLookedUp = false;
     }
 
     auto pipeline = _proceduralPipelines.find(key);
@@ -347,15 +440,34 @@ void Procedural::prepare(gpu::Batch& batch,
         if (!fragmentTemplate) {
             fragmentTemplate = &gpu::Shader::getFragmentShaderSource(_opaqueFragmentSourceId);
         }
+        // Graphics that can't build a material's text (Vulkan) draw the app's own build of it when the text is one
+        // the app was built with: the same template with the same text and version put in, compiled with the app's
+        // other shaders, so the program takes nothing from text at run time. Any other text there, and every text on
+        // graphics that build text (OpenGL), goes the template's way below, as before.
+        const gpu::Shader::Source* builtFragment = nullptr;
+        const shader::BuiltText* builtPicked = nullptr;
+        if (!gpu::backendChoice().buildsTextShaders) {
+            if (const shader::BuiltText* built = builtText()) {
+                const uint32_t builtId = key.isTransparent() ? built->fragmentTranslucent
+                    : (key.isForward() ? built->fragmentForward : built->fragment);
+                const gpu::Shader::Source& builtSource = gpu::Shader::getFragmentShaderSource(builtId);
+                if (builtSource.valid()) {
+                    builtFragment = &builtSource;
+                    builtPicked = built;
+                }
+            }
+        }
         gpu::Shader::Source fragmentSource;
-        fragmentSource = *fragmentTemplate;
+        fragmentSource = builtFragment ? *builtFragment : *fragmentTemplate;
 
         // Build the fragment and vertex shaders
         auto versionDefine = "#define PROCEDURAL_V" + std::to_string(_data.version);
         fragmentSource.replacements.clear();
-        fragmentSource.replacements[PROCEDURAL_VERSION] = versionDefine;
-        if (!_fragmentShaderSource.isEmpty()) {
-            fragmentSource.replacements[PROCEDURAL_BLOCK] = _fragmentShaderSource.toStdString();
+        if (!builtFragment) {
+            fragmentSource.replacements[PROCEDURAL_VERSION] = versionDefine;
+            if (!_fragmentShaderSource.isEmpty()) {
+                fragmentSource.replacements[PROCEDURAL_BLOCK] = _fragmentShaderSource.toStdString();
+            }
         }
         vertexSource.replacements.clear();
         vertexSource.replacements[PROCEDURAL_VERSION] = versionDefine;
@@ -423,6 +535,35 @@ void Procedural::prepare(gpu::Batch& batch,
         }
         _frameCount = 0;
         recompiledShader = true;
+
+        // Which fragment this program got: said for the first few programs, counted for all (once a program made,
+        // never per frame or draw). The app's own build is named by the built table's name; of a material's own text
+        // only its length is said, never the text or its address (both are a world's). The clock is the one the
+        // material's time inputs count from (iGlobalTime is 0 at this moment), so a picture's place in a moving
+        // effect can be worked out from the log. Debug: the app hides hifi.* info lines unless Verbose Logging is on.
+        {
+            static const uint32_t SAID_PROGRAMS = 40;
+            const uint32_t made = ++programsMadeCount;
+            const uint32_t builtMade = builtPicked ? ++builtProgramsMadeCount : builtProgramsMadeCount.load();
+            if (made <= SAID_PROGRAMS) {
+                const QString kind = QString(key.isTransparent() ? "translucent" : (key.isForward() ? "forward" : "opaque"))
+                    + (key.isSkinned() ? ", skinned" : "");
+                if (builtPicked) {
+                    qCDebug(proceduralLog).noquote() << "Shader material program made: the app's built shader"
+                        << builtPicked->name << "picked, nothing built from text; program kind:" << kind
+                        << "- Clock" << _lastCompile / USECS_PER_MSEC << "ms. Programs so far:" << made
+                        << "of them with a built shader:" << builtMade;
+                } else {
+                    qCDebug(proceduralLog).noquote() << "Shader material program made: from the material's own text of"
+                        << _fragmentShaderSource.size() << "characters; program kind:" << kind
+                        << "- Clock" << _lastCompile / USECS_PER_MSEC << "ms. Programs so far:" << made
+                        << "of them with a built shader:" << builtMade;
+                }
+                if (made == SAID_PROGRAMS) {
+                    qCDebug(proceduralLog) << "Further shader material programs are counted, not said in the log.";
+                }
+            }
+        }
     }
 
     batch.setPipeline(recompiledShader ? _proceduralPipelines[key] : pipeline->second);

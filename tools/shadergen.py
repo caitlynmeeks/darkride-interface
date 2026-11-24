@@ -164,6 +164,45 @@ def executeSubprocess(processArgs):
 
 folderMutex = Lock()
 
+# A shader material's text compiled when the app is built (a command's optional 'block:<file>:<version>' field): the
+# two replacements the app makes at run time for a material's downloaded text (shader::Source::doReplacement,
+# Procedural.cpp), made here in scribe's output before it is compiled, so the stored module is of exactly the text the
+# app would hand an OpenGL driver. Bytes in, bytes out: no newline or encoding change.
+BLOCK_BEGIN = b'//PROCEDURAL_BLOCK_BEGIN'
+BLOCK_END = b'//PROCEDURAL_BLOCK_END'
+VERSION_KEY = b'//PROCEDURAL_VERSION'
+
+def parseBlockField(field):
+    # 'block:<file>:<version>': the file relative to the source folder (or absolute; a Windows drive's colon is why
+    # the version is split off from the right)
+    blockFile, _, version = field[len("block:"):].rpartition(':')
+    if not blockFile or version not in ('1', '2', '3', '4'):
+        raise ValueError('bad block field "{}": block:<file>:<version 1-4>'.format(field))
+    return os.path.join(args.source_dir, blockFile), version
+
+def applyBlock(scribedFile, blockFile, version):
+    with open(scribedFile, 'rb') as f:
+        source = f.read()
+    with open(blockFile, 'rb') as f:
+        text = f.read()
+    # the app applies its two replacements in no fixed order: a text that held a marker could come out two ways
+    for marker in (b'//PROCEDURAL_BLOCK', VERSION_KEY):
+        if marker in text:
+            raise RuntimeError('{} holds the template marker {}'.format(blockFile, marker.decode()))
+    for marker in (BLOCK_BEGIN, BLOCK_END, VERSION_KEY):
+        if source.count(marker) != 1:
+            raise RuntimeError('{}: the template has {} of the marker {}, 1 wanted'.format(
+                scribedFile, source.count(marker), marker.decode()))
+    begin = source.find(BLOCK_BEGIN)
+    end = source.find(BLOCK_END, begin)
+    if end == -1:
+        raise RuntimeError('{}: the block ends before it begins'.format(scribedFile))
+    # from the begin marker up to the end marker, which stays (as the app does)
+    source = source[:begin] + text + source[end:]
+    source = source.replace(VERSION_KEY, b'#define PROCEDURAL_V' + version.encode(), 1)
+    with open(scribedFile, 'wb') as f:
+        f.write(source)
+
 def processCommand(line):
     global args
     global scribeDepCache
@@ -189,6 +228,9 @@ def processCommand(line):
     if len(params) > 1 and params[0].startswith("defines:"):
         defines = params.pop(0)
         defines = defines[len("defines:"):]
+    blockFile = None
+    if len(params) > 1 and params[0].startswith("block:"):
+        blockFile, blockVersion = parseBlockField(params.pop(0))
     libs = params
 
     upoptSpirvFile = unoptGlslFile + '.spv'
@@ -205,6 +247,9 @@ def processCommand(line):
         os.makedirs(scribeOutputDir, exist_ok=True)
 
     scribeDeps = scribeDepCache.getOrGen(scribeFile, libs, dialect, variant, defines)
+    if blockFile:
+        # a new list: the cache's own is shared with the template's plain command
+        scribeDeps = scribeDeps + [blockFile]
 
     # if the scribe sources (slv, slf, slh, etc), or the dialect/ variant headers are out of date
     # regenerate the scribe GLSL output
@@ -223,6 +268,8 @@ def processCommand(line):
             scribeArgs.extend(defineArgs)
         scribeArgs.extend(['-o', unoptGlslFile])
         executeSubprocess(scribeArgs)
+        if blockFile:
+            applyBlock(unoptGlslFile, blockFile, blockVersion)
 
         # Generate the un-optimized output
         executeSubprocess([glslangExec, '-V110', '-o', upoptSpirvFile, unoptGlslFile])

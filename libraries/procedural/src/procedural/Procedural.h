@@ -126,6 +126,16 @@ public:
     void setDoesFade(bool doesFade) { _doesFade = doesFade; }
 
     bool hasVertexShader() const;
+
+    // Whether this material's fragment text is one the app was built with (shader::builtTexts()): asked by code that
+    // must decide, on graphics that can't build a shader material's text, whether the material can draw at all.
+    // PENDING while the text is still being fetched (fragmentTextResource() says when that ends); NOT_BUILT also for
+    // a failed fetch, no fragment text, a vertex text or uniforms of its own. Takes the lock and may read a file's
+    // time and text: for a material's load, never a draw or a per-frame update.
+    enum class BuiltTextState { PENDING, BUILT, NOT_BUILT };
+    BuiltTextState builtTextState();
+    // the fetch of the fragment text, null when the text is a local file or there is none
+    QSharedPointer<Resource> fragmentTextResource() const;
     void setBoundOperator(const std::function<AABox()>& boundOperator) { _boundOperator = boundOperator; }
     bool hasBoundOperator() const { return (bool)_boundOperator; }
     AABox getBound() { return _boundOperator(); }
@@ -211,6 +221,13 @@ protected:
 
 private:
     void setupUniforms();
+    // both with _mutex held
+    void readFragmentText();
+    const shader::BuiltText* builtText();
+
+    // the built table's entry for the fragment text in hand, looked up once a text (see builtText())
+    const shader::BuiltText* _builtText{ nullptr };
+    bool _builtTextLookedUp{ false };
 
     mutable uint64_t _fadeStartTime{ 0 };
     mutable bool _hasStartedFade{ false };
@@ -222,6 +239,16 @@ private:
 
     mutable std::mutex _mutex;
 };
+
+namespace procedural {
+// The entry of shader::builtTexts() made from exactly these bytes for this material version, or null: the size, then
+// the SHA-256 of the bytes as they are (no newline or encoding change, as the build hashed the file).
+const shader::BuiltText* findBuiltText(const QByteArray& text, int version);
+
+// How many programs made from shader materials got the app's own built fragment in place of one made from text, since
+// the app started (counted where a program is made, Procedural::prepare; the first few are also said in the log)
+uint32_t builtProgramsMade();
+}
 
 namespace graphics {
 
@@ -245,6 +272,8 @@ public:
     void setIsFading(bool isFading) { _procedural.setIsFading(isFading); }
     uint64_t getFadeStartTime() const { return _procedural.getFadeStartTime(); }
     bool hasVertexShader() const { return _procedural.hasVertexShader(); }
+    Procedural::BuiltTextState builtTextState() { return _procedural.builtTextState(); }
+    QSharedPointer<Resource> fragmentTextResource() const { return _procedural.fragmentTextResource(); }
     void prepare(gpu::Batch& batch,
                  const glm::vec3& position,
                  const glm::vec3& size,
