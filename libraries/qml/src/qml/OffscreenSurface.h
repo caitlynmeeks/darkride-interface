@@ -22,6 +22,12 @@
 
 #include <QtQml/QJSValue>
 
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// the Mac's panels when the 3D view is drawn with Vulkan (master plan entry 61; PanelPictures.h)
+#include <memory>
+class SharedSurfaceSource;   // libraries/shared, shared/SharedSurfaceSource.h
+#endif
+
 class QWindow;
 class QOpenGLContext;
 class QQmlContext;
@@ -84,6 +90,14 @@ public:
     // when the texture is safe to read.
     // Returns false if no new texture is available
     bool fetchTexture(TextureAndFence& textureAndFence);
+
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // THE MAIN THREAD ONLY. The producer of this panel's shared pictures, for the 3D side to name on the panel's
+    // texture when the surface is made, changed or let go; never asked per frame. Null when the panels are drawn
+    // with OpenGL (every run but a Vulkan one), before the panel's render thread exists and after quit. Not virtual,
+    // and no member here: the answer is the panel's shared object's own.
+    std::shared_ptr<SharedSurfaceSource> sharedSurfaceSource() const;
+#endif
 
     static std::function<void(uint32_t, void*)> getDiscardLambda();
     static size_t getUsedTextureMemory();
