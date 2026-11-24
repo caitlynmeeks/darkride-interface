@@ -462,11 +462,14 @@ void Procedural::dropPipelinesIfStale() {
 }
 
 // The pipeline a draw with this key will set, made now if it isn't yet, for the pipeline build-ahead list
-// (gpu/BuildAhead.h): ONLY for a material that draws one of the app's own built texts on graphics that can't build
-// a material's text (Vulkan), and only from the text in hand: no file is read and no fetch is waited for here (the
-// caller asked builtTextState() where the material was loaded). Null for anything else, and then the pipeline is
-// made at the first draw, as before. Objects only: no shader is compiled and no device object is made here.
-gpu::PipelinePointer Procedural::pipelineAhead(const ProceduralProgramKey& key) {
+// (gpu/BuildAhead.h): only on graphics that can't build a material's text (Vulkan), and only from the text in hand:
+// no file is read and no fetch is waited for here (the caller asked builtTextState() where the material was loaded).
+// For a material that draws one of the app's own built texts; and, with ownTextToo, for a material with any other
+// text: such graphics draw it with the plain template, but through this material's OWN program and pipeline, which
+// its first draw would otherwise make (the first of its kind in a launch cost 450 ms in view on the Mac, 11-24).
+// Null for anything else, and then the pipeline is made at the first draw, as before. Objects only: no shader is
+// compiled and no device object is made here.
+gpu::PipelinePointer Procedural::pipelineAhead(const ProceduralProgramKey& key, bool ownTextToo) {
     if (gpu::backendChoice().buildsTextShaders) {
         return nullptr;
     }
@@ -475,7 +478,7 @@ gpu::PipelinePointer Procedural::pipelineAhead(const ProceduralProgramKey& key) 
         return nullptr;
     }
     dropPipelinesIfStale();
-    if (!builtText()) {
+    if (!ownTextToo && !builtText()) {
         return nullptr;
     }
     const auto found = _proceduralPipelines.find(key);
@@ -650,7 +653,8 @@ gpu::PipelinePointer Procedural::makePipeline(const ProceduralProgramKey& key, b
             } else {
                 qCDebug(proceduralLog).noquote() << "Shader material program made: from the material's own text of"
                     << _fragmentShaderSource.size() << "characters; program kind:" << kind
-                    << "- Clock" << _lastCompile / USECS_PER_MSEC << "ms. Programs so far:" << made
+                    << (ahead ? "(made ahead of its first draw, for the pipeline asked ahead: its clock starts at that draw)" : "")
+                    << "- Clock" << (ahead ? usecTimestampNow() : _lastCompile) / USECS_PER_MSEC << "ms. Programs so far:" << made
                     << "of them with a built shader:" << builtMade;
             }
             if (made == SAID_PROGRAMS) {

@@ -138,10 +138,12 @@ public:
     // Equal to an earlier reading = nothing an ask ahead depends on has changed since.
     uint32_t shaderChangeCount() const { return _shaderChangeCount.load(std::memory_order_relaxed); }
     // The pipeline a draw with this key will set, for the pipeline build-ahead list (gpu/BuildAhead.h); made now if it
-    // isn't yet (objects only: nothing is compiled here). ONLY for one of the app's built texts on graphics that
-    // can't build a material's text, from the text in hand (ask builtTextState() first, where the material is
-    // loaded); null otherwise. Takes the lock: for where content is made or its key changes, never a draw or frame.
-    gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key);
+    // isn't yet (objects only: nothing is compiled here). Only on graphics that can't build a material's text, from
+    // the text in hand (ask builtTextState() first, where the material is loaded): for one of the app's built
+    // texts, and, when ownTextToo is given, for any other text too (such graphics draw it with the plain template,
+    // through this material's own pipeline; without the ask its first draw makes that pipeline). Null otherwise.
+    // Takes the lock: for where content is made or its key changes, never a draw or frame.
+    gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key, bool ownTextToo = false);
     // the fetch of the fragment text, null when the text is a local file or there is none
     QSharedPointer<Resource> fragmentTextResource() const;
     void setBoundOperator(const std::function<AABox()>& boundOperator) { _boundOperator = boundOperator; }
@@ -297,7 +299,9 @@ public:
     bool hasVertexShader() const { return _procedural.hasVertexShader(); }
     Procedural::BuiltTextState builtTextState() { return _procedural.builtTextState(); }
     uint32_t shaderChangeCount() const { return _procedural.shaderChangeCount(); }
-    gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key) { return _procedural.pipelineAhead(key); }
+    gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key, bool ownTextToo = false) {
+        return _procedural.pipelineAhead(key, ownTextToo);
+    }
     QSharedPointer<Resource> fragmentTextResource() const { return _procedural.fragmentTextResource(); }
     void prepare(gpu::Batch& batch,
                  const glm::vec3& position,

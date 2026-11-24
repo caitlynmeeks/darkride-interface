@@ -144,6 +144,16 @@ struct TestProcedural : public Procedural {
         return texturesSetIn(batch);
     }
 
+    void enable() { _enabled = true; }
+
+    // the pipeline a draw with this key sets
+    gpu::PipelinePointer drawnWith(const ProceduralProgramKey& key) {
+        gpu::Batch batch("ProceduralBuiltTextTests");
+        prepare(batch, glm::vec3(0.0f), glm::vec3(1.0f), glm::quat(), 0, key);
+        auto pipeline = _proceduralPipelines.find(key);
+        return pipeline == _proceduralPipelines.end() ? gpu::PipelinePointer() : pipeline->second;
+    }
+
     gpu::ShaderPointer fragmentOf(const ProceduralProgramKey& key) {
         gpu::Batch batch("ProceduralBuiltTextTests");
         prepare(batch, glm::vec3(0.0f), glm::vec3(1.0f), glm::quat(), 0, key);
@@ -552,6 +562,54 @@ void ProceduralBuiltTextTests::onlyLoadedChannelsAreBound() {
         }
     }
     gpu::backendChoice().buildsTextShaders = true;
+}
+
+// A material with a text of its own (a builder's shader, the Alt-camera's pointer) on graphics that can't build
+// text: its pipeline is made ahead ONLY when the asker says own texts too, it is the very object the first draw
+// then sets (so a pipeline built for it ahead is the one the draw finds), and nothing is made ahead where text is
+// built (OpenGL), for a material with no text, or by an asker that did not say so (a model's part, as before).
+void ProceduralBuiltTextTests::anOwnTextIsMadeAheadWhenAsked() {
+    gpu::backendChoice().buildsTextShaders = false;
+    {
+        TestProcedural material;
+        material.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
+        material.enable();
+        QVERIFY(!material.pipelineAhead(FORWARD_KEY));          // not asked for own texts: none, as before
+        const gpu::PipelinePointer ahead = material.pipelineAhead(FORWARD_KEY, true);
+        QVERIFY(ahead);
+        QVERIFY(ahead->getProgram());
+        QCOMPARE(material.pipelineAhead(FORWARD_KEY, true), ahead);     // asked again: the same object
+        QCOMPARE(material.drawnWith(FORWARD_KEY), ahead);               // the draw sets the one made ahead
+        const gpu::PipelinePointer translucent = material.pipelineAhead(TRANSPARENT_KEY, true);
+        QVERIFY(translucent);
+        QVERIFY(translucent != ahead);
+        // the text changes: the pipelines made for the old text go, a new one is made for the new text
+        material.setText(QByteArray::fromStdString(OTHER_TEXT) + "\n// changed\n", LIGHTLING_VERSION);
+        const gpu::PipelinePointer afterChange = material.pipelineAhead(FORWARD_KEY, true);
+        QVERIFY(afterChange);
+        QVERIFY(afterChange != ahead);
+    }
+    {
+        TestProcedural noText;
+        noText.enable();
+        QVERIFY(!noText.pipelineAhead(FORWARD_KEY, true));
+    }
+    // one of the app's built texts: the same answer with or without the word
+    {
+        TestProcedural built;
+        built.setText(repoFile(BODY_FILE), LIGHTLING_VERSION);
+        built.enable();
+        const gpu::PipelinePointer plain = built.pipelineAhead(FORWARD_KEY);
+        QVERIFY(plain);
+        QCOMPARE(built.pipelineAhead(FORWARD_KEY, true), plain);
+    }
+    gpu::backendChoice().buildsTextShaders = true;
+    {
+        TestProcedural material;
+        material.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
+        material.enable();
+        QVERIFY(!material.pipelineAhead(FORWARD_KEY, true));    // graphics that build text: at the draw, as before
+    }
 }
 
 namespace {

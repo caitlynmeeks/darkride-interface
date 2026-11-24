@@ -394,22 +394,25 @@ void ShapeEntityRenderer::doRenderUpdateAsynchronousTyped(const TypedEntityPoint
 // Pipeline build-ahead for a Shape's own shader (entry 57's list; option 1 of the shader materials on Vulkan). Called
 // where the Shape's shader data changes (its userData, in the update above: main thread, the write lock held), never
 // from a draw or a per-frame update. On OpenGL, and on any backend that builds no pipelines ahead: the first test and
-// out. Otherwise, ONLY for a material whose text is one the app was built with (any other draws nothing of its own
-// on such a backend): the two pipelines its draw will set (doRender: forward, opaque once faded in and translucent
+// out. Otherwise, for a material whose text is one the app was built with, and for one with a text of its own (drawn
+// with the plain template there): the two pipelines its draw will set (doRender: forward, opaque once faded in and translucent
 // while it fades in or its alpha is below one) are made as objects now and asked of the list, so the backend builds
 // them under the loading screen or within its budget and not at the Shape's first draw (93 ms measured for one, in
-// view, on the Mac). Every material of one built text shares the Pipeline objects, so a hundred such Shapes ask the
+// view, on the Mac; 450 ms for the first own-text one, the Alt-camera's pointer, 11-24). Every material of one built text shares the Pipeline objects, so a hundred such Shapes ask the
 // same two pairs and the list answers Equal. A text still on its way: one connection to its fetch, which ends with
 // the fetch or when this renderer waits for another or goes; it holds the material weakly and nothing of this renderer. A deferred view (none on Vulkan today), a
 // wire draw and a material laid over the Shape's own make theirs at a draw, as before.
 namespace {
-void askBuiltShaderPipelinesAhead(const std::shared_ptr<graphics::ProceduralMaterial>& material) {
+// ownTextToo: the text is not one of the app's built ones. Such a backend draws it with the plain template, through
+// the material's own two pipelines (not shared: one pair of asks a material, inside the list's room for a visit).
+void askShaderPipelinesAheadOf(const std::shared_ptr<graphics::ProceduralMaterial>& material, bool ownTextToo) {
     gpu::buildahead::List* const list = gpu::buildahead::list();
     if (!material || !list || !list->hasRoom()) {
         return;
     }
     for (const bool translucent : { false, true }) {
-        const gpu::PipelinePointer pipeline = material->pipelineAhead(ProceduralProgramKey(translucent, false, false, true));
+        const gpu::PipelinePointer pipeline =
+            material->pipelineAhead(ProceduralProgramKey(translucent, false, false, true), ownTextToo);
         if (pipeline) {
             GeometryCache::askShapeMaterialPipelineAhead(*list, pipeline);
         }
@@ -434,15 +437,18 @@ void ShapeEntityRenderer::askShaderPipelinesAhead() {
     switch (_material->builtTextState()) {
         case Procedural::BuiltTextState::BUILT:
             _shaderTextWait.drop();
-            askBuiltShaderPipelinesAhead(_material);
+            askShaderPipelinesAheadOf(_material, false);
             break;
         case Procedural::BuiltTextState::PENDING: {
             const QSharedPointer<Resource> textFetch = _material->fragmentTextResource();
             const std::weak_ptr<graphics::ProceduralMaterial> weakMaterial = _material;
             const auto whenFetched = [weakMaterial]() {
                 const auto material = weakMaterial.lock();
-                if (material && material->builtTextState() == Procedural::BuiltTextState::BUILT) {
-                    askBuiltShaderPipelinesAhead(material);
+                if (material) {
+                    const Procedural::BuiltTextState state = material->builtTextState();
+                    if (state != Procedural::BuiltTextState::PENDING) {
+                        askShaderPipelinesAheadOf(material, state == Procedural::BuiltTextState::NOT_BUILT);
+                    }
                 }
             };
             // one live connection for this renderer: a wait for another fetch drops the one before (a world that
@@ -457,7 +463,10 @@ void ShapeEntityRenderer::askShaderPipelinesAhead() {
             break;
         }
         case Procedural::BuiltTextState::NOT_BUILT:
+            // a text of the material's own (a builder's shader, the Alt-camera's pointer): drawn with the plain
+            // template through the material's own pipelines, asked here so the first sight does not make them
             _shaderTextWait.drop();
+            askShaderPipelinesAheadOf(_material, true);
             break;
     }
 }
