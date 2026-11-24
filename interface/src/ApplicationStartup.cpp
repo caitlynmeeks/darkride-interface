@@ -25,6 +25,7 @@
 #include "ApplicationConstants.h"
 #include "ClientOptions.h"
 #include "graphics/GraphicsBackendChoice.h"
+#include "graphics/VulkanSetting.h"
 #include <gpu/BackendChoice.h>
 #include "DeadlockWatchdog.h"
 #include <thread>
@@ -1670,6 +1671,13 @@ void Application::installOperators() {
         const uint8_t TABLET_FPS = 120;
         webSurface->setMaxFps(isTablet ? TABLET_FPS : DEFAULT_MAX_FPS);
     });
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // A Web entity's panel that could not start with Vulkan and shows its card (RenderableWebEntityItem.h): the
+    // notices object says so once a session. Nothing calls this until a run can have such a panel.
+    render::entities::WebEntityRenderer::setPanelCouldNotStartOperator([] {
+        graphics::vulkanNotices()->notePanelCouldNotStart();
+    });
+#endif
     render::entities::WebEntityRenderer::setReleaseWebSurfaceOperator([=](QSharedPointer<OffscreenQmlSurface>& webSurface, bool& cachedWebSurface, std::vector<QMetaObject::Connection>& connections) {
         // the VR screen's pieces keep their surfaces, paused, for the next show (ui/VrScreen.h); the Web entity's own
         // connections go, as for a cached surface, and the next renderer makes its own

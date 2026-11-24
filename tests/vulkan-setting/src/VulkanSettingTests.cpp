@@ -256,3 +256,52 @@ void VulkanSettingTests::testTheUntickIsSavedAtOnce() {
 void VulkanSettingTests::testTheExitCodeAfterALoss() {
     QCOMPARE(graphics::EXIT_CODE_AFTER_LOSS, 44);
 }
+
+// a start that cannot go on is a closing kind: once, never after a loss, and no loss after it
+void VulkanSettingTests::testStartCannotGoOnIsAClosingKind() {
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy cannotGoOn(&notices, &graphics::VulkanNotices::startCannotGoOn);
+        QSignalSpy gpuLost(&notices, &graphics::VulkanNotices::gpuLost);
+        QSignalSpy pictureLost(&notices, &graphics::VulkanNotices::pictureLost);
+        notices.noteStartCannotGoOn({ "step: panels" });
+        notices.noteStartCannotGoOn({ "again" });
+        notices.noteGpuLost({ "later" });
+        notices.notePictureLost({ "later" });
+        QCOMPARE(cannotGoOn.count(), 1);
+        QCOMPARE(cannotGoOn[0][0].toStringList(), QStringList({ "step: panels" }));
+        QCOMPARE(gpuLost.count(), 0);
+        QCOMPARE(pictureLost.count(), 0);
+    }
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy cannotGoOn(&notices, &graphics::VulkanNotices::startCannotGoOn);
+        notices.noteGpuLost({ "first" });
+        notices.noteStartCannotGoOn({ "after a loss" });
+        QCOMPARE(cannotGoOn.count(), 0);
+    }
+}
+
+// many failed panels, many callers: one signal in a session, with no argument, and none after a closing signal
+void VulkanSettingTests::testPanelCouldNotStartOnceASession() {
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy panel(&notices, &graphics::VulkanNotices::panelCouldNotStart);
+        for (int i = 0; i < 20; ++i) {
+            notices.notePanelCouldNotStart();
+        }
+        QCOMPARE(panel.count(), 1);
+        QCOMPARE(panel[0].size(), 0);
+        // it is not a closing kind: a loss after it is still told
+        QSignalSpy gpuLost(&notices, &graphics::VulkanNotices::gpuLost);
+        notices.noteGpuLost({ "later" });
+        QCOMPARE(gpuLost.count(), 1);
+    }
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy panel(&notices, &graphics::VulkanNotices::panelCouldNotStart);
+        notices.notePictureLost({ "first" });
+        notices.notePanelCouldNotStart();
+        QCOMPARE(panel.count(), 0);
+    }
+}

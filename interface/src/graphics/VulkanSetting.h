@@ -69,7 +69,9 @@ struct BackendStartNotice {
         NoVulkanHere,           // Vulkan was asked for and this computer has none
         CouldNotStart,          // Vulkan was asked for and could not start; the app is on its usual graphics
         HungLastTime,           // the last start with Vulkan hung; the box was unticked
-        RunningWithoutPanels    // Vulkan runs, in a build whose panels and menus are not drawn in its view yet
+        RunningWithoutPanels,   // Vulkan runs, in a build whose panels and menus are not drawn in its view yet
+        StartedAgainAfterFailure   // Vulkan could not go on during its start, and the app started again on its
+                                   // usual graphics. LAST on purpose: no earlier value moves. Nothing returns it yet.
     };
     Kind kind { Kind::None };
     QStringList details;
@@ -99,6 +101,16 @@ public:
     void noteGpuLost(const QStringList& details);
     void notePictureLost(const QStringList& details);
 
+    // A start with Vulkan that cannot go on after the app is up (its own panels and menus could not start): sends
+    // startCannotGoOn. It is a closing kind like the two losses: AT MOST ONE of the three, ONCE, in a run. The
+    // details are plain lines as lossDetails() makes them, never a world's text. Main thread. Nothing calls it yet.
+    void noteStartCannotGoOn(const QStringList& details);
+
+    // A panel (a Web entity's in the world, or a docked one) could not start with Vulkan and shows its card: sends
+    // panelCouldNotStart ONCE in a session, however many panels fail and whoever calls (the once is kept here), and
+    // never after a closing signal. It carries nothing: no entity, no address, no title. Main thread.
+    void notePanelCouldNotStart();
+
     // Whether anything is connected to that kind's signal now: with no receiver the app closes at once instead.
     // (for shadersDrewPlain: the app's caller waits to pass a count until something listens, so a count that left
     // zero before the corner text was connected at start-up is not sent to nobody)
@@ -118,10 +130,13 @@ signals:
     void shadersDrewPlain(int count);
     void gpuLost(const QStringList& details);
     void pictureLost(const QStringList& details);
+    void startCannotGoOn(const QStringList& details);
+    void panelCouldNotStart();
 
 private:
     int _shadersDrawnPlain { 0 };
     bool _lossSent { false };
+    bool _panelCouldNotStartSent { false };
     bool _microphoneMutedForThisRun { false };
 };
 

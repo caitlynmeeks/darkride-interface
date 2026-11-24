@@ -174,6 +174,22 @@ void graphics::VulkanNotices::notePictureLost(const QStringList& details) {
     emit pictureLost(details);
 }
 
+void graphics::VulkanNotices::noteStartCannotGoOn(const QStringList& details) {
+    if (_lossSent) {
+        return;
+    }
+    _lossSent = true;
+    emit startCannotGoOn(details);
+}
+
+void graphics::VulkanNotices::notePanelCouldNotStart() {
+    if (_lossSent || _panelCouldNotStartSent) {
+        return;
+    }
+    _panelCouldNotStartSent = true;
+    emit panelCouldNotStart();
+}
+
 bool graphics::VulkanNotices::shadersDrewPlainHasReceiver() const {
     return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::shadersDrewPlain));
 }
