@@ -704,8 +704,10 @@ public:
     // The backend, per bound panel per frame: one atomic load. It moved = the source was named anew since.
     uint32_t getSharedSurfaceSourceStamp() const { return _sharedSurfaceSourceStamp.load(std::memory_order_acquire); }
     // The backend, only when the stamp moved: a TRY of the external lock, never a wait. true: `source` and `stamp`
-    // are the pair of this moment (source may be null). false: the lock was busy and neither was touched; the
-    // caller keeps the source it had for this frame and asks again at the next.
+    // are the pair of this moment (source may be null), and the pointer `source` held on entry is let go AFTER the
+    // lock, as the call returns: a caller that minds where its old pointer dies hands in an empty one. false: the
+    // lock was busy and neither was touched; the caller keeps the source it had for this frame and asks again at
+    // the next.
     bool tryGetSharedSurfaceSource(std::shared_ptr<SharedSurfaceSource>& source, uint32_t& stamp) const;
 protected:
     std::shared_ptr<SharedSurfaceSource> _sharedSurfaceSource;

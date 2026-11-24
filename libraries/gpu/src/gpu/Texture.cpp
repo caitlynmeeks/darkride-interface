@@ -977,12 +977,17 @@ void Texture::setSharedSurfaceSource(std::shared_ptr<SharedSurfaceSource> source
 }
 
 bool Texture::tryGetSharedSurfaceSource(std::shared_ptr<SharedSurfaceSource>& source, uint32_t& stamp) const {
-    Lock lock(_externalMutex, std::try_to_lock);
-    if (!lock.owns_lock()) {
-        return false;
+    std::shared_ptr<SharedSurfaceSource> now;
+    {
+        Lock lock(_externalMutex, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            return false;
+        }
+        now = _sharedSurfaceSource;
+        stamp = _sharedSurfaceSourceStamp.load(std::memory_order_relaxed);
     }
-    source = _sharedSurfaceSource;
-    stamp = _sharedSurfaceSourceStamp.load(std::memory_order_relaxed);
+    // after the lock: `now` leaves holding the pointer the caller handed in, let go as this function returns
+    source.swap(now);
     return true;
 }
 #endif
