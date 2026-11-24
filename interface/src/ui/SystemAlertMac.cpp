@@ -75,7 +75,9 @@ bool systemalert::mac::systemDisplay(const Text& text, int timeoutSeconds, bool&
     CFStringRef body = text.body.toCFString();
     CFStringRef button = text.button.toCFString();
     CFURLRef icon = copyAppIconUrl();
-    CFOptionFlags response = 0;
+    // Starts as "not the button": only a value the system wrote can mean a press (0 is the default button's own
+    // value, so a call that returned without writing it would read as a press).
+    CFOptionFlags response = kCFUserNotificationCancelResponse;
     // Blocks this thread until the button is pressed or the wait runs out. The alert is drawn by the system's own
     // process; the one button is the default button, so Return presses it.
     const SInt32 result = CFUserNotificationDisplayAlert(static_cast<CFTimeInterval>(timeoutSeconds),
