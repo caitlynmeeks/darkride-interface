@@ -977,8 +977,8 @@ void VulkanStartDecisionTests::testTheCallersClearTheMarkOnlyWhereTheRulesSay() 
         QSKIP("the source tree this test was built from is not above the test's folder");
     }
     // every clear of the mark in the app, by count, then each at its place
-    QCOMPARE(choice.count("clearStartMark("), 7);
-    QCOMPARE(choice.count("graphics::clearStartMark(false);"), 6);
+    QCOMPARE(choice.count("clearStartMark("), 8);
+    QCOMPARE(choice.count("graphics::clearStartMark(false);"), 7);
     QCOMPARE(choice.count("graphics::clearStartMark(true);"), 1);
     // the tick: only under the rules' ClearMark, which an Option start is never answered (the rules' own row:
     // testAnOptionStartNeverClearsAMark), so a mark planted before an option start is still there after its five
@@ -1005,6 +1005,27 @@ void VulkanStartDecisionTests::testTheCallersClearTheMarkOnlyWhereTheRulesSay() 
     const int ifShown = view.indexOf("if (shown) {\n        graphics::clearStartMark(true);");
     QVERIFY(alert > 0 && ifShown > alert);
     QVERIFY(view.indexOf("bool shown = false;") > 0 && view.indexOf("bool shown = false;") < alert);
+    // the view's mark could not be saved and the launch goes on with OpenGL: the earlier stage's mark is stored
+    // empty (unwaited), with the notice and before the return; never an untick on that path, and the path that
+    // ends the launch keeps the mark (the function's clears: this one, the plan's own, the alert's saved one)
+    const int goesOn = view.indexOf("if (!plan.endLaunch) {\n        if (markNotSaved) {");
+    const int goesOnElse = view.indexOf("} else {", goesOn);
+    const int goesOnReturn = view.indexOf("return;", goesOn);
+    QVERIFY(goesOn > 0 && goesOnElse > goesOn && goesOnReturn > goesOnElse && goesOnReturn < alert);
+    const QByteArray notSaved = view.mid(goesOn, goesOnElse - goesOn);
+    QCOMPARE(notSaved.count("graphics::clearStartMark(false);"), 1);
+    QVERIFY(notSaved.indexOf("graphics::clearStartMark(false);") < notSaved.indexOf("Kind::SettingsNotSaved"));
+    QVERIFY(notSaved.indexOf("Kind::SettingsNotSaved") > 0);
+    QVERIFY(!notSaved.contains("untick"));
+    QCOMPARE(view.count("clearStartMark("), 3);
+    QCOMPARE(view.mid(goesOnReturn).count("clearStartMark("), 1);   // after the return: the alert's saved clear alone
+    // and that path is reached for a ticked start alone (an Option start never clears a mark): the one call with
+    // `true` sits in the body of the ticked view-mark write's failure
+    QCOMPARE(choice.count("afterViewCouldNotStart(true)"), 1);
+    const int tickedWrite = choice.indexOf("if (ticked && !graphics::writeStartMark(graphics::StartStage::View)) {");
+    const int tickedWriteEnd = choice.indexOf("\n    }\n", tickedWrite);
+    const int notSavedCall = choice.indexOf("afterViewCouldNotStart(true)");
+    QVERIFY(tickedWrite > 0 && notSavedCall > tickedWrite && tickedWriteEnd > notSavedCall);
     // a start whose device stopped answering: no clear at all
     const QByteArray stopped = bodyOf(choice, "[[noreturn]] void endLaunchAfterFailedStart() {");
     QVERIFY(!stopped.isEmpty());

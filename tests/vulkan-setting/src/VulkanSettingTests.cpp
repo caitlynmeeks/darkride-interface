@@ -274,6 +274,16 @@ void VulkanSettingTests::testTheUntickBeatsAValueStoredThroughAnotherHandle() {
     Setting::Handle<QString> another(TICK_KEY, QString());
     another.set(BuildInfo::VERSION);                                   // stored behind the first reader's back
     QVERIFY(graphics::vulkanSettingTicked());                          // control: the other handle's value counts
+    // control for the file line below: the tick is ON DISK before the untick (one saved write, as the row above)
+    auto manager = DependencyManager::get<Setting::Manager>();
+    QVERIFY(manager);
+    QVERIFY(QMetaObject::invokeMethod(manager.data(), "saveAll", manager->thread() == QThread::currentThread()
+                                                                      ? Qt::DirectConnection : Qt::BlockingQueuedConnection));
+    {
+        QFile tickedFile(QSettings().fileName());
+        QVERIFY(tickedFile.open(QIODevice::ReadOnly));
+        QVERIFY(tickedFile.readAll().contains(BuildInfo::VERSION.toUtf8()));
+    }
     graphics::untickVulkanSettingAndSave();
     QVERIFY(Setting::Handle<QString>(TICK_KEY, QString()).get().isEmpty());   // a fresh handle
     // and the handle that stored the tick: a failure here would mean an old handle still answers "ticked" from

@@ -22,6 +22,7 @@ private slots:
     void testEachStageWritesItsWord();
     void testAWriteThatCannotReachTheDiskSaysSo();     // M2
     void testAFailedLaterWriteKeepsTheEarlierMark();   // security's MUST before any lift
+    void testAfterAFailedViewWriteTheClearLeavesNoMarkAndTheTick();   // qa: the launch that goes on with OpenGL
     void testTheReadChecksEveryField_data();           // M4
     void testTheReadChecksEveryField();
     void testAScriptCannotWriteTheMark_data();         // M5

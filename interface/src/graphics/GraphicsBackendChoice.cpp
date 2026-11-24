@@ -527,13 +527,18 @@ void syncLogBeforeExit() {
 //    it waits); only if its button was pressed is the mark cleared (saved). Otherwise the mark is left and the
 //    next start says it. Does not return.
 // markNotSaved: the failure is that the mark for the view's stage could not be put on disk (the view was not
-// tried). Nothing of Vulkan's failed: no untick where the launch goes on (the notice is SettingsNotSaved); where
+// tried). Nothing of Vulkan's failed: no untick where the launch goes on (the notice is SettingsNotSaved, and the
+// earlier stage's mark is stored empty, unwaited, so the next start does not read it as a start that failed); where
 // it must end, no alert (its words say the setting is off) and the older mark, if the disk kept it, is left.
 void afterViewCouldNotStart(bool markNotSaved) {
     const sd::ViewFailurePlan plan = sd::planAfterViewFailure(startWho, sd::ViewFailure::Clean, hifi::qml::panelsOnMetal(),
                                                               !unattendedStart);
     if (!plan.endLaunch) {
         if (markNotSaved) {
+            // The view was not tried and the launch goes on with OpenGL: the earlier stage's mark, which the failed
+            // write put back, guards nothing now. Stored empty, unwaited: once the settings can be written again
+            // the file loses it, so the next start is silent and the tick stays as the notice says it was left.
+            graphics::clearStartMark(false);
             graphics::setBackendStartNotice(graphics::BackendStartNotice::Kind::SettingsNotSaved, QStringList());
         } else {
             if (plan.untickAndSave) {

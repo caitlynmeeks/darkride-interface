@@ -235,6 +235,55 @@ void VulkanStartMarkTests::testAFailedLaterWriteKeepsTheEarlierMark() {
 #endif
 }
 
+// The launch that goes on with OpenGL after the view's mark could not be saved (the app's afterViewCouldNotStart(true),
+// graphics/GraphicsBackendChoice.cpp): the probe's mark is on disk and, by the row above, back in memory; the app
+// stores the mark empty, unwaited. When the settings can be written again the file holds no mark and the tick as
+// it was: the next start finds nothing to say and unticks nothing.
+void VulkanStartMarkTests::testAfterAFailedViewWriteTheClearLeavesNoMarkAndTheTick() {
+#if defined(Q_OS_WIN)
+    QSKIP("a folder's read-only flag does not stop a file being made in it on Windows");
+#else
+    if (geteuid() == 0) {
+        QSKIP("root writes into a read-only folder");
+    }
+    const QByteArray version = BuildInfo::VERSION.toUtf8();
+    const QString file = QSettings().fileName();
+    const QString folder = QFileInfo(file).absolutePath();
+    const QFile::Permissions folderWas = QFile::permissions(folder);
+    const QFile::Permissions fileWas = QFile::permissions(file);
+    graphics::setVulkanSettingTicked(true);
+    QVERIFY(graphics::writeStartMark(graphics::StartStage::Probe));     // its waited save writes the tick too
+    const QByteArray atTheProbe = fileBytes();
+    QVERIFY(atTheProbe.contains("|probe|"));                            // control: both are in the file
+    QVERIFY(atTheProbe.contains("graphicsVulkanTickedForVersion\": \"" + version)
+            || atTheProbe.contains("graphicsVulkanTickedForVersion\":\"" + version));
+
+    QVERIFY(QFile::setPermissions(file, QFile::ReadOwner));
+    QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::ExeOwner));
+    const bool written = graphics::writeStartMark(graphics::StartStage::View);
+    const QString putBack = storedMark();
+    graphics::clearStartMark(false);                                    // what the app does where the launch goes on
+    const QString afterTheClear = storedMark();
+    const QByteArray fileWhileReadOnly = fileBytes();
+    QVERIFY(QFile::setPermissions(folder, folderWas));
+    QVERIFY(QFile::setPermissions(file, fileWas));
+
+    QVERIFY(!written);
+    QVERIFY(putBack.contains(QStringLiteral("|probe|")));               // control: without the clear the mark would stay
+    QVERIFY(afterTheClear.isEmpty());
+    QVERIFY(fileWhileReadOnly.contains("|probe|"));                     // the file could not change yet
+    QVERIFY(saveNow());                                                 // the disk is writable again
+    const QByteArray after = fileBytes();
+    QVERIFY(!after.contains("|probe|"));
+    QVERIFY(!after.contains("|view|"));
+    QVERIFY(!graphics::readStartMark().found);
+    QVERIFY(after.contains("graphicsVulkanTickedForVersion\": \"" + version)
+            || after.contains("graphicsVulkanTickedForVersion\":\"" + version));
+    QVERIFY(graphics::vulkanSettingTicked());
+    graphics::untickVulkanSettingAndSave();                             // the next row starts unticked, as this one did
+#endif
+}
+
 // M4: any stored text is found; each field is checked on its own and nothing is passed on as it was stored.
 void VulkanStartMarkTests::testTheReadChecksEveryField_data() {
     QTest::addColumn<QString>("stored");
