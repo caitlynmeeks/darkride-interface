@@ -79,8 +79,10 @@ public:
     };
     // Set ONCE by the app, at start, before the first Web entity, and only in a run whose panels can fail to start
     // (Vulkan chosen); never set, nothing below exists in a renderer and every line is today's. The function is
-    // called on the main thread and on the render thread and must only read (atomics): no lock, no wait.
-    static void setPanelStartOperator(std::function<PanelStart(const QSharedPointer<OffscreenQmlSurface>&)> panelStartOperator) { _panelStartOperator = panelStartOperator; }
+    // called on the main thread and on the render thread and must only read (atomics): no lock, no wait. It is
+    // handed the producer of the panel's shared pictures, which the renderer keeps itself (_panelSource below):
+    // never a surface, an id or a name to look one up by.
+    static void setPanelStartOperator(std::function<PanelStart(const SharedSurfaceSource&)> panelStartOperator) { _panelStartOperator = panelStartOperator; }
     // Called on the main thread, at most ONCE in a session (the once is kept here), when a Web panel's card has been
     // up for 2 s and one is still up. It carries nothing: no address, no name. The app passes it to its notices.
     static void setPanelCouldNotStartOperator(std::function<void()> panelCouldNotStartOperator) { _panelCouldNotStartOperator = panelCouldNotStartOperator; }
@@ -171,8 +173,23 @@ private:
     // render thread
     void renderFailedCard(RenderArgs* args);
 
-    static std::function<PanelStart(const QSharedPointer<OffscreenQmlSurface>&)> _panelStartOperator;
+    static std::function<PanelStart(const SharedSurfaceSource&)> _panelStartOperator;
     static std::function<void()> _panelCouldNotStartOperator;
+
+    // THE PANEL'S SHARED PICTURES (master plan entry 61, the Mac when the view is drawn with Vulkan:
+    // hifi::qml::panelsOnMetal()). The page's pictures are not fetched by the draw: the surface's producer is NAMED on
+    // _texture (gpu::Texture::setSharedSurfaceSource) and the backend takes them from it. Named on the main thread
+    // at three events only: the surface is built (when it has its root item already), its root item is made, it is
+    // let go (null). Never per update, never per frame. A size change names nothing anew: the pool lives for the
+    // panel's life.
+    //
+    // _panelSource is the ONE copy of that pointer kept outside the texture, for one use: startState() (atomics),
+    // the answer to "how has this panel started". No picture, size or serial is read through it. Written on the
+    // main thread only, under the write lock, by a swap; the value swapped out is let go after the unlock. The
+    // draw reads THROUGH it under the read lock and makes no copy. Null with OpenGL, and whenever the renderer has
+    // no surface or the surface has no root item yet.
+    void namePanelSource();   // main thread
+    std::shared_ptr<SharedSurfaceSource> _panelSource;
 
     // Null unless the app set the panel start function before this renderer was made. Changed on the main thread
     // under the write lock; its const questions are asked under the read lock (WebPanelFailedStart.h).

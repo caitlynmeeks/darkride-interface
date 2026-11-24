@@ -29,6 +29,9 @@
 #include <PointerEvent.h>
 #include <gl/GLHelpers.h>
 #include <ui/OffscreenQmlSurface.h>
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <qml/PanelPictures.h>   // the Mac's panels on Vulkan (master plan entry 61)
+#endif
 #include <ui/TabletScriptingInterface.h>
 #include <EntityScriptingInterface.h>
 #include <shared/LocalFileAccessGate.h>
@@ -90,7 +93,7 @@ QSet<QUuid> WebEntityRenderer::_appSurfaces;
 //   builds nothing; a move still updates the quad's place, so a carried card rides;
 // - a new size or address asks the session's one back-off for a retry: a build as at first show.
 // With no function set none of this is made: _failedStart is null and every line below is today's.
-std::function<WebEntityRenderer::PanelStart(const QSharedPointer<OffscreenQmlSurface>&)> WebEntityRenderer::_panelStartOperator = nullptr;
+std::function<WebEntityRenderer::PanelStart(const SharedSurfaceSource&)> WebEntityRenderer::_panelStartOperator = nullptr;
 std::function<void()> WebEntityRenderer::_panelCouldNotStartOperator = nullptr;
 
 namespace {
@@ -230,7 +233,12 @@ void WebEntityRenderer::takePanelStartReport(const TypedEntityPointer& entity) {
         _awaitsStartReport.store(false);   // the surface went another way; nothing to hear from it
         return;
     }
-    const PanelStart report = _panelStartOperator(surface);
+    // The main thread is _panelSource's only writer, so it reads the member here with no lock and no copy. Null:
+    // the surface has no root item yet, so nothing has started and there is no answer.
+    if (!_panelSource) {
+        return;
+    }
+    const PanelStart report = _panelStartOperator(*_panelSource);
     if (report.state == PanelStart::State::Starting) {
         return;
     }
@@ -748,11 +756,19 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
             return false;
         }
 
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+        // Panels drawn with Metal (Vulkan chosen): no picture is fetched here. The backend takes the page's pictures
+        // from the source named on _texture (namePanelSource). With OpenGL chosen: this one load and one branch,
+        // then the fetch as always.
+        if (!hifi::qml::panelsOnMetal())
+#endif
         newTextureAvailable = _webSurface->fetchTexture(newTextureAndFence);
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
         // only between a page's build and the main thread taking its answer: has the surface an answer yet
         if (_failedStart && _awaitsStartReport.load() && !_startReportWakeSent.load()) {
-            startAnswered = _panelStartOperator(_webSurface).state != PanelStart::State::Starting;
+            // asked THROUGH the kept member, under the read lock this lambda runs in: no copy of the pointer, no
+            // reference-count write. Null (no root item yet) = no answer yet.
+            startAnswered = _panelSource && _panelStartOperator(*_panelSource).state != PanelStart::State::Starting;
             // a retry with no answer at its limit: the main thread is asked the same way (the clock is read here
             // only while a retry's answer is awaited)
             const uint64_t overdueAtMs = _retryOverdueAtMs.load();
@@ -893,6 +909,20 @@ void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const Q
     _tryingToBuildURL = newSourceURL;
 
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // The surface's pictures are named on the texture now if the surface has its root item (one back from the spare
+    // panels, or one of the VR screen's kept ones), else when the root item is made: the surface says so on the main
+    // thread, after its producer exists (OffscreenSurface::rootItemCreated). The connection carries `this` only and
+    // goes with the surface's other connections when the surface is let go.
+    // buildWebSurface runs ONLY while this renderer holds no surface: its two callers are the constructor (a new
+    // object: _webSurface is null) and the update's `if (!_webSurface)` branch. The naming relies on it: a surface
+    // acquired over a held one would never be named (namePanelSource refuses while the old one's kept copy is there).
+    if (hifi::qml::panelsOnMetal() && _webSurface) {
+        namePanelSource();
+        if (!_panelSource) {
+            _connections.push_back(QObject::connect(_webSurface.data(), &hifi::qml::OffscreenSurface::rootItemCreated, this,
+                                                    [this](QQuickItem*) { namePanelSource(); }));
+        }
+    }
     // a web page's surface: the draw watches for its answer (started or failed) from now on
     if (_failedStart && _contentType == ContentType::HtmlContent) {
         _olderFailedAnswers = 0;
@@ -902,9 +932,48 @@ void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const Q
 #endif
 }
 
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+// Main thread: this renderer's surface, if it has one that can say so, is named on the texture as the producer of its
+// pictures, and kept in _panelSource for startState. Called at two events (the surface was built; its root item was
+// made); the member's own null-ness makes a second call for one surface do nothing. No address is compared.
+void WebEntityRenderer::namePanelSource() {
+    if (_panelSource || !_webSurface) {   // the main thread writes both: read here without the lock
+        return;
+    }
+    std::shared_ptr<SharedSurfaceSource> source = _webSurface->sharedSurfaceSource();
+    if (!source) {
+        return;   // no root item yet
+    }
+    std::shared_ptr<SharedSurfaceSource> kept = source;
+    withWriteLock([&] {
+        _panelSource.swap(kept);
+    });
+    // `kept` now holds what the member had (null): let go here, after the unlock
+    _texture->setSharedSurfaceSource(std::move(source));
+}
+#endif
+
 void WebEntityRenderer::destroyWebSurface() {
     QSharedPointer<OffscreenQmlSurface> webSurface;
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // destroyWebSurface runs on the main thread, always: the update (also through letFailedPanelGo), the one-second
+    // timer of this object, and the destructor (a renderer is deleted through deleteLater). It is the ONLY way this
+    // renderer loses its surface: the surface goes back to the spare panels, or to the VR screen, inside
+    // releaseWebSurface below and nowhere else.
+    // Panels drawn with Metal: the texture stops naming the surface's pictures FIRST, then the kept copy is taken
+    // out in the write-locked step that releases the surface, before the release. A frame in flight that still
+    // holds the texture keeps its own reference to the producer and reads no new picture through the texture.
+    // With OpenGL chosen _panelSource is always null: one load and one branch here, an empty swap below. The copy
+    // swapped out is let go as this function returns: after the unlock, on the main thread.
+    std::shared_ptr<SharedSurfaceSource> panelSource;
+    if (_panelSource) {
+        _texture->setSharedSurfaceSource(nullptr);
+    }
+#endif
     withWriteLock([&] {
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+        panelSource.swap(_panelSource);
+#endif
         webSurface.swap(_webSurface);
         _contentType = ContentType::NoContent;
 

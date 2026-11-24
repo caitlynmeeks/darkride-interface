@@ -242,6 +242,11 @@ void Application::cleanupBeforeQuit() {
     DependencyManager::get<Panels>()->releaseQml();
     DependencyManager::destroy<TabletScriptingInterface>();
     DependencyManager::destroy<ToolbarScriptingInterface>();
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    // the Mac's panels on Vulkan (master plan entry 61): the 2D layer's texture stops naming the surface's pictures
+    // before the surface goes (ui/ApplicationOverlay.h)
+    _applicationOverlay.letUiSurfaceGo();
+#endif
     DependencyManager::destroy<OffscreenUi>();
 
     DependencyManager::destroy<OffscreenQmlSurfaceCache>();

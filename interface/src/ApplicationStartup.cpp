@@ -81,6 +81,9 @@
 #include <RenderableEntityItem.h>
 #include <RenderableTextEntityItem.h>
 #include <RenderableWebEntityItem.h>
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <qml/PanelPictures.h>   // the Mac's panels on Vulkan (master plan entry 61)
+#endif
 #include <StencilMaskPass.h>
 #include "AudioClient.h"
 #include "avatar/AvatarManager.h"
@@ -1677,6 +1680,29 @@ void Application::installOperators() {
     render::entities::WebEntityRenderer::setPanelCouldNotStartOperator([] {
         graphics::vulkanNotices()->notePanelCouldNotStart();
     });
+    // How a Web entity's panel has started, only in a run whose panels are drawn with Metal (Vulkan chosen; set by
+    // main() before the application object): the renderer hands in the producer it keeps, and the answer is the
+    // producer's own (atomics, any thread). With OpenGL chosen the function is never set and a Web entity's renderer
+    // makes none of its failed-start parts.
+    if (hifi::qml::panelsOnMetal()) {
+        render::entities::WebEntityRenderer::setPanelStartOperator([](const SharedSurfaceSource& source) {
+            render::entities::WebEntityRenderer::PanelStart report;
+            int failedWidth = 0;
+            int failedHeight = 0;
+            switch (source.startState(failedWidth, failedHeight)) {
+                case SharedSurfaceSource::Start::Starting:
+                    break;
+                case SharedSurfaceSource::Start::Failed:
+                    report.state = render::entities::WebEntityRenderer::PanelStart::State::Failed;
+                    report.failedAt = QSize(failedWidth, failedHeight);
+                    break;
+                case SharedSurfaceSource::Start::Started:
+                    report.state = render::entities::WebEntityRenderer::PanelStart::State::Started;
+                    break;
+            }
+            return report;
+        });
+    }
 #endif
     render::entities::WebEntityRenderer::setReleaseWebSurfaceOperator([=](QSharedPointer<OffscreenQmlSurface>& webSurface, bool& cachedWebSurface, std::vector<QMetaObject::Connection>& connections) {
         // the VR screen's pieces keep their surfaces, paused, for the next show (ui/VrScreen.h); the Web entity's own
