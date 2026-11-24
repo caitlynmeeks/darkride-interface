@@ -57,6 +57,12 @@ struct Context {
     // VK_EXT_memory_budget is turned on where the device offers it. It changes nothing drawn: it lets readMemory ask
     // how much of each memory heap this process uses.
     bool memoryBudget { false };
+#if defined(__APPLE__)
+    // The Mac: VK_EXT_metal_objects is turned on where the device offers it. A panel's shared surface is taken in as
+    // an image through it (libraries/gpu-vk VKExternalTexture.cpp); nothing else uses it and nothing drawn changes.
+    // (Only Qt 6 builds compile this library on the Mac: no Qt 5 build has the Vulkan backend on.)
+    bool metalObjects { false };
+#endif
     // an extension's calls are asked of the device by name; the loader doesn't export them
     PFN_vkCmdBeginRenderingKHR beginRendering { nullptr };
     PFN_vkCmdEndRenderingKHR endRendering { nullptr };

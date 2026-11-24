@@ -242,7 +242,16 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
             extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
             memoryBudget = true;
         }
+#if defined(__APPLE__)
+        if (strcmp(e.extensionName, "VK_EXT_metal_objects") == 0) {
+            extensions.push_back("VK_EXT_metal_objects");
+            metalObjects = true;
+        }
+#endif
     }
+#if defined(__APPLE__)
+    logLine("shared surfaces (VK_EXT_metal_objects): %s", metalObjects ? "offered, on" : "not offered");
+#endif
     logLine("memory budget (VK_EXT_memory_budget): %s", memoryBudget ? "offered, on" : "not offered");
     // Rendering without render pass objects (Vulkan 1.3's, an extension on 1.2): a target is named when drawing to it
     // begins, which is how the gpu library's batches name theirs.

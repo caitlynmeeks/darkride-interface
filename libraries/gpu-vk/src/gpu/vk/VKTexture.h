@@ -68,6 +68,10 @@ VkFormat evalFormat(const Element& element);
 std::string fileNameOnly(const std::string& source);
 VkImageAspectFlags evalAspect(VkFormat format);
 
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+struct PanelState;   // what a panel's object keeps (VKExternalTexture.cpp; the Mac with Qt 6)
+#endif
+
 class VKTexture : public GPUObject {
 public:
     // null when the texture's format or shape isn't covered yet (the reason is logged once per format)
@@ -100,6 +104,53 @@ public:
     // FAIL line, once, before the first stored texture is made (sync calls it)
     static void fileNameCheck();
     ~VKTexture() override;
+
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    // A PANEL'S PICTURES (the Mac with Qt 6; VKExternalTexture.cpp has the rules). A texture of another context's
+    // pictures (TextureUsageType::EXTERNAL) never goes through sync: the draw's bind asks bindPanel EVERY time.
+    // bindPanel: the object to read (it holds a whole picture of the source the texture names at this moment), or
+    // null: the see-through stand-in is drawn. `made` is the texture's object when it has one; a first bind makes it.
+    static VKTexture* bindPanel(const vkutil::Context& context, const Texture& texture, VKTexture* made);
+    // VKBackend::beginFrame, before any draw: holds whose frames are finished go back, and each panel bound lately
+    // gets its newest picture copied in (recorded into commands). Waits for nothing.
+    static void pollPanels(const vkutil::Context& context, VkCommandBuffer commands, bool newFrame);
+    // the 3D view's thread, once, last in its shutdown after the last frame was noted finished
+    static void endPanels(const vkutil::Context& context);
+    // since the start (the 3D view's thread reads them). Expected to stand still: noRoom, looksSkipped, sourceBusy,
+    // importsFailed, ownImagesNotMade, deathsFoundBusy; one log line names them when they move. takesBusy and
+    // giveBacksBusy move now and then in a healthy run (two threads trying one lock at the display's rate).
+    struct PanelCounts {
+        uint32_t panels { 0 };               // states alive now
+        uint64_t pictures { 0 };             // taken from a source
+        uint64_t copies { 0 };               // recorded into an own image
+        uint64_t givenBack { 0 };
+        uint64_t takesBusy { 0 };
+        uint64_t giveBacksBusy { 0 };
+        uint64_t noRoom { 0 };
+        uint64_t looksSkipped { 0 };
+        uint64_t sourceBusy { 0 };
+        uint64_t sourcesNamed { 0 };         // a texture's source seen changed (or first seen)
+        uint64_t imports { 0 };
+        uint64_t importsRetired { 0 };
+        uint64_t importsFailed { 0 };
+        uint64_t ownImages { 0 };
+        uint64_t ownImagesNotMade { 0 };
+        uint64_t bindsWithoutPicture { 0 };  // binds that drew the stand-in
+        // for the timing rows; each written only where its event happens (no clock is read in a frame that takes
+        // in no surface and makes no own image)
+        uint64_t picturesLeftForLater { 0 }; // looks that ended with the frame's copies used up (PANEL_COPIES_A_FRAME)
+        uint64_t framesWithTwoCopies { 0 };  // frames that recorded two copies or more
+        uint32_t mostCopiesInAFrame { 0 };
+        uint64_t importNsSum { 0 };          // taking a surface in as an image: the time of the making, and the longest
+        uint64_t importNsMax { 0 };
+        uint64_t ownImageNsSum { 0 };        // making an own image: the same
+        uint64_t ownImageNsMax { 0 };
+        uint64_t mostFramesAHoldWasOut { 0 };
+        uint64_t deathsFoundBusy { 0 };      // an object's death that found the list's lock held and waited for it
+    };
+    static const PanelCounts& panelCounts();
+    PanelState* panel { nullptr };           // a panel's object only
+#endif
 
     // the view of one layer (an array's slice, a cube's face), as a framebuffer attachment names it. NULL when there
     // is no such layer or the view could not be made (counted, asked again at the next use): a pass given a null view
@@ -174,6 +225,13 @@ public:
 private:
     explicit VKTexture(const vkutil::Context& context) : context(context) {}
     static VKTexture* syncStored(const vkutil::Context& context, const Texture& texture);
+    // the image and its views go to the trash (a frame in flight may still read them) and the object has no image
+    void dropImage();
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    bool ensurePanelImage(uint32_t width, uint32_t height);
+    bool recordPanelCopy(VkCommandBuffer commands, void* ioSurface);
+    void panelObjectDied();
+#endif
     std::vector<VkImageView> _layerViews;
     VkImageView _sampleViews[VK_IMAGE_VIEW_TYPE_CUBE_ARRAY + 1] {};
 };

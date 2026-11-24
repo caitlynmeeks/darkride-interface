@@ -706,6 +706,17 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
             info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             const TexturePointer& texture = binding.binding < MAX_TEXTURE_SLOTS ? _resource.textures[binding.binding] : TexturePointer();
             VKTexture* image = texture ? Backend::getGPUObject<VKTexture>(*texture) : nullptr;
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+            // a panel's texture with no picture of the source it names at this moment: the SEE-THROUGH stand-in
+            bool panelWithoutPicture = false;
+            if (texture && texture->getUsageType() == TextureUsageType::EXTERNAL) {
+                // A panel (the Mac with Qt 6): asked at EVERY bind, never kept from an earlier one. Null = no whole
+                // picture yet, or the texture's source was cleared or changed since the picture was taken
+                // (VKExternalTexture.cpp): nothing of the object is read then.
+                image = VKTexture::bindPanel(*_context, *texture, image);
+                panelWithoutPicture = !image;
+            } else
+#endif
             if (texture && texture->getUsageType() != TextureUsageType::RENDERBUFFER
                 && (!image || image->wantsSync(frameNumber()))) {
                 // A texture with stored texels (a file's): made and filled the first time a draw reads it. Asked
@@ -760,6 +771,11 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                 // (a texture with no stored texels that nothing has drawn into yet reads as zeros; so does one that
                 // was to be given zeros and has no image: refused, or waiting for a later frame)
                 const VKTexture* const object = image ? image : (texture ? Backend::getGPUObject<VKTexture>(*texture) : nullptr);
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+                if (panelWithoutPicture) {
+                    info.imageView = standInView(binding, true);   // 0, 0, 0, 0: nothing of the panel is seen
+                } else
+#endif
                 info.imageView = standInView(binding, object && object->readsZeros
                                              && (object->layout == VK_IMAGE_LAYOUT_UNDEFINED || unwrittenLayer));
                 info.sampler = samplerFor(Sampler::Desc(), binding.depth);
@@ -781,6 +797,11 @@ bool VKBackend::bindDescriptorSets(const ProgramLayout& layout) {
                         }
                     }
                 }
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+                if (panelWithoutPicture) {
+                    // (a panel before its picture is not a texture "with no image" for the report's name list)
+                } else
+#endif
                 if (texture && !image && _noImageSeen.insert(texture.get()).second) {
                     static const char* const USAGES[] { "a target", "a file's or made in memory", "the same, strict", "another context's picture" };
                     const int usage = (int)texture->getUsageType();
