@@ -56,6 +56,10 @@ public:
     // give it back at the next frame's start. A surface of an older size is let go on a system queue, never here.
     bool giveBack(uint32_t hold) override;
 
+    // ---- any thread: how the panel has started (SharedSurfaceSource's third call). Atomic reads only ----
+
+    Start startState(int& failedWidth, int& failedHeight) const override;
+
     // ---- the main thread: loads and one store, no lock ----
 
     bool canStartFrame() const;
@@ -79,6 +83,10 @@ public:
     void publish(int index);
     void dropUnfetched();
     void frameEnded();
+    // The panel's start, told by its render handler. Failed: at the panel's own size then (its units, not pixels);
+    // a later success at another size answers Started again. Started: at the first whole picture.
+    void setStartFailed(const QSize& size);
+    void setStarted();
 
     // ---- any thread: counts since the start, every pool together ----
 

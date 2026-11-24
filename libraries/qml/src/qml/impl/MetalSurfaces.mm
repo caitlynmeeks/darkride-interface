@@ -8,6 +8,10 @@
 //  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
 //
 
+#if !__has_feature(objc_arc)
+#error "MetalSurfaces.mm is compiled with -fobjc-arc (libraries/qml/CMakeLists.txt): its Metal objects are let go by scope"
+#endif
+
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
 #import <dispatch/dispatch.h>
@@ -33,6 +37,7 @@ namespace {
 std::atomic<uint64_t> madeEver { 0 };
 std::atomic<uint64_t> releasedEver { 0 };
 std::atomic<int> nextSerial { 1 };
+std::atomic<uint64_t> releasesNotQueued { 0 };
 
 // Metal has no call that answers a device's largest texture side. Apple's feature tables give 16384 for every Mac
 // graphics family Metal runs on (from memory of the tables; not re-read for this file). The panel cap in
@@ -119,6 +124,12 @@ void releaseElsewhere(SharedSurface&& surface) {
         }
         delete moved;
     });
+    if (!block) {
+        // no block could be made (out of memory): the surface is kept, never released on this thread and never
+        // handed to the queue as nothing. Counted; said once at quit by the handler's own line.
+        releasesNotQueued.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), block);
 }
 
@@ -127,6 +138,12 @@ void releaseElsewhere(SharedSurface&& surface) {
 struct MetalSurfacePool::Impl {
     Mailbox mailbox;
     const int serial { nextSerial.fetch_add(1) };
+    // The start state. ORDER: the writer (the panel's render thread, the only one) stores the size FIRST (relaxed)
+    // and the state LAST (release); a reader loads the state FIRST (acquire) and the size after it. So a reader that
+    // sees Failed sees a size stored before that Failed. The two sides are ONE atomic word (width in the high half,
+    // height in the low), so a reader never gets one failure's width with another's height.
+    std::atomic<uint64_t> failedSize { 0 };
+    std::atomic<int> start { (int)SharedSurfaceSource::Start::Starting };
 };
 
 MetalSurfacePool::MetalSurfacePool() : _impl(new Impl) {}
@@ -166,6 +183,25 @@ bool MetalSurfacePool::giveBack(uint32_t hold) {
             break;
     }
     return true;
+}
+
+SharedSurfaceSource::Start MetalSurfacePool::startState(int& failedWidth, int& failedHeight) const {
+    const Start state = (Start)_impl->start.load(std::memory_order_acquire);
+    if (state == Start::Failed) {
+        const uint64_t size = _impl->failedSize.load(std::memory_order_relaxed);
+        failedWidth = (int)(size >> 32);
+        failedHeight = (int)(size & 0xffffffffu);
+    }
+    return state;
+}
+
+void MetalSurfacePool::setStartFailed(const QSize& size) {
+    _impl->failedSize.store(((uint64_t)(uint32_t)size.width() << 32) | (uint32_t)size.height(), std::memory_order_relaxed);
+    _impl->start.store((int)Start::Failed, std::memory_order_release);
+}
+
+void MetalSurfacePool::setStarted() {
+    _impl->start.store((int)Start::Started, std::memory_order_release);
 }
 
 bool MetalSurfacePool::canStartFrame() const {
@@ -258,6 +294,11 @@ bool MetalSurfacePool::remake(void* devicePointer, void* queuePointer, const QSi
 
     Three dropped;
     _impl->mailbox.remake(std::move(made), dropped);
+    if (_impl->mailbox.closed()) {
+        // the panel was closed meanwhile: the mailbox took nothing in, and `dropped` holds the new three
+        why = "the panel has closed";
+        return false;
+    }
     return true;   // `dropped` (the size before, but for what the 3D view holds) is released here, on the panel's thread
 }
 
