@@ -577,11 +577,18 @@ void ProceduralBuiltTextTests::anOwnTextIsMadeAheadWhenAsked() {
         material.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
         material.enable();
         QVERIFY(!material.pipelineAhead(FORWARD_KEY));          // not asked for own texts: none, as before
+        // the app's "shaders show plain" count moves at a plain program's FIRST DRAW, never at its making ahead
+        // (the Alt-camera's pointer is asked ahead at every start and may never be shown)
+        const uint32_t countedAtStart = gpu::ownTextProgramsDrawnPlain().load();
         const gpu::PipelinePointer ahead = material.pipelineAhead(FORWARD_KEY, true);
         QVERIFY(ahead);
         QVERIFY(ahead->getProgram());
         QCOMPARE(material.pipelineAhead(FORWARD_KEY, true), ahead);     // asked again: the same object
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedAtStart);        // made ahead, not drawn: not counted
         QCOMPARE(material.drawnWith(FORWARD_KEY), ahead);               // the draw sets the one made ahead
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedAtStart + 1);    // its first draw: counted
+        QCOMPARE(material.drawnWith(FORWARD_KEY), ahead);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedAtStart + 1);    // drawn again: not again
         const gpu::PipelinePointer translucent = material.pipelineAhead(TRANSPARENT_KEY, true);
         QVERIFY(translucent);
         QVERIFY(translucent != ahead);
@@ -591,16 +598,27 @@ void ProceduralBuiltTextTests::anOwnTextIsMadeAheadWhenAsked() {
 
         // ANOTHER material with another text, a version of its own and a uniform of its own: the same program and
         // Pipeline object (one pipeline for the backend to build, however many such materials), whether it asks
-        // ahead or just draws; nothing of either material is in the program; each program given is counted for
-        // the app's "shaders show plain" notice
+        // ahead or just draws; nothing of either material is in the program; each program is counted for the
+        // app's "shaders show plain" notice once it is drawn (the one only asked ahead is not, until its draw)
         const uint32_t countedBefore = gpu::ownTextProgramsDrawnPlain().load();
         TestProcedural other;
         other.setText("vec3 getProceduralColor() { return vec3(0.0, 1.0, 0.0); }\n", 2);
         other.setUniformNames({ "speed" });
         other.enable();
         QCOMPARE(other.drawnWith(FORWARD_KEY), ahead);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 1);
         QCOMPARE(other.pipelineAhead(TRANSPARENT_KEY, true), translucent);
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 1);
+        QCOMPARE(other.drawnWith(TRANSPARENT_KEY), translucent);
         QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 2);
+        // a pipeline made ahead and let go by a change of the text before any draw was never on screen: not counted
+        other.setText("vec3 getProceduralColor() { return vec3(0.0, 0.0, 1.0); }\n", 2);
+        QVERIFY(other.pipelineAhead(FORWARD_KEY, true));
+        other.setText("vec3 getProceduralColor() { return vec3(0.0, 1.0, 1.0); }\n", 2);
+        QVERIFY(other.pipelineAhead(TRANSPARENT_KEY, true));
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 2);
+        QCOMPARE(other.drawnWith(FORWARD_KEY), ahead);          // made at this draw (the changed text's): counted
+        QCOMPARE(gpu::ownTextProgramsDrawnPlain().load(), countedBefore + 3);
         for (const auto& shader : ahead->getProgram()->getShaders()) {
             QVERIFY(shader);
             QVERIFY(shader->getSource().replacements.empty());
@@ -615,6 +633,36 @@ void ProceduralBuiltTextTests::anOwnTextIsMadeAheadWhenAsked() {
         TestProcedural noText;
         noText.enable();
         QVERIFY(!noText.pipelineAhead(FORWARD_KEY, true));
+    }
+    // The plain pair outlives the last material that drew it (held for the launch): the next such material gets the
+    // very same program and Pipeline, so nothing is compiled again in view. A built text's pair is NOT held: it
+    // goes with its last material.
+    {
+        std::weak_ptr<gpu::Pipeline> plainSeen;
+        std::weak_ptr<gpu::Shader> plainProgramSeen;
+        std::weak_ptr<gpu::Pipeline> builtSeen;
+        {
+            TestProcedural first;
+            first.setText(QByteArray::fromStdString(OTHER_TEXT), LIGHTLING_VERSION);
+            first.enable();
+            const gpu::PipelinePointer plain = first.pipelineAhead(FORWARD_KEY, true);
+            QVERIFY(plain);
+            plainSeen = plain;
+            plainProgramSeen = plain->getProgram();
+            TestProcedural built;
+            built.setText(repoFile(BODY_FILE), LIGHTLING_VERSION);
+            built.enable();
+            builtSeen = built.pipelineAhead(FORWARD_KEY);
+            QVERIFY(!builtSeen.expired());
+        }
+        QVERIFY(!plainSeen.expired());
+        QVERIFY(!plainProgramSeen.expired());
+        QVERIFY(builtSeen.expired());
+        TestProcedural later;
+        later.setText("vec3 getProceduralColor() { return vec3(1.0, 1.0, 0.0); }\n", 2);
+        later.enable();
+        QCOMPARE(later.drawnWith(FORWARD_KEY), plainSeen.lock());
+        QCOMPARE(later.drawnWith(FORWARD_KEY)->getProgram(), plainProgramSeen.lock());
     }
     // one of the app's built texts: the same answer with or without the word
     {

@@ -247,6 +247,9 @@ private:
     void startClock();
     // keys whose pipeline pipelineAhead made and no draw has used yet (a few at most; emptied with the programs)
     std::vector<ProceduralProgramKey> _madeAheadNotDrawn;
+    // of those, the keys given the plain template in place of the material's own text: counted for the app's
+    // "shaders show plain" notice at their first draw, not at their making
+    std::vector<ProceduralProgramKey> _plainMadeAheadNotDrawn;
     bool _pipelinesStale{ true };
     std::atomic<uint32_t> _shaderChangeCount{ 0 };
 

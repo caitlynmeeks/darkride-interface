@@ -335,13 +335,25 @@ bool sameStateValues(const gpu::State::Data& a, const gpu::State::Data& b) {
 struct SharedKept {
     std::weak_ptr<gpu::Shader> program;
     std::vector<std::weak_ptr<gpu::Pipeline>> pipelines;
+    // The PLAIN pairs only (the template that stands in for a material's own text where text can't be built): the
+    // program and its first few pipelines are held for the rest of the launch, so the pair outlives the last
+    // material that drew it. Without this, a world with one such material at a time (a builder editing a shader
+    // live, or the Alt-camera's pointer with no other shader material about) let the pair go and had it compiled
+    // again in view at the next one. At most nine programs (three vertex templates by three fragment templates)
+    // and KEPT_PIPELINES_A_PAIR pipelines each; a built text's pair is never held here.
+    gpu::ShaderPointer keptProgram;
+    std::vector<gpu::PipelinePointer> keptPipelines;
 };
+const size_t KEPT_PIPELINES_A_PAIR = 4;   // state values in use for one pair: one or two (a sky's differ)
 struct SharedTable {
     std::mutex mutex;
     std::map<std::pair<uint32_t, uint32_t>, SharedKept> table;
 };
+// Never destroyed: the table holds graphics objects for the launch (the plain pairs), and a graphics object let go
+// among the process's last destructors would reach into a backend that may be gone by then. The backend releases its
+// own device objects when it shuts down; the process's end takes the rest.
 SharedTable& sharedTable() {
-    static SharedTable shared;
+    static SharedTable& shared = *new SharedTable;
     return shared;
 }
 
@@ -363,7 +375,7 @@ gpu::PipelinePointer sharedPipelineIfMade(uint32_t vertexSourceId, uint32_t frag
 
 gpu::PipelinePointer sharedBuiltPipeline(uint32_t vertexSourceId, uint32_t builtFragmentId,
                                          const gpu::Shader::Source& vertexSource, const gpu::Shader::Source& fragmentSource,
-                                         const gpu::StatePointer& state) {
+                                         const gpu::StatePointer& state, bool keptForTheLaunch) {
     SharedTable& shared = sharedTable();
     auto& table = shared.table;
     std::lock_guard<std::mutex> lock(shared.mutex);
@@ -373,6 +385,10 @@ gpu::PipelinePointer sharedBuiltPipeline(uint32_t vertexSourceId, uint32_t built
         program = gpu::Shader::createProgram(gpu::Shader::createVertex(vertexSource), gpu::Shader::createPixel(fragmentSource));
         kept.program = program;
         kept.pipelines.clear();   // a pipeline holds its program: with the program gone, so are they all
+        kept.keptPipelines.clear();
+        if (keptForTheLaunch) {
+            kept.keptProgram = program;
+        }
         // entries whose program has gone are dropped whenever one is made, so the table never outgrows the programs
         // alive plus the one made now (a std::map: erasing others leaves `kept` valid)
         for (auto entry = table.begin(); entry != table.end();) {
@@ -394,6 +410,9 @@ gpu::PipelinePointer sharedBuiltPipeline(uint32_t vertexSourceId, uint32_t built
     if (!pipeline) {
         pipeline = gpu::Pipeline::create(program, std::make_shared<gpu::State>(state->getValues()));
         kept.pipelines.push_back(pipeline);
+        if (keptForTheLaunch && kept.keptPipelines.size() < KEPT_PIPELINES_A_PAIR) {
+            kept.keptPipelines.push_back(pipeline);
+        }
     }
     return pipeline;
 }
@@ -483,6 +502,7 @@ void Procedural::dropPipelinesIfStale() {
     if (_pipelinesStale) {
         _proceduralPipelines.clear();
         _madeAheadNotDrawn.clear();
+        _plainMadeAheadNotDrawn.clear();
         _builtTextLookedUp = false;
         _pipelinesStale = false;
     }
@@ -661,9 +681,9 @@ gpu::PipelinePointer Procedural::makePipeline(const ProceduralProgramKey& key, b
         // stands in for any other text where text can't be built. Where text is built (OpenGL) the program is this
         // material's own, as before.
         if (builtPicked) {
-            madePipeline = sharedBuiltPipeline(vertexSourceId, builtFragmentId, vertexSource, fragmentSource, state);
+            madePipeline = sharedBuiltPipeline(vertexSourceId, builtFragmentId, vertexSource, fragmentSource, state, false);
         } else if (plainForOwnText) {
-            madePipeline = sharedBuiltPipeline(vertexSourceId, fragmentTemplateId, vertexSource, fragmentSource, state);
+            madePipeline = sharedBuiltPipeline(vertexSourceId, fragmentTemplateId, vertexSource, fragmentSource, state, true);
         } else {
             gpu::ShaderPointer vertexShader = gpu::Shader::createVertex(vertexSource);
             gpu::ShaderPointer fragmentShader = gpu::Shader::createPixel(fragmentSource);
@@ -671,9 +691,15 @@ gpu::PipelinePointer Procedural::makePipeline(const ProceduralProgramKey& key, b
         }
     }
     if (plainForOwnText) {
-        // what the app's "shaders show plain" notice and the view's end line count (gpu::vk::textShaderCounts):
-        // once a program a material is given, as the backend counted each such shader it was handed before
-        gpu::ownTextProgramsDrawnPlain().fetch_add(1, std::memory_order_relaxed);
+        // What the app's "shaders show plain" notice and the view's end line count (gpu::vk::textShaderCounts):
+        // once for each program of a material that is DRAWN plain, at that first draw, never where it is only made
+        // ahead: a pipeline asked ahead for something not on screen (the Alt-camera's pointer, asked at every
+        // start) shows nobody a plain shader, and must not raise the notice.
+        if (ahead) {
+            _plainMadeAheadNotDrawn.push_back(key);
+        } else {
+            gpu::ownTextProgramsDrawnPlain().fetch_add(1, std::memory_order_relaxed);
+        }
     }
     _proceduralPipelines[key] = madePipeline;
 
@@ -761,6 +787,12 @@ void Procedural::prepare(gpu::Batch& batch,
         const auto ahead = std::find(_madeAheadNotDrawn.begin(), _madeAheadNotDrawn.end(), key);
         if (ahead != _madeAheadNotDrawn.end()) {
             _madeAheadNotDrawn.erase(ahead);
+            const auto plain = std::find(_plainMadeAheadNotDrawn.begin(), _plainMadeAheadNotDrawn.end(), key);
+            if (plain != _plainMadeAheadNotDrawn.end()) {
+                // the plain template standing in for this material's own text is on screen from this draw on
+                _plainMadeAheadNotDrawn.erase(plain);
+                gpu::ownTextProgramsDrawnPlain().fetch_add(1, std::memory_order_relaxed);
+            }
             startClock();
             recompiledShader = true;
             static std::atomic<uint32_t> said { 0 };

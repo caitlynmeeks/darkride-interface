@@ -59,7 +59,8 @@ struct ViewLoss {
 };
 
 // How many shader material programs were given the app's plain template in place of the material's own text, on a
-// backend that can't build text (counted where such a program is given to a material, libraries/procedural; read
+// backend that can't build text (counted at such a program's FIRST DRAW by a material, libraries/procedural: one
+// only made ahead of a draw is not counted until it is drawn; read
 // with the backend's own count for the app's "shaders show plain" notice). The run's count: it never falls. Any
 // thread.
 std::atomic<uint32_t>& ownTextProgramsDrawnPlain();
