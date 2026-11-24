@@ -530,6 +530,9 @@ std::shared_ptr<SharedSurfaceSource> SharedObject::sharedSurfaceSource() const {
     if (!panelsOnMetal()) {
         return nullptr;
     }
+    if (!qApp) {
+        return nullptr;   // the application object is gone (the app's last steps): no thread to compare, no warning
+    }
     if (QThread::currentThread() != qApp->thread()) {
         qCWarning(qmlLogging) << "A panel's shared pictures were asked for off the main thread; not given";
         return nullptr;
