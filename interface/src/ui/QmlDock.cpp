@@ -102,13 +102,20 @@ public:
             label->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
             label->setWordWrap(true);
         }
+        // the words keep to a column of TEXT_MAX_WIDTH at most, centred in the dock (mary: the line on two lines,
+        // not one thin strip across a wide dock); its width is set as the card's changes (resizeEvent)
+        _column = new QWidget(this);
+        auto words = new QVBoxLayout(_column);
+        words->setContentsMargins(0, 0, 0, 0);
+        words->setSpacing(6);
+        words->addWidget(_title);
+        words->addWidget(_line);
         auto layout = new QVBoxLayout(this);
-        layout->setContentsMargins(24, 24, 24, 24);
-        layout->setSpacing(6);
+        layout->setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN);
         layout->addStretch(1);
-        layout->addWidget(_title);
-        layout->addWidget(_line);
+        layout->addWidget(_column, 0, Qt::AlignHCenter);
         layout->addStretch(1);
+        fitColumn();
         updateLook();
         if (auto theme = DependencyManager::get<PanelTheme>()) {
             connect(theme.data(), &PanelTheme::changed, this, &CouldNotStartCard::updateLook);
@@ -116,6 +123,11 @@ public:
     }
 
 protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QWidget::resizeEvent(event);
+        fitColumn();
+    }
+
     // Once the card has stood 2 s on screen, the app's notices are told (they say the corner's line once a session,
     // for a dock and a world's panel together). A card hidden again within the 2 s tells nothing until it next shows.
     void showEvent(QShowEvent* event) override {
@@ -135,6 +147,12 @@ protected:
 
 private:
     static const int STOOD_MS = 2000;
+    static const int MARGIN = 24;
+    static const int TEXT_MAX_WIDTH = 300;
+
+    void fitColumn() {
+        _column->setFixedWidth(qBound(1, width() - 2 * MARGIN, TEXT_MAX_WIDTH));
+    }
 
     void updateLook() {
         // by its own name, so Build mode's sheet on the main window and the skin's don't colour it otherwise
@@ -148,6 +166,7 @@ private:
 
     QLabel* _title { nullptr };
     QLabel* _line { nullptr };
+    QWidget* _column { nullptr };
     bool _told { false };
     bool _waiting { false };
 };
