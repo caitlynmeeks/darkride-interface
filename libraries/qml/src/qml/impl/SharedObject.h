@@ -16,6 +16,13 @@
 
 #include "TextureCache.h"
 
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// the Mac's panels when the 3D view is drawn with Vulkan (master plan entry 61; ../PanelPictures.h)
+#include <atomic>
+#include <memory>
+class SharedSurfaceSource;   // libraries/shared, shared/SharedSurfaceSource.h
+#endif
+
 class QWindow;
 class QTimer;
 class QQuickWindow;
@@ -36,11 +43,17 @@ namespace impl {
 
 class RenderControl;
 class RenderEventHandler;
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+class MetalRenderHandler;
+#endif
 
 class SharedObject : public QObject {
     Q_OBJECT
 
     friend class RenderEventHandler;
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    friend class MetalRenderHandler;   // the render thread's handler when panels are drawn with Metal (MetalSurfaces.mm)
+#endif
 
 public:
     static void setSharedContext(QOpenGLContext* context);
@@ -69,6 +82,12 @@ public:
     bool isPaused() const;
     bool fetchTexture(TextureAndFence& textureAndFence);
     void addToDeletionList(QObject* object);
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // The producer of this panel's shared pictures, for the 3D side to name on the panel's texture; null when the
+    // panels are drawn with OpenGL (every run but a Vulkan one) and before the panel's render thread exists. Not
+    // virtual. Asked when a panel's surface is made or changed, never per frame.
+    std::shared_ptr<SharedSurfaceSource> sharedSurfaceSource() const;
+#endif
 
 private:
     bool event(QEvent* e) override;
@@ -131,6 +150,14 @@ private:
     bool _syncRequested { false };
     bool _quit { false };
     bool _paused { false };
+
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // THE LAST MEMBER, so that no other member's place moves. The render thread's handler when this run's panels
+    // are drawn with Metal (panelsOnMetal()); null in every other run, where _renderObject above is the handler as
+    // always and this is never read. Written once on the main thread before the render thread starts, and set back
+    // to null there when the handler is handed to its thread for deletion.
+    std::atomic<MetalRenderHandler*> _metalRenderObject { nullptr };
+#endif
 };
 
 }  // namespace impl
