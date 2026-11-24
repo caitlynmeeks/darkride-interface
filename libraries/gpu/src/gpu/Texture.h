@@ -26,6 +26,14 @@
 #include "Resource.h"
 #include "Metric.h"
 
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// a panel's shared pictures (the last members of gpu::Texture, below). Qt's version is known here: <QMetaType> above
+#include <shared/SharedSurfaceSource.h>
+#define GPU_TEXTURE_SHARED_SURFACE_SOURCE 1
+#else
+#define GPU_TEXTURE_SHARED_SURFACE_SOURCE 0
+#endif
+
 const int ABSOLUTE_MAX_TEXTURE_NUM_PIXELS = 8192 * 8192;
 
 namespace ktx {
@@ -681,6 +689,28 @@ protected:
 
     friend class Serializer;
     friend class Deserializer;
+
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    // A PANEL'S SHARED PICTURES (the Mac with Qt 6; master plan entry 61). An external texture whose pictures are
+    // not OpenGL textures handed over one by one (setExternalTexture above) but surfaces a producer shares with the
+    // backend: the texture only NAMES the producer, and the backend takes the pictures from it itself. Null in every
+    // texture but a panel's when the 3D view is drawn with Vulkan; the OpenGL backends never read it.
+    //
+    // THE LAST TWO MEMBERS of the class, so that no other member's place moves; elsewhere the class is unchanged.
+public:
+    // The drawer, when a panel's surface is made, changed or let go (null): never per frame. Takes the external
+    // lock for the swap and the stamp's step; the pointer held before is let go AFTER the lock, on this thread.
+    void setSharedSurfaceSource(std::shared_ptr<SharedSurfaceSource> source);
+    // The backend, per bound panel per frame: one atomic load. It moved = the source was named anew since.
+    uint32_t getSharedSurfaceSourceStamp() const { return _sharedSurfaceSourceStamp.load(std::memory_order_acquire); }
+    // The backend, only when the stamp moved: a TRY of the external lock, never a wait. true: `source` and `stamp`
+    // are the pair of this moment (source may be null). false: the lock was busy and neither was touched; the
+    // caller keeps the source it had for this frame and asks again at the next.
+    bool tryGetSharedSurfaceSource(std::shared_ptr<SharedSurfaceSource>& source, uint32_t& stamp) const;
+protected:
+    std::shared_ptr<SharedSurfaceSource> _sharedSurfaceSource;
+    std::atomic<uint32_t> _sharedSurfaceSourceStamp { 0 };
+#endif
 };
 
 typedef std::shared_ptr<Texture> TexturePointer;
