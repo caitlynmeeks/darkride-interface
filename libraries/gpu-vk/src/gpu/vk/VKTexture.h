@@ -152,7 +152,6 @@ public:
         uint64_t endMisses { 0 };            // endPanels found the list's lock held: nothing was given back (0 or 1)
     };
     static const PanelCounts& panelCounts();
-    PanelState* panel { nullptr };           // a panel's object only
 #endif
 
     // the view of one layer (an array's slice, a cube's face), as a framebuffer attachment names it. NULL when there
@@ -237,6 +236,12 @@ private:
 #endif
     std::vector<VkImageView> _layerViews;
     VkImageView _sampleViews[VK_IMAGE_VIEW_TYPE_CUBE_ARRAY + 1] {};
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+public:
+    // A panel's object only. THE LAST MEMBER, on purpose (performance's row A7): every member above keeps the offset
+    // it has without panels, so a texture's bind reads the same cache lines as before on the Mac too.
+    PanelState* panel { nullptr };
+#endif
 };
 
 } }
