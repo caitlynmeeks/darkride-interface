@@ -47,6 +47,7 @@
 #include "MaterialNetworkingLogging.h"
 #include "NetworkingConstants.h"
 #include "TextureIndex.h"
+#include "TextureKeys.h"
 #include <Trace.h>
 #include <StatTracker.h>
 #include <ResourceSizeLimit.h>
@@ -610,10 +611,11 @@ void NetworkTexture::makeRequest() {
                 emit loading();
                 auto self = _self;
                 auto url = _url;
+                auto activeUrl = _activeUrl;
                 auto hash = remembered.hash;
                 auto keyValueBytes = remembered.keyValueBytes;
                 DependencyManager::get<StatTracker>()->incrementStat("PendingProcessing");
-                QtConcurrent::run(QThreadPool::globalInstance(), [self, url, ktxFile, hash, keyValueBytes] {
+                QtConcurrent::run(QThreadPool::globalInstance(), [self, url, activeUrl, ktxFile, hash, keyValueBytes] {
                     PROFILE_RANGE_EX(resource_parse_image, "NetworkTexture - From the texture index", 0xffff0000, 0, { { "url", url.toString() } });
                     DependencyManager::get<StatTracker>()->decrementStat("PendingProcessing");
                     CounterStat counter("Processing");
@@ -621,9 +623,27 @@ void NetworkTexture::makeRequest() {
                     if (!resource) {
                         return;
                     }
+                    // the cached file is this address's only when the key the index remembered is the key the rule
+                    // gives for this address and the source name the file carries (TextureKeys.h); an entry that
+                    // is not (written by an earlier version, or changed) is forgotten and the texture is fetched
+                    auto storage = std::make_shared<storage::FileStorage>(ktxFile->getFilepath().c_str());
+                    auto cached = ktx::KTX::create(storage);
+                    if (cached) {
+                        QByteArray carriedName;
+                        auto found = std::find_if(cached->_keyValues.begin(), cached->_keyValues.end(), [](const ktx::KeyValue& val) -> bool {
+                            return val._key.compare(gpu::SOURCE_HASH_KEY) == 0;
+                        });
+                        if (found != cached->_keyValues.end() && found->_value.size() == gpu::SOURCE_HASH_BYTES) {
+                            carriedName = QByteArray(reinterpret_cast<const char*>(found->_value.data()), gpu::SOURCE_HASH_BYTES);
+                        }
+                        const std::string expected = texturekeys::forFetchedKtx(activeUrl, carriedName);
+                        if (expected != hash) {
+                            cached.reset();
+                        }
+                    }
                     auto textureCache = DependencyManager::get<TextureCache>();
-                    gpu::TexturePointer texture = textureCache->getTextureByHash(hash);
-                    if (!texture) {
+                    gpu::TexturePointer texture = cached ? textureCache->getTextureByHash(hash) : gpu::TexturePointer();
+                    if (cached && !texture) {
                         texture = gpu::Texture::unserialize(ktxFile);
                         if (texture) {
                             texture = textureCache->cacheTextureByHash(hash, texture);
@@ -636,8 +656,6 @@ void NetworkTexture::makeRequest() {
                     // header with the original's key-value size (the cache adds key-values; the images are the same)
                     ktx::KTXDescriptor* descriptor = nullptr;
                     if (texture) {
-                        auto storage = std::make_shared<storage::FileStorage>(ktxFile->getFilepath().c_str());
-                        auto cached = ktx::KTX::create(storage);
                         if (cached) {
                             ktx::Header header = cached->getHeader();
                             header.bytesOfKeyValueData = keyValueBytes;
@@ -735,14 +753,12 @@ void NetworkTexture::makeLocalRequest() {
             return val._key.compare(gpu::SOURCE_HASH_KEY) == 0;
         });
 
-        if (found == ktxDescriptor->keyValues.end() || found->_value.size() != gpu::SOURCE_HASH_BYTES) {
-            hash = _activeUrl.toString().toLocal8Bit().toHex().toStdString();
-        } else {
-            // at this point the source hash is in binary 16-byte form
-            // and we need it in a hexadecimal string
-            auto binaryHash = QByteArray(reinterpret_cast<const char*>(found->_value.data()), gpu::SOURCE_HASH_BYTES);
-            hash = binaryHash.toHex().toStdString();
+        // the tables' key: this address and the source name the file carries, if it carries one (TextureKeys.h)
+        QByteArray carriedName;
+        if (found != ktxDescriptor->keyValues.end() && found->_value.size() == gpu::SOURCE_HASH_BYTES) {
+            carriedName = QByteArray(reinterpret_cast<const char*>(found->_value.data()), gpu::SOURCE_HASH_BYTES);
         }
+        hash = texturekeys::forFetchedKtx(_activeUrl, carriedName);
 
         auto textureCache = DependencyManager::get<TextureCache>();
         texture = textureCache->getTextureByHash(hash);
@@ -1115,10 +1131,9 @@ void NetworkTexture::handleFinishedInitialLoad() {
             NetworkTexture::handBackImage(static_cast<NetworkTexture*>(resource.data()), nullptr, 0, 0);
             return;
         } else {
-            // at this point the source hash is in binary 16-byte form
-            // and we need it in a hexadecimal string
-            auto binaryHash = QByteArray(reinterpret_cast<char*>(found->_value.data()), gpu::SOURCE_HASH_BYTES);
-            hash = filename = binaryHash.toHex().toStdString();
+            // the tables' key: the address this file was fetched from and the source name it carries (TextureKeys.h)
+            const QByteArray carriedName(reinterpret_cast<const char*>(found->_value.data()), gpu::SOURCE_HASH_BYTES);
+            hash = filename = texturekeys::forFetchedKtx(activeUrl, carriedName);
         }
         TextureIndex::remember(activeUrl, hash, header->bytesOfKeyValueData);
 
@@ -1126,6 +1141,8 @@ void NetworkTexture::handleFinishedInitialLoad() {
 
         gpu::TexturePointer texture = textureCache->getTextureByHash(hash);
 
+        // a file under this key that cannot be read as a texture is replaced by the one written below, not built on
+        bool unreadableFile = false;
         if (!texture) {
             auto ktxFile = textureCache->_ktxCache->getFile(hash);
             if (ktxFile) {
@@ -1135,6 +1152,8 @@ void NetworkTexture::handleFinishedInitialLoad() {
                     if (texture->source().empty()) {
                         texture->setSource(url.toString().toStdString());
                     }
+                } else {
+                    unreadableFile = true;
                 }
             }
         }
@@ -1152,8 +1171,15 @@ void NetworkTexture::handleFinishedInitialLoad() {
             size_t length = memKtx->_storage->size();
             cache::FilePointer file;
             auto& ktxCache = textureCache->_ktxCache;
-            if (!memKtx || !(file = ktxCache->writeFile(data, KTXCache::Metadata(filename, length)))) {
+            if (!memKtx || !(file = ktxCache->writeFile(data, KTXCache::Metadata(filename, length), unreadableFile))) {
                 qCWarning(materialnetworking) << url << " failed to write cache file";
+                NetworkTexture::handBackImage(static_cast<NetworkTexture*>(resource.data()), nullptr, 0, 0);
+                return;
+            }
+            // the cache hands back a file that was already under the key (another load of this address wrote it
+            // between the look above and this write): one of another length is not this texture's backing
+            if (file->getLength() != length) {
+                qCWarning(materialnetworking) << url << " the cache holds another file under this texture's key";
                 NetworkTexture::handBackImage(static_cast<NetworkTexture*>(resource.data()), nullptr, 0, 0);
                 return;
             }
