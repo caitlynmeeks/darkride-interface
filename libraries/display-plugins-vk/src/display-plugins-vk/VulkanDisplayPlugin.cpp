@@ -1170,6 +1170,17 @@ protected:
         if (view.started() && !gpu::vk::deviceIsLost()) {
             view.waitForLastFrame();
             if (!view.frameInFlight()) {
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+                // the panels' ONE end call (master plan entry 61, M7 and M8), BEFORE the trash is emptied: the holds
+                // whose frames are finished go back to their sources (tried, never waited for), and the surfaces
+                // taken in are retired through the trash, which the next line empties. The context is the device
+                // the backend was made on (start(): setStartedDevice(&_context)).
+                // (security, 11-24) A panel texture that ends on another thread AFTER this touches no Vulkan object:
+                // that reading holds only while the emptying below is the one emptying, no caller names a null
+                // device to the backend, and the device is not destroyed at a normal quit. A change to any of the
+                // three goes back to security first.
+                gpu::vk::VKTexture::endPanels(view.context());
+#endif
                 gpu::vk::emptyTrash(gpu::vk::lastFinishedFrame());
             }
         }
@@ -1347,9 +1358,31 @@ glm::uvec2 VulkanDisplayPlugin::getSurfaceSize() const {
 }
 
 std::function<void(gpu::Batch&, const gpu::TexturePointer&)> VulkanDisplayPlugin::getHUDOperator() {
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    // THE MAC WITH QT 6 (master plan entry 61, M8): OpenGLDisplayPlugin::getHUDOperator's draw. The render thread
+    // asks once a frame and records the four commands into the frame's own batch; the texture is the overlay's own
+    // framebuffer colour (the panels' pictures were read one step earlier, where the overlay drew them). The
+    // pipeline's pointer is copied under its own mutex, which holds nothing else: no wait behind the present
+    // thread's work. After the plugin let go (uncustomize) the copy is null and nothing is recorded.
+    gpu::PipelinePointer hudPipeline;
+    {
+        std::lock_guard<std::mutex> lock(_hudPipelineMutex);
+        hudPipeline = _hudPipeline;
+    }
+    const glm::uvec2 size = getRecommendedRenderSize();
+    return [hudPipeline, size](gpu::Batch& batch, const gpu::TexturePointer& hudTexture) {
+        if (hudPipeline && hudTexture) {
+            batch.setPipeline(hudPipeline);
+            batch.setResourceTexture(0, hudTexture);
+            batch.setViewportTransform(glm::ivec4(glm::uvec2(0), size));
+            batch.draw(gpu::TRIANGLE_STRIP, 4);
+        }
+    };
+#else
     // The 2D layer's picture is Qt Quick's shared surface, which this backend cannot read until the panels step;
     // a stand-in drawn over the whole view would hide the world. Nothing is drawn.
     return [](gpu::Batch&, const gpu::TexturePointer&) {};
+#endif
 }
 
 void VulkanDisplayPlugin::render(std::function<void(gpu::Batch& batch)> f) {
@@ -1398,6 +1431,14 @@ void VulkanDisplayPlugin::customize() {
         scissorState->setScissorEnable(true);
         _drawTexturePipeline = gpu::Pipeline::create(gpu::Shader::createProgram(DrawTexture), scissorState);
         _cursorPipeline = gpu::Pipeline::create(gpu::Shader::createProgram(DrawTransformedTexture), blendState);
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+        // the 2D layer's: OpenGL's program and blend for it. Made outside the pointer's mutex, assigned under it.
+        gpu::PipelinePointer hudPipeline = gpu::Pipeline::create(gpu::Shader::createProgram(DrawTextureSRGBToLinear), blendState);
+        {
+            std::lock_guard<std::mutex> lock(_hudPipelineMutex);
+            _hudPipeline.swap(hudPipeline);
+        }
+#endif
     }
     updateCompositeFramebuffer();
 }
@@ -1408,6 +1449,17 @@ void VulkanDisplayPlugin::uncustomize() {
     sayNeverExpected();
     _drawTexturePipeline.reset();
     _cursorPipeline.reset();
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    {
+        // swapped out under the pointer's mutex; this thread's pointer is let go after the unlock (a copy the
+        // render thread took a moment ago keeps the object until its frame's batch is done)
+        gpu::PipelinePointer hudPipeline;
+        {
+            std::lock_guard<std::mutex> lock(_hudPipelineMutex);
+            _hudPipeline.swap(hudPipeline);
+        }
+    }
+#endif
     _compositeFramebuffer.reset();
     Lock lock(_presentMutex);
     _currentFrame.reset();

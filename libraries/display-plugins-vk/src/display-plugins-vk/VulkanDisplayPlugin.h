@@ -212,4 +212,13 @@ private:
     // printed on the present thread. Without it nothing is kept, sorted or built into a string.
     struct Diag;
     std::unique_ptr<Diag> _diag;
+
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // THE 2D LAYER'S DRAW (the Mac with Qt 6: gpu/Texture.h's GPU_TEXTURE_SHARED_SURFACE_SOURCE, the same test; master
+    // plan entry 61, M8). The last two members of the class. The pipeline is made and let go on the present thread
+    // and copied by the render thread in getHUDOperator; the mutex is for that pointer ALONE: held for a pointer
+    // copy, an assignment or a swap out, never while anything else is done.
+    gpu::PipelinePointer _hudPipeline;
+    std::mutex _hudPipelineMutex;
+#endif
 };
