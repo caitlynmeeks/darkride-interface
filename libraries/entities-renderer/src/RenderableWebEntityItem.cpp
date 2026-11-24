@@ -932,6 +932,13 @@ glm::vec2 WebEntityRenderer::getWindowSize(const TypedEntityPointer& entity) con
 }
 
 void WebEntityRenderer::hoverEnterEntity(const PointerEvent& event) {
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // While the card is up no input reaches a page: during a retry the new page is alive behind the card, and a
+    // click meant for the card must not land on a page nobody can see.
+    if (_failedStart && _showsCard.load()) {
+        return;
+    }
+#endif
     if (_inputMode == WebInputMode::MOUSE) {
         handlePointerEvent(event);
         return;
@@ -947,6 +954,13 @@ void WebEntityRenderer::hoverEnterEntity(const PointerEvent& event) {
 }
 
 void WebEntityRenderer::hoverLeaveEntity(const PointerEvent& event) {
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // While the card is up no input reaches a page: during a retry the new page is alive behind the card, and a
+    // click meant for the card must not land on a page nobody can see.
+    if (_failedStart && _showsCard.load()) {
+        return;
+    }
+#endif
     if (_inputMode == WebInputMode::MOUSE) {
         PointerEvent endEvent(PointerEvent::Release, event.getID(), event.getPos2D(), event.getPos3D(), event.getNormal(), event.getDirection(),
             event.getButton(), event.getButtons(), event.getKeyboardModifiers());
@@ -967,6 +981,13 @@ void WebEntityRenderer::hoverLeaveEntity(const PointerEvent& event) {
 }
 
 void WebEntityRenderer::handlePointerEvent(const PointerEvent& event) {
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // While the card is up no input reaches a page: during a retry the new page is alive behind the card, and a
+    // click meant for the card must not land on a page nobody can see.
+    if (_failedStart && _showsCard.load()) {
+        return;
+    }
+#endif
     if (_inputMode == WebInputMode::NONE) return;
     
     withReadLock([&] {
@@ -1040,6 +1061,13 @@ void WebEntityRenderer::setProxyWindow(QWindow* proxyWindow) {
 }
 
 QObject* WebEntityRenderer::getEventHandler() {
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // While the card is up no input reaches a page: during a retry the new page is alive behind the card, and a
+    // click meant for the card must not land on a page nobody can see.
+    if (_failedStart && _showsCard.load()) {
+        return nullptr;
+    }
+#endif
     return resultWithReadLock<QObject*>([&]() -> QObject* {
         if (!_webSurface) {
             return nullptr;
