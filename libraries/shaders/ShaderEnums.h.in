@@ -1,9 +1,25 @@
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace shader {
 
 @SHADER_ENUMS@
+
+// A shader material's text that was compiled when the app was built (cmake/macros/AutoScribeShader.cmake,
+// AUTOSCRIBE_BUILT_TEXTS): the SHA-256 (lower-case hex) and the size of the text file's bytes, the material version
+// it was built for, and the three fragment shaders made from it (the template's plain, forward and translucent
+// variants). The table and the shaders are made from the same file in the same build.
+struct BuiltText {
+    const char* name;
+    const char* sha256;
+    uint32_t bytes;
+    int version;
+    uint32_t fragment;
+    uint32_t fragmentForward;
+    uint32_t fragmentTranslucent;
+};
+const std::vector<BuiltText>& builtTexts();
 
 }
 

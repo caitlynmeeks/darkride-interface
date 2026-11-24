@@ -819,6 +819,36 @@ void GeometryCache::askSimpleShapePipelinesAhead(gpu::buildahead::List& list) {
     }
 }
 
+// The pair for a simple shape's plain solid draw with a pipeline of the caller's (a shader material's): what
+// renderShape(batch, shape[, colour]) sets: the solid format, ShapeData::setupBatch's four buffers, each of
+// SHAPE_VERTEX_STRIDE (no colour buffer: the colour is a constant), triangles. Any thread, so it does NOT touch
+// getSolidStreamFormat(), whose first call belongs to the render thread and takes no lock: the format here is this
+// function's own object with the same content (made once, by the language's rule for a local static), and the
+// backend names a format by its content, never by the object, so the pipeline built for it is the one the draw
+// finds. Keep it equal to getSolidStreamFormat() if that ever changes.
+void GeometryCache::askShapeMaterialPipelineAhead(gpu::buildahead::List& list, const gpu::PipelinePointer& pipeline) {
+    if (!pipeline || !list.hasRoom()) {
+        return;
+    }
+    static const gpu::Stream::FormatPointer SOLID_FORMAT_AHEAD = []() {
+        auto format = std::make_shared<gpu::Stream::Format>();
+        format->setAttribute(gpu::Stream::POSITION, gpu::Stream::POSITION, POSITION_ELEMENT);
+        format->setAttribute(gpu::Stream::NORMAL, gpu::Stream::NORMAL, NORMAL_ELEMENT);
+        format->setAttribute(gpu::Stream::TEXCOORD0, gpu::Stream::TEXCOORD0, TEXCOORD0_ELEMENT);
+        format->setAttribute(gpu::Stream::TANGENT, gpu::Stream::TANGENT, TANGENT_ELEMENT);
+        return format;
+    }();
+    gpu::buildahead::Pair pair;
+    pair.pipeline = pipeline;
+    pair.format = SOLID_FORMAT_AHEAD;
+    for (const auto channel : { gpu::Stream::POSITION, gpu::Stream::NORMAL, gpu::Stream::TEXCOORD0, gpu::Stream::TANGENT }) {
+        pair.strides[channel] = (uint16_t)SHAPE_VERTEX_STRIDE;
+    }
+    pair.primitive = gpu::TRIANGLES;
+    pair.target = gpu::buildahead::Target::Forward;
+    list.ask(pair);
+}
+
 render::ShapePipelinePointer GeometryCache::getShapePipeline(bool textured, bool transparent, bool unlit, bool depthBias, bool forward,
         graphics::MaterialKey::CullFaceMode cullFaceMode) {
 

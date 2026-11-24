@@ -70,8 +70,12 @@ struct BackendStartNotice {
         CouldNotStart,          // Vulkan was asked for and could not start; the app is on its usual graphics
         HungLastTime,           // the last start with Vulkan hung; the box was unticked
         RunningWithoutPanels,   // Vulkan runs, in a build whose panels and menus are not drawn in its view yet
-        StartedAgainAfterFailure   // Vulkan could not go on during its start, and the app started again on its
-                                   // usual graphics. LAST on purpose: no earlier value moves. Nothing returns it yet.
+        StartedAgainAfterFailure,  // Vulkan could not go on during its start, and the app started again on its
+                                   // usual graphics. Added after the first five: no earlier value moves. Nothing
+                                   // returns it yet.
+        SettingsNotSaved           // the settings could not be saved before Vulkan was tried, so it was not tried:
+                                   // the app is on its usual graphics and the box is as the person left it. LAST on
+                                   // purpose: no earlier value moves. Nothing returns it yet.
     };
     Kind kind { Kind::None };
     QStringList details;

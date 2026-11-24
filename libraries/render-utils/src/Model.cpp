@@ -28,6 +28,7 @@
 #include <shared/QtHelpers.h>
 #include <GeometryUtil.h>
 #include <PathUtils.h>
+#include <SharedUtil.h>
 #include <PerfStat.h>
 #include <ViewFrustum.h>
 #include <GLMHelpers.h>
@@ -38,6 +39,8 @@
 #include <graphics/BufferViewHelpers.h>
 #include <DualQuaternion.h>
 #include <gpu/BackendChoice.h>
+#include <procedural/Procedural.h>
+#include <procedural/OneFetchWait.h>
 
 #include <glm/gtc/packing.hpp>
 
@@ -1313,6 +1316,7 @@ void Model::removeFromScene(const render::ScenePointer& scene, render::Transacti
         _modelMeshMaterialNames.clear();
     }
     _priorityMap.clear();
+    _materialTextWaits.clear();     // out of the scene: no materialMap line waits for its shader text any more
 
     _addedToScene = false;
 
@@ -1912,6 +1916,10 @@ void Model::applyMaterialMapping() {
         shouldInvalidatePayloadShapeKeyMap[shape._meshIndex] = shouldInvalidatePayloadShapeKey(shape._meshIndex);
     }
 
+    // The waits of the lines mapped before go: a model put into the scene again maps its lines anew, and a shader
+    // text whose fetch never ends would otherwise gather one more connection at every such turn.
+    _materialTextWaits.clear();
+
     auto& materialMapping = getMaterialMapping();
     for (auto& mapping : materialMapping) {
         auto networkMaterialResource = mapping.second;
@@ -1932,8 +1940,22 @@ void Model::applyMaterialMapping() {
 
         std::weak_ptr<Model> weakSelf = shared_from_this();
         const std::string mappedName = mapping.first;
-        auto materialLoaded = [networkMaterialResource, shapeIDs, priorityMapPerResource, renderItemsKey, primitiveMode, useDualQuaternionSkinning,
-                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf, mappedName]() {
+        // Held by pointer so it can ask to be run again (a shader material whose text is still on its way, below):
+        // every caller holds the pointer while it runs, the function itself only a weak one.
+        auto materialLoadedPointer = std::make_shared<std::function<void()>>();
+        std::weak_ptr<std::function<void()>> weakMaterialLoaded = materialLoadedPointer;
+        // when this mapping first found its shader material's text still on its way (0: it never did)
+        auto textAwaitedSince = std::make_shared<std::atomic<quint64>>(0);
+        // ONE live connection to the end of this LINE's shader text fetch (OneFetchWait). The owner is the line, not
+        // the model: a model's lines wait for different texts at once (the Lightling's body and face), and one wait
+        // for the whole model would drop the body's for the face's. The model keeps the waits (they go with it, with
+        // its leaving the scene, and with the next mapping); this function holds its own only weakly.
+        auto textWait = std::make_shared<procedural::OneFetchWait>();
+        _materialTextWaits.push_back(textWait);
+        std::weak_ptr<procedural::OneFetchWait> weakTextWait = textWait;
+        *materialLoadedPointer = [networkMaterialResource, shapeIDs, priorityMapPerResource, renderItemsKey, primitiveMode, useDualQuaternionSkinning,
+                modelMeshRenderItemIDs, shapeStates, shouldInvalidatePayloadShapeKeyMap, weakSelf, mappedName, weakMaterialLoaded,
+                textAwaitedSince, weakTextWait]() {
             std::shared_ptr<Model> self = weakSelf.lock();
             if (!self || networkMaterialResource->isFailed() || networkMaterialResource->parsedMaterials.names.size() == 0) {
                 return;
@@ -1962,7 +1984,66 @@ void Model::applyMaterialMapping() {
             // out, the model's own material for that part shows instead: the default avatar's own materials are made
             // for this (the Lightling's dark skin and glowing lines without the shader's pulse). The .fst's materialMap
             // only; a material entity keeps its own rule.
+            // The one shader material such graphics do draw: one whose text the app was built with (the Lightling's
+            // own, shader::builtTexts()). Its text may still be on its way here, so the choice waits for the fetch to
+            // end and this function runs again then, once; until then the part shows the model's own material, as
+            // it does for good when the text is any other or never arrives.
+            Procedural::BuiltTextState builtText = Procedural::BuiltTextState::NOT_BUILT;
             if (networkMaterial && networkMaterial->isProcedural() && !buildsTextShaders) {
+                auto shaderMaterial = std::static_pointer_cast<graphics::ProceduralMaterial>(networkMaterial);
+                builtText = shaderMaterial->builtTextState();
+                if (builtText == Procedural::BuiltTextState::PENDING) {
+                    quint64 never = 0;
+                    const bool stampedHere = textAwaitedSince->compare_exchange_strong(never, usecTimestampNow());
+                    auto runAgain = weakMaterialLoaded.lock();
+                    auto textFetch = shaderMaterial->fragmentTextResource();
+                    auto wait = weakTextWait.lock();    // none: the model left the scene or mapped its lines anew
+                    if (runAgain && textFetch && wait) {
+                        auto ran = std::make_shared<std::atomic<bool>>(false);
+                        // The slot holds nothing of the connection itself (a handle kept inside its own slot would
+                        // be a loop if the fetch went away unfinished) and this function only weakly its wait, so
+                        // the connection ends with the fetch, the model or the model's leaving the scene, whichever
+                        // comes first; a signal after the one run costs one call that does nothing.
+                        auto once = [runAgain, ran]() {
+                            if (!ran->exchange(true)) {
+                                (*runAgain)();
+                            }
+                        };
+                        // Not made when this line waits for this very fetch already (the material file loaded
+                        // again while its text was still on its way): the connection there brings the one run.
+                        if (wait->await(textFetch, once)) {
+                            // the fetch may have ended between the question and the connection: no wait happened
+                            // then, so the stamp this call made goes before the run (a wait of about 0 ms isn't
+                            // said or counted)
+                            if (shaderMaterial->builtTextState() != Procedural::BuiltTextState::PENDING) {
+                                if (stampedHere) {
+                                    textAwaitedSince->store(0);
+                                }
+                                once();
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+            // How long the model's own material stood in for a shader material that then went on (its text arrived
+            // after the model): said for the first few, counted for all. Debug, as the line below.
+            if (builtText == Procedural::BuiltTextState::BUILT) {
+                const quint64 since = textAwaitedSince->exchange(0);
+                if (since != 0) {
+                    static const uint32_t SAID_WAITS = 20;
+                    static std::atomic<uint32_t> waits { 0 };
+                    const uint32_t count = ++waits;
+                    if (count <= SAID_WAITS) {
+                        qCDebug(renderutils) << "Model" << self->getURL().toDisplayString() << "- its shader material"
+                            << QString::fromStdString(mappedName) << "went on" << (usecTimestampNow() - since) / 1000
+                            << "ms after the model's own material showed in its place (its text arrived then)."
+                            " Such waits so far:" << count;
+                    }
+                }
+            }
+            if (networkMaterial && networkMaterial->isProcedural() && !buildsTextShaders
+                    && builtText != Procedural::BuiltTextState::BUILT) {
                 // Said once per model for the first few models, then once that more aren't named, and counted: the
                 // addresses come from what a world sends, so neither the set nor the log may grow with them.
                 // Debug, not info: the app hides hifi.* info lines unless Verbose Logging is on. The address and the
@@ -2011,9 +2092,9 @@ void Model::applyMaterialMapping() {
         };
 
         if (networkMaterialResource->isLoaded()) {
-            materialLoaded();
+            (*materialLoadedPointer)();
         } else {
-            connect(networkMaterialResource.data(), &Resource::finished, materialLoaded);
+            connect(networkMaterialResource.data(), &Resource::finished, [materialLoadedPointer]() { (*materialLoadedPointer)(); });
         }
     }
 }

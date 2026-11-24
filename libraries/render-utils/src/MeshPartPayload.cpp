@@ -669,6 +669,29 @@ void ModelMeshPartPayload::askAhead() {
         }
     }
 
+    // A PART WITH A SHADER OF ITS OWN THAT THIS BACKEND DRAWS (one of the app's built texts: Procedural::pipelineAhead
+    // answers null for any other): the material's own pipelines too, by the Pipeline object its draw will set, with
+    // this mesh's format and strides. Two: the lit-in-place one and the translucent one the part draws with while
+    // its material fades in (render() picks between them by the faded alpha). Asked as forward: a shadow pass draws
+    // such a part with the plain pipeline asked below unless its shader moves vertices, and a built text has no
+    // vertex text. A view that draws deferred would make its own at its first draw, as before. Every material of
+    // one built text shares one program, so the backend builds each of these once however many parts ask.
+    if (_shapeKey.hasOwnPipeline() && !_drawMaterials.empty() && _drawMaterials.top().material
+            && _drawMaterials.top().material->isProcedural()) {
+        const auto procedural = std::static_pointer_cast<graphics::ProceduralMaterial>(_drawMaterials.top().material);
+        gpu::buildahead::Pair own = pair;
+        own.byShapeKey = false;
+        own.shapeKeyBits = 0;
+        own.target = gpu::buildahead::Target::Forward;
+        for (const bool translucent : { false, true }) {
+            own.pipeline = procedural->pipelineAhead(
+                ProceduralProgramKey(translucent, _shapeKey.isDeformed(), _shapeKey.isDualQuatSkinned(), true));
+            if (own.pipeline) {
+                list->ask(own);
+            }
+        }
+    }
+
     if (_itemKey.isShadowCaster()) {
         ShapeKey::Builder shadow;
         if (key.isDeformed()) {

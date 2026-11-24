@@ -42,6 +42,13 @@ public:
 };
 
 /// A texture loaded from the network.
+namespace texturekeys {
+/// The value of the world connection in force (TextureKeys.h): 16 random bytes made in this process, made anew
+/// each time the client leaves a world. Any thread.
+QByteArray connectionValue();
+void newConnectionValue();
+}
+
 class NetworkTexture : public Resource, public Texture {
     Q_OBJECT
 
@@ -144,6 +151,8 @@ private:
     // in its key/value data, and so will not match up with the original, causing
     // mip offsets to change.
     ktx::KTXDescriptorPointer _originalKtxDescriptor;
+    // the world connection this texture was asked for in (TextureKeys.h); taken when the object is made
+    const QByteArray _connectionValue { texturekeys::connectionValue() };
 
     int _originalWidth { 0 };
     int _originalHeight { 0 };

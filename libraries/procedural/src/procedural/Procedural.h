@@ -126,6 +126,26 @@ public:
     void setDoesFade(bool doesFade) { _doesFade = doesFade; }
 
     bool hasVertexShader() const;
+
+    // Whether this material's fragment text is one the app was built with (shader::builtTexts()): asked by code that
+    // must decide, on graphics that can't build a shader material's text, whether the material can draw at all.
+    // PENDING while the text is still being fetched (fragmentTextResource() says when that ends); NOT_BUILT also for
+    // a failed fetch, no fragment text, a vertex text or uniforms of its own. Takes the lock and may read a file's
+    // time and text: for a material's load, never a draw or a per-frame update.
+    enum class BuiltTextState { PENDING, BUILT, NOT_BUILT };
+    BuiltTextState builtTextState();
+    // How many times the shader's identity (text address, version, uniform names) has changed; any thread, no lock.
+    // Equal to an earlier reading = nothing an ask ahead depends on has changed since.
+    uint32_t shaderChangeCount() const { return _shaderChangeCount.load(std::memory_order_relaxed); }
+    // The pipeline a draw with this key will set, for the pipeline build-ahead list (gpu/BuildAhead.h); made now if it
+    // isn't yet (objects only: nothing is compiled here). Only on graphics that can't build a material's text, from
+    // the text in hand (ask builtTextState() first, where the material is loaded): for one of the app's built
+    // texts, and, when ownTextToo is given, for any other text too (such graphics draw it with the plain template's
+    // one shared pipeline; without an ask the first such material's first draw makes it). Null otherwise.
+    // Takes the lock: for where content is made or its key changes, never a draw or frame.
+    gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key, bool ownTextToo = false);
+    // the fetch of the fragment text, null when the text is a local file or there is none
+    QSharedPointer<Resource> fragmentTextResource() const;
     void setBoundOperator(const std::function<AABox()>& boundOperator) { _boundOperator = boundOperator; }
     bool hasBoundOperator() const { return (bool)_boundOperator; }
     AABox getBound() { return _boundOperator(); }
@@ -189,6 +209,9 @@ protected:
     NetworkShaderPointer _networkVertexShader;
     QString _fragmentShaderSource;
     QString _fragmentShaderPath;
+    // the fragment text is one of the app's own files (procedural::isTheAppsOwnShaderFile), set with the address:
+    // such a material never raises the "shaders show plain" count
+    bool _fragmentIsTheApps{ false };
     uint64_t _fragmentShaderModified{ 0 };
     NetworkShaderPointer _networkFragmentShader;
     bool _shaderDirty{ true };
@@ -209,8 +232,33 @@ protected:
     glm::mat3 _entityOrientation;
     uint64_t _entityCreated;
 
+    // The text, the version or the uniforms' names changed: the next draw sets its uniforms up again (_shaderDirty,
+    // cleared by that draw) and the programs made before the change are let go by the next draw or ask ahead,
+    // whichever comes first (_pipelinesStale, cleared there). The ONE way either is set: never write _shaderDirty
+    // alone (protected, not private, for the unit tests' stand-in material, which changes the text in place).
+    // Each call is also counted (shaderChangeCount) for an asker that wants to know whether anything changed since
+    // it last asked, without taking this material's lock or reading its text.
+    void shaderChanged() { _shaderDirty = true; _pipelinesStale = true; ++_shaderChangeCount; }
+
 private:
     void setupUniforms();
+    // all with _mutex held
+    void readFragmentText();
+    const shader::BuiltText* builtText();
+    gpu::PipelinePointer makePipeline(const ProceduralProgramKey& key, bool ahead);
+    void dropPipelinesIfStale();
+    void startClock();
+    // keys whose pipeline pipelineAhead made and no draw has used yet (a few at most; emptied with the programs)
+    std::vector<ProceduralProgramKey> _madeAheadNotDrawn;
+    // of those, the keys given the plain template in place of the material's own text: counted for the app's
+    // "shaders show plain" notice at their first draw, not at their making
+    std::vector<ProceduralProgramKey> _plainMadeAheadNotDrawn;
+    bool _pipelinesStale{ true };
+    std::atomic<uint32_t> _shaderChangeCount{ 0 };
+
+    // the built table's entry for the fragment text in hand, looked up once a text (see builtText())
+    const shader::BuiltText* _builtText{ nullptr };
+    bool _builtTextLookedUp{ false };
 
     mutable uint64_t _fadeStartTime{ 0 };
     mutable bool _hasStartedFade{ false };
@@ -222,6 +270,19 @@ private:
 
     mutable std::mutex _mutex;
 };
+
+namespace procedural {
+// The entry of shader::builtTexts() made from exactly these bytes for this material version, or null: the size, then
+// the SHA-256 of the bytes as they are (no newline or encoding change, as the build hashed the file).
+const shader::BuiltText* findBuiltText(const QByteArray& text, int version);
+
+// How many programs made from shader materials got the app's own built fragment in place of one made from text, since
+// the app started (counted where a program is made, Procedural::prepare; the first few are also said in the log)
+uint32_t builtProgramsMade();
+// Whether this address is one of the app's own shader files (inside its installed scripts or resources, by
+// canonical path, or qrc): see Procedural.cpp.
+bool isTheAppsOwnShaderFile(const QUrl& url);
+}
 
 namespace graphics {
 
@@ -245,6 +306,12 @@ public:
     void setIsFading(bool isFading) { _procedural.setIsFading(isFading); }
     uint64_t getFadeStartTime() const { return _procedural.getFadeStartTime(); }
     bool hasVertexShader() const { return _procedural.hasVertexShader(); }
+    Procedural::BuiltTextState builtTextState() { return _procedural.builtTextState(); }
+    uint32_t shaderChangeCount() const { return _procedural.shaderChangeCount(); }
+    gpu::PipelinePointer pipelineAhead(const ProceduralProgramKey& key, bool ownTextToo = false) {
+        return _procedural.pipelineAhead(key, ownTextToo);
+    }
+    QSharedPointer<Resource> fragmentTextResource() const { return _procedural.fragmentTextResource(); }
     void prepare(gpu::Batch& batch,
                  const glm::vec3& position,
                  const glm::vec3& size,

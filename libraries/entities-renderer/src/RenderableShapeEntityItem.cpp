@@ -161,7 +161,11 @@ bool ShapeEntityRenderer::needsRenderUpdate() const {
 bool ShapeEntityRenderer::needsRenderUpdateFromTypedEntity(const TypedEntityPointer& entity) const {
     // the zone-culling visibility is compared by needsRenderUpdate, not here: this says only whether the entity
     // itself has changed (EntityRenderer::entityHasChanged)
-    if (_dimensions != entity->getScaledDimensions()) {
+    // compared with the size last queued, which the main thread writes (_dimensions is the render thread's since
+    // entry 59). Read unlocked, as _dimensions was: the per-frame check is on the main thread, but the entity's
+    // change handler can call this from the thread that changed the entity, where a stale read costs at most one
+    // extra or one missed ask (the per-frame check still catches it)
+    if (!Item::isValidID(_queuedItemID) || _queuedDimensions != entity->getScaledDimensions()) {
         return true;
     }
 
@@ -186,31 +190,84 @@ void ShapeEntityRenderer::doRenderUpdateSynchronousTyped(const ScenePointer& sce
         }
     });
 
+    // the renderer is held weakly, as a Model holds itself (Model::updateRenderItems): a renderer gone before the
+    // lambdas run is skipped. The capture is the weak pointer alone (16 bytes), so the std::function holding it
+    // allocates nothing; the entity is the renderer's own
     void* key = (void*)this;
-    AbstractViewStateInterface::instance()->pushPostUpdateLambda(key, [this, entity]() {
-        withWriteLock([&] {
-            _position = entity->getWorldPosition();
-            _dimensions = entity->getUnscaledDimensions();  // get unscaled to avoid scaling twice
-            _orientation = entity->getWorldOrientation();
-            _renderTransform = getModelTransform();  // contains parent scale, if this entity scales with its parent
-            if (_shape == entity::Sphere) {
-                _renderTransform.postScale(SPHERE_ENTITY_SCALE);
-            }
+    std::weak_ptr<ShapeEntityRenderer> weakSelf = std::static_pointer_cast<ShapeEntityRenderer>(shared_from_this());
+    AbstractViewStateInterface::instance()->pushPostUpdateLambda(key, [weakSelf]() {
+        auto self = weakSelf.lock();
+        if (self) {
+            self->queueDrawnValues();
+        }
+    });
+}
 
-            _renderTransform.postScale(_dimensions);
-            if (_mirror) {
-                Mirrors::instance().setSurface(entity->getID(), { _position, _orientation, entity->getScaledDimensions(),
-                                                                  _mirrorScreen ? Mirrors::Mode::Screen : Mirrors::Mode::Picture });
-            }
-            if (_reflectionProbe) {
-                // the probe moves and its box resizes with the entity
-                _reflectionProbe->position = _position;
-                _reflectionProbe->orientation = _orientation;
-                _reflectionProbe->boxSize = entity->getScaledDimensions();
-                _reflectionProbe->touch();
-            }
+// Main thread, at the end of the update (a post-update lambda). The values are computed as before; they reach the
+// draw through a scene transaction, which the render thread applies at the start of a render frame, before any pass.
+// Written straight into the members from here, a write could land between two passes of one picture: the shadow
+// pass drew one update and the main pass the next (vehicle master plan entry 59).
+void ShapeEntityRenderer::queueDrawnValues() {
+    const auto entity = asTypedEntity<ShapeEntityItem>();
+    glm::vec3 position;
+    glm::vec3 dimensions;
+    glm::quat orientation;
+    Transform renderTransform;
+    withWriteLock([&] {
+        position = entity->getWorldPosition();
+        dimensions = entity->getUnscaledDimensions();  // get unscaled to avoid scaling twice
+        orientation = entity->getWorldOrientation();
+        renderTransform = getModelTransform();  // contains parent scale, if this entity scales with its parent
+        if (_shape == entity::Sphere) {
+            renderTransform.postScale(SPHERE_ENTITY_SCALE);
+        }
+
+        renderTransform.postScale(dimensions);
+        if (_mirror) {
+            Mirrors::instance().setSurface(entity->getID(), { position, orientation, entity->getScaledDimensions(),
+                                                              _mirrorScreen ? Mirrors::Mode::Screen : Mirrors::Mode::Picture });
+        }
+        if (_reflectionProbe) {
+            // the probe moves and its box resizes with the entity
+            _reflectionProbe->position = position;
+            _reflectionProbe->orientation = orientation;
+            _reflectionProbe->boxSize = entity->getScaledDimensions();
+            _reflectionProbe->touch();
+        }
+    });
+
+    const ItemID itemID = _renderItemID;
+    if (!Item::isValidID(itemID)) {
+        return;  // not in the scene (removed in this frame): nothing draws it
+    }
+    if (itemID == _queuedItemID && renderTransform == _queuedRenderTransform && position == _queuedPosition &&
+        dimensions == _queuedDimensions && orientation == _queuedOrientation) {
+        return;  // a render update that moved nothing (a colour change)
+    }
+    auto scene = AbstractViewStateInterface::instance()->getMain3DScene();
+    if (!scene) {
+        return;
+    }
+
+    // The queued update holds the renderer by a shared pointer, never raw: a world can make and delete Shapes within
+    // one frame, and an update can wait in the queue across frames.
+    Pointer self = std::static_pointer_cast<ShapeEntityRenderer>(shared_from_this());
+    render::Transaction transaction;
+    transaction.updateItem<PayloadProxyInterface>(itemID, [self, renderTransform, position, dimensions, orientation](PayloadProxyInterface&) {
+        self->withWriteLock([&] {
+            self->_renderTransform = renderTransform;
+            self->_position = position;
+            self->_dimensions = dimensions;
+            self->_orientation = orientation;
         });
     });
+    scene->enqueueTransaction(std::move(transaction));
+
+    _queuedItemID = itemID;
+    _queuedRenderTransform = renderTransform;
+    _queuedPosition = position;
+    _queuedDimensions = dimensions;
+    _queuedOrientation = orientation;
 }
 
 void ShapeEntityRenderer::doRenderUpdateAsynchronousTyped(const TypedEntityPointer& entity) {
@@ -248,6 +305,7 @@ void ShapeEntityRenderer::doRenderUpdateAsynchronousTyped(const TypedEntityPoint
             _proceduralData = userData;
             _material->setProceduralData(_proceduralData);
             materialChanged = true;
+            askShaderPipelinesAhead();
 
             auto userDataObject = QJsonDocument::fromJson(userData.toUtf8()).object();
             if (userDataObject.contains("billboardMode")) {
@@ -388,6 +446,92 @@ void ShapeEntityRenderer::doRenderUpdateAsynchronousTyped(const TypedEntityPoint
             }
         }
     });
+}
+
+// Pipeline build-ahead for a Shape's own shader (entry 57's list; option 1 of the shader materials on Vulkan). Called
+// where the Shape's shader data changes (its userData, in the update above: main thread, the write lock held), never
+// from a draw or a per-frame update. On OpenGL, and on any backend that builds no pipelines ahead: the first test and
+// out. Otherwise, for a material whose text is one the app was built with, and for one with a text of its own (drawn
+// with the plain template there): the two pipelines its draw will set (doRender: forward, opaque once faded in and translucent
+// while it fades in or its alpha is below one) are made as objects now and asked of the list, so the backend builds
+// them under the loading screen or within its budget and not at the Shape's first draw (93 ms measured for one, in
+// view, on the Mac; 450 ms for the first own-text one, the Alt-camera's pointer, 11-24). Every material of one built text shares the Pipeline objects, so a hundred such Shapes ask the
+// same two pairs and the list answers Equal. A text still on its way: one connection to its fetch, which ends with
+// the fetch or when this renderer waits for another or goes; it holds the material weakly and nothing of this renderer. A deferred view (none on Vulkan today), a
+// wire draw and a material laid over the Shape's own make theirs at a draw, as before.
+namespace {
+// ownTextToo: the text is not one of the app's built ones. Such a backend draws it with the plain template, and every
+// such material shares that template's one program and Pipeline (Procedural::makePipeline), so however many Shapes
+// ask, the list takes the pair once and answers Equal after.
+void askShaderPipelinesAheadOf(const std::shared_ptr<graphics::ProceduralMaterial>& material, bool ownTextToo) {
+    gpu::buildahead::List* const list = gpu::buildahead::list();
+    if (!material || !list || !list->hasRoom()) {
+        return;
+    }
+    for (const bool translucent : { false, true }) {
+        const gpu::PipelinePointer pipeline =
+            material->pipelineAhead(ProceduralProgramKey(translucent, false, false, true), ownTextToo);
+        if (pipeline) {
+            GeometryCache::askShapeMaterialPipelineAhead(*list, pipeline);
+        }
+    }
+}
+}
+
+void ShapeEntityRenderer::askShaderPipelinesAhead() {
+    if (!gpu::backendChoice().buildsPipelinesAhead || gpu::backendChoice().buildsTextShaders) {
+        return;
+    }
+    // Nothing of the shader's identity (text address, version, uniform names) has changed since this renderer last
+    // asked: out, before the material's lock or its text is touched. This is called at every change of userData,
+    // and a script may write uniform VALUES there every frame; builtTextState() below takes the material's lock and,
+    // for a text at a local path, checks the file's time (and reads it when it changed).
+    const uint32_t changeCount = _material->shaderChangeCount();
+    if (_shaderPipelinesAsked && changeCount == _shaderChangeCountAsked) {
+        return;
+    }
+    _shaderPipelinesAsked = true;
+    _shaderChangeCountAsked = changeCount;
+    switch (_material->builtTextState()) {
+        case Procedural::BuiltTextState::BUILT:
+            _shaderTextWait.drop();
+            askShaderPipelinesAheadOf(_material, false);
+            break;
+        case Procedural::BuiltTextState::PENDING: {
+            const QSharedPointer<Resource> textFetch = _material->fragmentTextResource();
+            const std::weak_ptr<graphics::ProceduralMaterial> weakMaterial = _material;
+            const auto whenFetched = [weakMaterial]() {
+                const auto material = weakMaterial.lock();
+                if (material) {
+                    const Procedural::BuiltTextState state = material->builtTextState();
+                    if (state != Procedural::BuiltTextState::PENDING) {
+                        askShaderPipelinesAheadOf(material, state == Procedural::BuiltTextState::NOT_BUILT);
+                    }
+                }
+            };
+            // one live connection for this renderer: a wait for another fetch drops the one before (a world that
+            // writes two addresses in turn, the first never answering, piles nothing on the hung fetch)
+            if (!_shaderTextWait.await(textFetch, whenFetched)) {
+                break;   // no fetch to wait for, or this renderer waits for this very fetch already
+            }
+            // the fetch may have ended between the question and the connection (an equal ask twice costs nothing)
+            if (_material->builtTextState() != Procedural::BuiltTextState::PENDING) {
+                whenFetched();
+            }
+            break;
+        }
+        case Procedural::BuiltTextState::NOT_BUILT:
+            // a text of the material's own (a builder's shader, the Alt-camera's pointer): drawn with the shared
+            // plain template, asked here so no first sight makes its pipeline.
+            // WHAT WARMS THAT PAIR IN EVERY LAUNCH TODAY: the Alt-camera's pointer (scripts/system/inspect.js, a
+            // default script) is such a Shape, made invisible at the script's start, so this ask puts the pair's
+            // first compile (about 450 ms on a cold driver cache, Mac, 11-24) under the first loading screen. If
+            // that script stops making the pointer with a shader, or a launch runs no default scripts, the first
+            // own-text Shape of the launch pays that compile at its arrival instead: ask the pair at start then.
+            _shaderTextWait.drop();
+            askShaderPipelinesAheadOf(_material, true);
+            break;
+    }
 }
 
 bool ShapeEntityRenderer::isTransparent() const {

@@ -123,7 +123,7 @@ struct TestProcedural : public Procedural {
         _data.version = 3;
         _fragmentShaderSource = QString::fromStdString(fragment);
         _vertexShaderSource = QString::fromStdString(vertex);
-        _shaderDirty = true;
+        shaderChanged();
     }
 
     void setUniformNames(const QStringList& names) {
@@ -132,7 +132,7 @@ struct TestProcedural : public Procedural {
             uniforms[name] = 1.0;
         }
         _data.uniforms = uniforms;
-        _shaderDirty = true;
+        shaderChanged();
     }
 
     gpu::ShaderPointer build(const ProceduralProgramKey& key) {

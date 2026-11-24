@@ -17,8 +17,15 @@ class VulkanNoticeTests : public QObject {
     Q_OBJECT
 private slots:
     void testStartDialogs();
+    void testLateStartDialogs();
     void testDetailsAreCappedPlainLines();
     void testShadersLineOnceASession();
+    void testPanelWords();
+    void testPanelLineOnceASession();
+    void testPanelLineWaitsForLoading();
+    void testPanelLineNotAfterClosing();
+    void testPanelSignalShowsTheLine();
+    void testStartCannotGoOnOnce();
     void testGpuLostOnce();
     void testPictureLostOnce();
     void testClosingDialogSaysTheMicrophone();
