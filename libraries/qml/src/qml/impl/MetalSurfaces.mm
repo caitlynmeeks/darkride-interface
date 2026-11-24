@@ -23,11 +23,24 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <mutex>
 #include <utility>
 
+#include <QtCore/QCoreApplication>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QMutexLocker>
+#include <QtCore/QThread>
+#include <QtCore/QTimer>
 #include <QtQuick/QQuickRenderTarget>
+#include <QtQuick/QQuickWindow>
+#include <QtQuick/QSGRendererInterface>
+
+#include <SharedUtil.h>
 
 #include "../Logging.h"
+#include "RenderControl.h"
+#include "RenderEventHandler.h"   // OffscreenEvent, the four events both handlers take
+#include "SharedObject.h"
 #include "SurfaceMailbox.h"
 
 using namespace hifi::qml::impl;
@@ -346,6 +359,302 @@ uint64_t MetalSurfacePool::surfacesMade() {
 
 uint64_t MetalSurfacePool::surfacesReleased() {
     return releasedEver.load(std::memory_order_relaxed);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The render handler
+// ---------------------------------------------------------------------------------------------------------------
+
+namespace {
+// one more event than OffscreenEvent's four, this handler's own: "drop the picture nobody fetched" (paused())
+const QEvent::Type DROP_UNFETCHED_EVENT = static_cast<QEvent::Type>(OffscreenEvent::Quit + 1);
+}
+
+struct MetalRenderHandler::Impl {
+    void* device { nullptr };                    // id<MTLDevice>: Qt's own, from the window's renderer interface; not retained
+    id<MTLCommandQueue> commandQueue { nil };    // ours, on Qt's device, for the new surfaces' clears; one for the panel's life
+    QSize pixelSize;                             // the size the surfaces were last made, or tried, at
+    RemakeFloor floor;
+    QElapsedTimer clock;
+    bool initialized { false };
+    bool wakePending { false };
+    bool closed { false };
+    bool firstPicture { false };
+    uint64_t framesDrawn { 0 };
+    uint64_t framesGivenUp { 0 };
+    uint64_t sizesTried { 0 };
+};
+
+MetalRenderHandler::MetalRenderHandler(SharedObject* shared, QThread* targetThread) :
+    _shared(shared), _pool(std::make_shared<MetalSurfacePool>()), _impl(new Impl) {
+    _impl->clock.start();
+    moveToThread(targetThread);
+}
+
+// The main thread, after the panel's thread has ended (SharedObject::destroy waits for it), so the panel's thread's
+// counts are read here without a race. One line a panel, behind the developer log switch; numbers only.
+MetalRenderHandler::~MetalRenderHandler() {
+    qCDebug(qmlLogging).nospace() << "Panel " << _pool->serial() << " at its end: frames started " << _framesStarted
+                                  << ", started while failed " << _framesStartedWhileFailed << ", drawn "
+                                  << _impl->framesDrawn << ", given up " << _impl->framesGivenUp << ", sizes tried "
+                                  << _impl->sizesTried << ", surface releases not queued "
+                                  << releasesNotQueued.load(std::memory_order_relaxed) << " (all panels)";
+}
+
+bool MetalRenderHandler::canStartFrame() const {
+    const int failed = _failed.load(std::memory_order_acquire);
+    if (failed != NOT_FAILED) {
+        if (failed == FAILED_FOR_LIFE) {
+            return false;
+        }
+        // failed (or empty) at a size: nothing until the size changes; then ONE try at the new size
+        if (_sizeChanges.load(std::memory_order_acquire) == _failedAtChange.load(std::memory_order_acquire)) {
+            return false;
+        }
+    }
+    if (_holdFrames.load(std::memory_order_acquire)) {
+        return false;
+    }
+    return _pool->canStartFrame();
+}
+
+void MetalRenderHandler::frameStarted() {
+    _pool->frameStarted();
+    ++_framesStarted;
+    const int failed = _failed.load(std::memory_order_relaxed);
+    if (failed == FAILED_FOR_LIFE || failed == FAILED_AT_SIZE) {
+        ++_framesStartedWhileFailed;   // expected: one for each size change of a panel that failed at a size
+    }
+}
+
+bool MetalRenderHandler::takeRetrySync() {
+    return _retrySync.load(std::memory_order_acquire) && _retrySync.exchange(false);
+}
+
+void MetalRenderHandler::paused() {
+    QCoreApplication::postEvent(this, new QEvent(DROP_UNFETCHED_EVENT));
+}
+
+bool MetalRenderHandler::event(QEvent* e) {
+    switch (static_cast<int>(e->type())) {
+        case OffscreenEvent::Initialize:
+            onInitialize();
+            return true;
+        case OffscreenEvent::Render:
+            qmlRender(false);
+            return true;
+        case OffscreenEvent::RenderSync:
+            qmlRender(true);
+            return true;
+        case OffscreenEvent::Quit:
+            onQuit();
+            return true;
+        case DROP_UNFETCHED_EVENT:
+            if (!_impl->closed) {
+                _pool->dropUnfetched();
+            }
+            return true;
+        default:
+            break;
+    }
+    return QObject::event(e);
+}
+
+// The main thread waits on the sync's condition holding the panel's lock until it waits; taking the lock first means
+// it IS waiting, so the wake cannot come too early and be lost.
+void MetalRenderHandler::letMainGo() {
+    QMutexLocker lock(&_shared->_mutex);
+    _shared->wake();
+}
+
+void MetalRenderHandler::failForLife(const char* why) {
+    // the size first, the state after it (the pool's order); then this handler's own state for the tick
+    _pool->setStartFailed(_shared->getSize());
+    _failed.store(FAILED_FOR_LIFE, std::memory_order_release);
+    qCWarning(qmlLogging).nospace() << "Panel " << _pool->serial() << " could not start: " << why << ". It draws nothing.";
+}
+
+void MetalRenderHandler::onInitialize() {
+    if (_shared->isQuit()) {
+        return;
+    }
+    // no graphics device is given: Qt makes its own Metal device and command queue, here on the panel's thread
+    if (!_shared->_renderControl->initialize()) {
+        failForLife("Qt Quick did not start");
+        return;
+    }
+    QSGRendererInterface* renderer = _shared->_quickWindow->rendererInterface();
+    if (!renderer || renderer->graphicsApi() != QSGRendererInterface::Metal) {
+        failForLife("Qt Quick is not drawing with Metal");
+        return;
+    }
+    // the surfaces' textures must be made on Qt's own device: a texture of another device is refused
+    _impl->device = renderer->getResource(_shared->_quickWindow, QSGRendererInterface::DeviceResource);
+    if (!_impl->device) {
+        failForLife("Qt Quick gave no Metal device");
+        return;
+    }
+    @autoreleasepool {
+        _impl->commandQueue = [(__bridge id<MTLDevice>)_impl->device newCommandQueue];
+    }
+    if (!_impl->commandQueue) {
+        failForLife("no Metal command queue");
+        return;
+    }
+    _impl->initialized = true;
+}
+
+// A new size. The frame that found it has already let the main thread go and holds frames off (_holdFrames).
+// New surfaces are made at most once in RemakeFloor::FLOOR_MS; a size that arrives sooner waits for ONE single-shot
+// timer on this thread (nothing polls), and the surfaces are then made at the size the panel has at that moment.
+void MetalRenderHandler::scheduleRemake() {
+    const qint64 wait = _impl->floor.waitMs(_impl->clock.elapsed());
+    if (wait <= 0) {
+        remakeNow();
+        return;
+    }
+    if (_impl->wakePending) {
+        return;
+    }
+    _impl->wakePending = true;
+    QTimer::singleShot((int)wait, Qt::PreciseTimer, this, [this] {
+        _impl->wakePending = false;
+        if (!_impl->closed) {   // after onQuit this object lives on the main thread: nothing is made there
+            remakeNow();
+        }
+    });
+}
+
+void MetalRenderHandler::remakeNow() {
+    @autoreleasepool {
+        // The count of size changes is read BEFORE the sizes: if the size moves between these reads, a failure is
+        // parked at the older count, the main thread's tick sees a newer one and one more try is made.
+        const uint32_t change = _sizeChanges.load(std::memory_order_acquire);
+        const QSize size = _shared->getSize();
+        const QSize pixelSize = _shared->getPixelSize();
+        // Qt's window keeps a copy of the last render target, which names a surface's Metal texture: it is taken off
+        // the window before any surface is let go
+        _shared->_quickWindow->setRenderTarget(QQuickRenderTarget());
+        // the size before goes FIRST (its free surfaces and a picture nobody fetched; what the 3D view holds stays
+        // until it gives it back), so the old three and the new three are never all alive at once
+        _pool->retireAll();
+        _impl->pixelSize = pixelSize;
+        if (pixelSize.isEmpty()) {
+            // nothing to draw into, and nothing failed: no frame is started until the size changes
+            _failedAtChange.store(change, std::memory_order_release);
+            _failed.store(EMPTY_SIZE, std::memory_order_release);
+        } else {
+            ++_impl->sizesTried;
+            const char* why = "";
+            const bool made = _pool->remake(_impl->device, (__bridge void*)_impl->commandQueue, pixelSize, why);
+            _impl->floor.made(_impl->clock.elapsed());
+            if (made) {
+                _failed.store(NOT_FAILED, std::memory_order_release);
+                _retrySync.store(true, std::memory_order_release);   // the first frame at the new size syncs
+            } else {
+                // tried ONCE at this size; the next size change tries again. No sync is asked: nothing is posted for
+                // a failed panel.
+                _impl->firstPicture = false;
+                _pool->setStartFailed(size);
+                _failedAtChange.store(change, std::memory_order_release);
+                _failed.store(FAILED_AT_SIZE, std::memory_order_release);
+                qCWarning(qmlLogging).nospace() << "Panel " << _pool->serial() << " has no shared surfaces at "
+                                                << pixelSize.width() << "x" << pixelSize.height() << ": " << why;
+            }
+        }
+    }
+    _holdFrames.store(false, std::memory_order_release);   // LAST: the states above are in place when a tick may pass
+}
+
+void MetalRenderHandler::qmlRender(bool sceneGraphSync) {
+    // however this frame ends (published, nothing to draw, given up, a new size), the main thread may start the next
+    struct FrameEnd {
+        MetalSurfacePool& pool;
+        ~FrameEnd() { pool.frameEnded(); }
+    } frameEnd { *_pool };
+    if (_shared->isQuit()) {
+        return;
+    }
+    if (!_impl->initialized) {
+        if (sceneGraphSync) {
+            letMainGo();
+        }
+        return;
+    }
+    if (_shared->getPixelSize() != _impl->pixelSize) {
+        // A NEW SIZE. Frames and syncs are held off FIRST, then the main thread is let go, and only then is anything
+        // let go or made: the main thread's wait here is no longer than an ordinary sync's, and it never waits for
+        // the new surfaces or their clear. The sync this frame came with is asked again when the surfaces are there.
+        _holdFrames.store(true, std::memory_order_release);
+        if (sceneGraphSync) {
+            letMainGo();
+        }
+        scheduleRemake();
+        return;
+    }
+    if (!_pool->ready()) {
+        // failed or empty at this size: the tick starts no frame for it, so this is a frame posted just before
+        if (sceneGraphSync) {
+            letMainGo();
+        }
+        return;
+    }
+    @autoreleasepool {
+        const int index = _pool->acquire();
+        if (index < 0) {
+            // the main thread starts a frame only with a surface free, and only this thread takes one, so this should
+            // not happen; if it does the frame is given up, never waited for, and its sync asked again
+            ++_impl->framesGivenUp;
+            if (sceneGraphSync) {
+                _retrySync.store(true, std::memory_order_release);
+                letMainGo();
+            }
+            return;
+        }
+        // `index` is acquire()'s own answer, on this thread, and only this thread remakes or retires: the slot is
+        // the same one until publish or unused below
+        _shared->_quickWindow->setRenderTarget(_pool->target(index));
+        _shared->_renderControl->beginFrame();
+        const bool rendered = _shared->preRender(sceneGraphSync);   // the sync, and the main thread's wake, as with OpenGL
+        if (rendered) {
+            // one panel renders at a time, as the OpenGL handler's lock round render() (kept from the lab's tested
+            // default); panels' threads wait for each other here, the main and the view's threads never
+            static std::mutex oneAtATime;
+            std::lock_guard<std::mutex> lock(oneAtATime);
+            _shared->_renderControl->render();
+        }
+        // returns once the GPU has finished the frame (an offscreen frame's end commits and waits): from here the
+        // surface holds the whole picture
+        _shared->_renderControl->endFrame();
+        if (!rendered) {
+            _pool->unused(index);
+            return;
+        }
+        _shared->_lastRenderTime = usecTimestampNow();
+        _pool->publish(index);
+        ++_impl->framesDrawn;
+        if (!_impl->firstPicture) {
+            _impl->firstPicture = true;
+            _pool->setStarted();
+        }
+    }
+}
+
+void MetalRenderHandler::onQuit() {
+    _impl->closed = true;
+    if (_impl->initialized) {
+        @autoreleasepool {
+            _shared->_quickWindow->setRenderTarget(QQuickRenderTarget());   // before the surfaces go (as in remakeNow)
+            _shared->_renderControl->invalidate();
+        }
+    }
+    // from here a take answers Nothing and no frame starts; what the 3D view still holds comes back through its
+    // give-back and is released on the system queue
+    _pool->close();
+    _impl->commandQueue = nil;
+    letMainGo();
+    moveToThread(qApp->thread());
+    QThread::currentThread()->quit();
 }
 
 #endif  // the Mac with Qt 6

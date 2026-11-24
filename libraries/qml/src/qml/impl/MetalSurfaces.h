@@ -15,9 +15,11 @@
 
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
+#include <QtCore/QObject>
 #include <QtCore/QSize>
 
 #include <shared/SharedSurfaceSource.h>
@@ -96,6 +98,71 @@ public:
 private:
     struct Impl;
     const std::unique_ptr<Impl> _impl;
+};
+
+class SharedObject;
+
+// The handler of a panel's render thread when this run's panels are drawn with Metal (panelsOnMetal()); the OpenGL
+// runs' RenderEventHandler is untouched and is not made then. It lives on the panel's own render thread and takes the
+// same four events (OffscreenEvent: Initialize, Render, RenderSync, Quit). It is made, and deleted, on the MAIN thread
+// by the panel's SharedObject, which is its friend.
+//
+// WHAT WAITS WHERE. The panel's thread waits for the GPU (each frame's end; a new size's three clears). The main
+// thread waits only inside an ordinary scene-graph sync, as with OpenGL; at a size change it is let go BEFORE anything
+// is made. The 3D view's thread never comes here: it sees only source().
+class MetalRenderHandler : public QObject {
+public:
+    MetalRenderHandler(SharedObject* shared, QThread* targetThread);
+    ~MetalRenderHandler() override;
+
+    // ---- the MAIN thread only ----
+
+    // The panel's pool, as the 3D side sees it. The pointer is set in the constructor and never assigned again (a
+    // new size changes the pool's contents, not the pool), so this copy races no write.
+    std::shared_ptr<SharedSurfaceSource> source() const { return _pool; }
+    // The timer's tick: may a frame start now. Reads only (atomics), no lock. A panel that failed to start answers
+    // false after ONE load when the failure is for its life, and after three loads when it is for a size (the
+    // state, the count of size changes, the count at the failure) until the size changes.
+    bool canStartFrame() const;
+    // As a frame is posted to the panel's thread: no other starts until this one has ended. One store, and two
+    // plain counts kept by this thread.
+    void frameStarted();
+    // The timer's tick: a scene-graph sync is owed (a frame with a sync was given up, or new surfaces were just
+    // made). One load when none is owed; true once when one is.
+    bool takeRetrySync();
+    // From setSize: the count a failed panel's tick compares.
+    void sizeChanged() { _sizeChanges.fetch_add(1, std::memory_order_release); }
+    // The panel is paused (it goes back to the app's cache of spare panels, or is hidden for good): a finished
+    // picture nobody fetched is dropped, on the panel's thread. One posted event, nothing waited for.
+    void paused();
+
+private:
+    bool event(QEvent* e) override;
+    void onInitialize();
+    void qmlRender(bool sceneGraphSync);
+    void onQuit();
+    void scheduleRemake();
+    void remakeNow();
+    void failForLife(const char* why);
+    void letMainGo();   // wakes the main thread waiting in a sync, under the panel's lock
+
+    enum Failed : int { NOT_FAILED = 0, FAILED_FOR_LIFE, FAILED_AT_SIZE, EMPTY_SIZE };
+
+    SharedObject* const _shared;
+    const std::shared_ptr<MetalSurfacePool> _pool;
+    struct Impl;   // the panel's thread's own: the Metal objects, the size, the counts
+    const std::unique_ptr<Impl> _impl;
+
+    // written by the panel's thread, read by the main thread's tick
+    std::atomic<int> _failed { NOT_FAILED };
+    std::atomic<uint32_t> _failedAtChange { 0 };
+    std::atomic<bool> _retrySync { false };
+    std::atomic<bool> _holdFrames { false };   // new surfaces are being made, or wait for their floor: no frame, no sync
+    // written by the main thread (setSize), read by both
+    std::atomic<uint32_t> _sizeChanges { 0 };
+    // the main thread's alone
+    uint64_t _framesStarted { 0 };
+    uint64_t _framesStartedWhileFailed { 0 };
 };
 
 }}}  // namespace hifi::qml::impl
