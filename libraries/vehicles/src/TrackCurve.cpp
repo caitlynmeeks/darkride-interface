@@ -196,12 +196,15 @@ glm::vec3 TrackCurve::tangentAt(int segment, float u) const {
     glm::vec3 db2 = (a3 - a2) / (t[3] - t[1]) + (t[3] - x) / (t[3] - t[1]) * da2 + (x - t[1]) / (t[3] - t[1]) * da3;
     // per whole segment (the knot span multiplied in), so its length is in metres
     glm::vec3 derivative = (b2 - b1) + (t[2] - x) * db1 + (x - t[1]) * db2;
-    if (glm::length2(derivative) >= MIN_DIRECTION_LENGTH2) {
+    // (a length that is not finite, from points too far apart to subtract, is no direction either)
+    float length2 = glm::length2(derivative);
+    if (length2 >= MIN_DIRECTION_LENGTH2 && std::isfinite(length2)) {
         return glm::normalize(derivative);
     }
     // the curve stands still here (a doubled point, a track that turns back through a point): the way to the next
     // point, and where that is no way either, the world's front
-    if (glm::length2(p2) >= MIN_DIRECTION_LENGTH2) {
+    length2 = glm::length2(p2);
+    if (length2 >= MIN_DIRECTION_LENGTH2 && std::isfinite(length2)) {
         return glm::normalize(p2);
     }
     return WORLD_FRONT;
