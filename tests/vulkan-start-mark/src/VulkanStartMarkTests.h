@@ -21,6 +21,7 @@ private slots:
     void testTheMarkIsInTheFileWhenTheWriteReturns();  // M1, and M3's second half
     void testEachStageWritesItsWord();
     void testAWriteThatCannotReachTheDiskSaysSo();     // M2
+    void testAFailedLaterWriteKeepsTheEarlierMark();   // security's MUST before any lift
     void testTheReadChecksEveryField_data();           // M4
     void testTheReadChecksEveryField();
     void testAScriptCannotWriteTheMark_data();         // M5

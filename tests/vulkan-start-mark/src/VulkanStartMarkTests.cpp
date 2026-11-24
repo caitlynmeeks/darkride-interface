@@ -195,6 +195,46 @@ void VulkanStartMarkTests::testAWriteThatCannotReachTheDiskSaysSo() {
 #endif
 }
 
+// A LATER STAGE'S WRITE THAT FAILS KEEPS THE EARLIER STAGE'S MARK: in memory at once, and in the file after the
+// settings' next write (the disk writable again). Otherwise that next write would erase the mark while the start
+// it guards is still under way, and a hang after it would leave nothing for the next start to see.
+void VulkanStartMarkTests::testAFailedLaterWriteKeepsTheEarlierMark() {
+#if defined(Q_OS_WIN)
+    QSKIP("a folder's read-only flag does not stop a file being made in it on Windows");
+#else
+    if (geteuid() == 0) {
+        QSKIP("root writes into a read-only folder");
+    }
+    const QString file = QSettings().fileName();
+    const QString folder = QFileInfo(file).absolutePath();
+    const QFile::Permissions folderWas = QFile::permissions(folder);
+    const QFile::Permissions fileWas = QFile::permissions(file);
+    QVERIFY(graphics::writeStartMark(graphics::StartStage::View));      // the earlier stage's mark, on disk
+    const QString earlier = storedMark();
+    QVERIFY(earlier.contains(QStringLiteral("|view|")));
+    QVERIFY(fileBytes().contains("|view|"));
+
+    QVERIFY(QFile::setPermissions(file, QFile::ReadOwner));
+    QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::ExeOwner));
+    const bool written = graphics::writeStartMark(graphics::StartStage::Frame);
+    const QString keptInMemory = storedMark();
+    const QByteArray fileWhileReadOnly = fileBytes();
+    QVERIFY(QFile::setPermissions(folder, folderWas));
+    QVERIFY(QFile::setPermissions(file, fileWas));
+
+    QVERIFY(!written);
+    QCOMPARE(keptInMemory, earlier);                     // put back: the earlier text exactly, not empty
+    QVERIFY(fileWhileReadOnly.contains("|view|"));       // the file never changed
+    QVERIFY(!fileWhileReadOnly.contains("|frame|"));
+    QVERIFY(graphics::readStartMark().found);
+    QCOMPARE(graphics::readStartMark().stage, QStringLiteral("view"));
+    QVERIFY(saveNow());                                  // the disk is writable again: the settings' next write
+    QVERIFY(fileBytes().contains("|view|"));             // keeps the earlier mark in the file
+    QVERIFY(!fileBytes().contains("|frame|"));
+    QCOMPARE(storedMark(), earlier);
+#endif
+}
+
 // M4: any stored text is found; each field is checked on its own and nothing is passed on as it was stored.
 void VulkanStartMarkTests::testTheReadChecksEveryField_data() {
     QTest::addColumn<QString>("stored");

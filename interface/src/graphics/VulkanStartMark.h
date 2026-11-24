@@ -54,7 +54,9 @@ struct StartMark {
 
 // Stores the mark for this stage, has the settings file written NOW and waits for it, then READS THE FILE BACK
 // from disk. True only if the mark is in the file. False = the mark is not on disk (a folder that cannot be
-// written, a full disk): the stored value is taken back, and the caller must not touch Vulkan. Main thread.
+// written, a full disk): the stored value is put back to what it was before the call (empty at a first write; the
+// earlier stage's mark at a later one, so that mark is never erased by a write that failed), and the caller must
+// not touch Vulkan. Main thread.
 bool writeStartMark(StartStage stage);
 
 // The mark as it is stored now. Main thread. One read of a setting already in memory: no file is opened.

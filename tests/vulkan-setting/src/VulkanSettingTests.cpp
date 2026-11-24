@@ -276,6 +276,9 @@ void VulkanSettingTests::testTheUntickBeatsAValueStoredThroughAnotherHandle() {
     QVERIFY(graphics::vulkanSettingTicked());                          // control: the other handle's value counts
     graphics::untickVulkanSettingAndSave();
     QVERIFY(Setting::Handle<QString>(TICK_KEY, QString()).get().isEmpty());   // a fresh handle
+    // and the handle that stored the tick: a failure here would mean an old handle still answers "ticked" from
+    // a copy of its own (worth knowing before the checkbox is offered)
+    QVERIFY(another.get().isEmpty());
     QVERIFY(!graphics::vulkanSettingTicked());
     QFile file(QSettings().fileName());
     QVERIFY(file.open(QIODevice::ReadOnly));

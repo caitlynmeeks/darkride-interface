@@ -139,13 +139,17 @@ bool graphics::writeStartMark(StartStage stage) {
         + QString::number(QDateTime::currentSecsSinceEpoch()) + separator
         + QString::number(QCoreApplication::applicationPid());
     Setting::Handle<QString> mark(QString::fromLatin1(MARK_KEY), QString());
+    const QString before = mark.get();   // empty at a start's first write; the earlier stage's mark at a later one
     mark.set(text);
     if (saveSettingsNow() && settingsFileHolds(text)) {
         return true;
     }
-    // NOT ON DISK. The stored value is taken back, so a later write of the settings does not put a mark in the file
-    // for a start that never tried Vulkan.
-    mark.set(QString());
+    // NOT ON DISK. The stored value is put back to WHAT IT WAS BEFORE THIS CALL. A first write (nothing stored
+    // before): empty again, so a later write of the settings puts no mark in the file for a start that never tried
+    // Vulkan. A later stage's write: the earlier stage's mark again, which is what the file still holds, so a
+    // later write of the settings (the disk writable again) keeps that mark in the file instead of erasing it
+    // while the start it guards is still under way.
+    mark.set(before);
     return false;
 }
 
