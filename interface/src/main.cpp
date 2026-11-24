@@ -36,6 +36,7 @@
 #include "ClientOptions.h"
 #include "graphics/GraphicsBackendChoice.h"
 #include "InterfaceLogging.h"
+#include "MacWebEngineFolder.h"
 #include "MainWindow.h"
 #include "SingleInstance.h"
 
@@ -217,6 +218,10 @@ int main(int argc, const char* argv[]) {
         // openWindow(), after the application object, which would leave Qt's context on Qt's own default, not core
         QSurfaceFormat::setDefaultFormat(getDefaultOpenGLSurfaceFormat());
 #endif
+        // the empty folder the web helpers of an earlier run left inside the app (it breaks the app's code signature),
+        // removed before any helper of this run starts; its log line waits for the log file, which comes with the
+        // Application. On the Mac only: elsewhere this does nothing.
+        const QString webEngineFolderNote = removeWebEngineStrayFolder();
         QtWebEngineQuick::initialize();
 #endif
         // The TLS warm-up's join on Windows (its start is above): from here on any thread may use TLS. It is normally
@@ -244,6 +249,11 @@ int main(int argc, const char* argv[]) {
         }
         Application app(argcExtended, const_cast<char**>(argvExtended.data()), startupTime, runningMarkerExisted);
         PROFILE_SYNC_END(startup, "app full ctor", "");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        if (!webEngineFolderNote.isEmpty()) {
+            qCDebug(interfaceapp).noquote() << "Start:" << webEngineFolderNote;
+        }
+#endif
         if (!TLS_WARMUP_JOINED) {
             // the Mac and Linux: the warm-up runs on beside the Application's construction, with no join and no line
         } else if (tlsJoinTimedOut.isEmpty()) {

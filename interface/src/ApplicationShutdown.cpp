@@ -18,6 +18,7 @@
 #include "Application.h"
 #include "ApplicationConstants.h"
 #include "graphics/GraphicsBackendChoice.h"
+#include "MacWebEngineFolder.h"
 #include <thread>
 #include <QtCore/QThreadPool>
 #include <QProcessEnvironment>
@@ -356,6 +357,16 @@ Application::~Application() {
     _window->setMenuBar(nullptr);
 
     _window->deleteLater();
+
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // the empty folder this run's web helpers made inside the app (it breaks the app's code signature): normally every
+    // web view of ours is gone by now and nothing starts a new helper; the last moment with the log file. Best effort:
+    // a folder still in use stays, and the next start removes it (main.cpp)
+    const QString webEngineFolderNote = removeWebEngineStrayFolder();
+    if (!webEngineFolderNote.isEmpty()) {
+        qCDebug(interfaceapp).noquote() << "Quit:" << webEngineFolderNote;
+    }
+#endif
 
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     endBeforeQtTeardown(_logger);   // still logging to the file here
