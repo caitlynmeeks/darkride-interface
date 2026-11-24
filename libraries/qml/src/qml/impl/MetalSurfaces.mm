@@ -372,7 +372,9 @@ const QEvent::Type DROP_UNFETCHED_EVENT = static_cast<QEvent::Type>(OffscreenEve
 
 struct MetalRenderHandler::Impl {
     void* device { nullptr };                    // id<MTLDevice>: Qt's own, from the window's renderer interface; not retained
-    id<MTLCommandQueue> commandQueue { nil };    // ours, on Qt's device, for the new surfaces' clears; one for the panel's life
+    void* commandQueue { nullptr };              // id<MTLCommandQueue>: Qt's own for this panel's window (no second queue
+                                                 // a panel); used only for the new surfaces' clears, on this thread,
+                                                 // between Qt's frames; not retained, forgotten before Qt lets it go
     QSize pixelSize;                             // the size the surfaces were last made, or tried, at
     RemakeFloor floor;
     QElapsedTimer clock;
@@ -383,6 +385,7 @@ struct MetalRenderHandler::Impl {
     uint64_t framesDrawn { 0 };
     uint64_t framesGivenUp { 0 };
     uint64_t sizesTried { 0 };
+    uint64_t sizesFailed { 0 };   // tries that made no surfaces; the first is logged, the rest only counted here
 };
 
 MetalRenderHandler::MetalRenderHandler(SharedObject* shared, QThread* targetThread) :
@@ -397,7 +400,8 @@ MetalRenderHandler::~MetalRenderHandler() {
     qCDebug(qmlLogging).nospace() << "Panel " << _pool->serial() << " at its end: frames started " << _framesStarted
                                   << ", started while failed " << _framesStartedWhileFailed << ", drawn "
                                   << _impl->framesDrawn << ", given up " << _impl->framesGivenUp << ", sizes tried "
-                                  << _impl->sizesTried << ", surface releases not queued "
+                                  << _impl->sizesTried << ", sizes with no surfaces " << _impl->sizesFailed
+                                  << ", surface releases not queued "
                                   << releasesNotQueued.load(std::memory_order_relaxed) << " (all panels)";
 }
 
@@ -488,11 +492,11 @@ void MetalRenderHandler::onInitialize() {
         failForLife("Qt Quick gave no Metal device");
         return;
     }
-    @autoreleasepool {
-        _impl->commandQueue = [(__bridge id<MTLDevice>)_impl->device newCommandQueue];
-    }
+    // Qt's own command queue too: the clears of new surfaces are committed and waited for on this thread between
+    // Qt's frames, so they need no queue of their own (one Metal queue a panel, not two)
+    _impl->commandQueue = renderer->getResource(_shared->_quickWindow, QSGRendererInterface::CommandQueueResource);
     if (!_impl->commandQueue) {
-        failForLife("no Metal command queue");
+        failForLife("Qt Quick gave no Metal command queue");
         return;
     }
     _impl->initialized = true;
@@ -539,7 +543,7 @@ void MetalRenderHandler::remakeNow() {
         } else {
             ++_impl->sizesTried;
             const char* why = "";
-            const bool made = _pool->remake(_impl->device, (__bridge void*)_impl->commandQueue, pixelSize, why);
+            const bool made = _pool->remake(_impl->device, _impl->commandQueue, pixelSize, why);
             _impl->floor.made(_impl->clock.elapsed());
             if (made) {
                 _parked.made();
@@ -550,8 +554,13 @@ void MetalRenderHandler::remakeNow() {
                 _impl->firstPicture = false;
                 _pool->setStartFailed(size);
                 _parked.park(PanelParkedSize::FAILED_AT_SIZE, change);
-                qCWarning(qmlLogging).nospace() << "Panel " << _pool->serial() << " has no shared surfaces at "
-                                                << pixelSize.width() << "x" << pixelSize.height() << ": " << why;
+                // ONCE a panel: a size that keeps moving (a script animating an over-size panel) fails at every
+                // try, up to ten times a second; the later ones are counted into the line at the panel's end
+                if (++_impl->sizesFailed == 1) {
+                    qCWarning(qmlLogging).nospace()
+                        << "Panel " << _pool->serial() << " has no shared surfaces at " << pixelSize.width() << "x"
+                        << pixelSize.height() << ": " << why << ". Later sizes that fail are counted, not logged.";
+                }
             }
         }
     }
@@ -640,6 +649,7 @@ void MetalRenderHandler::qmlRender(bool sceneGraphSync) {
 
 void MetalRenderHandler::onQuit() {
     _impl->closed = true;
+    _impl->commandQueue = nullptr;   // Qt's, not ours: forgotten BEFORE Qt lets its Metal objects go below
     if (_impl->initialized) {
         @autoreleasepool {
             _shared->_quickWindow->setRenderTarget(QQuickRenderTarget());   // before the surfaces go (as in remakeNow)
@@ -649,7 +659,6 @@ void MetalRenderHandler::onQuit() {
     // from here a take answers Nothing and no frame starts; what the 3D view still holds comes back through its
     // give-back and is released on the system queue
     _pool->close();
-    _impl->commandQueue = nil;
     letMainGo();
     moveToThread(qApp->thread());
     QThread::currentThread()->quit();

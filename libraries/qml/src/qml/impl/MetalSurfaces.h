@@ -73,7 +73,7 @@ public:
 
     // New surfaces at a new pixel size, each cleared once before first use, all in one command buffer that is
     // waited for HERE, on the panel's thread. `device` is Qt's own id<MTLDevice>, `commandQueue` an
-    // id<MTLCommandQueue> of that device kept by the caller for the panel's life. false: nothing was made (`why` is
+    // id<MTLCommandQueue> of that device (Qt's own for the panel's window; not retained here). false: nothing was made (`why` is
     // a fixed text) and the surfaces of the size before are still in use.
     bool remake(void* device, void* commandQueue, const QSize& pixelSize, const char*& why);
     // A zero size, or after a failed remake: nothing is drawn until the next remake.
