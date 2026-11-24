@@ -279,7 +279,9 @@ void PhysicsServer::step() {
             << _physicsEngine->describeActiveBodies(3) << "),"
             << _entitySimulation->getVehicleSimulation()->getStats().streamStatesSent << "states streamed to"
             << _entitySimulation->getVehicleSimulation()->getStats().streamSubscribers << "subscribers;"
-            << "worst step" << _stepWorstUsec / 1000.0f << "ms," << _stepsOverMsec << "steps over 1 ms";
+            << "worst step" << _stepWorstUsec / 1000.0f << "ms," << _stepsOverMsec << "steps over 1 ms;"
+            << "edits sent since the start:" << _entityEditSender.getLifetimePacketsSent() << "packets,"
+            << _entityEditSender.getLifetimeBytesSent() << "bytes";
         _lastLogTime = now;
         _stepsAtLastLog = _stepsTaken;
         _stepWorstUsec = 0;
