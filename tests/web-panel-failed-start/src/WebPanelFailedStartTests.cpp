@@ -198,6 +198,7 @@ void WebPanelFailedStartTests::testTimerArmedOnlyWhileWaiting() {
         QCOMPARE(backoff.timerDelayMs(0), RetryBackoff::NOT_ARMED);          // failed, nothing wanted
         QCOMPARE(first.retryAsk(800, 600, A, 0), Ask::Build);
         QCOMPARE(backoff.timerDelayMs(1), RetryBackoff::NOT_ARMED);          // a retry under way, nothing waits
+        first.startFailed(800, 600, A);
         QCOMPARE(second.retryAsk(800, 600, B, 100), Ask::Wait);
         QCOMPARE(backoff.timerDelayMs(100), (int64_t)900);
         QCOMPARE(second.retryAsk(801, 600, B, 200), Ask::Wait);              // counted once, not once a step
@@ -232,11 +233,12 @@ void WebPanelFailedStartTests::testTwentyWaitingOneBuild() {
     }
     QCOMPARE(builds, 1);
     QCOMPARE(backoff.waiting(), 19);
+    QCOMPARE(backoff.timerDelayMs(1000), (int64_t)10000);                    // armed to the unresolved retry's limit
+    panels[0]->startFailed(800, 600, B);                                     // its report: read the delay again
     QCOMPARE(backoff.timerDelayMs(1000), (int64_t)2000);                     // armed again (the 2 s wait): some still wait
 
     // one minute of fires with every retry failing: 7 builds or fewer from 0 to 60 s (0, 1, 3, 7, 15, 31)
     int total = 2;                                                           // the opener's at 0, the one at 1 s
-    panels[0]->startFailed(800, 600, B);
     for (uint64_t now = 1001; now <= 60000; now++) {
         for (auto& panel : panels) {
             if (panel->retryAsk(801, 600, B, now) == Ask::Build) {
@@ -248,4 +250,105 @@ void WebPanelFailedStartTests::testTwentyWaitingOneBuild() {
     }
     QCOMPARE(total, 6);
     QVERIFY(total <= 7);
+}
+
+// Twenty panels that always want a retry, every retry failing, the failure reported `lagMs` after its build
+// (NEVER = no report at all): the times of the retry builds in the first 60 s.
+static const uint64_t NEVER = UINT64_MAX;
+static std::vector<uint64_t> buildsInAMinute(uint64_t lagMs) {
+    RetryBackoff backoff;
+    std::vector<std::unique_ptr<FailedStart>> panels;
+    std::vector<int> failedWidth(20, 640);
+    for (int i = 0; i < 20; i++) {
+        panels.push_back(std::make_unique<FailedStart>(backoff));
+        panels.back()->startFailed(640, 480, A);
+    }
+    std::vector<uint64_t> builds;
+    int reporting = -1;
+    uint64_t reportAt = 0;
+    for (uint64_t now = 0; now < 60000; now++) {
+        if (reporting >= 0 && lagMs != NEVER && now >= reportAt) {
+            failedWidth[reporting]++;
+            panels[reporting]->startFailed(failedWidth[reporting], 480, A);
+            reporting = -1;
+        }
+        for (int i = 0; i < 20; i++) {
+            if (panels[i]->retryAsk(failedWidth[i] + 1, 480, A, now) == Ask::Build) {
+                builds.push_back(now);
+                reporting = i;
+                reportAt = now + lagMs;
+            }
+        }
+    }
+    return builds;
+}
+
+// One retry at a time: while a retry has no report no other panel builds, so a late report cannot let the next
+// build in before the wait has doubled. performance's bound holds at any lag: 7 builds or fewer in 60 s.
+void WebPanelFailedStartTests::testLateReports() {
+    using Times = std::vector<uint64_t>;
+    QCOMPARE(buildsInAMinute(0), (Times { 0, 1000, 3000, 7000, 15000, 31000 }));
+    QCOMPARE(buildsInAMinute(500), (Times { 0, 1000, 3000, 7000, 15000, 31000 }));
+    QCOMPARE(buildsInAMinute(1500), (Times { 0, 1500, 3500, 7500, 15500, 31500 }));
+    QCOMPARE(buildsInAMinute(5000), (Times { 0, 5000, 10000, 15000, 23000, 39000 }));
+    // never a report: each retry is taken as failed 10 s after its start
+    QCOMPARE(buildsInAMinute(NEVER), (Times { 0, 10000, 20000, 30000, 40000, 56000 }));
+    for (uint64_t lag : { (uint64_t)0, (uint64_t)500, (uint64_t)1500, (uint64_t)5000, (uint64_t)9999, (uint64_t)10000,
+                          (uint64_t)20000, NEVER }) {
+        QVERIFY(buildsInAMinute(lag).size() <= 7);
+    }
+
+    // while one retry is unresolved a second panel waits, even after the wait is over
+    RetryBackoff backoff;
+    FailedStart first(backoff);
+    FailedStart second(backoff);
+    first.startFailed(640, 480, A);
+    second.startFailed(640, 480, B);
+    QCOMPARE(first.retryAsk(800, 600, A, 0), Ask::Build);
+    QVERIFY(backoff.unresolved());
+    QCOMPARE(second.retryAsk(800, 600, B, 5000), Ask::Wait);
+    QCOMPARE(backoff.timerDelayMs(5000), (int64_t)5000);                     // to the limit
+    QCOMPARE(second.retryAsk(800, 600, B, 9999), Ask::Wait);
+    QCOMPARE(second.retryAsk(800, 600, B, 10000), Ask::Build);              // the limit: taken as failed, the wait 2 s
+    QCOMPARE(backoff.waitMs(), (uint64_t)2000);
+    // the first one's own report, late: nothing doubles again
+    first.startFailed(800, 600, A);
+    QCOMPARE(backoff.waitMs(), (uint64_t)2000);
+    QVERIFY(backoff.unresolved());                                           // the second one's still is
+    second.startFailed(800, 600, B);
+    QCOMPARE(backoff.waitMs(), (uint64_t)4000);
+    QVERIFY(!backoff.unresolved());
+}
+
+// a first picture that comes after its retry was taken as failed still puts the wait back to 1 s; and a retrying
+// panel that goes away holds nobody
+void WebPanelFailedStartTests::testLateSuccessAndAbandonedRetry() {
+    RetryBackoff backoff;
+    FailedStart slow(backoff);
+    FailedStart other(backoff);
+    slow.startFailed(640, 480, A);
+    other.startFailed(640, 480, B);
+    QCOMPARE(slow.retryAsk(800, 600, A, 0), Ask::Build);
+    QCOMPARE(other.retryAsk(800, 600, B, 10000), Ask::Build);               // slow's retry taken as failed at its limit
+    QCOMPARE(backoff.waitMs(), (uint64_t)2000);
+    slow.started();                                                          // 11 s late, but it works
+    QVERIFY(!slow.showsCard());
+    QCOMPARE(backoff.waitMs(), (uint64_t)1000);
+    QVERIFY(backoff.unresolved());                                           // other's retry is still out
+    other.started();
+    QVERIFY(!backoff.unresolved());
+
+    RetryBackoff second;
+    FailedStart stays(second);
+    stays.startFailed(640, 480, B);
+    {
+        FailedStart leaves(second);
+        leaves.startFailed(640, 480, A);
+        QCOMPARE(leaves.retryAsk(800, 600, A, 0), Ask::Build);
+        QCOMPARE(stays.retryAsk(800, 600, B, 500), Ask::Wait);
+    }
+    QVERIFY(!second.unresolved());
+    QCOMPARE(second.waitMs(), (uint64_t)1000);                               // nothing doubled
+    QCOMPARE(stays.retryAsk(800, 600, B, 999), Ask::Wait);                   // the wait itself still stands
+    QCOMPARE(stays.retryAsk(800, 600, B, 1000), Ask::Build);
 }
