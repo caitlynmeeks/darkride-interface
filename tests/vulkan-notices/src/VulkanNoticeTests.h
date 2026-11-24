@@ -24,6 +24,8 @@ private slots:
     void testPanelLineOnceASession();
     void testPanelLineWaitsForLoading();
     void testPanelLineNotAfterClosing();
+    void testPanelSignalShowsTheLine();
+    void testStartCannotGoOnOnce();
     void testGpuLostOnce();
     void testPictureLostOnce();
     void testClosingDialogSaysTheMicrophone();

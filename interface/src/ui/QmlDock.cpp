@@ -45,6 +45,9 @@
 #include <DependencyManager.h>
 #include <gpu/BackendChoice.h>
 
+#include <QtCore/QTimer>
+
+#include "graphics/VulkanSetting.h"
 #include "PanelTheme.h"
 #include "VulkanNoticeText.h"
 
@@ -111,7 +114,27 @@ public:
         }
     }
 
+protected:
+    // Once the card has stood 2 s on screen, the app's notices are told (they say the corner's line once a session,
+    // for a dock and a world's panel together). A card hidden again within the 2 s tells nothing until it next shows.
+    void showEvent(QShowEvent* event) override {
+        QWidget::showEvent(event);
+        if (_told || _waiting) {
+            return;
+        }
+        _waiting = true;
+        QTimer::singleShot(STOOD_MS, this, [this]() {
+            _waiting = false;
+            if (!_told && isVisible()) {
+                _told = true;
+                graphics::vulkanNotices()->notePanelCouldNotStart();
+            }
+        });
+    }
+
 private:
+    static const int STOOD_MS = 2000;
+
     void updateLook() {
         // by its own name, so Build mode's sheet on the main window and the skin's don't colour it otherwise
         setStyleSheet(QStringLiteral(
@@ -124,6 +147,8 @@ private:
 
     QLabel* _title { nullptr };
     QLabel* _line { nullptr };
+    bool _told { false };
+    bool _waiting { false };
 };
 
 }   // namespace

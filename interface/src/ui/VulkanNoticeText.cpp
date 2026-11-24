@@ -63,6 +63,9 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
                                       "(OpenGL) now, and the Vulkan setting is off."),
                        QStringLiteral("Continue") };
             return true;
+        case Kind::StartedAgainAfterFailure:
+            dialog = startedAgainDialog();
+            return true;
         case Kind::None:
         case Kind::RunningWithoutPanels:
             break;
@@ -182,6 +185,15 @@ void Listener::listenTo(graphics::VulkanNotices* notices) {
             _showClosing(pictureLostDialog(), detailsText(details));
         }
     });
+    // a start that cannot go on is a closing dialog too, shown as it is: one in a run with the two losses
+    connect(notices, &graphics::VulkanNotices::startCannotGoOn, this, [this](const QStringList& details) {
+        if (!_closingShown) {
+            _closingShown = true;
+            const ShowClosing& show = _showStartCannotGoOn ? _showStartCannotGoOn : _showClosing;
+            show(startCannotGoOnDialog(), detailsText(details));
+        }
+    });
+    connect(notices, &graphics::VulkanNotices::panelCouldNotStart, this, [this]() { panelCouldNotStart(); });
 }
 
 void Listener::panelCouldNotStart() {

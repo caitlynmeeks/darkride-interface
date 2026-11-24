@@ -220,6 +220,11 @@ void listenTo(graphics::VulkanNotices* notices) {
             showDialog(closing, details, []() { quitcheck::closeAfterSaving(graphics::exitAfterLoss); });
         },
         qApp);
+    // a start that cannot go on closes Darkride too, with its dialog as it is: nobody hears the person yet and no
+    // script has been opened, so nothing is read or added (the terrain is saved first, as at any quit)
+    listener->setShowStartCannotGoOn([](const vulkannotice::Dialog& dialog, const QString& details) {
+        showDialog(dialog, details, []() { quitcheck::closeAfterSaving(graphics::exitAfterLoss); });
+    });
     listener->listenTo(notices);
 
     // THE CORNER'S LINE FOR A PANEL VULKAN COULDN'T SHOW NEVER COMES WHILE A WORLD LOADS: held until the loading

@@ -60,6 +60,13 @@ void VulkanNoticeTests::testLateStartDialogs() {
                                  "off."));
     QCOMPARE(again.button, QString("Continue"));
 
+    // the start notice's kind gives that dialog
+    vulkannotice::Dialog forKind;
+    QVERIFY(vulkannotice::startDialogFor(graphics::BackendStartNotice::Kind::StartedAgainAfterFailure, forKind));
+    QCOMPARE(forKind.title, again.title);
+    QCOMPARE(forKind.body, again.body);
+    QCOMPARE(forKind.button, again.button);
+
     const vulkannotice::Dialog cannot = vulkannotice::startCannotGoOnDialog();
     QCOMPARE(cannot.title, QString("Vulkan couldn't start"));
     QCOMPARE(cannot.body, vulkannotice::gpuLostDialog().body);
@@ -209,6 +216,66 @@ void VulkanNoticeTests::testPanelLineNotAfterClosing() {
     listener.loadingEnded();
     listener.panelCouldNotStart();
     QCOMPARE(shown.size(), 0);
+}
+
+// the notices' own signal, sent once a session by the notices object whoever calls it: the corner's line, once
+void VulkanNoticeTests::testPanelSignalShowsTheLine() {
+    QStringList shown;
+    vulkannotice::Listener listener([&](const QString& line) { shown.append(line); },
+                                    [](const vulkannotice::Dialog&, const QString&) {});
+    graphics::VulkanNotices notices;
+    listener.listenTo(&notices);
+    QSignalSpy sent(&notices, &graphics::VulkanNotices::panelCouldNotStart);
+
+    notices.notePanelCouldNotStart();        // a world's panel
+    notices.notePanelCouldNotStart();        // a docked one after it
+    QCOMPARE(sent.count(), 1);               // positive control: sent, and once
+    QCOMPARE(shown, QStringList({ vulkannotice::panelCouldNotShowLine() }));
+    emit notices.panelCouldNotStart();       // sent by hand again: the listener keeps its own once
+    QCOMPARE(shown.size(), 1);
+}
+
+// a start that cannot go on: its dialog as it is, through its own way of showing, and it is the run's one closing dialog
+void VulkanNoticeTests::testStartCannotGoOnOnce() {
+    int lines = 0;
+    int losses = 0;
+    QList<QPair<vulkannotice::Dialog, QString>> cannot;
+    vulkannotice::Listener listener([&](const QString&) { lines++; },
+                                    [&](const vulkannotice::Dialog&, const QString&) { losses++; });
+    listener.setShowStartCannotGoOn([&](const vulkannotice::Dialog& dialog, const QString& details) {
+        cannot.append({ dialog, details });
+    });
+    graphics::VulkanNotices notices;
+    listener.listenTo(&notices);
+
+    notices.noteStartCannotGoOn({ "step: panels", "card: Example GPU\nsecond line" });
+    QCOMPARE(cannot.size(), 1);
+    QCOMPARE(cannot[0].first.title, vulkannotice::startCannotGoOnDialog().title);
+    QCOMPARE(cannot[0].first.body, vulkannotice::startCannotGoOnDialog().body);   // nothing added
+    QCOMPARE(cannot[0].first.button, QString("Close Darkride"));
+    QCOMPARE(cannot[0].second, QString("step: panels\ncard: Example GPU second line"));
+    QCOMPARE(losses, 0);                     // not through the losses' way, which adds the microphone's sentence
+
+    // nothing after it: no second closing dialog, no corner line
+    emit notices.startCannotGoOn({ "again" });
+    emit notices.gpuLost({ "later" });
+    notices.notePanelCouldNotStart();
+    emit notices.panelCouldNotStart();
+    QCOMPARE(cannot.size(), 1);
+    QCOMPARE(losses, 0);
+    QCOMPARE(lines, 0);
+
+    // with no way of its own set, there is still a dialog: the losses' way
+    int fallback = 0;
+    vulkannotice::Listener plain([](const QString&) {},
+                                 [&](const vulkannotice::Dialog& dialog, const QString&) {
+                                     fallback++;
+                                     QCOMPARE(dialog.title, vulkannotice::startCannotGoOnDialog().title);
+                                 });
+    graphics::VulkanNotices others;
+    plain.listenTo(&others);
+    others.noteStartCannotGoOn({});
+    QCOMPARE(fallback, 1);
 }
 
 void VulkanNoticeTests::testGpuLostOnce() {
