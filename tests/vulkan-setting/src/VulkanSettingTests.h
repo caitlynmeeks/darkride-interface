@@ -40,7 +40,7 @@ private slots:
     void testTheMicrophoneFactIsSetOnlyByItsNote();
     void testLossDetailsAreCappedAndPlain();
     void testTheUntickIsSavedAtOnce();
-    void testTheUntickBeatsAValueStoredThroughAnotherHandle();
+    void testAHandleThatOutlivesTheUntickStoresTheTickAgain();
     void testTheExitCodeAfterALoss();
 
 private:

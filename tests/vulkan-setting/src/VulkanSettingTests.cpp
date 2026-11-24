@@ -267,32 +267,41 @@ void VulkanSettingTests::testTheUntickIsSavedAtOnce() {
     QVERIFY2(!unticked.contains(version), unticked.constData());
 }
 
-// The untick beats a tick stored through ANOTHER handle after the app's first read (the menu's own handle, a
-// second window's): afterwards a fresh handle reads off and the file holds no tick.
-void VulkanSettingTests::testTheUntickBeatsAValueStoredThroughAnotherHandle() {
+// A SECOND HANDLE on the tick's key, as the settings library is: the untick is read by a fresh handle and is in the
+// file; a handle that stored the tick before the untick still answers from a copy of its own, and SAVES THAT COPY
+// AGAIN WHEN IT ENDS (Setting::Interface::deinit): after the settings' next write the tick is back in the file.
+// The library has no "the untick beats a second writer". So the app keeps no handle on this key past the call
+// that made it: tests/vulkan-start-decision, testNoHandleOnTheTickOrTheMarkOutlivesItsCall, pins that.
+void VulkanSettingTests::testAHandleThatOutlivesTheUntickStoresTheTickAgain() {
+    const QByteArray version = BuildInfo::VERSION.toUtf8();
+    const auto fileBytes = [] {
+        QFile file(QSettings().fileName());
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    const auto saveAll = [] {
+        auto manager = DependencyManager::get<Setting::Manager>();
+        return manager && QMetaObject::invokeMethod(manager.data(), "saveAll", manager->thread() == QThread::currentThread()
+                                                                                 ? Qt::DirectConnection : Qt::BlockingQueuedConnection);
+    };
     QVERIFY(!graphics::vulkanSettingTicked());                         // the first read: off
-    Setting::Handle<QString> another(TICK_KEY, QString());
-    another.set(BuildInfo::VERSION);                                   // stored behind the first reader's back
-    QVERIFY(graphics::vulkanSettingTicked());                          // control: the other handle's value counts
-    // control for the file line below: the tick is ON DISK before the untick (one saved write, as the row above)
-    auto manager = DependencyManager::get<Setting::Manager>();
-    QVERIFY(manager);
-    QVERIFY(QMetaObject::invokeMethod(manager.data(), "saveAll", manager->thread() == QThread::currentThread()
-                                                                      ? Qt::DirectConnection : Qt::BlockingQueuedConnection));
     {
-        QFile tickedFile(QSettings().fileName());
-        QVERIFY(tickedFile.open(QIODevice::ReadOnly));
-        QVERIFY(tickedFile.readAll().contains(BuildInfo::VERSION.toUtf8()));
-    }
-    graphics::untickVulkanSettingAndSave();
-    QVERIFY(Setting::Handle<QString>(TICK_KEY, QString()).get().isEmpty());   // a fresh handle
-    // and the handle that stored the tick: a failure here would mean an old handle still answers "ticked" from
-    // a copy of its own (worth knowing before the checkbox is offered)
-    QVERIFY(another.get().isEmpty());
+        Setting::Handle<QString> another(TICK_KEY, QString());
+        another.set(BuildInfo::VERSION);                               // stored behind the first reader's back
+        QVERIFY(graphics::vulkanSettingTicked());                      // control: the other handle's value counts
+        QVERIFY(saveAll());
+        QVERIFY(fileBytes().contains(version));                        // control: the tick is on disk before the untick
+        graphics::untickVulkanSettingAndSave();
+        QVERIFY(Setting::Handle<QString>(TICK_KEY, QString()).get().isEmpty());   // a fresh handle
+        QVERIFY(!graphics::vulkanSettingTicked());
+        QVERIFY(!fileBytes().contains(version));                       // the untick is in the file
+        QCOMPARE(another.get(), BuildInfo::VERSION);                   // the old handle: its own copy still
+    }                                                                  // the old handle ends here and saves its copy
+    QVERIFY(saveAll());                                                // the settings' next write
+    QVERIFY(fileBytes().contains(version));                            // THE TICK IS BACK IN THE FILE
+    QVERIFY(graphics::vulkanSettingTicked());
+    graphics::untickVulkanSettingAndSave();                            // the rows after this one start unticked
+    QVERIFY(!fileBytes().contains(version));
     QVERIFY(!graphics::vulkanSettingTicked());
-    QFile file(QSettings().fileName());
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    QVERIFY(!file.readAll().contains(BuildInfo::VERSION.toUtf8()));
 }
 
 void VulkanSettingTests::testTheExitCodeAfterALoss() {

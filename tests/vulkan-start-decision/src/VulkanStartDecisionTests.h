@@ -52,6 +52,7 @@ private slots:
     // the callers, read from the source (skipped when the source tree is not above the test's folder)
     void testTheCallersReadFinishedFramesOnly();           // qa: lastFinishedFrame(), never the round count
     void testTheCallersClearTheMarkOnlyWhereTheRulesSay(); // security: an option start's five seconds leave a mark
+    void testNoHandleOnTheTickOrTheMarkOutlivesItsCall();  // security: a kept handle stores its copy again
     void testNothingAfterTheGateWaitsUnticksOrCloses();    // performance T3, physics (c)
     void testEveryExitOfAStartHandsItsLineToTheLogFirst();
     void testTheQuitIsTheRulesQuit();

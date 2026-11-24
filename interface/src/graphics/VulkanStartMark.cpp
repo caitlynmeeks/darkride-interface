@@ -45,6 +45,9 @@
 namespace {
 
 // Beside the tick, under the settings' private group, which no script may write.
+// NO HANDLE ON THIS KEY MAY OUTLIVE THE CALL THAT MADE IT (as for the tick, VulkanSetting.cpp: a handle saves its
+// own copy again when it ends, so one kept across a clear would store the mark again). Every handle below is a
+// local of one function; this file alone names the key.
 const char* const MARK_KEY = "private/graphicsVulkanStartMark";
 
 // The stored text: four fields with one separator. Every character of it is a letter, a digit or one of . _ + - |

@@ -11,6 +11,7 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QDirIterator>
 #include <QtCore/QFile>
 
 #include <graphics/VulkanStartDecision.h>
@@ -531,14 +532,16 @@ void VulkanStartDecisionTests::testTheGateAndItsSingleShot() {
         QCOMPARE(watch.state(), StartWatch::State::ShotLeft);
     }
     {
-        // a panel state that is not good at the shot: the mark is left, and nothing else follows
+        // a panel state that is not good at the shot: the mark is left, and nothing else follows. Not known: the
+        // shot left it (a clean quit may still clear). Failed: left for good, the watch ends as PanelFailed (the
+        // rule since the callers were wired; testTheQuitNeverClearsForAFailedPanelTheLimitOrAnOption reads the quit).
         for (const PanelState panel : { PanelState::NotKnown, PanelState::Failed }) {
             StartWatch watch = tickedWatch();
             uint64_t finished = 0;
             risingTicks(watch, finished, 12);
             watch.gate();
             QVERIFY(!watch.shotFired(finished + 100, panel));
-            QCOMPARE(watch.state(), StartWatch::State::ShotLeft);
+            QCOMPARE(watch.state(), panel == PanelState::Failed ? StartWatch::State::PanelFailed : StartWatch::State::ShotLeft);
         }
     }
     {
@@ -939,6 +942,35 @@ QByteArray bodyOf(const QByteArray& text, const char* opening) {
 
 const char* const CHOICE = "interface/src/graphics/GraphicsBackendChoice.cpp";
 
+// every source file under interface/src, interface/resources (the app's QML), libraries, plugins and scripts (C++,
+// Objective-C++, QML, JavaScript: a QML Settings item or a script would be a second writer just the same) that holds
+// `text`, as paths from the tree's top, sorted; empty when the tree is not above the test's folder
+QStringList sourceFilesNaming(const QByteArray& text) {
+    QDir root(QCoreApplication::applicationDirPath());
+    bool there = false;
+    for (int up = 0; up < 10 && !there; ++up) {
+        there = root.exists("interface/src") && root.exists("tests/vulkan-start-decision/src/VulkanStartDecisionTests.cpp");
+        if (!there && !root.cdUp()) {
+            break;
+        }
+    }
+    QStringList found;
+    if (!there) {
+        return found;
+    }
+    for (const char* top : { "interface/src", "interface/resources", "libraries", "plugins", "scripts" }) {
+        QDirIterator files(root.filePath(top), { "*.cpp", "*.h", "*.mm", "*.qml", "*.js" }, QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext()) {
+            QFile file(files.next());
+            if (file.open(QIODevice::ReadOnly) && file.readAll().contains(text)) {
+                found << root.relativeFilePath(file.fileName());
+            }
+        }
+    }
+    found.sort();
+    return found;
+}
+
 }
 
 void VulkanStartDecisionTests::testTheCallersReadFinishedFramesOnly() {
@@ -1047,6 +1079,53 @@ void VulkanStartDecisionTests::testTheCallersClearTheMarkOnlyWhereTheRulesSay() 
     QVERIFY(markEmptied > 0 && unticked > markEmptied);
     // an untick only by a plan's or a decision's word, or the loss's own (unchanged)
     QCOMPARE(choice.count("graphics::untickVulkanSettingAndSave();"), 6);
+}
+
+// The tick's key and the mark's key: each named in ONE file of the app, and every settings handle on them a local
+// of one function there. A handle answers from a copy of its own and saves that copy again when it ends
+// (tests/vulkan-setting, testAHandleThatOutlivesTheUntickStoresTheTickAgain), so a kept one (a member, a static, one
+// at file scope, one in another file) could store a tick or a mark again after the app cleared it.
+void VulkanStartDecisionTests::testNoHandleOnTheTickOrTheMarkOutlivesItsCall() {
+    const QByteArray setting = sourceText("interface/src/graphics/VulkanSetting.cpp");
+    const QByteArray mark = sourceText("interface/src/graphics/VulkanStartMark.cpp");
+    if (setting.isEmpty() || mark.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // each handle by its whole line, four spaces in: a statement of a function at the file's top level
+    QCOMPARE(setting.count("Handle<"), 3);   // by the bare name: a using-declaration would not slip past
+    QCOMPARE(setting.count("\n    const QString storedFor = Setting::Handle<QString>(QString::fromLatin1(TICK_KEY), QString()).get();\n"), 1);
+    QCOMPARE(setting.count("\n    Setting::Handle<QString> tick(QString::fromLatin1(TICK_KEY), QString());\n"), 2);
+    QCOMPARE(mark.count("Handle<"), 3);
+    QCOMPARE(mark.count("\n    Setting::Handle<QString> mark(QString::fromLatin1(MARK_KEY), QString());\n"), 1);
+    QCOMPARE(mark.count("\n    const QString stored = Setting::Handle<QString>(QString::fromLatin1(MARK_KEY), QString()).get();\n"), 1);
+    QCOMPARE(mark.count("\n    Setting::Handle<QString>(QString::fromLatin1(MARK_KEY), QString()).set(QString());\n"), 1);
+    for (const QByteArray& text : { setting, mark }) {
+        QVERIFY(!text.contains("static Setting::Handle"));   // and the counts above leave none for a member
+    }
+    // no function that holds a handle across a save calls another function that stores the same key: the two whose
+    // local lives across the settings' write hold no such call (the untick's body names itself once, in its opening
+    // line, and setVulkanSettingTicked once, in a comment)
+    const QByteArray write = bodyOf(mark, "bool graphics::writeStartMark(StartStage stage) {");
+    QVERIFY(!write.isEmpty());
+    QCOMPARE(write.count("writeStartMark("), 1);
+    for (const char* other : { "clearStartMark(", "readStartMark(", "setVulkanSettingTicked(", "untickVulkanSettingAndSave(" }) {
+        QCOMPARE(write.count(other), 0);
+    }
+    const QByteArray untick = bodyOf(setting, "void graphics::untickVulkanSettingAndSave() {");
+    QVERIFY(!untick.isEmpty());
+    QCOMPARE(untick.count("untickVulkanSettingAndSave("), 1);
+    QCOMPARE(untick.count("setVulkanSettingTicked("), 1);
+    QVERIFY(untick.contains("as setVulkanSettingTicked(false) stores"));
+    for (const char* other : { "clearStartMark(", "writeStartMark(", "readStartMark(", "vulkanSettingTicked(" }) {
+        QCOMPARE(untick.count(other), 0);
+    }
+    // each key's text in that one file and no other of the app's sources (the tests name them to plant values)
+    const QStringList tickFiles = sourceFilesNaming("graphicsVulkanTickedForVersion");
+    const QStringList markFiles = sourceFilesNaming("graphicsVulkanStartMark");
+    QCOMPARE(tickFiles, QStringList({ QStringLiteral("interface/src/graphics/VulkanSetting.cpp") }));
+    QCOMPARE(markFiles, QStringList({ QStringLiteral("interface/src/graphics/VulkanStartMark.cpp") }));
+    // control: the walk does find a text that several files hold
+    QVERIFY(sourceFilesNaming("clearStartMark(").size() >= 3);
 }
 
 void VulkanStartDecisionTests::testNothingAfterTheGateWaitsUnticksOrCloses() {

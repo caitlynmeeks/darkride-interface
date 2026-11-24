@@ -54,6 +54,10 @@ namespace {
 
 // Under the settings' private group, which no script may write (SettingsScriptingInterface::setValue). The value is
 // the version of the app that stored the tick; no value, an empty one, or another version's, is no tick.
+// NO HANDLE ON THIS KEY MAY OUTLIVE THE CALL THAT MADE IT: a settings handle answers from a copy of its own and
+// saves that copy again when it ends (Setting::Interface::deinit), so one kept across an untick would store the
+// tick again. Every handle below is a local of one function; this file alone names the key
+// (tests/vulkan-start-decision, testNoHandleOnTheTickOrTheMarkOutlivesItsCall).
 const char* const TICK_KEY = "private/graphicsVulkanTickedForVersion";
 
 }   // namespace
