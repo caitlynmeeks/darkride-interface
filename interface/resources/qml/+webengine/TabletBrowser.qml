@@ -88,6 +88,11 @@ Item {
         }
 
         onFeaturePermissionRequested: {
+            if (permissionPopupBackground.neverAllowed(feature)) {
+                console.log("Web permission refused, a page never gets the microphone: " + securityOrigin);
+                webview.grantFeaturePermission(securityOrigin, feature, false);
+                return;
+            }
             if (permissionPopupBackground.visible === true) {
                 console.log("Browser engine requested a new permission, but user is already being presented with a different permission request. Aborting request for new permission...");
                 return;
