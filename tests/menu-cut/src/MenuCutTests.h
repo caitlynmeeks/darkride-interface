@@ -18,6 +18,8 @@ class MenuCutTests : public QObject {
 private slots:
     // ONE test: the cut is made once in a run (a process), so every row reads the same cut menu bar
     void testEveryItemButQuit();
+    // the closing dialog's own right-button menus (menucut::noContextMenus)
+    void testNoContextMenus();
 };
 
 #endif // hifi_MenuCutTests_h

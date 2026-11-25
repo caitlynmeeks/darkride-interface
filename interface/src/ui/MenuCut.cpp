@@ -85,3 +85,15 @@ void menucut::cutAllButQuit(QMenuBar* menuBar) {
 bool menucut::isCut() {
     return cutDone;
 }
+
+void menucut::noContextMenus(QWidget* dialog) {
+    if (!dialog) {
+        return;
+    }
+    dialog->setContextMenuPolicy(Qt::NoContextMenu);
+    const QList<QWidget*> inside = dialog->findChildren<QWidget*>();
+    for (QWidget* widget : inside) {
+        // (a scroll area's bars and its inner view are children too: each has a menu or hands the press upwards)
+        widget->setContextMenuPolicy(Qt::NoContextMenu);
+    }
+}

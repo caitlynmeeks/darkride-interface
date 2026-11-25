@@ -12,8 +12,15 @@
 
 #include <QtGui/QAction>
 #include <QtTest/QtTest>
+#include <QtGui/QContextMenuEvent>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QLabel>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMenuBar>
+#include <QtWidgets/QPlainTextEdit>
+#include <QtWidgets/QScrollBar>
+#include <QtWidgets/QVBoxLayout>
 
 #include "ui/MenuCut.h"
 
@@ -127,4 +134,73 @@ void MenuCutTests::testEveryItemButQuit() {
     delete lateDeeper;
     QAction* afterDelete = lateMenu->addAction("After a menu went");
     QVERIFY(!afterDelete->isEnabled());
+}
+
+namespace {
+
+// A dialog as the closing dialog is built: a sentence, and a read-only text field of details that scrolls.
+struct DetailsDialog {
+    QDialog dialog;
+    QLabel* sentence;
+    QPlainTextEdit* box;
+
+    DetailsDialog() {
+        auto layout = new QVBoxLayout(&dialog);
+        sentence = new QLabel("A sentence with <a href=\"https://example.invalid/\">a link</a>.");
+        sentence->setTextInteractionFlags(Qt::TextBrowserInteraction);
+        layout->addWidget(sentence);
+        box = new QPlainTextEdit(QString("a line of details\n").repeated(40));
+        box->setReadOnly(true);
+        box->setFixedHeight(112);
+        layout->addWidget(box);
+    }
+
+    // the right mouse button inside the details field, as Qt delivers it; true when a menu came up (it is closed)
+    bool rightButtonOpensMenu() {
+        dialog.show();
+        if (!QTest::qWaitForWindowExposed(&dialog)) {
+            return false;
+        }
+        const QPoint at(20, 20);
+        QContextMenuEvent event(QContextMenuEvent::Mouse, at, box->viewport()->mapToGlobal(at));
+        QApplication::sendEvent(box->viewport(), &event);
+        QWidget* menu = QApplication::activePopupWidget();
+        const bool opened = menu != nullptr;
+        if (menu) {
+            menu->close();
+        }
+        dialog.hide();
+        return opened;
+    }
+};
+
+}   // namespace
+
+void MenuCutTests::testNoContextMenus() {
+    menucut::noContextMenus(nullptr);   // nothing to do, no crash
+
+    // positive control: left alone, the right button opens the field's menu (a window of its own)
+    DetailsDialog control;
+    QVERIFY(control.rightButtonOpensMenu());
+
+    DetailsDialog closing;
+    menucut::noContextMenus(&closing.dialog);
+    // the dialog and everything in it: the field, its inner view and both its scroll bars, the sentence
+    QCOMPARE(closing.dialog.contextMenuPolicy(), Qt::NoContextMenu);
+    QCOMPARE(closing.box->contextMenuPolicy(), Qt::NoContextMenu);
+    QCOMPARE(closing.box->viewport()->contextMenuPolicy(), Qt::NoContextMenu);
+    QCOMPARE(closing.box->verticalScrollBar()->contextMenuPolicy(), Qt::NoContextMenu);
+    QCOMPARE(closing.box->horizontalScrollBar()->contextMenuPolicy(), Qt::NoContextMenu);
+    QCOMPARE(closing.sentence->contextMenuPolicy(), Qt::NoContextMenu);
+    const QList<QWidget*> inside = closing.dialog.findChildren<QWidget*>();
+    QVERIFY(inside.size() >= 5);
+    for (QWidget* widget : inside) {
+        QCOMPARE(widget->contextMenuPolicy(), Qt::NoContextMenu);
+    }
+    // and the same press opens nothing
+    QVERIFY(!closing.rightButtonOpensMenu());
+    QVERIFY(QApplication::activePopupWidget() == nullptr);
+    // copying by the keyboard stays: the text can still be selected and read back
+    closing.box->selectAll();
+    QVERIFY(!closing.box->textCursor().selectedText().isEmpty());
 }
