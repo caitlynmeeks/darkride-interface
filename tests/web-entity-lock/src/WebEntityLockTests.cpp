@@ -137,6 +137,13 @@ void WebEntityLockTests::testSurfaceCallsUnderTheLockBySource() {
     const QStringList known {
         "buildWebSurface(entity, newSourceURL);",
         "if (_webSurface->getRootItem()) {",
+        // the failed Web panel's retry (TIVOLI_WEB_PANEL_FAILED_START, the Mac lift chain): a retry's new surface is
+        // given the entity's four values once, the same four calls as the lines below, with the renderer's copies
+        "_webSurface->getRootItem()->setProperty(\"scriptURL\", _scriptURL);",
+        "_webSurface->getRootItem()->setProperty(\"transparentBackground\", false);",
+        "_webSurface->getRootItem()->setProperty(\"transparentBackground\", _transparentBackground);",
+        "_webSurface->setMaxFps(_maxFPS);",
+        "_webSurface->getSurfaceContext()->setContextProperty(\"globalPosition\", vec3toVariant(_contextPosition));",
         "_webSurface->getRootItem()->setProperty(URL_PROPERTY, newSourceURL);",
         "_webSurface->getRootItem()->setProperty(\"scriptURL\", scriptURL);",
         "_webSurface->getRootItem()->setProperty(\"transparentBackground\", false);",
