@@ -1,0 +1,339 @@
+//
+//  LossInputCutTests.cpp
+//  tests/loss-input-cut/src
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#include "LossInputCutTests.h"
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QTimer>
+#include <QtCore/QUrl>
+#include <QtGui/QFileOpenEvent>
+#include <QtGui/QKeyEvent>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QWindow>
+#include <QtTest/QtTest>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QWidget>
+
+#include "graphics/LossInputCut.h"
+
+QTEST_MAIN(LossInputCutTests)
+
+namespace {
+
+// receivers that count what reaches them (an event the filter takes never gets this far)
+class CountingWidget : public QWidget {
+public:
+    using QWidget::QWidget;
+    int keys { 0 };
+    int presses { 0 };
+protected:
+    void keyPressEvent(QKeyEvent* event) override { keys++; event->accept(); }
+    void mousePressEvent(QMouseEvent* event) override { presses++; event->accept(); }
+};
+
+class CountingWindow : public QWindow {
+public:
+    int keys { 0 };
+    int presses { 0 };
+protected:
+    void keyPressEvent(QKeyEvent* event) override { keys++; event->accept(); }
+    void mousePressEvent(QMouseEvent* event) override { presses++; event->accept(); }
+};
+
+// neither a widget nor a window (a QShortcut, the app object, a QML item's kind): counts every event by its type
+class CountingObject : public QObject {
+public:
+    QList<int> seen;
+    bool event(QEvent* event) override {
+        seen << (int)event->type();
+        return true;
+    }
+};
+
+void key(QObject* receiver) {
+    QKeyEvent event(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a");
+    QCoreApplication::sendEvent(receiver, &event);
+}
+
+void press(QObject* receiver) {
+    QMouseEvent event(QEvent::MouseButtonPress, QPointF(2, 2), QPointF(2, 2), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(receiver, &event);
+}
+
+// a whole click on a button that is not shown: the press and the release, as its own handlers take them
+void click(QPushButton* button) {
+    const QPointF at(button->rect().center());
+    QMouseEvent down(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(button, &down);
+    QMouseEvent up(QEvent::MouseButtonRelease, at, at, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(button, &up);
+}
+
+// every event type the filter takes (LossInputCut.cpp's list, written out again here on purpose: a type dropped
+// from the filter fails its row)
+const QList<QEvent::Type> TAKEN {
+    QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick, QEvent::MouseMove, QEvent::Wheel,
+    QEvent::TouchBegin, QEvent::TouchUpdate, QEvent::TouchEnd, QEvent::TouchCancel,
+    QEvent::TabletPress, QEvent::TabletMove, QEvent::TabletRelease,
+    QEvent::NativeGesture, QEvent::Gesture, QEvent::GestureOverride,
+    QEvent::KeyPress, QEvent::KeyRelease, QEvent::ShortcutOverride, QEvent::Shortcut, QEvent::InputMethod,
+    QEvent::ContextMenu, QEvent::DragEnter, QEvent::DragMove, QEvent::DragLeave, QEvent::Drop, QEvent::FileOpen };
+
+// event types that must go on arriving: the app still has to run its timers and queued calls, lay out, and close
+const QList<QEvent::Type> PASSING {
+    QEvent::Timer, QEvent::MetaCall, QEvent::Resize, QEvent::Move, QEvent::Show, QEvent::Hide, QEvent::Close, QEvent::Quit,
+    QEvent::FocusIn, QEvent::FocusOut, QEvent::WindowActivate, QEvent::WindowDeactivate, QEvent::UpdateRequest,
+    QEvent::LayoutRequest, QEvent::DeferredDelete, QEvent::User };
+
+// a source file of the tree this test was built from (the build folder lies inside it); empty when not found
+QByteArray sourceText(const QString& path) {
+    QDir root(QCoreApplication::applicationDirPath());
+    bool there = false;
+    for (int up = 0; up < 10 && !there; ++up) {
+        there = root.exists(path) && root.exists("tests/loss-input-cut/src/LossInputCutTests.cpp");
+        if (!there && !root.cdUp()) {
+            break;
+        }
+    }
+    QFile file(root.filePath(path));
+    return (there && file.open(QIODevice::ReadOnly)) ? file.readAll() : QByteArray();
+}
+
+// from `opening` to the first line that is a lone closing brace: a function's whole text
+QByteArray bodyOf(const QByteArray& text, const char* opening) {
+    const int from = text.indexOf(opening);
+    if (from < 0) {
+        return QByteArray();
+    }
+    const int to = text.indexOf("\n}\n", from);
+    return to < 0 ? QByteArray() : text.mid(from, to - from);
+}
+
+}   // namespace
+
+void LossInputCutTests::testTheCut() {
+    // THE RECEIVERS, none ever shown.
+    // (1) the view's kind: a widget that is its own top-level window
+    CountingWidget view;
+    // (2) a docked panel's kind: a child widget of another top-level window
+    QWidget dockWindow;
+    CountingWidget inDock(&dockWindow);
+    // (3) a QWindow that is no widget (a panel's own window)
+    CountingWindow plainWindow;
+    // (4) an object that is neither (a shortcut, a QML item, the app object's kind)
+    CountingObject object;
+    // (5) the closing dialog, (6) a button in it, (7) its own window object
+    QDialog dialog;
+    QPushButton button("Close", &dialog);
+    button.setGeometry(0, 0, 80, 30);
+    int clicked = 0;
+    connect(&button, &QPushButton::clicked, this, [&]() { clicked++; });
+    CountingWidget inDialog(&dialog);
+    dialog.winId();   // makes its window object without showing it
+    QVERIFY(dialog.windowHandle() != nullptr);
+
+    // BEFORE THE INSTALL (the controls: every row below reads a change from these)
+    QVERIFY(!losscut::isOn());
+    key(&view); press(&view);
+    QCOMPARE(view.keys, 1); QCOMPARE(view.presses, 1);
+    key(&inDock); press(&inDock);
+    QCOMPARE(inDock.keys, 1); QCOMPARE(inDock.presses, 1);
+    key(&plainWindow); press(&plainWindow);
+    QCOMPARE(plainWindow.keys, 1); QCOMPARE(plainWindow.presses, 1);
+    for (QEvent::Type type : TAKEN) {
+        QEvent event(type);
+        QCoreApplication::sendEvent(&object, &event);
+    }
+    QCOMPARE(object.seen.size(), TAKEN.size());   // all 26 arrive while nothing is installed
+    click(&button);
+    QCOMPARE(clicked, 1);
+    // an open-this-address event reaches the app object's own filters before the install (the FileOpen row's control)
+    // (a filter of ours installed FIRST, so asked after the cut's: Qt asks the last installed first)
+    struct Watcher : QObject {
+        int fileOpens { 0 };
+        bool eventFilter(QObject*, QEvent* event) override {
+            if (event->type() == QEvent::FileOpen) {
+                fileOpens++;
+                return true;   // taken here, so the app object itself never handles it in this test
+            }
+            return false;
+        }
+    } watcher;
+    qApp->installEventFilter(&watcher);
+    {
+        QFileOpenEvent open(QUrl("tivoli://example.invalid/0,0,0"));
+        QCoreApplication::sendEvent(qApp, &open);
+    }
+    QCOMPARE(watcher.fileOpens, 1);
+
+    // no app: nothing is installed, and the one install of the run is not used up
+    QVERIFY(!losscut::install(nullptr));
+    QVERIFY(!losscut::isOn());
+
+    // THE INSTALL, with no dialog handed over yet: nothing passes, the dialog's own widgets included
+    QVERIFY(losscut::install(qApp));
+    QVERIFY(losscut::isOn());
+    QVERIFY(!losscut::install(qApp));   // a second install does nothing and says so
+    key(&view); press(&view);
+    QCOMPARE(view.keys, 1); QCOMPARE(view.presses, 1);
+    click(&button);
+    QCOMPARE(clicked, 1);
+    key(&inDialog);
+    QCOMPARE(inDialog.keys, 0);
+
+    // THE DIALOG HANDED OVER. Rows 1 to 4: every other receiver's input is taken
+    losscut::dialogIs(&dialog);
+    key(&view); press(&view);
+    QCOMPARE(view.keys, 1); QCOMPARE(view.presses, 1);
+    key(&inDock); press(&inDock);
+    QCOMPARE(inDock.keys, 1); QCOMPARE(inDock.presses, 1);
+    key(&plainWindow); press(&plainWindow);
+    QCOMPARE(plainWindow.keys, 1); QCOMPARE(plainWindow.presses, 1);
+    object.seen.clear();
+    for (QEvent::Type type : TAKEN) {
+        QEvent event(type);
+        event.ignore();   // a new event starts accepted: the filter's own accept is what the next line reads
+        QVERIFY2(QCoreApplication::sendEvent(&object, &event), qPrintable(QString("type %1 was not taken").arg((int)type)));
+        QVERIFY2(event.isAccepted(), qPrintable(QString("type %1 was not accepted").arg((int)type)));
+    }
+    QCOMPARE(object.seen.size(), 0);   // none of the 26 arrives
+    // the open-this-address event no longer reaches the app's other filters (red without FileOpen in the list)
+    {
+        QFileOpenEvent open(QUrl("tivoli://example.invalid/0,0,0"));
+        QCoreApplication::sendEvent(qApp, &open);
+    }
+    QCOMPARE(watcher.fileOpens, 1);
+    // everything that is not input goes on arriving
+    for (QEvent::Type type : PASSING) {
+        QEvent event(type);
+        QCoreApplication::sendEvent(&object, &event);
+    }
+    QCOMPARE(object.seen.size(), PASSING.size());
+    int timerFired = 0;
+    QTimer::singleShot(0, this, [&]() { timerFired++; });
+    QTRY_COMPARE(timerFired, 1);   // a timer and its queued call, through the real event loop
+
+    // Rows 5 to 7: the closing dialog's own input arrives as always
+    click(&button);
+    QCOMPARE(clicked, 2);   // (6) a widget whose top-level window is the dialog: the button works
+    key(&inDialog); press(&inDialog);
+    QCOMPARE(inDialog.keys, 1); QCOMPARE(inDialog.presses, 1);
+    {
+        // (5) the dialog itself and (7) its window object: the filter lets the event go on (sendEvent's answer is
+        // then the receiver's own; what the filter decided is read by a second filter of ours on the receiver)
+        struct Reached : QObject {
+            int keys { 0 };
+            bool eventFilter(QObject*, QEvent* event) override {
+                if (event->type() == QEvent::KeyPress) {
+                    keys++;
+                    return true;
+                }
+                return false;
+            }
+        } reached;
+        dialog.installEventFilter(&reached);
+        dialog.windowHandle()->installEventFilter(&reached);
+        key(&dialog);
+        QCOMPARE(reached.keys, 1);
+        key(dialog.windowHandle());
+        QCOMPARE(reached.keys, 2);
+        // the same second filter on a receiver outside the dialog is never reached (the control for the two above)
+        view.installEventFilter(&reached);
+        key(&view);
+        QCOMPARE(reached.keys, 2);
+    }
+
+    // A TOP-LEVEL WINDOW MADE AFTER THE LOSS, and a child of it: taken like the rest
+    CountingWidget late;
+    CountingWidget inLate(&late);
+    key(&late); press(&late); key(&inLate); press(&inLate);
+    QCOMPARE(late.keys, 0); QCOMPARE(late.presses, 0); QCOMPARE(inLate.keys, 0); QCOMPARE(inLate.presses, 0);
+    // also a second dialog that was NOT handed over, and a button in it
+    QDialog other;
+    QPushButton otherButton("Other", &other);
+    otherButton.setGeometry(0, 0, 80, 30);
+    int otherClicked = 0;
+    connect(&otherButton, &QPushButton::clicked, this, [&]() { otherClicked++; });
+    click(&otherButton);
+    QCOMPARE(otherClicked, 0);
+
+    // A SECOND HAND-OVER: the new dialog's button works, the earlier dialog's no longer does
+    losscut::dialogIs(&other);
+    click(&otherButton);
+    QCOMPARE(otherClicked, 1);
+    click(&button);
+    QCOMPARE(clicked, 2);
+
+    // A DIALOG THAT HAS GONE lets nothing through: not its old widgets' addresses, not anything else
+    {
+        auto gone = new QDialog();
+        auto goneButton = new QPushButton("Gone", gone);
+        goneButton->setGeometry(0, 0, 80, 30);
+        losscut::dialogIs(gone);
+        delete gone;   // its button goes with it
+    }
+    click(&otherButton);
+    QCOMPARE(otherClicked, 1);
+    key(&view);
+    QCOMPARE(view.keys, 1);
+    // and no dialog at all
+    losscut::dialogIs(&other);
+    click(&otherButton);
+    QCOMPARE(otherClicked, 2);
+    losscut::dialogIs(nullptr);
+    click(&otherButton);
+    QCOMPARE(otherClicked, 2);
+
+    QVERIFY(losscut::isOn());   // to the end of the run
+    qApp->removeEventFilter(&watcher);
+}
+
+void LossInputCutTests::testTheInstallsPlaceBySource() {
+    const QByteArray choice = sourceText("interface/src/graphics/GraphicsBackendChoice.cpp");
+    QVERIFY2(!choice.isEmpty(), "the source tree was not found above the test's folder");
+    const QByteArray handler = bodyOf(choice, "void afterTheUntick(const gpu::ViewLoss& loss) {");
+    QVERIFY(!handler.isEmpty());
+    const int install = handler.indexOf("losscut::install(qApp)");
+    const int menus = handler.indexOf("menu->cutForLoss()");
+    const int gpuLost = handler.indexOf("notices->noteGpuLost(");
+    const int pictureLost = handler.indexOf("notices->notePictureLost(");
+    QVERIFY(install > 0 && menus > 0 && gpuLost > 0 && pictureLost > 0);
+    // the install first, the menus beside it, both before either closing dialog is sent
+    QVERIFY(install < menus);
+    QVERIFY(menus - install < 200);
+    QVERIFY(menus < gpuLost && menus < pictureLost);
+    // one install and one menus cut in the whole file, and the old view-only filter is gone
+    QCOMPARE(choice.count("losscut::install("), 1);
+    QCOMPARE(choice.count("cutForLoss()"), 1);
+    QCOMPARE(choice.count("ViewInputCut"), 0);
+    QCOMPARE(choice.count("installEventFilter"), 0);
+}
+
+void LossInputCutTests::testTheHandOffsGuardBySource() {
+    const QByteArray mainText = sourceText("interface/src/main.cpp");
+    QVERIFY2(!mainText.isEmpty(), "the source tree was not found above the test's folder");
+    // the hand-off is connected once, through the guard; the unguarded slot connection is gone
+    QCOMPARE(mainText.count("&SingleInstance::urlHandedOff"), 1);
+    QCOMPARE(mainText.count("&DomainSession::goToHandedOffUrl"), 0);
+    QCOMPARE(mainText.count("goToHandedOffUrl("), 1);
+    const int connection = mainText.indexOf("&SingleInstance::urlHandedOff");
+    const int guard = mainText.indexOf("if (graphics::inputCutAfterLoss()) {", connection);
+    const int leave = mainText.indexOf("return;", guard);
+    const int follow = mainText.indexOf("goToHandedOffUrl(url)", connection);
+    QVERIFY(connection > 0 && guard > connection && leave > guard && follow > leave);
+    // the line a dropped address writes holds no address: no argument after its fixed text
+    const int line = mainText.indexOf("An address handed over by another launch was not followed", guard);
+    QVERIFY(line > guard && line < follow);
+    const int lineEnd = mainText.indexOf('\n', line);
+    QVERIFY(mainText.mid(line, lineEnd - line).endsWith("closing\");"));
+}

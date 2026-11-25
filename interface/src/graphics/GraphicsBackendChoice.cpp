@@ -49,6 +49,10 @@
 #include "Application.h"
 #include "ClientOptions.h"
 #include "DeadlockWatchdog.h"
+#include "LossInputCut.h"
+#if DARKRIDE_VULKAN_SETTING
+#include "Menu.h"                   // Menu::cutForLoss (editor-ui's): every menu item off but Quit, at the loss
+#endif
 #include "VulkanSetting.h"
 #include "VulkanStartDecision.h"
 #include "VulkanStartMark.h"
@@ -203,50 +207,14 @@ QString& probedDriver() {
 // once after a loss: nobody is there to press a dialog's button, and a kit must end by itself.
 bool unattendedStart = false;
 
-// THE CUT. From a loss on, the view shows a picture that no longer changes: nothing a person does to it may reach the
-// world (a click on a button they cannot see, a key that drives a vehicle). An event filter on THE VIEW'S WIDGET
-// ONLY, installed by the loss's handler below (installed last, so asked first), for the rest of the run. It takes
-// that widget's pointer, wheel, touch, gesture, key, shortcut, text-input, context-menu and drag-and-drop events;
-// everything else passes (resize, focus, close, paint, the window's own changes). The closing dialog and the
-// "Saving your terrain" notice are other objects, so they get their events as always. No signal, no slot, nothing
-// a script can find.
-class ViewInputCut : public QObject {
-public:
-    explicit ViewInputCut(QObject* parent) : QObject(parent) {}
-
-    bool eventFilter(QObject*, QEvent* event) override {
-        switch (event->type()) {
-            case QEvent::MouseButtonPress:
-            case QEvent::MouseButtonRelease:
-            case QEvent::MouseButtonDblClick:
-            case QEvent::MouseMove:
-            case QEvent::Wheel:
-            case QEvent::TouchBegin:
-            case QEvent::TouchUpdate:
-            case QEvent::TouchEnd:
-            case QEvent::TouchCancel:
-            case QEvent::TabletPress:
-            case QEvent::TabletMove:
-            case QEvent::TabletRelease:
-            case QEvent::NativeGesture:
-            case QEvent::Gesture:
-            case QEvent::GestureOverride:
-            case QEvent::KeyPress:
-            case QEvent::KeyRelease:
-            case QEvent::ShortcutOverride:
-            case QEvent::InputMethod:
-            case QEvent::ContextMenu:
-            case QEvent::DragEnter:
-            case QEvent::DragMove:
-            case QEvent::DragLeave:
-            case QEvent::Drop:
-                event->accept();   // taken: it goes no further (a drag is thereby refused)
-                return true;
-            default:
-                return false;
-        }
-    }
-};
+// THE CUT. From a loss on, the view shows a picture that no longer changes: nothing a person does may reach the
+// world or the app. ONE event filter on the application object, installed by the loss's handler below AT the loss
+// and never before, for the rest of the run; the closing dialog (graphics::lossDialogIs) is its one exception. The
+// filter, its event list and the exception's rule are graphics/LossInputCut.h (plain Qt, its rows in
+// tests/loss-input-cut). An address handed over by a second launch is no event: main.cpp asks
+// graphics::inputCutAfterLoss() for it. The "Saving your terrain" notice needs no input. The menu bar is not
+// reached by a filter where the system draws it (the Mac): Menu::cutForLoss beside the install disables every item
+// but Quit.
 
 // The app closes by itself after a loss, with ONE fixed line saying why (to the log and, flushed, to the terminal):
 // the usual shutdown through the event loop's end, with the loss's exit code. The usual shutdown asks nothing of
@@ -323,8 +291,11 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
         closeAtOnce("nothing is there to show the closing dialog");
         return;
     }
-    if (QWidget* view = qApp->getPrimaryWidget()) {
-        view->installEventFilter(new ViewInputCut(view));
+    // the cut, at the loss and before the dialog is sent: the app-wide filter, then the menus (all off but Quit)
+    if (losscut::install(qApp)) {
+        if (Menu* menu = Menu::getInstance()) {
+            menu->cutForLoss();
+        }
     }
     qApp->releaseHeldInput();
     // THE MICROPHONE, for this run only: the call the mute button's path ends in, with its second argument FALSE
@@ -725,6 +696,22 @@ void endStartWatchAtALoss() {
 #endif
 
 }   // namespace
+
+void graphics::lossDialogIs(QDialog* dialog) {
+#if DARKRIDE_VULKAN_BACKEND && DARKRIDE_VULKAN_SETTING
+    losscut::dialogIs(dialog);
+#else
+    Q_UNUSED(dialog);
+#endif
+}
+
+bool graphics::inputCutAfterLoss() {
+#if DARKRIDE_VULKAN_BACKEND && DARKRIDE_VULKAN_SETTING
+    return losscut::isOn();
+#else
+    return false;
+#endif
+}
 
 // THE ONE WAY THE APP IS ASKED TO END AFTER A LOSS (close-at-once above, and the closing dialog's button after its
 // save: the dialog's own code hands this function to its save-then-close step). Main thread only.

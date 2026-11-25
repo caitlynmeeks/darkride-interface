@@ -331,7 +331,22 @@ int main(int argc, const char* argv[]) {
 
         // later launches hand their address to this client (SingleInstance)
         QObject::connect(&singleInstance, &SingleInstance::connected, &app.getDisplay(), &Display::raiseWindow);
-        QObject::connect(&singleInstance, &SingleInstance::urlHandedOff, &app.getDomainSession(), &DomainSession::goToHandedOffUrl);
+        // (not after a lost picture: from the input cut on, an address from outside goes nowhere; the launch that
+        // handed it over has ended already, and this app is about to close. The first one dropped writes ONE fixed
+        // line, without the address; later ones write nothing. SingleInstance and DomainSession both live on the
+        // main thread and the context object is the DomainSession, so this runs on the main thread, as the slot
+        // it replaces did, and never after the DomainSession has gone.)
+        QObject::connect(&singleInstance, &SingleInstance::urlHandedOff, &app.getDomainSession(), [&app](const QString& url) {
+            if (graphics::inputCutAfterLoss()) {
+                static bool said = false;
+                if (!said) {
+                    said = true;
+                    qCWarning(interfaceapp, "An address handed over by another launch was not followed: the picture is lost and the app is closing");
+                }
+                return;
+            }
+            app.getDomainSession().goToHandedOffUrl(url);
+        });
         singleInstance.listen();
 
         printSystemInformation();
