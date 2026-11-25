@@ -3,7 +3,8 @@ import QtWebEngine 1.5
 
 import "../dialogs/alert"
 
-// A web page asks for the microphone, the camera, the location or the screen: the alert every popup uses, naming the
+// A web page asks for the camera, the location or the screen (never the microphone: neverAllowed in
+// PermissionPopupBackground ends that request before any question): the alert every popup uses, naming the
 // site that asks, over the page.
 AlertPanel {
     id: root
@@ -15,9 +16,7 @@ AlertPanel {
     signal permissionButtonPressed(int buttonNumber)
 
     readonly property var permissionLanguage: ({
-        [WebEngineView.MediaAudioCapture]: "wants to use your microphone",
         [WebEngineView.MediaVideoCapture]: "wants to use your camera",
-        [WebEngineView.MediaAudioVideoCapture]: "wants to use your microphone and camera",
         [WebEngineView.Geolocation]: "wants to know your location",
         [WebEngineView.DesktopVideoCapture]: "wants to share your screen",
         [WebEngineView.DesktopAudioVideoCapture]: "wants to share your screen and its sound"

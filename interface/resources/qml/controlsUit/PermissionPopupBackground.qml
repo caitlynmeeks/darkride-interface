@@ -13,6 +13,11 @@ Rectangle {
     property real unit: Math.max(1.25, Math.min(3, width / 400, height / 300))
     signal sendPermission(string securityOrigin, string feature, bool shouldGivePermission)
 
+    // A page never gets the microphone, alone or with the camera: the view ends such a request refused, with no question
+    function neverAllowed(feature) {
+        return feature === WebEngineView.MediaAudioCapture || feature === WebEngineView.MediaAudioVideoCapture;
+    }
+
     onFeatureChanged: {
         permissionPopupItem.currentRequestedPermission = feature;
     }
