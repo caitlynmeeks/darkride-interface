@@ -193,12 +193,12 @@ void graphics::VulkanNotices::noteStartCannotGoOn(const QStringList& details) {
     emit startCannotGoOn(details);
 }
 
-void graphics::VulkanNotices::notePanelCouldNotStart() {
+void graphics::VulkanNotices::notePanelCouldNotStart(PanelKind kind) {
     if (_lossSent || _panelCouldNotStartSent) {
         return;
     }
     _panelCouldNotStartSent = true;
-    emit panelCouldNotStart();
+    emit panelCouldNotStart(kind);
 }
 
 bool graphics::VulkanNotices::shadersDrewPlainHasReceiver() const {

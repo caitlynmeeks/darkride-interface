@@ -124,8 +124,12 @@ public:
 
     // A panel (a Web entity's in the world, or a docked one) could not start with Vulkan and shows its card: sends
     // panelCouldNotStart ONCE in a session, however many panels fail and whoever calls (the once is kept here), and
-    // never after a closing signal. It carries nothing: no entity, no address, no title. Main thread.
-    void notePanelCouldNotStart();
+    // never after a closing signal. It carries the KIND of the first one that failed (the corner's line names it: "a
+    // page" for a Web entity, "a panel" for a docked one) and nothing else: no entity, no address, no title. Main
+    // thread.
+    enum class PanelKind { DockedPanel, WebEntity };
+    Q_ENUM(PanelKind)
+    void notePanelCouldNotStart(PanelKind kind);
 
     // Whether anything is connected to that kind's signal now: with no receiver the app closes at once instead.
     // (for shadersDrewPlain: the app's caller waits to pass a count until something listens, so a count that left
@@ -148,7 +152,7 @@ signals:
     void gpuLost(const QStringList& details);
     void pictureLost(const QStringList& details);
     void startCannotGoOn(const QStringList& details);
-    void panelCouldNotStart();
+    void panelCouldNotStart(graphics::VulkanNotices::PanelKind kind);
 
 private:
     int _shadersDrawnPlain { 0 };

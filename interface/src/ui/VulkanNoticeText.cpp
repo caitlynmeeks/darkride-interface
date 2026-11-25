@@ -38,7 +38,10 @@ QString panelCardLine() {
     return QStringLiteral("To see it, untick Developer > Render > Use Vulkan (experimental) and restart Darkride.");
 }
 
-QString panelCouldNotShowLine() {
+QString panelCouldNotShowLine(PanelKind kind) {
+    if (kind == PanelKind::WebEntity) {
+        return QStringLiteral("Vulkan couldn't show a page. To see it, use the usual graphics (OpenGL).");
+    }
     return QStringLiteral("Vulkan couldn't show a panel. To see it, use the usual graphics (OpenGL).");
 }
 
@@ -200,25 +203,30 @@ void Listener::listenTo(graphics::VulkanNotices* notices) {
             show(startCannotGoOnDialog(), detailsText(details));
         }
     });
-    connect(notices, &graphics::VulkanNotices::panelCouldNotStart, this, [this]() { panelCouldNotStart(); });
+    connect(notices, &graphics::VulkanNotices::panelCouldNotStart, this,
+            [this](PanelKind kind) { panelCouldNotStart(kind); });
 }
 
-void Listener::panelCouldNotStart() {
+void Listener::panelCouldNotStart(PanelKind kind) {
     if (_panelLineShown || _closingShown) {
         return;
     }
+    if (_panelLineHeld) {
+        kind = _heldPanelKind;   // the line names the kind that failed first, whatever is told while it is held
+    }
     if (_isLoading && _isLoading()) {
         _panelLineHeld = true;
+        _heldPanelKind = kind;
         return;
     }
     _panelLineShown = true;
     _panelLineHeld = false;
-    _showLine(panelCouldNotShowLine());
+    _showLine(panelCouldNotShowLine(kind));
 }
 
 void Listener::loadingEnded() {
     if (_panelLineHeld) {
-        panelCouldNotStart();   // shown now, or held on if a world is loading again already
+        panelCouldNotStart(_heldPanelKind);   // shown now, or held on if a world is loading again already
     }
 }
 

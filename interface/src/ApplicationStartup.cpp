@@ -1680,7 +1680,7 @@ void Application::installOperators() {
     // A Web entity's panel that could not start with Vulkan and shows its card (RenderableWebEntityItem.h): the
     // notices object says so once a session. Nothing calls this until a run can have such a panel.
     render::entities::WebEntityRenderer::setPanelCouldNotStartOperator([] {
-        graphics::vulkanNotices()->notePanelCouldNotStart();
+        graphics::vulkanNotices()->notePanelCouldNotStart(graphics::VulkanNotices::PanelKind::WebEntity);
     });
     // How a Web entity's panel has started, only in a run whose panels are drawn with Metal (Vulkan chosen; set by
     // main() before the application object): the renderer hands in the producer it keeps, and the answer is the

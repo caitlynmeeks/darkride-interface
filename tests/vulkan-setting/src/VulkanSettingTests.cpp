@@ -333,26 +333,38 @@ void VulkanSettingTests::testStartCannotGoOnIsAClosingKind() {
     }
 }
 
-// many failed panels, many callers: one signal in a session, with no argument, and none after a closing signal
+// many failed panels, many callers: one signal in a session, with the first one's kind, and none after a closing signal
 void VulkanSettingTests::testPanelCouldNotStartOnceASession() {
     {
         graphics::VulkanNotices notices;
         QSignalSpy panel(&notices, &graphics::VulkanNotices::panelCouldNotStart);
+        using PanelKind = graphics::VulkanNotices::PanelKind;
         for (int i = 0; i < 20; ++i) {
-            notices.notePanelCouldNotStart();
+            notices.notePanelCouldNotStart(i == 0 ? PanelKind::WebEntity : PanelKind::DockedPanel);
         }
         QCOMPARE(panel.count(), 1);
-        QCOMPARE(panel[0].size(), 0);
+        QCOMPARE(panel[0].size(), 1);        // the kind, and nothing else
+        QCOMPARE(panel[0][0].value<PanelKind>(), PanelKind::WebEntity);   // the first that failed
         // it is not a closing kind: a loss after it is still told
         QSignalSpy gpuLost(&notices, &graphics::VulkanNotices::gpuLost);
         notices.noteGpuLost({ "later" });
         QCOMPARE(gpuLost.count(), 1);
     }
     {
+        // the other order: a docked panel first, a Web entity after it
+        using PanelKind = graphics::VulkanNotices::PanelKind;
+        graphics::VulkanNotices notices;
+        QSignalSpy panel(&notices, &graphics::VulkanNotices::panelCouldNotStart);
+        notices.notePanelCouldNotStart(PanelKind::DockedPanel);
+        notices.notePanelCouldNotStart(PanelKind::WebEntity);
+        QCOMPARE(panel.count(), 1);
+        QCOMPARE(panel[0][0].value<PanelKind>(), PanelKind::DockedPanel);
+    }
+    {
         graphics::VulkanNotices notices;
         QSignalSpy panel(&notices, &graphics::VulkanNotices::panelCouldNotStart);
         notices.notePictureLost({ "first" });
-        notices.notePanelCouldNotStart();
+        notices.notePanelCouldNotStart(graphics::VulkanNotices::PanelKind::DockedPanel);
         QCOMPARE(panel.count(), 0);
     }
 }

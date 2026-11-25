@@ -140,7 +140,7 @@ protected:
             _waiting = false;
             if (!_told && isVisible()) {
                 _told = true;
-                graphics::vulkanNotices()->notePanelCouldNotStart();
+                graphics::vulkanNotices()->notePanelCouldNotStart(graphics::VulkanNotices::PanelKind::DockedPanel);
             }
         });
     }

@@ -39,10 +39,12 @@ QString shadersPlainLine();     // a builder's shader drew plain
 
 // One panel Vulkan couldn't show while the rest draws: a card stands in the panel's place with a title and one line
 // (the step that changes the cause), and the first such panel of a session also gets the corner's line, which only
-// points. The same sentences for a panel in a world (the renderer's card) and a docked one (ui/QmlDock.cpp).
+// points. The card's title and line here are the docked panel's (ui/QmlDock.cpp); a Web entity's card says "this page"
+// in its own pictures (the renderer's), and the corner's line names the kind that failed first.
 QString panelCardTitle();
 QString panelCardLine();
-QString panelCouldNotShowLine();
+using PanelKind = graphics::VulkanNotices::PanelKind;
+QString panelCouldNotShowLine(PanelKind kind);   // the corner's line: "a page" for a Web entity, "a panel" for a docked one
 
 // A failure's dialog: a short title, one sentence, the detail lines behind Details, and ONE button that names what
 // happens next.
@@ -116,7 +118,7 @@ public:
     // After a closing dialog nothing more is said: the app is closing.
     using IsLoading = std::function<bool()>;
     void setLoadingCheck(IsLoading isLoading) { _isLoading = std::move(isLoading); }
-    void panelCouldNotStart();
+    void panelCouldNotStart(PanelKind kind);   // the line names the kind told first, held or not
     void loadingEnded();
 
 private:
@@ -128,6 +130,7 @@ private:
     bool _closingShown { false };
     bool _panelLineShown { false };
     bool _panelLineHeld { false };
+    PanelKind _heldPanelKind { PanelKind::DockedPanel };   // read only while _panelLineHeld
 };
 
 }   // namespace vulkannotice
