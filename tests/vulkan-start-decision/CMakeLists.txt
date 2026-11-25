@@ -14,7 +14,8 @@
 macro (setup_testcase_dependencies)
   target_sources(${TARGET_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/interface/src/graphics/VulkanStartDecision.cpp"
-    "${CMAKE_SOURCE_DIR}/interface/src/graphics/VulkanStartDecision.h")
+    "${CMAKE_SOURCE_DIR}/interface/src/graphics/VulkanStartDecision.h"
+    "${CMAKE_SOURCE_DIR}/interface/src/graphics/VulkanLossReport.h")
   target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/interface/src")
   target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_VULKAN_SETTING=1)
   link_hifi_libraries(shared)

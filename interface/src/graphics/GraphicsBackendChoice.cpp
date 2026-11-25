@@ -34,6 +34,8 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 #include <QtCore/QCoreApplication>
@@ -57,6 +59,7 @@
 #include "VulkanStartMark.h"
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include "PanelsCardProbeWin.h"
+#include "VulkanLossReport.h"
 #endif
 #if DARKRIDE_VULKAN_SETTING && defined(Q_OS_MACOS)
 #include "ui/SystemAlertMac.h"
@@ -291,10 +294,31 @@ void afterTheUntick(const gpu::ViewLoss& loss);
 
 void endStartWatchAtALoss();
 
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// ONE LOSS A PROCESS, whoever reports it, and a number for a main thread that never takes it (Windows with the Vulkan
+// view, where a panel's thread can report a loss too: panelDeviceRemoved and panelStoppedAnswering below). The rules
+// are graphics/VulkanLossReport.h's; this is their one object. No other system's build holds any of this: there the
+// display path is the only reporter (one call a process) and the loss's code is what it was.
+graphics::lossreport::Reports lossReports;
+
+// THIS LOSS LEAVES THE VULKAN CHECKBOX AS IT IS. Main thread only: written once, by the one queued call of the one
+// report that was taken (handLossOn below), right before viewLostOnMain; read there and in afterTheUntick. True only
+// for panelStoppedAnswering: time-outs of one panel's GPU work say that this run cannot go on, not that the card
+// cannot run Vulkan. The app still closes (a panel that shows an old picture and takes keys is not left up); the
+// setting stays as the person left it, and only a lost view or a removed device switches it off.
+bool thisLossKeepsTheTick = false;
+#endif
+
 void viewLostOnMain(const gpu::ViewLoss& loss) {
     endStartWatchAtALoss();   // the watch's timers go and the mark is left; nothing else
 #if DARKRIDE_VULKAN_SETTING
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (!thisLossKeepsTheTick) {
+        graphics::untickVulkanSettingAndSave();
+    }
+#else
     graphics::untickVulkanSettingAndSave();
+#endif
 #endif
     afterTheUntick(loss);
 }
@@ -314,6 +338,11 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
     // every path ends the app (close at once, or the closing dialog), and nobody can see the road any more: a
     // vehicle this client drives eases off and brakes from its next physics step, as the server already does for a
     // driver gone silent. The latch is never cleared, so this call belongs only where the app does not survive.
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // and for the same reason the number is answered HERE and no earlier: what follows on this thread, with nothing
+    // waited for, is the exit asked or the view's input cut and the closing dialog sent
+    lossReports.noteTheEndIsUnderWay();
+#endif
     VehicleSimulation::localDriverLetGo();
 #if !DARKRIDE_VULKAN_SETTING
     Q_UNUSED(loss);
@@ -325,8 +354,26 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
     }
     graphics::VulkanNotices* notices = graphics::vulkanNotices();
     const bool gpuKind = loss.kind == gpu::ViewLoss::Kind::GpuLost;
-    if (!(gpuKind ? notices->gpuLostHasReceiver() : notices->pictureLostHasReceiver())) {
-        closeAtOnce("nothing is there to show the closing dialog");
+    bool dialogHasReceiver = gpuKind ? notices->gpuLostHasReceiver() : notices->pictureLostHasReceiver();
+    const char* whyNoDialog = "nothing is there to show the closing dialog";
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (thisLossKeepsTheTick) {
+        // A CLOSING DIALOG OF ITS OWN. The two other closing dialogs say "The Vulkan setting is now off", which
+        // would be untrue for this loss. Its notice is panelStoppedResponding ("A panel stopped responding ... The
+        // Vulkan setting is still on": team/mary/brand/vulkan/VULKAN-WORDS.md). Only that
+        // notice's receiver counts here: with none, this loss closes at once with its own fixed line.
+        dialogHasReceiver = notices->panelStoppedRespondingHasReceiver();
+        whyNoDialog = "a panel stopped answering; the Vulkan setting is left as it was";
+        // AND THE START'S MARK GOES AT THIS LOSS'S END, on both of its ways out (the close at once below, the
+        // dialog's button): a mark still on disk would be read by the next start as "Vulkan did not finish starting"
+        // and untick the checkbox there, one start late. A mark can stand for a whole run (a start whose frames
+        // were not finishing steadily: VulkanStartDecision.h, the watch), so "left as it was" needs it gone. Only a
+        // start asked by the checkbox has a mark; a start asked by the option has none and clears none.
+        clearMarkWhenTheDialogCloses = (startWho == sd::Who::Tick);
+    }
+#endif
+    if (!dialogHasReceiver) {
+        closeAtOnce(whyNoDialog);
         return;
     }
     if (QWidget* view = qApp->getPrimaryWidget()) {
@@ -342,6 +389,15 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
         }
     }
     const QStringList details = graphics::lossDetails(QString::fromLatin1(loss.place), loss.result, probedCard(), probedDriver());
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (thisLossKeepsTheTick) {
+        // the same cut, the same let-go and the same microphone as the other closing dialogs (above), then this
+        // loss's own notice and nothing after it: neither of the "now off" notices is sent. The start's mark is
+        // cleared when this dialog's button ends the app (asked for above, with the receiver's choice)
+        notices->notePanelStoppedResponding(details);
+        return;
+    }
+#endif
     // the closing dialog is really sent from here on: a start asked by the checkbox has its mark cleared when the
     // dialog's button ends the app (the untick is on disk since viewLostOnMain, and the loss is said in this launch)
     clearMarkWhenTheDialogCloses = (startWho == sd::Who::Tick);
@@ -355,14 +411,131 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
 
 // The record's viewLost function: ANY THREAD, possibly under the display path's lock. It only hands the value to the
 // main thread. The place is a fixed string of the display path's code, so the copy stays valid.
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// THE NUMBER (security, entry 63: "the end or the notice follows at once, bounded by a number"; 5000 ms ruled
+// 11-25: about three times the longest main-thread freeze on record, and the longest a dead picture may stay). With
+// a main thread that runs, the queued call of viewLost is taken at its next turn of the event loop, and the cut,
+// the microphone and the dialog follow in that same call. A main thread STUCK inside a graphics call never takes it
+// (VulkanSetting.h, "A limit to know"), one stuck in the untick's save never gets past it, and a start that never
+// reaches its event loop asks afterTheUntick again for ever: in each, nobody is told and the app stays up with a
+// dead picture that still takes input. So the first report also starts one small thread that sleeps
+// LOSS_END_MUST_BE_UNDER_WAY_MS and then asks the rules. "Must end" = afterTheUntick has not passed its ask-again
+// return and no quit has begun: one fixed line to the terminal, and the process ends with the loss's exit code,
+// asking nothing of the main thread, Qt, the log's writer or the GPU.
+//
+// A healthy main thread has three waits before that point: its next event turn, the untick's save (waited for on
+// the settings writer's thread, with no limit of its own) and, during a start, the event loop's first run. Any of
+// them alone can reach the number, a slow disk included, and the app is then ended: meant so.
+//
+// DURING A START this is the intended rule, not a side effect: a loss in a start that cannot reach an event turn
+// within the number ends with the loss's exit code, healthy or not. The start mark is still in place then (and the
+// untick saved, if the queued call was taken), so the next start uses the usual graphics and says why.
+//
+// NEVER DURING A QUIT (performance's MUST on draft 1). The application object outlives the event loop, so a loss
+// reported while the app is closing would queue a call nobody may take. So from the quit's first step
+// (graphics::startWatchQuit, right after the shutdown's first line) a report is not taken at all: nothing queued, no
+// thread; and a thread already asleep when the quit begins returns without a word. A healthy quit keeps its exit
+// code and its last saves. A quit that itself hangs is the quit's own matter (its fail-safe exit), not this number's.
+//
+// That end saves nothing (the untick is the main thread's). Its line is written with fprintf alone: the log
+// handler's lock may be the very thing the main thread is stuck under, so neither qCritical nor the log's writer is
+// asked. On Windows a windowed process has no stderr unless one was redirected (a kit's, a terminal's): the line is
+// seen only there, and THE EXIT CODE is what a kit reads.
+//
+// WINDOWS + QT 6 ONLY in 1.1.5, the thread and the once-rule alike: viewLost is the Mac's path too, and the Mac's
+// forced-loss legs were proven on the ending it has. Outside this guard viewLost is what it was.
+const int LOSS_END_MUST_BE_UNDER_WAY_MS = 5000;
+
+// ANY THREAD, possibly under the display path's lock: makes one thread, or nothing.
+void startTheWaitForTheEnd() {
+    if (!lossReports.waitMayBegin()) {
+        return;   // the app is closing already
+    }
+    try {
+        std::thread([] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(LOSS_END_MUST_BE_UNDER_WAY_MS));
+            if (!lossReports.mustEndAfterTheWait()) {
+                return;
+            }
+            fprintf(stderr, "%s (the closing had not begun %d ms after the loss; exit code %d)\n",
+                    CLOSE_AT_ONCE_LINE_PREFIX, LOSS_END_MUST_BE_UNDER_WAY_MS, graphics::EXIT_CODE_AFTER_LOSS);
+            fflush(stderr);
+            std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);
+        }).detach();
+    } catch (const std::system_error&) {
+        // no thread to be had: the loss goes on to the main thread without the number
+    }
+}
+#endif
+
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// ANY THREAD, possibly under the display path's lock: the one report that is taken queues the one call and starts
+// the one wait. keepsTheTick travels inside the queued call and is written on the main thread only, so a report that
+// is not taken leaves no trace: the FIRST report's kind is the loss's kind.
+void handLossOn(QCoreApplication* app, const gpu::ViewLoss& loss, bool keepsTheTick) {
+    if (!lossReports.takeReport()) {
+        return;   // the app is closing already, or this is a second report of the same end: the first one is at work
+    }
+    const gpu::ViewLoss copy = loss;
+    QMetaObject::invokeMethod(app, [copy, keepsTheTick] {
+        thisLossKeepsTheTick = keepsTheTick;
+        viewLostOnMain(copy);
+    }, Qt::QueuedConnection);
+    startTheWaitForTheEnd();
+}
+#endif
+
 void viewLost(const gpu::ViewLoss& loss) {
     QCoreApplication* app = QCoreApplication::instance();
     if (!app) {
         return;   // the process is ending: nobody is left to tell
     }
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    handLossOn(app, loss, false);
+#else
     const gpu::ViewLoss copy = loss;
     QMetaObject::invokeMethod(app, [copy] { viewLostOnMain(copy); }, Qt::QueuedConnection);
+#endif
 }
+
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// A PANEL'S HALF OF A LOSS (Windows, Vulkan view, panels drawn with Direct3D 11; entry 63). The panels' code calls
+// these from ANY panel's thread, once a process each at most (its own told-once flag), through the two plain
+// function pointers it is handed at start (the hand-over comes with the panels' Direct3D code: until then nothing
+// calls these, which is what [[maybe_unused]] is for). Each makes a loss of the kind "the graphics device was lost or
+// stopped answering" (gpu::ViewLoss::Kind::GpuLost) with a FIXED place string of this file and hands it on: one report ends
+// the run for every panel and for the view, and a second one, from here or from the display path, does nothing.
+//
+// A REMOVED DEVICE is reported by the card's driver itself: it goes the display path's way (viewLost: the untick,
+// the existing closing dialog, no new words).
+//
+// reason: the Direct3D device's removed reason (an HRESULT). It is a number the driver chose; it goes into the
+// loss's details as a number only, as the display path's result does.
+[[maybe_unused]] void panelDeviceRemoved(long reason) {
+    gpu::ViewLoss loss;
+    loss.kind = gpu::ViewLoss::Kind::GpuLost;
+    loss.place = "a panel's Direct3D 11 device was removed";
+    loss.result = (int)reason;
+    viewLost(loss);
+}
+
+// No removed device, but a panel's GPU work has timed out again and again (the panels' code decides how often: its
+// hold after time-outs entered a second time with no picture published between). The card no longer answers that
+// panel, and a panel that looks alive but shows an old picture still takes keys: the app closes all the same. BUT
+// THE VULKAN CHECKBOX IS LEFT AS IT IS (thisLossKeepsTheTick above): the setting is the person's, and time-outs
+// alone do not show that the card cannot run Vulkan.
+[[maybe_unused]] void panelStoppedAnswering() {
+    QCoreApplication* app = QCoreApplication::instance();
+    if (!app) {
+        return;   // the process is ending: nobody is left to tell
+    }
+    gpu::ViewLoss loss;
+    loss.kind = gpu::ViewLoss::Kind::GpuLost;
+    loss.place = "a panel's GPU work timed out again and again";
+    loss.result = 0;
+    handLossOn(app, loss, true);
+}
+#endif
 
 // ---- THE START'S DECISION AND ITS WATCH --------------------------------------------------------------------------
 // The rules are graphics/VulkanStartDecision.h's (plain functions, unit-tested alone); the record is
@@ -783,7 +956,8 @@ void graphics::exitAfterLoss() {
 #else
     if (clearMarkWhenTheDialogCloses) {
         // the closing dialog was sent and its button ends the app now: the start mark goes with the quit's own
-        // save (unwaited here). A close at once never sets this.
+        // save (unwaited here). A close at once sets this for one loss only: the one that leaves the Vulkan
+        // setting as it was (afterTheUntick).
         clearMarkWhenTheDialogCloses = false;
         graphics::clearStartMark(false);
     }
@@ -1285,6 +1459,9 @@ bool graphics::panelsCard(int& listPlace, uint32_t& luidLow, int32_t& luidHigh) 
 // settings writes it (Setting::cleanupSettingsSaveThread's saveAll). One load, no dialog, no close, no wait.
 void graphics::startWatchQuit() {
 #if DARKRIDE_VULKAN_BACKEND
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    lossReports.noteQuitBegun();   // before anything else: from here no loss ends the process by the number
+#endif
     if (startWatch.state() == sd::StartWatch::State::NotBegun) {
         return;   // OpenGL, or a view that never started
     }

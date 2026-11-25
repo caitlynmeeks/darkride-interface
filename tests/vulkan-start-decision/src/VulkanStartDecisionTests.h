@@ -56,6 +56,11 @@ private slots:
     void testNothingAfterTheGateWaitsUnticksOrCloses();    // performance T3, physics (c)
     void testEveryExitOfAStartHandsItsLineToTheLogFirst();
     void testTheQuitIsTheRulesQuit();
+    // the report of a loss (graphics/VulkanLossReport.h)
+    void testALossIsReportedOnce();
+    void testTheNumberEndsWhatHasNotBegunToEnd();          // security's MUST on the app half's draft 2
+    void testNoEndByTheNumberOnceTheQuitHasBegun();        // performance's MUST on the app half's draft 1
+    void testTheLossReportsCallers();
 };
 
 #endif // hifi_VulkanStartDecisionTests_h

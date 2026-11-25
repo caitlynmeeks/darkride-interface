@@ -14,6 +14,7 @@
 #include <QtCore/QDirIterator>
 #include <QtCore/QFile>
 
+#include <graphics/VulkanLossReport.h>
 #include <graphics/VulkanStartDecision.h>
 
 QTEST_GUILESS_MAIN(VulkanStartDecisionTests)
@@ -1062,7 +1063,8 @@ void VulkanStartDecisionTests::testTheCallersClearTheMarkOnlyWhereTheRulesSay() 
     const QByteArray stopped = bodyOf(choice, "[[noreturn]] void endLaunchAfterFailedStart() {");
     QVERIFY(!stopped.isEmpty());
     QCOMPARE(stopped.count("clearStartMark("), 0);
-    // the closing dialog's clear: only in the exit its button asks, only when a dialog was really sent
+    // the closing dialog's clear: only in the exit its button asks, only when a dialog was really sent (and, on
+    // Windows, at the end of the one loss that leaves the Vulkan setting as it was: testTheLossReportsCallers)
     const QByteArray exit = bodyOf(choice, "void graphics::exitAfterLoss() {");
     QVERIFY(exit.indexOf("if (clearMarkWhenTheDialogCloses) {") > 0);
     QCOMPARE(choice.count("clearMarkWhenTheDialogCloses = true;"), 1);
@@ -1070,7 +1072,7 @@ void VulkanStartDecisionTests::testTheCallersClearTheMarkOnlyWhereTheRulesSay() 
     const int asksDialog = panel.indexOf("if (plan.askClosingDialog) {");
     QVERIFY(asksDialog > 0 && panel.indexOf("clearMarkWhenTheDialogCloses = true;") > asksDialog);
     QVERIFY(panel.indexOf("clearMarkWhenTheDialogCloses = true;") < panel.indexOf("notices->noteStartCannotGoOn("));
-    QCOMPARE(choice.count("clearMarkWhenTheDialogCloses = (startWho == sd::Who::Tick);"), 1);
+    QCOMPARE(choice.count("clearMarkWhenTheDialogCloses = (startWho == sd::Who::Tick);"), 2);
     // the pair "untick + clear in one saved write": the mark stored empty FIRST (not saved), then the untick's one
     // waited save writes both (its file half: tests/vulkan-start-mark, testTheUntickAndTheClearAreOneSavedWrite)
     const QByteArray pair = bodyOf(choice, "void untickAndClearMarkSaved() {");
@@ -1167,7 +1169,9 @@ void VulkanStartDecisionTests::testEveryExitOfAStartHandsItsLineToTheLogFirst() 
     if (choice.isEmpty()) {
         QSKIP("the source tree this test was built from is not above the test's folder");
     }
-    QCOMPARE(choice.count("std::_Exit("), 2);
+    // two exits of a start, each with the log handed over first, and ONE more: the loss that never reached the main
+    // thread (testTheLossReportsCallers), which may ask nothing of the log's writer
+    QCOMPARE(choice.count("std::_Exit("), 3);
     QCOMPARE(choice.count("syncLogBeforeExit();\n    std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);"), 2);
     const QByteArray sync = bodyOf(choice, "void syncLogBeforeExit() {");
     QVERIFY(sync.contains("qApp->getLogger()->sync();"));
@@ -1195,4 +1199,163 @@ void VulkanStartDecisionTests::testTheQuitIsTheRulesQuit() {
         QVERIFY2(!body.contains(never), never);
     }
     QCOMPARE(choice.count("quitClearsMark"), 0);
+}
+
+// ---- the report of a loss ----
+
+void VulkanStartDecisionTests::testALossIsReportedOnce() {
+    lossreport::Reports reports;
+    QVERIFY(reports.takeReport());
+    QVERIFY(!reports.takeReport());   // a second report does nothing
+    QVERIFY(!reports.takeReport());
+    // and not once the end is under way, nor after the quit began
+    reports.noteTheEndIsUnderWay();
+    QVERIFY(!reports.takeReport());
+    reports.noteQuitBegun();
+    QVERIFY(!reports.takeReport());
+}
+
+void VulkanStartDecisionTests::testTheNumberEndsWhatHasNotBegunToEnd() {
+    // the main thread never took the call. And the SAME facts stand for a main thread that took the call but never
+    // reached the cut (stuck in the untick's save, or a start asking again for its event loop): taking the call
+    // tells the rules nothing, so both are ended (testTheLossReportsCallers pins where the one fact is said)
+    lossreport::Reports stuck;
+    QVERIFY(stuck.takeReport());
+    QVERIFY(stuck.waitMayBegin());
+    QVERIFY(stuck.mustEndAfterTheWait());
+
+    // the end is under way (the exit asked, or the input cut and the dialog sent): the main thread goes on by itself
+    lossreport::Reports ending;
+    QVERIFY(ending.takeReport());
+    QVERIFY(ending.waitMayBegin());
+    ending.noteTheEndIsUnderWay();
+    QVERIFY(!ending.mustEndAfterTheWait());
+}
+
+void VulkanStartDecisionTests::testNoEndByTheNumberOnceTheQuitHasBegun() {
+    // a loss reported while the app closes: not taken (nothing is queued), no wait, no end; however often
+    lossreport::Reports closing;
+    closing.noteQuitBegun();
+    QVERIFY(!closing.takeReport());
+    QVERIFY(!closing.takeReport());
+    QVERIFY(!closing.waitMayBegin());
+    QVERIFY(!closing.mustEndAfterTheWait());
+
+    // the quit begins between a taken report's two questions: the call is queued, no thread is made
+    lossreport::Reports between;
+    QVERIFY(between.takeReport());
+    between.noteQuitBegun();
+    QVERIFY(!between.waitMayBegin());
+    QVERIFY(!between.mustEndAfterTheWait());
+
+    // a quit that begins DURING the wait, the loss never taken (the loop had ended): no end by the number
+    lossreport::Reports quitDuringTheWait;
+    QVERIFY(quitDuringTheWait.takeReport());
+    QVERIFY(quitDuringTheWait.waitMayBegin());
+    quitDuringTheWait.noteQuitBegun();
+    QVERIFY(!quitDuringTheWait.mustEndAfterTheWait());
+
+    // and with both facts
+    quitDuringTheWait.noteTheEndIsUnderWay();
+    QVERIFY(!quitDuringTheWait.mustEndAfterTheWait());
+}
+
+void VulkanStartDecisionTests::testTheLossReportsCallers() {
+    const QByteArray choice = sourceText(CHOICE);
+    if (choice.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // the quit says so before anything else of its own
+    const QByteArray quit = bodyOf(choice, "void graphics::startWatchQuit() {");
+    const int said = quit.indexOf("lossReports.noteQuitBegun();");
+    QVERIFY(said > 0 && said < quit.indexOf("startWatch.state()"));
+    QCOMPARE(choice.count("lossReports.noteQuitBegun();"), 1);
+    // the end is said to be under way in ONE place: afterTheUntick, past its ask-again return and past the quit's
+    // branch, before the first step of the end. Never in the queued call itself: the save and the wait for the
+    // event loop come after that
+    const QByteArray onMain = bodyOf(choice, "void viewLostOnMain(const gpu::ViewLoss& loss) {");
+    QVERIFY(!onMain.isEmpty() && !onMain.contains("lossReports."));
+    const QByteArray after = bodyOf(choice, "void afterTheUntick(const gpu::ViewLoss& loss) {");
+    const int askAgain = after.indexOf("QTimer::singleShot(ASK_AGAIN_MS");
+    const int closing = after.indexOf("qApp->isShutdownBegun()");
+    const int under = after.indexOf("lossReports.noteTheEndIsUnderWay();");
+    QVERIFY(askAgain > 0 && closing > askAgain && under > closing);
+    QVERIFY(under < after.indexOf("VehicleSimulation::localDriverLetGo();"));
+    QVERIFY(under < after.indexOf("closeAtOnce("));
+    QVERIFY(under < after.indexOf("installEventFilter("));
+    QCOMPARE(choice.count("lossReports.noteTheEndIsUnderWay();"), 1);
+    // one report is taken before the call is queued, and the wait is asked for after it: in ONE function, which
+    // both kinds of loss go through
+    const QByteArray handOn = bodyOf(choice, "void handLossOn(QCoreApplication* app, const gpu::ViewLoss& loss, bool keepsTheTick) {");
+    const int taken = handOn.indexOf("lossReports.takeReport()");
+    const int queued = handOn.indexOf("QMetaObject::invokeMethod(");
+    const int wait = handOn.indexOf("startTheWaitForTheEnd();");
+    QVERIFY(taken > 0 && queued > taken && wait > queued);
+    QCOMPARE(choice.count("startTheWaitForTheEnd();"), 1);
+    // A PANEL THAT STOPPED ANSWERING LEAVES THE VULKAN CHECKBOX AS IT IS, and it is the only loss that does. The
+    // fact is written in one place, inside the queued call (the main thread), so a
+    // report that was not taken changes nothing; the display path's loss and a removed device say false
+    QCOMPARE(choice.count("thisLossKeepsTheTick = "), 2);   // its declaration (false) and the queued call's write
+    QVERIFY(handOn.contains("thisLossKeepsTheTick = keepsTheTick;\n        viewLostOnMain(copy);"));
+    QCOMPARE(choice.count("handLossOn(app, loss, true);"), 1);
+    QCOMPARE(choice.count("handLossOn(app, loss, false);"), 1);
+    const QByteArray stopped = bodyOf(choice, "void panelStoppedAnswering() {");
+    QVERIFY(stopped.contains("handLossOn(app, loss, true);") && !stopped.contains("viewLost("));
+    const QByteArray removed = bodyOf(choice, "void panelDeviceRemoved(long reason) {");
+    QVERIFY(removed.contains("viewLost(loss);") && !removed.contains("handLossOn("));
+    const QByteArray lost = bodyOf(choice, "void viewLost(const gpu::ViewLoss& loss) {");
+    QVERIFY(lost.contains("handLossOn(app, loss, false);"));
+    // the untick is skipped for that loss only
+    QVERIFY(onMain.contains("if (!thisLossKeepsTheTick) {\n        graphics::untickVulkanSettingAndSave();\n    }"));
+    // THAT LOSS HAS A CLOSING DIALOG OF ITS OWN (the two others say the setting is off). Before the input cut: only
+    // its own notice's receiver counts, and with none it closes at once with its own fixed line
+    QCOMPARE(after.count("if (thisLossKeepsTheTick) {"), 2);
+    const int keeps = after.indexOf("if (thisLossKeepsTheTick) {");
+    const int noDialog = after.indexOf("if (!dialogHasReceiver) {\n        closeAtOnce(whyNoDialog);\n        return;\n    }");
+    const int cut = after.indexOf("installEventFilter(");
+    QVERIFY(keeps > under && noDialog > keeps && cut > noDialog);
+    const QByteArray chosen = after.mid(keeps, noDialog - keeps);
+    QVERIFY(chosen.contains("dialogHasReceiver = notices->panelStoppedRespondingHasReceiver();"));
+    QVERIFY(chosen.contains("whyNoDialog = \"a panel stopped answering; the Vulkan setting is left as it was\";"));
+    QCOMPARE(after.count("closeAtOnce(whyNoDialog);"), 1);
+    // AND ITS START'S MARK GOES AT ITS END, ON BOTH WAYS OUT: asked for once, before the receiver's choice, so the
+    // close at once and the dialog's button both end through it; only for a start asked by the checkbox (a start
+    // asked by the option has no mark). No other close at once asks for it: the file writes the fact in five
+    // places (its declaration, this one, the two "now off" losses' one line, the start that cannot go on, and the
+    // exit's own reset)
+    QVERIFY(chosen.contains("clearMarkWhenTheDialogCloses = (startWho == sd::Who::Tick);"));
+    QCOMPARE(after.count("clearMarkWhenTheDialogCloses = (startWho == sd::Who::Tick);"), 2);
+    QCOMPARE(after.count("clearMarkWhenTheDialogCloses = "), 2);
+    QCOMPARE(choice.count("clearMarkWhenTheDialogCloses = "), 5);
+    const QByteArray exits = bodyOf(choice, "void graphics::exitAfterLoss() {");
+    QVERIFY(exits.contains("if (clearMarkWhenTheDialogCloses) {") && exits.contains("graphics::clearStartMark(false);"));
+    QVERIFY(bodyOf(choice, "void closeAtOnce(const char* why) {").contains("graphics::exitAfterLoss();"));
+    // after the cut, the let-go and the microphone: its own notice is sent, then nothing. The "now off" notices and
+    // their own line for the start's mark come only after its return
+    const int sends = after.indexOf("if (thisLossKeepsTheTick) {", keeps + 1);
+    const int mic = after.indexOf("noteMicrophoneMutedForThisRun();");
+    QVERIFY(mic > cut && sends > mic);
+    QVERIFY(after.mid(sends, 700).contains("notices->notePanelStoppedResponding(details);\n        return;\n    }\n#endif"));
+    QCOMPARE(choice.count("notePanelStoppedResponding("), 1);
+    QVERIFY(after.indexOf("clearMarkWhenTheDialogCloses = ", sends) > sends);
+    QVERIFY(after.indexOf("notices->noteGpuLost(") > sends && after.indexOf("notices->notePictureLost(") > sends);
+    // the waiting thread: asks the rules before it is made and after its sleep; made inside a try; and asks nothing
+    // of Qt, the application object or the log's writer (the main thread may be stuck holding any of them)
+    const QByteArray waiting = bodyOf(choice, "void startTheWaitForTheEnd() {");
+    QVERIFY(!waiting.isEmpty());
+    const int may = waiting.indexOf("lossReports.waitMayBegin()");
+    const int tried = waiting.indexOf("try {");
+    const int made = waiting.indexOf("std::thread(");
+    const int must = waiting.indexOf("lossReports.mustEndAfterTheWait()");
+    const int end = waiting.indexOf("std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);");
+    QVERIFY(may > 0 && tried > may && made > tried && must > made && end > must);
+    QVERIFY(waiting.contains("} catch (const std::system_error&) {"));
+    for (const char* never : { "qApp", "QCoreApplication", "qCritical", "qWarning", "syncLogBeforeExit", "getLogger", "QTimer",
+                               "untick", "exitAfterLoss" }) {
+        QVERIFY2(!waiting.contains(never), never);
+    }
+    QCOMPARE(choice.count("std::thread("), 1);
+    // everything of it is Windows + Qt 6 only: each use sits right under that guard's line or inside the two bodies
+    // above (read by eye at review; counted here so a new use is noticed)
+    QCOMPARE(choice.count("lossReports."), 5);
 }
