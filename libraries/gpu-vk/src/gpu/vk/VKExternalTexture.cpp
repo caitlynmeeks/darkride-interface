@@ -45,10 +45,27 @@
 
 #include <QtCore/QDebug>
 
+#if defined(Q_OS_WIN)
+// Windows (master plan entry 63): a panel's shared picture is a Direct3D 11 texture, taken in through
+// VK_KHR_external_memory_win32. Everything Windows' own in this file is under this guard; the Mac's lines are under
+// its #else and are not changed.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// the structures that name a Windows handle to Vulkan: this file is compiled without the platform define
+// (libraries/vk has it for volk's table), so vulkan.h did not take vulkan_win32.h in
+#include <vulkan/vulkan_win32.h>
+#include <shared/SharedD3D11Picture.h>
+#else
 #include <dispatch/dispatch.h>
 // the structure that names a shared surface to Vulkan, by its extension's own names: this file is compiled without
 // the platform define (libraries/vk has it for volk's table), so vulkan.h did not take vulkan_metal.h in
 #include <vulkan/vulkan_metal.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -57,6 +74,7 @@
 #include <mutex>
 #include <vector>
 
+#if !defined(Q_OS_WIN)
 extern "C" {
 // (IOSurface's own header is not taken in: the three calls used, as it declares them)
 size_t IOSurfaceGetWidth(IOSurfaceRef surface);
@@ -68,6 +86,7 @@ uint32_t IOSurfaceGetID(IOSurfaceRef surface);
 const void* CFRetain(const void* cf);
 void CFRelease(const void* cf);
 }
+#endif
 
 namespace gpu { namespace vk { void noteDeviceObjectDied(); } }
 
@@ -96,6 +115,23 @@ struct PanelState {
     uint32_t pictureStamp { 0 };
     bool wantsPicture { false };    // this look: bound lately and it has a source (pollPanels' second pass)
     PanelHolds holds;
+#if defined(Q_OS_WIN)
+    struct Import {
+        uint64_t serial { 0 };              // SharedD3D11Picture::serial: never 0, never given twice in a process
+        VkImage image { VK_NULL_HANDLE };
+        VkDeviceMemory memory { VK_NULL_HANDLE };
+        // NOTHING of the panel's side is kept: not the picture's pointer (good only while its hold is out) and not
+        // its handle (the panel's side owns and closes it; the import holds the texture's memory by itself).
+        // Nothing here is keyed by the handle's value or the picture's address: the system uses both again.
+    };
+    // THREE places, a generation's three textures (the Mac's array has four and retires all four when a fifth
+    // surface comes: four imports a size change; here it is three, by the generation below: performance's M2)
+    std::array<Import, 3> imports;
+    uint32_t importGeneration { 0 };        // SharedD3D11Picture::generation of what `imports` and `refused` hold
+    // serials whose import the device refused in this generation: not tried again until the generation changes
+    // (performance's M1: else a refusing card pays the whole making at the panel's picture rate, for good)
+    std::array<uint64_t, 3> refused {};
+#else
     // the shared surfaces taken in as Vulkan images, by identity
     struct Import {
         uint32_t surfaceId { 0 };
@@ -105,6 +141,7 @@ struct PanelState {
         bool read { false };                // moved to the layout it is copied from
     };
     std::array<Import, 4> imports;
+#endif
     // when a draw last bound the texture, each in its own count: in a new frame, and in a present that showed a
     // held frame again (so "bound lately" does not depend on how many presents show one frame)
     uint64_t boundAtFrame { 0 };
@@ -115,7 +152,15 @@ struct PanelState {
 
 namespace {
 
+#if defined(Q_OS_WIN)
+const VkFormat PANEL_FORMAT = VK_FORMAT_B8G8R8A8_UNORM;       // the backend's own copy, as on the Mac
+const VkFormat SHARED_FORMAT = VK_FORMAT_R8G8B8A8_UNORM;      // the panel's textures: DXGI_FORMAT_R8G8B8A8_UNORM
+const uint32_t SHARED_DXGI_FORMAT = 28;                       // that format's DXGI number (SharedD3D11Picture.h)
+// the NT kind. The legacy (global) kind, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT, is never named here.
+const VkExternalMemoryHandleTypeFlagBits HANDLE_KIND = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
+#else
 const VkFormat PANEL_FORMAT = VK_FORMAT_B8G8R8A8_UNORM;   // the shared surfaces are 'BGRA'
+#endif
 const uint64_t BOUND_WITHIN = 2;
 // a panel no draw bound lately is still asked whether its source moved, this often (frames): so a hidden panel
 // whose name was cleared keeps nothing of that source for long
@@ -126,6 +171,12 @@ const uint64_t UNBOUND_LOOK_EVERY = 32;
 // with; the timing row of a frame with several panels rules it.
 const uint32_t PANEL_COPIES_A_FRAME = 1;
 PanelCopyAllowance copyAllowance { PANEL_COPIES_A_FRAME };   // the 3D view's thread
+#if defined(Q_OS_WIN)
+// THE ALLOWANCE IS PER VIEW FRAME, over ALL panels together, not per panel; and entry 63's A7 a ('at most one import
+// in a view frame') RESTS ON THIS ASSERT.
+static_assert(PANEL_COPIES_A_FRAME == 1, "Windows: one import a frame of the view rests on one picture taken a frame; "
+              "a larger allowance needs an import gate before the take (entry 63, performance 18:47 11-24)");
+#endif
 
 // Every panel's state. The lock is held through pollPanels' look and by an object's death (any thread, a few
 // stores). THE 3D VIEW'S THREAD ONLY TRIES IT.
@@ -168,6 +219,76 @@ void changeLevels(VkCommandBuffer commands, VkImage image, uint32_t firstLevel, 
                          1, &barrier);
 }
 
+#if defined(Q_OS_WIN)
+bool otherCardSaid { false };
+// Windows-only counts (the view's thread), printed by a Windows-only line; PanelCounts is not widened
+uint64_t importsRefusedRemembered { 0 };   // a picture of a serial already refused in this generation: nothing tried
+uint64_t importFailNsSum { 0 };            // the time of the tries that FAILED (performance's M4): the same driver calls
+uint64_t importFailNsMax { 0 };
+uint64_t importFailTries { 0 };            // how many tries those two clocks hold (performance's N2-a): the mean's divisor.
+                                           // counts.importsFailed cannot stand in: it also grows on the early refusals
+uint64_t importRefusalsOverwritten { 0 };  // a refusal with all three places taken (a fourth refused serial in one
+                                           // generation): the first place is overwritten; 0 wanted
+// JUDGED by the proof rows (physics' ASK 2), so a thrash cannot hide inside the import's p99: imports made AT MOST
+// 3 x importGenerationsSeen (a still panel may show fewer than three textures of a generation), a panel's
+// importGenerationsSeen no larger than the sets its own pool made, importFourthTextureRetires = 0 and
+// importOlderGenerationPictures = 0
+uint64_t importGenerationsSeen { 0 };      // a first picture of a generation not held (also after a new source)
+uint64_t importFourthTextureRetires { 0 }; // a fourth serial inside one generation: all three were let go
+uint64_t importOlderGenerationPictures { 0 };   // a picture of a LOWER generation than the one held (a pool's generation
+                                           // only counts up): a flip between two generations would import every
+                                           // picture and still pass 'at most 3 x', so it has its own count
+
+bool handlePropertiesAsked { false };
+PFN_vkGetMemoryWin32HandlePropertiesKHR handleProperties { nullptr };
+bool formatAsked { false };
+bool formatImportable { false };
+
+// The spec asks that the format is asked of the device for this handle kind before an image is made for it. Once a
+// process (one device is live in a process); the answer is kept.
+bool sharedFormatImportable(const vkutil::Context& context) {
+    if (formatAsked) {
+        return formatImportable;
+    }
+    formatAsked = true;
+    VkPhysicalDeviceExternalImageFormatInfo outside { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO };
+    outside.handleType = HANDLE_KIND;
+    VkPhysicalDeviceImageFormatInfo2 asked { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2 };
+    asked.pNext = &outside;
+    asked.format = SHARED_FORMAT;
+    asked.type = VK_IMAGE_TYPE_2D;
+    asked.tiling = VK_IMAGE_TILING_OPTIMAL;
+    asked.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    VkExternalImageFormatProperties outsideAnswer { VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES };
+    VkImageFormatProperties2 answer { VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2 };
+    answer.pNext = &outsideAnswer;
+    const VkResult result = vkGetPhysicalDeviceImageFormatProperties2(context.physical, &asked, &answer);
+    formatImportable = result == VK_SUCCESS
+        && (outsideAnswer.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) != 0;
+    if (!formatImportable) {
+        qWarning() << "Vulkan panels: the device does not take a Direct3D 11 texture in for the panels' format; no panel's picture can be read (said once)";
+    }
+    return formatImportable;
+}
+
+// A shared texture taken in is let go: its Vulkan image and the memory over it through the trash (a frame in flight
+// may still copy from it). Nothing of the panel's side is released here: this file holds no handle and no reference
+// of the texture but the import itself, and freeing that memory is Vulkan's own work on the thread that empties
+// the trash, as for any image. (performance's recorded-once copy, when it comes, is dropped HERE with its import.)
+void retireImport(const vkutil::Context* device, PanelState::Import& taken) {
+    if (taken.image == VK_NULL_HANDLE) {
+        return;
+    }
+    const PanelState::Import dead = taken;
+    taken = PanelState::Import();
+    destroyLater([device, dead] {
+        vkDestroyImage(device->device, dead.image, nullptr);
+        vkFreeMemory(device->device, dead.memory, nullptr);
+        ++counts.importsDestroyed;
+    });
+    ++counts.importsRetired;
+}
+#else
 // a system queue's work: this file's retain of a shared surface, given up there and never on the 3D view's thread
 void releaseSurfaceOnQueue(void* surface) {
     CFRelease((const void*)surface);
@@ -191,13 +312,213 @@ void retireImport(const vkutil::Context* device, PanelState::Import& taken) {
     });
     ++counts.importsRetired;
 }
+#endif
 
 void retireImports(const vkutil::Context* device, PanelState& state) {
     for (auto& taken : state.imports) {
         retireImport(device, taken);
     }
+#if defined(Q_OS_WIN)
+    // a new source named for the panel's texture, the panel's end and a new generation all forget the panel's side
+    // together
+    state.refused.fill(0);
+    state.importGeneration = 0;   // 0 is never a real generation: the next picture starts a generation
+#endif
 }
 
+#if defined(Q_OS_WIN)
+// the shared texture as a Vulkan image, made ONCE per texture (by its serial): three a panel, at a size change only
+PanelState::Import* importFor(const vkutil::Context& context, PanelState& state, const SharedD3D11Picture& picture) {
+    // A NEW GENERATION (the panel's size changed): what was kept of the one before goes at its FIRST picture, so the
+    // three places are free for the new three: exactly three imports a size change. (A picture of an OLDER
+    // generation cannot come after a newer one's: the mailbox retires the older set at the remake.)
+    if (picture.generation != state.importGeneration) {
+        if (state.importGeneration != 0 && picture.generation < state.importGeneration) {
+            ++importOlderGenerationPictures;   // not expected (0 wanted: judged); handled like any change below
+        }
+        retireImports(&context, state);   // (its Windows block also empties `refused`)
+        state.importGeneration = picture.generation;
+        ++importGenerationsSeen;
+    }
+    PanelState::Import* empty = nullptr;
+    for (auto& taken : state.imports) {
+        if (taken.image != VK_NULL_HANDLE && taken.serial == picture.serial) {
+            return &taken;
+        }
+        if (taken.image == VK_NULL_HANDLE && !empty) {
+            empty = &taken;
+        }
+    }
+    for (const uint64_t serial : state.refused) {
+        if (serial != 0 && serial == picture.serial) {
+            ++importsRefusedRemembered;   // refused once in this generation: not tried again (M1)
+            return nullptr;
+        }
+    }
+    // A FAILURE OF A DRIVER CALL below is REMEMBERED for this serial (the first free refusal place; three textures a
+    // generation). The three EARLY refusals that follow (no extension, another card, a bad picture or format) are NOT
+    // remembered: they cost compares only, no driver call, so they are met again at every picture of such a panel and
+    // counts.importsFailed then grows AT THE PICTURE RATE: a proof row must not read that count as tries (the tries
+    // are counts.imports + the clocked failures).
+    const auto refuse = [&state, &picture](uint64_t startedNs) {
+        bool remembered = false;
+        for (uint64_t& serial : state.refused) {
+            if (serial == 0) {
+                serial = picture.serial;
+                remembered = true;
+                break;
+            }
+        }
+        if (!remembered) {
+            // all three places taken: a refusal is never left unremembered (it would be tried at every picture)
+            state.refused[0] = picture.serial;
+            ++importRefusalsOverwritten;
+        }
+        if (startedNs != 0) {
+            const uint64_t ns = nowNs() - startedNs;
+            importFailNsSum += ns;
+            importFailNsMax = std::max(importFailNsMax, ns);
+            ++importFailTries;
+        }
+        ++counts.importsFailed;
+    };
+    // The one call of the extension this file makes, asked of the device by name, once a process (one device is live
+    // in a process): this file is compiled without the platform define, so the function table's header declares no
+    // pointer for it here. Not given = as if the extension were not offered.
+    if (!handlePropertiesAsked && context.externalMemoryWin32) {
+        handlePropertiesAsked = true;
+        handleProperties = (PFN_vkGetMemoryWin32HandlePropertiesKHR)vkGetDeviceProcAddr(context.device, "vkGetMemoryWin32HandlePropertiesKHR");
+    }
+    if (!context.externalMemoryWin32 || !handleProperties) {
+        if (!noExtensionSaid) {
+            noExtensionSaid = true;
+            qWarning() << "Vulkan panels: the device does not offer VK_KHR_external_memory_win32; no panel's picture can be read (said once)";
+        }
+        ++counts.importsFailed;
+        return nullptr;
+    }
+    // TW1: the texture must live on THIS device's card, by the card's id. Another card's picture is refused: it is
+    // never read through memory, and no other card is tried.
+    if (!context.luidValid || picture.adapterLuidLow != context.luidLow || picture.adapterLuidHigh != context.luidHigh) {
+        if (!otherCardSaid) {
+            otherCardSaid = true;
+            qWarning() << "Vulkan panels: a panel's picture is on another graphics card than the 3D view's; it is not read (said once)";
+        }
+        ++counts.importsFailed;
+        return nullptr;
+    }
+    if (picture.serial == 0 || !picture.ntHandle || picture.dxgiFormat != SHARED_DXGI_FORMAT || picture.width == 0
+        || picture.height == 0 || !sharedFormatImportable(context)) {
+        ++counts.importsFailed;
+        return nullptr;
+    }
+    if (!empty) {
+        // a FOURTH texture of one generation: the panel's side makes three, so this is not expected. The ones
+        // before go, and its own count says it happened (0 wanted: judged).
+        retireImports(&context, state);
+        state.importGeneration = picture.generation;   // (retireImports' Windows block set it to 0)
+        ++importFourthTextureRetires;
+        empty = &state.imports[0];
+    }
+    const uint64_t makingStart = nowNs();   // (a clock read only here, where a texture is taken in)
+    VkExternalMemoryImageCreateInfo outside { VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO };
+    outside.handleTypes = HANDLE_KIND;
+    VkImageCreateInfo info { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+    info.pNext = &outside;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = SHARED_FORMAT;
+    info.extent = { picture.width, picture.height, 1 };
+    info.mipLevels = 1;
+    info.arrayLayers = 1;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    PanelState::Import made;
+    made.serial = picture.serial;
+    if (vkCreateImage(context.device, &info, nullptr, &made.image) != VK_SUCCESS) {
+        refuse(makingStart);
+        return nullptr;
+    }
+    // the memory type comes from the handle's own properties, met with the image's
+    VkMemoryRequirements requirements {};
+    vkGetImageMemoryRequirements(context.device, made.image, &requirements);
+    VkMemoryWin32HandlePropertiesKHR handleAnswer { VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR };
+    const VkResult asked = handleProperties(context.device, HANDLE_KIND, (HANDLE)picture.ntHandle, &handleAnswer);
+    const uint32_t fits = asked == VK_SUCCESS ? (requirements.memoryTypeBits & handleAnswer.memoryTypeBits) : 0;
+    if (fits == 0) {
+        vkDestroyImage(context.device, made.image, nullptr);
+        refuse(makingStart);
+        return nullptr;
+    }
+    uint32_t chosen = 0;
+    while (!(fits & (1u << chosen))) {
+        ++chosen;
+    }
+    // a dedicated allocation that takes the handle in (required for this handle kind); the size is the image's.
+    // Vulkan does NOT take the handle's ownership, and this file does not either: the panel's side made it and
+    // closes it when the texture is let go (entry 63's TW3). The handle is opened here once per IMPORT, while the
+    // picture's hold is out (a live texture can be taken in again after its imports were dropped), never
+    // duplicated, never logged, never passed on. The import may outlive the handle: SharedD3D11Picture.h.
+    VkImportMemoryWin32HandleInfoKHR import { VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR };
+    import.handleType = HANDLE_KIND;
+    import.handle = (HANDLE)picture.ntHandle;
+    VkMemoryDedicatedAllocateInfo dedicated { VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO };
+    dedicated.pNext = &import;
+    dedicated.image = made.image;
+    VkMemoryAllocateInfo allocate { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+    allocate.pNext = &dedicated;
+    allocate.allocationSize = requirements.size;
+    allocate.memoryTypeIndex = chosen;
+    if (vkAllocateMemory(context.device, &allocate, nullptr, &made.memory) != VK_SUCCESS
+        || vkBindImageMemory(context.device, made.image, made.memory, 0) != VK_SUCCESS) {
+        // refused for this TEXTURE until its generation changes (remembered: M1): the panel keeps its last picture
+        // (the paper's 4.6, "After start-up"); nothing on this thread waits or tries again. A lost device is found
+        // by the frame's own submit, as any loss is.
+        vkDestroyImage(context.device, made.image, nullptr);
+        if (made.memory != VK_NULL_HANDLE) {
+            vkFreeMemory(context.device, made.memory, nullptr);
+        }
+        refuse(makingStart);
+        return nullptr;
+    }
+    ++counts.imports;
+    const uint64_t makingNs = nowNs() - makingStart;
+    counts.importNsSum += makingNs;
+    counts.importNsMax = std::max(counts.importNsMax, makingNs);
+    *empty = made;
+    return empty;
+}
+
+// The hand-over of a shared picture between its outside owner (Direct3D) and our queue family, by the book (the
+// lab's '-Acquire external', the way every lab row ran): outside Vulkan the picture is in GENERAL; taking it keeps
+// its contents only when the old layout says GENERAL. Two barriers a new picture, nothing waited for.
+void handOver(VkCommandBuffer commands, VkImage image, uint32_t family, bool take) {
+    VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+    barrier.image = image;
+    barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    if (take) {
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        barrier.dstQueueFamilyIndex = family;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.srcAccessMask = 0;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                             &barrier);
+    } else {
+        barrier.srcQueueFamilyIndex = family;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.dstAccessMask = 0;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr,
+                             1, &barrier);
+    }
+}
+#else
 // the shared surface as a Vulkan image, made once per surface
 PanelState::Import* importFor(const vkutil::Context& context, PanelState& state, IOSurfaceRef surface, uint32_t width, uint32_t height) {
     const uint32_t surfaceId = IOSurfaceGetID(surface);
@@ -287,6 +608,7 @@ PanelState::Import* importFor(const vkutil::Context& context, PanelState& state,
     *empty = made;
     return empty;
 }
+#endif
 
 }   // namespace
 
@@ -339,6 +661,54 @@ bool VKTexture::ensurePanelImage(uint32_t width, uint32_t height) {
     return true;
 }
 
+#if defined(Q_OS_WIN)
+// One new picture (Windows). What the take gave is a `const SharedD3D11Picture*`, read HERE and not kept: it is good
+// only while the picture's hold is out, and the hold is out for this whole frame.
+bool VKTexture::recordPanelCopy(VkCommandBuffer commands, void* taken) {
+    const SharedD3D11Picture* picture = static_cast<const SharedD3D11Picture*>(taken);
+    if (!picture || picture->width == 0 || picture->height == 0) {
+        return false;
+    }
+    const uint32_t width = picture->width;
+    const uint32_t height = picture->height;
+    // the texture first: when it cannot be taken in, the own image and the picture in it stay as they are
+    PanelState::Import* from = importFor(context, *panel, *picture);
+    if (!from || !ensurePanelImage(width, height)) {
+        return false;
+    }
+    handOver(commands, from->image, context.family, true);
+    toLayout(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    // Level 0, turned over (a Direct3D texture's first row is its top one, as a shared surface's on the Mac), and
+    // RGBA to the own image's BGRA by the blit itself: same size, nearest, over the WHOLE level.
+    const int32_t w = (int32_t)width, h = (int32_t)height;
+    VkImageBlit turned {};
+    turned.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    turned.srcOffsets[0] = { 0, h, 0 };
+    turned.srcOffsets[1] = { w, 0, 1 };
+    turned.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    turned.dstOffsets[1] = { w, h, 1 };
+    vkCmdBlitImage(commands, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &turned,
+                   VK_FILTER_NEAREST);
+    // the picture goes back to its outside owner in the same recording: the copy above is the only read of it
+    handOver(commands, from->image, context.family, false);
+    for (uint32_t level = 1; level < mips; ++level) {
+        changeLevels(commands, image, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        VkImageBlit blit {};
+        blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1 };
+        blit.srcOffsets[1] = { std::max(1, w >> (level - 1)), std::max(1, h >> (level - 1)), 1 };
+        blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1 };
+        blit.dstOffsets[1] = { std::max(1, w >> level), std::max(1, h >> level), 1 };
+        vkCmdBlitImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                       VK_FILTER_LINEAR);
+    }
+    changeLevels(commands, image, mips - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;   // every level is, now
+    toLayout(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    written.markAll();
+    ++counts.copies;
+    return true;
+}
+#else
 // One new picture: level 0 copied from the surface's image with the rows turned over, each level below blitted from
 // the one above; the image ends readable by a shader with every level written.
 bool VKTexture::recordPanelCopy(VkCommandBuffer commands, void* ioSurface) {
@@ -389,6 +759,7 @@ bool VKTexture::recordPanelCopy(VkCommandBuffer commands, void* ioSurface) {
     ++counts.copies;
     return true;
 }
+#endif
 
 const VKTexture::PanelCounts& VKTexture::panelCounts() {
     counts.panels = statesAlive.load(std::memory_order_relaxed);
@@ -469,6 +840,13 @@ void reportCounts() {
                       << counts.sourceBusy << ", surfaces not taken in " << counts.importsFailed << ", own images not made "
                       << counts.ownImagesNotMade << ", texture deaths that waited for the list " << died << "; takes skipped busy "
                       << counts.takesBusy << ", give-backs answered busy " << counts.giveBacksBusy;
+#if defined(Q_OS_WIN)
+    // Windows' own counts (this file's statics; the shared PanelCounts is not widened)
+    qInfo().nospace() << "Vulkan panels so far (Windows): refused textures met again " << importsRefusedRemembered << ", failed tries "
+                      << importFailTries << " (ns sum " << importFailNsSum << ", worst " << importFailNsMax << "), refusals overwritten "
+                      << importRefusalsOverwritten << ", generations seen " << importGenerationsSeen << ", fourth-texture retires "
+                      << importFourthTextureRetires << ", older-generation pictures " << importOlderGenerationPictures;
+#endif
 }
 
 }   // namespace
