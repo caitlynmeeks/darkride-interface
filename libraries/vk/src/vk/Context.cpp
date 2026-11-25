@@ -10,6 +10,9 @@
 #include "Context.h"
 #include "Loader.h"
 #include "CardChoice.h"
+#if defined(_WIN32)
+#include "WindowsDevice.h"   // the device's answers kept outside the Context type
+#endif
 
 #include <vulkan/vulkan_beta.h>   // the portability subset's structures
 
@@ -185,6 +188,27 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
     return true;
 }
 
+#if defined(_WIN32)
+// What the process's device said at its making (WindowsDevice.h says why these are not members of Context). Set in
+// createDevice once the device is made, cleared in destroy before the device goes. The count is never used twice.
+static std::atomic<uint64_t> windowsDevicesMade { 0 };
+static std::atomic<uint64_t> windowsDeviceSerial { 0 };   // 0 = no device lives
+static std::atomic<bool> windowsExternalMemory { false };
+static std::atomic<bool> windowsLuidValid { false };
+static std::atomic<uint32_t> windowsLuidLow { 0 };
+static std::atomic<int32_t> windowsLuidHigh { 0 };
+
+WindowsDevice windowsDevice() {
+    WindowsDevice now;
+    now.serial = windowsDeviceSerial.load();
+    now.externalMemoryWin32 = windowsExternalMemory.load();
+    now.luidValid = windowsLuidValid.load();
+    now.luidLow = windowsLuidLow.load();
+    now.luidHigh = windowsLuidHigh.load();
+    return now;
+}
+
+#endif
 bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
     vkEnumeratePhysicalDevices(instance, &devicesSeen, nullptr);
     std::vector<VkPhysicalDevice> devices(devicesSeen);
@@ -223,7 +247,11 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
 #if defined(_WIN32)
     // the card's id as Windows names a card, read as the start's probe reads it (Loader.cpp): Vulkan 1.1's call, asked
     // only of a card that says 1.1 or newer. Once, here; no id = no panel's picture is taken in (VKExternalTexture.cpp).
-    luidValid = false;
+    // Locals: they are handed to WindowsDevice.h's values below, once the device is made.
+    bool externalMemoryWin32 = false;
+    bool luidValid = false;
+    uint32_t luidLow = 0;
+    int32_t luidHigh = 0;
     if (properties.apiVersion >= VK_API_VERSION_1_1 && vkGetPhysicalDeviceProperties2) {
         VkPhysicalDeviceIDProperties id {};
         id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
@@ -342,6 +370,14 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         return false;
     }
     volkLoadDevice(device);   // the device's functions straight from the device (one device in a process)
+#if defined(_WIN32)
+    // this device's answers, then its number LAST: a reader that sees the new number sees this device's answers
+    windowsExternalMemory.store(externalMemoryWin32);
+    windowsLuidValid.store(luidValid);
+    windowsLuidLow.store(luidLow);
+    windowsLuidHigh.store(luidHigh);
+    windowsDeviceSerial.store(++windowsDevicesMade);
+#endif
     // the device's answers on formats, once (Context.h, formatAnswers): 184 queries of the physical device, here and
     // nowhere later
     formatAnswers.clear();
@@ -590,6 +626,12 @@ void Context::destroy() {
         vkDestroyCommandPool(device, pool, nullptr);
     }
     if (device != VK_NULL_HANDLE) {
+#if defined(_WIN32)
+        // the number first: from here no answer of this device is taken for a living device's
+        windowsDeviceSerial.store(0);
+        windowsExternalMemory.store(false);
+        windowsLuidValid.store(false);
+#endif
         vkDestroyDevice(device, nullptr);
     }
     if (messenger != VK_NULL_HANDLE) {

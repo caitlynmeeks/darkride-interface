@@ -60,6 +60,7 @@
 // (libraries/vk has it for volk's table), so vulkan.h did not take vulkan_win32.h in
 #include <vulkan/vulkan_win32.h>
 #include <shared/SharedD3D11Picture.h>
+#include <vk/WindowsDevice.h>
 #else
 #include <dispatch/dispatch.h>
 // the structure that names a shared surface to Vulkan, by its extension's own names: this file is compiled without
@@ -241,19 +242,25 @@ uint64_t importOlderGenerationPictures { 0 };   // a picture of a LOWER generati
 
 // Two answers kept, EACH WITH THE DEVICE IT CAME FROM: a pointer the device gave by name belongs to that one device,
 // and the format's answer to that one card. A device made again in the process (after a lost one, or a view started
-// a second time) is another device: both are asked again, never used across.
-VkDevice handlePropertiesOf { VK_NULL_HANDLE };
+// a second time) is another device: both are asked again, never used across. "Which device" is its COUNT in this
+// process (vkutil::windowsDevice().serial, never used twice), not its handle: a handle's value can come back for
+// another device, even one of the other card. 0 = no device lives: then nothing is asked and nothing is taken in.
+uint64_t handlePropertiesOf { 0 };
 PFN_vkGetMemoryWin32HandlePropertiesKHR handleProperties { nullptr };
-VkPhysicalDevice formatAskedOf { VK_NULL_HANDLE };
+uint64_t formatAskedOf { 0 };
 bool formatImportable { false };
 
 // The spec asks that the format is asked of the device for this handle kind before an image is made for it. Once a
-// card; the answer is kept with the card it was asked of.
-bool sharedFormatImportable(const vkutil::Context& context) {
-    if (formatAskedOf == context.physical) {
+// device; the answer is kept with the count of the device it was asked under.
+bool sharedFormatImportable(const vkutil::Context& context, uint64_t deviceSerial) {
+    if (deviceSerial == 0) {
+        return false;
+    }
+    if (formatAskedOf == deviceSerial) {
         return formatImportable;
     }
-    formatAskedOf = context.physical;
+    formatAskedOf = deviceSerial;
+    formatImportable = false;
     VkPhysicalDeviceExternalImageFormatInfo outside { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO };
     outside.handleType = HANDLE_KIND;
     VkPhysicalDeviceImageFormatInfo2 asked { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2 };
@@ -387,15 +394,16 @@ PanelState::Import* importFor(const vkutil::Context& context, PanelState& state,
     };
     // The one call of the extension this file makes, asked of the device by name, once a DEVICE: this file is
     // compiled without the platform define, so the function table's header declares no pointer for it here. The
-    // pointer is kept with its device and asked again when the device is another. Not given = as if the extension
-    // were not offered.
-    if (handlePropertiesOf != context.device) {
-        handlePropertiesOf = context.device;
-        handleProperties = context.externalMemoryWin32
+    // pointer is kept with its device's count and asked again when the device is another. Not given = as if the
+    // extension were not offered. (The device's own answers are not members of the context: vk/WindowsDevice.h.)
+    const vkutil::WindowsDevice windows = vkutil::windowsDevice();
+    if (handlePropertiesOf != windows.serial) {
+        handlePropertiesOf = windows.serial;
+        handleProperties = (windows.serial != 0 && windows.externalMemoryWin32)
             ? (PFN_vkGetMemoryWin32HandlePropertiesKHR)vkGetDeviceProcAddr(context.device, "vkGetMemoryWin32HandlePropertiesKHR")
             : nullptr;
     }
-    if (!context.externalMemoryWin32 || !handleProperties) {
+    if (windows.serial == 0 || !windows.externalMemoryWin32 || !handleProperties) {
         if (!noExtensionSaid) {
             noExtensionSaid = true;
             qWarning() << "Vulkan panels: the device does not offer VK_KHR_external_memory_win32; no panel's picture can be read (said once)";
@@ -405,7 +413,7 @@ PanelState::Import* importFor(const vkutil::Context& context, PanelState& state,
     }
     // TW1: the texture must live on THIS device's card, by the card's id. Another card's picture is refused: it is
     // never read through memory, and no other card is tried.
-    if (!context.luidValid || picture.adapterLuidLow != context.luidLow || picture.adapterLuidHigh != context.luidHigh) {
+    if (!windows.luidValid || picture.adapterLuidLow != windows.luidLow || picture.adapterLuidHigh != windows.luidHigh) {
         if (!otherCardSaid) {
             otherCardSaid = true;
             qWarning() << "Vulkan panels: a panel's picture is on another graphics card than the 3D view's; it is not read (said once)";
@@ -414,7 +422,7 @@ PanelState::Import* importFor(const vkutil::Context& context, PanelState& state,
         return nullptr;
     }
     if (picture.serial == 0 || !picture.ntHandle || picture.dxgiFormat != SHARED_DXGI_FORMAT || picture.width == 0
-        || picture.height == 0 || !sharedFormatImportable(context)) {
+        || picture.height == 0 || !sharedFormatImportable(context, windows.serial)) {
         ++counts.importsFailed;
         return nullptr;
     }
