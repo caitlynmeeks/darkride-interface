@@ -431,7 +431,15 @@ VrScreen::PieceSpec VrScreen::pieceSpec(Piece piece, const Arrangement& places) 
         spec.name = QString("VR screen ") + NAMES[piece];
     }
     spec.dpi = dpiForWidth(pixels.x, arranged.size.x * scale);
-    spec.metres = metresForPixels(pixels, spec.dpi);
+    // Half a pixel more than asked for. The renderer works the surface's pixels out again on every update, from the
+    // entity's metres x its parent's scale (taken from the sensor-to-world matrix, so it wobbles in its last digits as
+    // the avatar moves) x the dpi, and cuts the fraction off. Metres for exactly N pixels land a hair under or over N, so
+    // the surface flipped between N - 1 and N pixels and was resized, and laid out again, while shown. N + 0.5 cuts to N
+    // every time (and in surfaceSize below); the piece is 0.5 / N wider than its page, too little to see. The half pixel
+    // covers a wobble of up to 1 part in 2N: a real change of the avatar's scale still resizes the surface, as it should.
+    // It doesn't help a piece over the renderer's 4096 limit (its longest side is scaled back to a whole 4096); none is.
+    const glm::vec2 STEADY_HALF_PIXEL(0.5f);
+    spec.metres = metresForPixels(pixels + STEADY_HALF_PIXEL, spec.dpi);
     spec.fps = piece == Middle ? MIDDLE_MAX_FPS : SIDE_MAX_FPS;
     return spec;
 }
