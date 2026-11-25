@@ -220,6 +220,25 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
     physical = devices[picked];
     family = cardFamily[picked];
     vkGetPhysicalDeviceProperties(physical, &properties);
+#if defined(_WIN32)
+    // the card's id as Windows names a card, read as the start's probe reads it (Loader.cpp): Vulkan 1.1's call, asked
+    // only of a card that says 1.1 or newer. Once, here; no id = no panel's picture is taken in (VKExternalTexture.cpp).
+    luidValid = false;
+    if (properties.apiVersion >= VK_API_VERSION_1_1 && vkGetPhysicalDeviceProperties2) {
+        VkPhysicalDeviceIDProperties id {};
+        id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+        VkPhysicalDeviceProperties2 properties2 {};
+        properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties2.pNext = &id;
+        vkGetPhysicalDeviceProperties2(physical, &properties2);
+        luidValid = id.deviceLUIDValid == VK_TRUE;
+        if (luidValid) {
+            // the eight bytes are Windows' LUID as it lies in memory: the low part, then the high part
+            memcpy(&luidLow, id.deviceLUID, sizeof(luidLow));
+            memcpy(&luidHigh, id.deviceLUID + sizeof(luidLow), sizeof(luidHigh));
+        }
+    }
+#endif
 
     uint32_t extensionCount = 0;
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &extensionCount, nullptr);
@@ -248,9 +267,19 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
             metalObjects = true;
         }
 #endif
+#if defined(_WIN32)
+        if (strcmp(e.extensionName, "VK_KHR_external_memory_win32") == 0) {
+            extensions.push_back("VK_KHR_external_memory_win32");
+            externalMemoryWin32 = true;
+        }
+#endif
     }
 #if defined(__APPLE__)
     logLine("shared surfaces (VK_EXT_metal_objects): %s", metalObjects ? "offered, on" : "not offered");
+#endif
+#if defined(_WIN32)
+    logLine("shared textures (VK_KHR_external_memory_win32): %s; the card's id: %s", externalMemoryWin32 ? "offered, on" : "not offered",
+            luidValid ? "read" : "not given");
 #endif
     logLine("memory budget (VK_EXT_memory_budget): %s", memoryBudget ? "offered, on" : "not offered");
     // Rendering without render pass objects (Vulkan 1.3's, an extension on 1.2): a target is named when drawing to it

@@ -63,6 +63,17 @@ struct Context {
     // (Only Qt 6 builds compile this library on the Mac: no Qt 5 build has the Vulkan backend on.)
     bool metalObjects { false };
 #endif
+#if defined(_WIN32)
+    // Windows (master plan entry 63): VK_KHR_external_memory_win32 is turned on where the device offers it. A
+    // panel's shared Direct3D 11 texture is taken in as an image through it (libraries/gpu-vk VKExternalTexture.cpp);
+    // nothing else uses it and nothing drawn changes. The card's id as Windows names a card (its LUID: the low part,
+    // then the high part) is read once at the device's making: a panel's picture is taken in only when it lives on
+    // THIS card. Members under this guard only, so no type the Mac compiles changes.
+    bool externalMemoryWin32 { false };
+    bool luidValid { false };
+    uint32_t luidLow { 0 };
+    int32_t luidHigh { 0 };
+#endif
     // an extension's calls are asked of the device by name; the loader doesn't export them
     PFN_vkCmdBeginRenderingKHR beginRendering { nullptr };
     PFN_vkCmdEndRenderingKHR endRendering { nullptr };
