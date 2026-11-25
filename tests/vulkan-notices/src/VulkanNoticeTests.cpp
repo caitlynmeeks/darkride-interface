@@ -352,6 +352,53 @@ void VulkanNoticeTests::testPictureLostOnce() {
     QCOMPARE(closing.size(), 1);
 }
 
+// A panel that stopped answering (entry 63): a closing kind like the other three. The notices object sends AT MOST
+// ONE of the four, ONCE, in a run, whichever is noted first; the details go out as they were given. The object's own
+// signals are read here, with no listener: what a dialog does with the signal is the listener's commit.
+void VulkanNoticeTests::testPanelStoppedRespondingIsAClosingKind() {
+    graphics::VulkanNotices notices;
+    QVERIFY(!notices.panelStoppedRespondingHasReceiver());   // nothing listening: the app would close with no dialog
+    QList<QStringList> stopped;
+    int others = 0;
+    int panelLines = 0;
+    QObject::connect(&notices, &graphics::VulkanNotices::panelStoppedResponding, &notices,
+                     [&](const QStringList& details) { stopped.append(details); });
+    QVERIFY(notices.panelStoppedRespondingHasReceiver());
+    QVERIFY(!notices.gpuLostHasReceiver());                  // its own signal: the other kinds are still unheard
+    QVERIFY(!notices.pictureLostHasReceiver());
+    QVERIFY(!notices.startCannotGoOnHasReceiver());
+    QObject::connect(&notices, &graphics::VulkanNotices::gpuLost, &notices, [&](const QStringList&) { others++; });
+    QObject::connect(&notices, &graphics::VulkanNotices::pictureLost, &notices, [&](const QStringList&) { others++; });
+    QObject::connect(&notices, &graphics::VulkanNotices::startCannotGoOn, &notices, [&](const QStringList&) { others++; });
+    QObject::connect(&notices, &graphics::VulkanNotices::panelCouldNotStart, &notices, [&](PanelKind) { panelLines++; });
+
+    const QStringList given { "step: a panel's frame", "panel: a Web entity's" };
+    notices.notePanelStoppedResponding(given);
+    QCOMPARE(stopped.size(), 1);
+    QCOMPARE(stopped[0], given);
+
+    // once: not a second time, and no other closing kind and no panel line after it
+    notices.notePanelStoppedResponding({ "again" });
+    notices.noteGpuLost({ "after" });
+    notices.notePictureLost({ "after" });
+    notices.noteStartCannotGoOn({ "after" });
+    notices.notePanelCouldNotStart(PanelKind::WebEntity);
+    QCOMPARE(stopped.size(), 1);
+    QCOMPARE(others, 0);
+    QCOMPARE(panelLines, 0);
+
+    // the other way round: after another closing kind it is not sent (positive control: that kind was)
+    graphics::VulkanNotices second;
+    int lost = 0;
+    int late = 0;
+    QObject::connect(&second, &graphics::VulkanNotices::gpuLost, &second, [&](const QStringList&) { lost++; });
+    QObject::connect(&second, &graphics::VulkanNotices::panelStoppedResponding, &second, [&](const QStringList&) { late++; });
+    second.noteGpuLost({ "first" });
+    second.notePanelStoppedResponding({ "late" });
+    QCOMPARE(lost, 1);
+    QCOMPARE(late, 0);
+}
+
 void VulkanNoticeTests::testNothingWithoutASignal() {
     int calls = 0;
     vulkannotice::Listener listener([&](const QString&) { calls++; },

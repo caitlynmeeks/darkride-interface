@@ -122,6 +122,12 @@ public:
     // start's watch (graphics/GraphicsBackendChoice.cpp), and only by planAfterPanelFailure's answer.
     void noteStartCannotGoOn(const QStringList& details);
 
+    // A panel stopped answering during a run and the app has to close, with the Vulkan setting LEFT AS IT IS (the
+    // one closing kind that does not turn it off): sends panelStoppedResponding. A closing kind like the others: AT
+    // MOST ONE of the four, ONCE, in a run. The details are plain lines the app's own code makes, never a world's
+    // text. Main thread.
+    void notePanelStoppedResponding(const QStringList& details);
+
     // A panel (a Web entity's in the world, or a docked one) could not start with Vulkan and shows its card: sends
     // panelCouldNotStart ONCE in a session, however many panels fail and whoever calls (the once is kept here), and
     // never after a closing signal. It carries the KIND of the first one that failed (the corner's line names it: "a
@@ -138,6 +144,7 @@ public:
     bool gpuLostHasReceiver() const;
     bool pictureLostHasReceiver() const;
     bool startCannotGoOnHasReceiver() const;
+    bool panelStoppedRespondingHasReceiver() const;
 
     // A FACT FOR THE CLOSING DIALOG'S MICROPHONE LINE: true once the app's loss path has asked the audio client to
     // silence the microphone for the rest of this run and that request was accepted. Set by that path only, BEFORE
@@ -152,6 +159,7 @@ signals:
     void gpuLost(const QStringList& details);
     void pictureLost(const QStringList& details);
     void startCannotGoOn(const QStringList& details);
+    void panelStoppedResponding(const QStringList& details);
     void panelCouldNotStart(graphics::VulkanNotices::PanelKind kind);
 
 private:
