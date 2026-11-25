@@ -205,6 +205,11 @@ public:
 
     int getNumLocalInjectors();
 
+    // muted for the rest of the run after a lost picture. Any thread; called from C++ only (not a slot). The microphone
+    // closes, nothing of the person's sound is sent, and no unmute is taken until the app closes. Nothing is saved: the
+    // next start is as the person left it
+    void muteForThisRun();
+
 public slots:
     void start();
     void stop();
@@ -545,6 +550,9 @@ private:
     QTimer* _checkPeakValuesTimer { nullptr };
 
     bool _isRecording { false };
+
+    // last of the members, so no other member's place in the class moves
+    std::atomic<bool> _mutedForThisRun { false };  // muteForThisRun: set once, on the caller's thread, never cleared
 };
 
 

@@ -298,13 +298,13 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
         }
     }
     qApp->releaseHeldInput();
-    // THE MICROPHONE, for this run only: the call the mute button's path ends in, with its second argument FALSE
-    // (true would send muteToggled, which stores the person's saved mute). AudioClient lives on the audio thread:
-    // the call is queued there and this thread does not wait. The fact is noted only if the call was accepted.
+    // THE MICROPHONE, for the rest of the run: muted, the microphone closed and nothing of the person's sound sent
+    // until the app closes, and the person's saved mute untouched (AudioClient::muteForThisRun). It sets its mark at
+    // once on this thread and asks the rest on the audio thread, so this thread does not wait; it cannot fail to take
+    // effect, so the fact is noted whenever the audio client is there.
     if (auto audioClient = DependencyManager::get<AudioClient>()) {
-        if (QMetaObject::invokeMethod(audioClient.data(), "setMuted", Q_ARG(bool, true), Q_ARG(bool, false))) {
-            notices->noteMicrophoneMutedForThisRun();
-        }
+        audioClient->muteForThisRun();
+        notices->noteMicrophoneMutedForThisRun();
     }
     const QStringList details = graphics::lossDetails(QString::fromLatin1(loss.place), loss.result, probedCard(), probedDriver());
     // the closing dialog is really sent from here on: a start asked by the checkbox has its mark cleared when the

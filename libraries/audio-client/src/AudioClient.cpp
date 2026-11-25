@@ -1624,8 +1624,9 @@ void AudioClient::sendRecordedAudio(const QByteArray& audio, uint32_t playback) 
     if (audio.isEmpty()) {
         return;
     }
-    if (_audioPaused) {
-        setSendingRecordedAudio(false);  // nothing of it goes out while audio is paused for a world change
+    if (_audioPaused || _mutedForThisRun) {
+        // nothing of it goes out while audio is paused for a world change, nor after a lost picture (muteForThisRun)
+        setSendingRecordedAudio(false);
         return;
     }
     if (_isPlayingBackRecording && playback == _recordingPlayback.load()) {
@@ -2050,6 +2051,10 @@ static bool releaseInputWhileMuted(const HifiAudioDeviceInfo& inputDeviceInfo) {
 }
 
 void AudioClient::setMuted(bool muted, bool emitSignal) {
+    if (!muted && _mutedForThisRun) {
+        qCDebug(audioclient) << "Muted for the rest of the run after a lost picture: the unmute is not taken.";
+        return;
+    }
     if (_muted != muted) {
         _muted = muted;
         // a Bluetooth microphone is open only while unmuted (switchInputToAudioDevice): open or release it, on the audio
@@ -2086,6 +2091,24 @@ void AudioClient::setMuted(bool muted, bool emitSignal) {
             emit muteToggled(_muted);
         }
     }
+}
+
+void AudioClient::muteForThisRun() {
+    // at once, on the caller's thread: from here on no unmute is taken (setMuted), wherever it is asked. Nothing clears
+    // the mark before the process ends, and a second call does nothing
+    if (_mutedForThisRun.exchange(true)) {
+        return;
+    }
+    QMetaObject::invokeMethod(this, [this] {
+        setMuted(true, false);   // false: muteToggled would store the person's saved mute
+        if (_audioInput) {
+            // the microphone itself closes too (the dummy input stands in), any kind, as a muted Bluetooth one does
+            _receivedAudioStream.expectLocalPause();
+            switchInputToAudioDevice(_inputDeviceInfo);
+            _outputStarveChecksToSkip = 2;
+        }
+        qCDebug(audioclient) << "Muted for the rest of the run after a lost picture.";
+    }, Qt::QueuedConnection);
 }
 
 void AudioClient::setNoiseReduction(bool enable, bool emitSignal) {
@@ -2238,9 +2261,9 @@ bool AudioClient::switchInputToAudioDevice(const HifiAudioDeviceInfo inputDevice
 
     // Muted, a chosen Bluetooth microphone isn't opened (the dummy input stands in), so nothing holds it: the headset
     // keeps its stereo music mode, and the system shows no microphone in use (macOS, Windows). setMuted opens it. With
-    // --noAudioInput, no microphone is ever opened.
+    // --noAudioInput, no microphone is ever opened, and none after a lost picture (muteForThisRun).
     const bool releaseMicrophone = !inputDeviceInfo.getDevice().isNull() &&
-        (_noAudioInput || (_muted && releaseInputWhileMuted(inputDeviceInfo)));
+        (_noAudioInput || _mutedForThisRun || (_muted && releaseInputWhileMuted(inputDeviceInfo)));
 
     if (!inputDeviceInfo.getDevice().isNull() && !releaseMicrophone) {
         qCDebug(audioclient) << "The audio input device" << inputDeviceInfo.deviceName() << ":" << hifi::audio::deviceName(inputDeviceInfo.getDevice()) << "is available.";
