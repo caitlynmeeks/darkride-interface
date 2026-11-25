@@ -2068,8 +2068,15 @@ bool Application::initializeViewWithoutOpenGL() {
             return false;
         }
         _glWidget->setViewWindowHooks(std::move(hooks.windowGoing), std::move(hooks.windowCame));
-        // such a view cannot read the UI's picture until its platform's panels step (ui/ApplicationOverlay.h)
-        _applicationOverlay.setViewCannotReadUiPicture();
+        // The overlays (the interface drawn inside the 3D view: the microphone's Muted pill, Emote, Snap, the
+        // loading bar, tooltips). Where this run's panels are drawn with Metal into shared surfaces (the Mac with
+        // Qt 6, master plan entry 61: hifi::qml::panelsOnMetal(), set by main() before the application object)
+        // the view imports their pictures and the overlays are drawn (ui/ApplicationOverlay.cpp's Metal branch,
+        // VulkanDisplayPlugin::getHUDOperator). Everywhere else such a view cannot read the UI's picture until
+        // its platform's own step: nothing is drawn there, counted and said once (ui/ApplicationOverlay.h).
+        if (!hifi::qml::panelsOnMetal()) {
+            _applicationOverlay.setViewCannotReadUiPicture();
+        }
     }
 
     auto globalShareContext = qt_gl_global_share_context();
