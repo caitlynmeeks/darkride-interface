@@ -15,6 +15,10 @@
 //  Compiled as Objective-C++ with automatic reference counting (this folder's CMakeLists.txt). It makes a Metal
 //  device: not a no-GPU test.
 //
+//  OPT-IN: every row is SKIPPED unless the environment variable DARKRIDE_TEST_METAL_DEVICE is exactly "1", so a run
+//  of every built suite by name never asks macOS for a Metal device by itself. A skipped row makes no device, no
+//  queue and no surface: the check is the row's first statement. A run with the variable set is its own ask.
+//
 //  Copyright 2026 Darkride.
 //
 //  Distributed under the MIT License.
@@ -47,6 +51,18 @@ namespace {
 
 const QSize PIXEL_SIZE { 64, 64 };
 const int RELEASE_WAIT_MS = 5000;   // for a release handed to a system queue; the rows wait for nothing else
+
+// The opt-in (the file head): the name and the one value that lets a row touch a Metal device.
+const char* const OPT_IN_VARIABLE = "DARKRIDE_TEST_METAL_DEVICE";
+bool optedIn() { return qgetenv(OPT_IN_VARIABLE) == QByteArray("1"); }
+
+// First statement of every row. QSKIP returns from the row, so nothing after it runs.
+#define SKIP_UNLESS_OPTED_IN() \
+    do { \
+        if (!optedIn()) { \
+            QSKIP("skipped: set DARKRIDE_TEST_METAL_DEVICE=1 to run this row (it makes a Metal device)"); \
+        } \
+    } while (false)
 
 uint64_t made() { return MetalSurfacePool::surfacesMade(); }
 uint64_t released() { return MetalSurfacePool::surfacesReleased(); }
@@ -85,6 +101,7 @@ bool publishOnePicture(MetalSurfacePool& pool) {
 // (two surfaces go there, on the panel's side), the handler's reference goes, the device's and queue's references the
 // test holds go, and the 3D side's reference goes LAST. The held surface is released there, once.
 void MetalSurfacesLastReleaseTests::testTheHeldPictureGoesWithTheLastReference() {
+    SKIP_UNLESS_OPTED_IN();
     const uint64_t madeBefore = made();
     const uint64_t releasedBefore = released();
     std::shared_ptr<SharedSurfaceSource> textureSide;
@@ -123,6 +140,7 @@ void MetalSurfacesLastReleaseTests::testTheHeldPictureGoesWithTheLastReference()
 // The same order, but the 3D view gives its picture back after the panel has gone: the surface of a closed panel is
 // let go on a system queue (never on the caller's thread), and the last reference then has nothing left to release.
 void MetalSurfacesLastReleaseTests::testAGiveBackAfterThePanelHasGone() {
+    SKIP_UNLESS_OPTED_IN();
     const uint64_t madeBefore = made();
     const uint64_t releasedBefore = released();
     std::shared_ptr<SharedSurfaceSource> textureSide;
@@ -158,6 +176,7 @@ void MetalSurfacesLastReleaseTests::testAGiveBackAfterThePanelHasGone() {
 // The panel's reference goes WITHOUT a close (its thread never ran its quit): all three surfaces are still inside,
 // one of them held, when the 3D side's reference goes last. All three are released there, once each.
 void MetalSurfacesLastReleaseTests::testAPanelThatNeverClosed() {
+    SKIP_UNLESS_OPTED_IN();
     const uint64_t madeBefore = made();
     const uint64_t releasedBefore = released();
     std::shared_ptr<SharedSurfaceSource> textureSide;

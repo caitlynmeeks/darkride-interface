@@ -13,6 +13,9 @@ endif()
 # Built only where that class is built (the Mac with Qt 6). No window and no panel, but NOT a no-GPU test: it asks
 # macOS for the default Metal device and makes three 64x64 textures on it, so it is run only where a Metal device may
 # be touched. The bookkeeping alone, with no GPU, is tests/surface-mailbox.
+# OPT-IN: built with the other suites, but every row is skipped unless the environment variable
+# DARKRIDE_TEST_METAL_DEVICE is exactly "1" (the check is each row's first statement, before any Metal call), so a
+# check that runs every built suite by name does not touch a Metal device. A run with it set is its own ask.
 macro (setup_testcase_dependencies)
   link_hifi_libraries(shared networking gl qml)
   package_libraries_for_deployment()
