@@ -36,6 +36,10 @@ public:
     static const QString QML;
     static const char* URL_PROPERTY;
 
+    // The quit: every live Web entity's page is let go now (main thread, once, from the app's shutdown), and no
+    // renderer makes a page after it. The number of pages let go.
+    static int releaseAllWebSurfacesForQuit();
+
     // appOwned: a local Web entity that no world made (the app's own, or one of the person's own scripts')
     static void setAcquireWebSurfaceOperator(std::function<void(const QString&, bool, bool, QSharedPointer<OffscreenQmlSurface>&, bool&)> acquireWebSurfaceOperator) { _acquireWebSurfaceOperator = acquireWebSurfaceOperator; }
     // the app's own QML surfaces that it makes as local Web entities from C++ (the login dialog, the avatar inputs

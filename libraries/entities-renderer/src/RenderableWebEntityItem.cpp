@@ -8,6 +8,9 @@
 
 #include "RenderableWebEntityItem.h"
 #include <atomic>
+#include <mutex>
+#include <unordered_set>
+#include <vector>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QRegularExpression>
@@ -55,6 +58,21 @@ static uint64_t MAX_NO_RENDER_INTERVAL = 30 * USECS_PER_SECOND;
 // Don't allow more than 20 concurrent web views
 static std::atomic<uint32_t> _currentWebCount(0);
 static const uint32_t MAX_CONCURRENT_WEB_VIEWS = 20;
+
+// THE QUIT (releaseAllWebSurfacesForQuit): every renderer alive, so the app's shutdown can ask each for its page while
+// the event loop that deletes pages still runs. A renderer is listed from its constructor to its destructor; both and
+// the quit's walk run on the main thread, the mutex is for a reader on another thread. Once the quit has begun no
+// renderer makes a page.
+// Never destroyed (made once, on first use): a renderer that ends after main() has returned still finds them.
+struct LiveRenderers {
+    std::mutex mutex;
+    std::unordered_set<WebEntityRenderer*> set;
+};
+static LiveRenderers& liveRenderers() {
+    static LiveRenderers* live = new LiveRenderers();
+    return *live;
+}
+static std::atomic<bool> _quitBegun(false);
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 // Qt 6: a pointing device is made with its properties, once the application exists (it registers itself)
@@ -124,6 +142,15 @@ WebEntityRenderer::WebEntityRenderer(const EntityItemPointer& entity) : Parent(e
     _texture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda());
     _texture->setSource(__FUNCTION__);
 
+    // made on the main thread (the entities' renderer adds an entity to the scene there), so deleteLater, the
+    // renderer's deleter, ends it there too: what the quit's walk relies on
+    Q_ASSERT(QThread::currentThread() == qApp->thread());
+    {
+        auto& live = liveRenderers();
+        std::lock_guard<std::mutex> lock(live.mutex);
+        live.set.insert(this);
+    }
+
     _contentType = ContentType::HtmlContent;
     // The app's own QML surfaces (the VR screen's pieces, listed by setAppSurface before their renderer is made) get theirs
     // at the first update: a placeholder web view made here for them was only thrown away there, and at the VR screen's
@@ -138,6 +165,11 @@ WebEntityRenderer::WebEntityRenderer(const EntityItemPointer& entity) : Parent(e
 }
 
 WebEntityRenderer::~WebEntityRenderer() {
+    {
+        auto& live = liveRenderers();
+        std::lock_guard<std::mutex> lock(live.mutex);
+        live.set.erase(this);
+    }
     destroyWebSurface();
 
     auto geometryCache = DependencyManager::get<GeometryCache>();
@@ -435,7 +467,10 @@ QStringList WebEntityRenderer::loadFailures() const {
 }
 
 void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const QString& newSourceURL) {
-    
+    if (_quitBegun) {
+        return;   // the app is closing: a page made now would outlive the loop that deletes it
+    }
+
     const bool appSurface = _appSurfaces.contains(entity->getID());
     auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
     if (!appSurface && entityTreeRenderer->getDisableWebEntities()) return;
@@ -470,6 +505,37 @@ void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const Q
     }));
 
     _tryingToBuildURL = newSourceURL;
+}
+
+// The app's shutdown calls this once, on the main thread, from inside the quit (Application::cleanupBeforeQuit). Why:
+// at a quit the renderers themselves end only when the application object is destroyed, after the event loop has
+// returned, and a page's Quick window and web view are deleted by a deferred delete, which nothing delivers by then;
+// the web view was then still alive when Qt took its web profile down (a crash at the very end of a quit). A page
+// let go here ends inside the quit, like a page of an entity deleted in a running world (the same call,
+// destroyWebSurface): a page of its own is deleted by the loop's last delivery of deferred deletes; a page from the
+// page cache goes back into it and ends when the app's shutdown destroys the cache, later in the same quit. The
+// renderers stay, holding no page.
+// NOT let go by this call: a surface the VR screen keeps (the app's release operator hands it over instead of ending
+// it). Those are the VR screen's own to end, in its own quit handler (ui/VrScreen.cpp, stopKeeping).
+int WebEntityRenderer::releaseAllWebSurfacesForQuit() {
+    Q_ASSERT(QThread::currentThread() == qApp->thread());
+    _quitBegun = true;
+    std::vector<WebEntityRenderer*> renderers;
+    {
+        auto& live = liveRenderers();
+        std::lock_guard<std::mutex> lock(live.mutex);
+        renderers.assign(live.set.begin(), live.set.end());
+    }
+    // a renderer ends on the main thread only (its deleter is deleteLater, RenderableEntityItem.cpp), and no event
+    // is handled inside this loop: every pointer copied above stays good until it is done
+    int released = 0;
+    for (auto renderer : renderers) {
+        if (renderer->resultWithReadLock<bool>([&] { return !renderer->_webSurface.isNull(); })) {
+            ++released;
+        }
+        renderer->destroyWebSurface();
+    }
+    return released;
 }
 
 void WebEntityRenderer::destroyWebSurface() {

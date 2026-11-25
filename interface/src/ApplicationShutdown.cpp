@@ -20,6 +20,7 @@
 #include "graphics/GraphicsBackendChoice.h"
 #include "LiveWebViews.h"
 #include "MacWebEngineFolder.h"
+#include <RenderableWebEntityItem.h>
 #include <thread>
 #include <QtCore/QThreadPool>
 #include <QProcessEnvironment>
@@ -192,6 +193,15 @@ void Application::cleanupBeforeQuit() {
     graphics::endBuildAhead();
 
     getEntities()->shutdown(); // tell the entities system we're shutting down, so it will stop running scripts
+
+    // The Web entities' pages go now, inside the quit: their renderers live on in the render scene until the
+    // application object ends, after the event loop, when nothing deletes a page any more (a web view left alive
+    // there crashed in Qt's own teardown). Let go here, a page ends inside the quit: deleted when the loop returns, or
+    // with the page cache below. Not the VR screen's kept surfaces: those are its own (ui/VrScreen.cpp). A count only.
+    {
+        const int pagesLetGo = render::entities::WebEntityRenderer::releaseAllWebSurfacesForQuit();
+        qCDebug(interfaceapp) << "Quit: Web entity pages let go:" << pagesLetGo;
+    }
 
     // Clear any queued processing (I/O, FBX/OBJ/Texture parsing)
     QThreadPool::globalInstance()->clear();
