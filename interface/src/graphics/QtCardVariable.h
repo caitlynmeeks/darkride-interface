@@ -17,7 +17,14 @@
 //  with OpenGL). The app never restarts itself: a launch either goes on in this process or ends.
 //
 //  Nothing here is Windows' own code, so the no-GPU unit test runs it everywhere; only Windows' start calls it.
-//  The main thread's alone.
+//  Called from the main thread only. THAT IS NOT THE WHOLE OF IT, a named limit: the environment is the process's,
+//  and Qt's lock covers Qt's own readers and writers only. The pin is written before the application object, with
+//  the TLS warm-up joined first (main.cpp), so no other thread of ours runs then UNLESS that join gave up after its
+//  15 s and the warm-up thread is still alive. The put-back runs in a live app with many threads. A thread reading
+//  the environment through the C runtime at that instant is the risk: narrow, a crash at worst, never a wrong card.
+//
+//  On Windows a variable cannot be set and empty (the C runtime's write of an empty text removes it), so a launch
+//  that "had an empty text" reads there as a launch that had none, and is put back as none. Qt reads both the same.
 //
 
 #ifndef hifi_graphics_QtCardVariable_h

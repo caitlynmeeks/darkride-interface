@@ -241,7 +241,9 @@ int main(int argc, const char* argv[]) {
     // any web page and any child process. With OpenGL chosen nothing here runs and the variable is the launch's.
     //  - The TLS warm-up is joined first on EVERY Vulkan-chosen start (a start asked by the checkbox joined it
     //    before its probe, and this answers at once; a start asked by the option joins here instead of below), so
-    //    no other thread of ours runs while the environment is written.
+    //    no other thread of ours runs while the environment is written, when the join found the warm-up finished.
+    //    A join that gave up after its 15 s leaves that one thread alive at the write (a named limit:
+    //    graphics/QtCardVariable.h).
     //  - What the launch had for the variable is saved, and put back if the view cannot start and this launch goes
     //    on with OpenGL (graphics/QtCardVariable.h; GraphicsBackendChoice.cpp, afterViewCouldNotStart).
     //  - Qt is never handed "no place": by the probe a launch that chose Vulkan has one (it refuses Vulkan

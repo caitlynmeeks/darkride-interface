@@ -158,6 +158,16 @@ void GraphicsBackendChoiceTests::testTheCardGivenToQtIsPutBack() {
     } else {
         qunsetenv(VARIABLE);
     }
+    // What the launch REALLY has is what the platform kept: on Windows a write of an empty text removes the variable
+    // (qputenv's own documentation), so there the "empty text" row is a launch that had none. The rows below hold
+    // the code to what was there, whichever it is.
+    launchHadIt = qEnvironmentVariableIsSet(VARIABLE);
+    launchText = qgetenv(VARIABLE);
+#if defined(Q_OS_WIN)
+    if (QByteArray(QTest::currentDataTag()) == "the launch had an empty text") {
+        QVERIFY(!launchHadIt);
+    }
+#endif
     bool there = false;
 
     // no place: refused, nothing saved, nothing written
