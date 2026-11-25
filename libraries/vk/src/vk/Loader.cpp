@@ -181,6 +181,37 @@ ProbeResult probeVulkan(const char* applicationName) {
                 }
             }
         }
+#elif defined(_WIN32)
+        // Windows (entry 63): the picked card's id as Windows names a card, and the extension the panels' shared
+        // Direct3D textures are taken in through. A card that cannot give its id, or a list that cannot be read,
+        // is "the panels cannot be drawn". The id call is Vulkan 1.1's: asked only of a card that says 1.1 or newer.
+        result.panelsExtension = false;
+        if (properties.apiVersion >= VK_API_VERSION_1_1 && vkGetPhysicalDeviceProperties2) {
+            VkPhysicalDeviceIDProperties id {};
+            id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+            VkPhysicalDeviceProperties2 properties2 {};
+            properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            properties2.pNext = &id;
+            vkGetPhysicalDeviceProperties2(devices[picked], &properties2);
+            result.luidValid = id.deviceLUIDValid == VK_TRUE;
+            if (result.luidValid) {
+                // the eight bytes are Windows' LUID as it lies in memory: the low part, then the high part
+                memcpy(&result.luidLow, id.deviceLUID, sizeof(result.luidLow));
+                memcpy(&result.luidHigh, id.deviceLUID + sizeof(result.luidLow), sizeof(result.luidHigh));
+            }
+        }
+        uint32_t extensionCount = 0;
+        if (result.luidValid && vkEnumerateDeviceExtensionProperties(devices[picked], nullptr, &extensionCount, nullptr) == VK_SUCCESS &&
+            extensionCount > 0) {
+            std::vector<VkExtensionProperties> extensions(extensionCount);
+            if (vkEnumerateDeviceExtensionProperties(devices[picked], nullptr, &extensionCount, extensions.data()) == VK_SUCCESS) {
+                for (uint32_t i = 0; i < extensionCount; ++i) {
+                    if (strcmp(extensions[i].extensionName, "VK_KHR_external_memory_win32") == 0) {
+                        result.panelsExtension = true;
+                    }
+                }
+            }
+        }
 #endif
     } else if (cards.empty()) {
         result.error = "the Vulkan library lists no GPU";

@@ -26,6 +26,8 @@
 #ifndef hifi_GraphicsBackendChoice_h
 #define hifi_GraphicsBackendChoice_h
 
+#include <cstdint>
+
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
@@ -46,6 +48,13 @@ void chooseBackend(const QString& asked, void (*beforeProbe)() = nullptr);
 // written by the quit's own settings save) only by the rules' quit().
 void startWatchWorldPresented(bool presented);
 void startWatchQuit();
+
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// Windows (master plan entry 63). The place of the 3D view's graphics card in Windows' list of cards
+// (IDXGIFactory1::EnumAdapters1 counted from 0) and the card's id, for main's one start block. False unless this
+// launch chose Vulkan AND the probe found the panels drawable on that card; then the place is 0 or more. Main thread.
+bool panelsCard(int& listPlace, uint32_t& luidLow, int32_t& luidHigh);
+#endif
 
 // The one line every start-up log carries: "Graphics backend: OpenGL", or what a Vulkan probe found.
 QString backendChoiceLine();

@@ -52,6 +52,9 @@
 #include "VulkanSetting.h"
 #include "VulkanStartDecision.h"
 #include "VulkanStartMark.h"
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include "PanelsCardProbeWin.h"
+#endif
 #if DARKRIDE_VULKAN_SETTING && defined(Q_OS_MACOS)
 #include "ui/SystemAlertMac.h"
 #include "ui/VulkanNoticeText.h"   // the closing words (editor-ui's): the alert shows them unchanged
@@ -454,6 +457,15 @@ QString& probeTook() {
     static QString took;
     return took;
 }
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// Windows (entry 63, the two-card laptop): the picked card's place in Windows' list of cards (PanelsCardProbeWin.h:
+// EnumAdapters1 counted from 0); -1 until the probe has found the panels drawable on that card. Main thread only:
+// written by probeStep, read once by main through graphics::panelsCard().
+int& panelsCardPlaceFound() {
+    static int place = -1;
+    return place;
+}
+#endif
 // Windows, a start asked by the checkbox: the TLS warm-up is joined before the probe (main.cpp hands the function in)
 void (*beforeProbeStep)() = nullptr;
 
@@ -472,6 +484,28 @@ sd::ProbeAnswer probeStep() {
     sd::ProbeAnswer answer;
     answer.usable = found.library && found.instance && !found.gpuName.empty();
     answer.panelsCanBeDrawn = found.panelsExtension;
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // The panels' Direct3D 11 device must be makeable on the picked card (entry 63): tried and let go here, before
+    // Qt Quick is told its graphics API; its time is inside the probe's printed time. A card that is usable but has
+    // no place in Windows' list is "the panels cannot be drawn" HERE, while the launch can still go on with today's
+    // graphics: Qt is never handed a place under 0 (unset = the first card listed, the two-card fault).
+    panelsCardPlaceFound() = -1;
+    if (answer.usable && answer.panelsCanBeDrawn) {
+        const char* why = "";
+        int place = -1;
+        bool drawable = graphics::panelsCardUsable(found.luidLow, found.luidHigh, why, place);
+        if (drawable && place < 0) {
+            drawable = false;
+            why = "the 3D view's graphics card has no place in the list of graphics cards";
+        }
+        if (!drawable) {
+            answer.panelsCanBeDrawn = false;
+            qWarning().noquote() << "Graphics choice: Vulkan's panels and menus cannot be drawn on this graphics card:" << why;
+        } else {
+            panelsCardPlaceFound() = place;
+        }
+    }
+#endif
     return answer;
 }
 
@@ -1210,6 +1244,26 @@ void graphics::startWatchWorldPresented(bool presented) {
     startWatchShot->start(shotMs);
 #endif
 }
+
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// The probe's own three values, nothing worked out again. Main thread, from main's one start block.
+bool graphics::panelsCard(int& listPlace, uint32_t& luidLow, int32_t& luidHigh) {
+#if DARKRIDE_VULKAN_BACKEND
+    if (!probeRan || !gpu::backendChoice().startBackend || !probeFound().luidValid || panelsCardPlaceFound() < 0) {
+        return false;
+    }
+    listPlace = panelsCardPlaceFound();
+    luidLow = probeFound().luidLow;
+    luidHigh = probeFound().luidHigh;
+    return true;
+#else
+    Q_UNUSED(listPlace);
+    Q_UNUSED(luidLow);
+    Q_UNUSED(luidHigh);
+    return false;
+#endif
+}
+#endif
 
 // A CLEAN QUIT (Application::onAboutToQuit, right after the shutdown's first line). The rules' quit() runs the one
 // tick a still-watching quit owes, acts on that tick's answer and applies rule (b): the mark is cleared only when
