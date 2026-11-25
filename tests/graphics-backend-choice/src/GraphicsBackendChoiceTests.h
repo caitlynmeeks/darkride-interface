@@ -25,6 +25,8 @@ private slots:
     void testAnUnknownNameIsOpenGL();
     void testTheStartUpLinesWords();
     void testTheStartUpNotes();
+    void testTheCardGivenToQtIsPutBack_data();
+    void testTheCardGivenToQtIsPutBack();
 };
 
 #endif // hifi_GraphicsBackendChoiceTests_h

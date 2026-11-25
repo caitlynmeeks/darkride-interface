@@ -35,6 +35,12 @@
 #endif
 #include "ClientOptions.h"
 #include "graphics/GraphicsBackendChoice.h"
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// Windows' panels and web pages on the 3D view's card when Vulkan was chosen (entry 63; the lines after the Mac's
+// block below)
+#include <gpu/BackendChoice.h>
+#include "graphics/QtCardVariable.h"
+#endif
 #include "InterfaceLogging.h"
 #include "MacWebEngineFolder.h"
 #include "MainWindow.h"
@@ -224,6 +230,34 @@ int main(int argc, const char* argv[]) {
         hifi::qml::setPanelsOnMetal();
         if (hifi::qml::panelsOnMetal()) {
             QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);
+        }
+    }
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // Windows when Vulkan was chosen for the view (master plan entry 63, the two-card laptop): Qt's Direct3D 11
+    // start, and Qt's web engine after it, take their graphics card from QT_D3D_ADAPTER_INDEX, and with nothing
+    // there they take the first card Windows lists, which on a two-card laptop is not the view's. So the view's
+    // card is named for Qt here, once: before the application object below, so before any QQuickWindow, any panel,
+    // any web page and any child process. With OpenGL chosen nothing here runs and the variable is the launch's.
+    //  - The TLS warm-up is joined first on EVERY Vulkan-chosen start (a start asked by the checkbox joined it
+    //    before its probe, and this answers at once; a start asked by the option joins here instead of below), so
+    //    no other thread of ours runs while the environment is written.
+    //  - What the launch had for the variable is saved, and put back if the view cannot start and this launch goes
+    //    on with OpenGL (graphics/QtCardVariable.h; GraphicsBackendChoice.cpp, afterViewCouldNotStart).
+    //  - Qt is never handed "no place": by the probe a launch that chose Vulkan has one (it refuses Vulkan
+    //    otherwise), and if that ever stopped holding the variable is left as the launch had it and one line says so.
+    // Qt Quick's graphics API and each panel's own device are NOT named here yet: they come with the Direct3D half.
+    if (gpu::backendChoice().startBackend) {
+        joinTlsWarmup();
+        int place = -1;
+        uint32_t luidLow = 0;
+        int32_t luidHigh = 0;
+        if (graphics::panelsCard(place, luidLow, luidHigh) && graphics::qtcard::pin(place)) {
+            qInfo() << "Graphics choice: Qt's panels and web pages are given the 3D view's graphics card, place" << place
+                    << "in the list of cards";
+        } else {
+            qCritical() << "Graphics choice: Vulkan was chosen without a place for its graphics card in the list of cards;"
+                        << "Qt is given no card, and the panels and web pages may be drawn on another card than the 3D view";
         }
     }
 #endif

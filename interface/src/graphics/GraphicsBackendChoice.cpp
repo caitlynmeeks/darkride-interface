@@ -10,6 +10,9 @@
 //  See GraphicsBackendChoice.h.
 //
 #include "GraphicsBackendChoice.h"
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include "QtCardVariable.h"
+#endif
 
 #ifndef DARKRIDE_VULKAN_BACKEND
 #error "DARKRIDE_VULKAN_BACKEND is defined as 0 or 1 by interface/CMakeLists.txt"
@@ -568,6 +571,16 @@ void afterViewCouldNotStart(bool markNotSaved) {
     const sd::ViewFailurePlan plan = sd::planAfterViewFailure(startWho, sd::ViewFailure::Clean, hifi::qml::panelsOnMetal(),
                                                               !unattendedStart);
     if (!plan.endLaunch) {
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        // This launch goes on with OpenGL: it is no longer a Vulkan one, so the card main's start block wrote for
+        // Qt (QtCardVariable.h) is taken back and the variable is what the launch had. Nothing when no pin stands.
+        // What it reaches: every child process started from here on. A Qt device or web helper that already read
+        // the variable keeps the card it took.
+        if (graphics::qtcard::pinned()) {
+            graphics::qtcard::putBack();
+            qInfo() << "Graphics choice: the graphics card given to Qt for a Vulkan start is taken back; this launch goes on with OpenGL";
+        }
+#endif
         if (markNotSaved) {
             // The view was not tried and the launch goes on with OpenGL: the earlier stage's mark, which the failed
             // write put back, guards nothing now. Stored empty, unwaited: once the settings can be written again
