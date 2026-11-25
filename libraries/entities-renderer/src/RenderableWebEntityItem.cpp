@@ -350,13 +350,23 @@ void WebEntityRenderer::doRenderUpdateSynchronousTyped(const ScenePointer& scene
 
             void* key = (void*)this;
             AbstractViewStateInterface::instance()->pushPostUpdateLambda(key, [this, entity] {
+                // The surface is resized with NO lock of this renderer held. A resize lays the page out at once, on
+                // this (the main) thread; a focused text box that moves makes Qt ask the input method, and that
+                // question comes back to this renderer through getEventHandler. Under the write lock that was a
+                // thread waiting for itself, for good (Qt's read-write lock cannot be taken for reading by the
+                // thread that holds it for writing), and the drawing thread queued behind it.
+                QSharedPointer<OffscreenQmlSurface> webSurface;
+                glm::vec2 windowSize;
                 withWriteLock([&] {
-                    glm::vec2 windowSize = getWindowSize(entity);
-                    _webSurface->resize(QSize(windowSize.x, windowSize.y));
+                    windowSize = getWindowSize(entity);
+                    webSurface = _webSurface;
                     _renderTransform = getModelTransform();
                     _renderTransform.setScale(1.0f);
                     _renderTransform.postScale(entity->getScaledDimensions());
                 });
+                if (webSurface) {
+                    webSurface->resize(QSize(windowSize.x, windowSize.y));
+                }
             });
         }
     });
@@ -676,6 +686,13 @@ void WebEntityRenderer::setProxyWindow(QWindow* proxyWindow) {
 }
 
 QObject* WebEntityRenderer::getEventHandler() {
+    // On the main thread the surface is read WITHOUT the lock: only the main thread ever sets or clears _webSurface
+    // (buildWebSurface, destroyWebSurface), so its own read needs none, and this is the one call Qt makes back into
+    // this renderer from inside the surface's own work (an input-method question during a layout, a page change or
+    // the surface's making), some of which runs under this renderer's write lock.
+    if (QThread::currentThread() == qApp->thread()) {
+        return _webSurface ? _webSurface->getEventHandler() : nullptr;
+    }
     return resultWithReadLock<QObject*>([&]() -> QObject* {
         if (!_webSurface) {
             return nullptr;
