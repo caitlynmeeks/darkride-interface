@@ -487,6 +487,11 @@ Rectangle {
             settings.javascriptCanOpenWindows: false
             settings.pluginsEnabled: false
 
+            // the radio's page asks for no device (microphone, camera, location, screen); a request from it is refused
+            // at once, with no question
+            onPermissionRequested: function (permission) {
+                permission.deny();
+            }
             // Support SomaFM and the player's About link: in the system's browser
             onNewWindowRequested: function (request) {   // Qt 6: newViewRequested became newWindowRequested
                 var link = request.requestedUrl.toString();
