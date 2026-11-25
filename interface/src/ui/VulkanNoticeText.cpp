@@ -109,6 +109,15 @@ Dialog pictureLostDialog() {
              QStringLiteral("Close Darkride") };
 }
 
+// the one closing dialog that leaves the setting on: its own sentences, never closingBody()'s. The menu item is
+// named by its own label, so the two cannot drift apart
+Dialog panelStoppedDialog() {
+    return { QStringLiteral("A panel stopped responding"),
+             QStringLiteral("Darkride needs to close. The Vulkan setting is still on, so when you open it again it uses "
+                            "Vulkan. If this happens again, untick Developer > Render > %1.").arg(menuLabel()),
+             QStringLiteral("Close Darkride") };
+}
+
 QString microphoneLine(bool muted) {
     return muted ? QStringLiteral("Your microphone is muted.")
                  : QStringLiteral("Your microphone is on: people nearby can hear you.");
@@ -193,6 +202,13 @@ void Listener::listenTo(graphics::VulkanNotices* notices) {
         if (!_closingShown) {
             _closingShown = true;
             _showClosing(pictureLostDialog(), detailsText(details));
+        }
+    });
+    // a panel that stopped responding closes the app as the two losses do: the same way of showing
+    connect(notices, &graphics::VulkanNotices::panelStoppedResponding, this, [this](const QStringList& details) {
+        if (!_closingShown) {
+            _closingShown = true;
+            _showClosing(panelStoppedDialog(), detailsText(details));
         }
     });
     // a start that cannot go on is a closing dialog too, shown as it is: one in a run with the two losses

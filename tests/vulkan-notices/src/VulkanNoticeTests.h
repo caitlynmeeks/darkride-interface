@@ -29,6 +29,8 @@ private slots:
     void testGpuLostOnce();
     void testPictureLostOnce();
     void testPanelStoppedRespondingIsAClosingKind();
+    void testPanelStoppedOnce();
+    void testPanelStoppedWords();
     void testClosingDialogSaysTheMicrophone();
     void testNothingWithoutASignal();
     void testShownName();

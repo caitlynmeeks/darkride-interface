@@ -327,6 +327,80 @@ void VulkanNoticeTests::testGpuLostOnce() {
     QCOMPARE(lines, 0);
 }
 
+void VulkanNoticeTests::testPanelStoppedWords() {
+    const vulkannotice::Dialog stopped = vulkannotice::panelStoppedDialog();
+    QCOMPARE(stopped.title, QString("A panel stopped responding"));
+    QCOMPARE(stopped.body, QString("Darkride needs to close. The Vulkan setting is still on, so when you open it again "
+                                   "it uses Vulkan. If this happens again, untick Developer > Render > Use Vulkan "
+                                   "(experimental)."));
+    QCOMPARE(stopped.button, QString("Close Darkride"));
+    // the menu item it names is the item's own label
+    QVERIFY(stopped.body.contains("> " + vulkannotice::menuLabel() + "."));
+    // the ONE closing dialog whose setting stays on: it never says the setting is off or names the usual graphics,
+    // and every other closing dialog does say it is off (so the rows above would notice a swap)
+    QVERIFY(!stopped.body.contains("off"));
+    QVERIFY(!stopped.body.contains("OpenGL"));
+    QVERIFY(vulkannotice::gpuLostDialog().body.contains("setting is now off"));
+    QVERIFY(vulkannotice::pictureLostDialog().body.contains("setting is now off"));
+    QVERIFY(vulkannotice::startCannotGoOnDialog().body.contains("setting is now off"));
+    QVERIFY(!stopped.body.contains("\n"));   // one paragraph of its own; the second is the additions'
+    // as it is shown: the microphone's sentence, then the unsaved scripts, in a second paragraph
+    const vulkannotice::Dialog shown = vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(stopped, true),
+                                                                        { "seat.js", "door.js" });
+    QCOMPARE(shown.body, stopped.body + "\n\nYour microphone is muted. Your changes to 2 scripts since you last saved "
+                                        "will be lost.");
+    QCOMPARE(shown.title, stopped.title);
+    QCOMPARE(shown.button, stopped.button);
+}
+
+void VulkanNoticeTests::testPanelStoppedOnce() {
+    int lines = 0;
+    int cannot = 0;
+    QList<QPair<vulkannotice::Dialog, QString>> closing;
+    vulkannotice::Listener listener([&](const QString&) { lines++; },
+                                    [&](const vulkannotice::Dialog& dialog, const QString& details) {
+                                        closing.append({ dialog, details });
+                                    });
+    listener.setShowStartCannotGoOn([&](const vulkannotice::Dialog&, const QString&) { cannot++; });
+    graphics::VulkanNotices notices;
+    QVERIFY(!notices.panelStoppedRespondingHasReceiver());   // nothing listening: the app would close with no dialog
+    listener.listenTo(&notices);
+    QVERIFY(notices.panelStoppedRespondingHasReceiver());
+
+    notices.notePanelStoppedResponding({ "panel: Example", "version: 1.1.5\tbuild" });
+    QCOMPARE(closing.size(), 1);
+    // through the losses' way of showing (the one that adds the microphone's sentence), with its own words
+    QCOMPARE(closing[0].first.title, vulkannotice::panelStoppedDialog().title);
+    QCOMPARE(closing[0].first.body, vulkannotice::panelStoppedDialog().body);
+    QCOMPARE(closing[0].first.button, QString("Close Darkride"));
+    QCOMPARE(closing[0].second, QString("panel: Example\nversion: 1.1.5 build"));
+
+    // nothing after it: the class sends one closing kind, once; sent by hand, still one dialog and no corner line
+    notices.notePanelStoppedResponding({ "again" });
+    notices.noteGpuLost({ "after" });
+    notices.notePictureLost({ "after" });
+    notices.noteStartCannotGoOn({ "after" });
+    emit notices.panelStoppedResponding({ "by hand" });
+    emit notices.gpuLost({ "by hand" });
+    notices.notePanelCouldNotStart(PanelKind::DockedPanel);
+    emit notices.panelCouldNotStart(PanelKind::WebEntity);
+    QCOMPARE(closing.size(), 1);
+    QCOMPARE(cannot, 0);
+    QCOMPARE(lines, 0);
+
+    // ... and it is not shown after another closing kind either
+    QList<QString> titles;
+    vulkannotice::Listener second([](const QString&) {},
+                                  [&](const vulkannotice::Dialog& dialog, const QString&) { titles.append(dialog.title); });
+    graphics::VulkanNotices lostFirst;
+    second.listenTo(&lostFirst);
+    lostFirst.noteGpuLost({ "first" });
+    lostFirst.notePanelStoppedResponding({ "second" });
+    emit lostFirst.panelStoppedResponding({ "by hand" });
+    QCOMPARE(titles.size(), 1);
+    QCOMPARE(titles[0], vulkannotice::gpuLostDialog().title);
+}
+
 void VulkanNoticeTests::testPictureLostOnce() {
     QList<QPair<vulkannotice::Dialog, QString>> closing;
     vulkannotice::Listener listener([](const QString&) {},
