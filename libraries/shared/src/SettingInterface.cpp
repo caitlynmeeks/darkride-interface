@@ -23,23 +23,40 @@
 #include "SharedUtil.h"
 
 namespace Setting {
-    // This should only run as a post-routine in the QCoreApplication destructor
+    // Main thread only: set by the first cleanupSettingsSaveThread(), so the settings thread is stopped once.
+    static bool settingsThreadStopped = false;
+
+    // Runs as a post-routine in the QCoreApplication destructor, and before it from saveBeforeQtTeardown()
     void cleanupSettingsSaveThread() {
         auto globalManager = DependencyManager::get<Manager>();
         Q_ASSERT(qApp && globalManager);
 
-        // Grab the settings thread to shut it down
-        QThread* settingsManagerThread = globalManager->thread();
+        if (!settingsThreadStopped) {
+            // Set first: after wait() the manager lives on the main thread (see setupSettingsSaveThread), and a
+            // second quit() + wait() here would be the main thread waiting on itself.
+            settingsThreadStopped = true;
 
-        // Quit the settings manager thread and wait for it so we
-        // don't get concurrent accesses when we save all settings below
-        settingsManagerThread->quit();
-        settingsManagerThread->wait();
+            // Grab the settings thread to shut it down
+            QThread* settingsManagerThread = globalManager->thread();
 
-        // [IMPORTANT] Save all settings when the QApplication goes down
+            // Quit the settings manager thread and wait for it so we
+            // don't get concurrent accesses when we save all settings below
+            settingsManagerThread->quit();
+            settingsManagerThread->wait();
+
+            qCDebug(shared) << "Settings thread stopped.";
+        }
+
+        // [IMPORTANT] Save all settings when the QApplication goes down.
+        // saveAll() restarts the save timer, now a timer of the main thread: if the main thread still runs events
+        // before the process ends, a timer save there is one more saveAll() on the manager's own thread, harmless.
         globalManager->saveAll();
+    }
 
-        qCDebug(shared) << "Settings thread stopped.";
+    void saveBeforeQtTeardown() {
+        // The post routine stays registered: whatever a Setting::Handle hands over after this call (handles that end
+        // after ~Application's body) is written by its pass, as before.
+        cleanupSettingsSaveThread();
     }
 
     // This should only run as a pre-routine in the QCoreApplication constructor

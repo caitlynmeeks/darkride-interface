@@ -38,6 +38,7 @@
 
 #include <LogHandler.h>
 #include <RunningMarker.h>
+#include <SettingInterface.h>
 #include <MainWindow.h>
 #include <hfm/ModelFormatRegistry.h>
 #include <model-networking/ModelCacheScriptingInterface.h>
@@ -263,21 +264,15 @@ void Application::cleanupBeforeQuit() {
     qCDebug(interfaceapp) << "Application::cleanupBeforeQuit() complete";
 }
 
-namespace Setting {
-    void cleanupSettingsSaveThread();   // SettingInterface.cpp: stops the settings thread and saves every setting
-}
-
 // The Windows quit crash (qa + windowz 11-09: 2 of Caity's 3 quits of 1.1.4's cand-4): Qt WebEngine's own teardown, a
 // post routine inside ~QApplication, deletes our shared web profiles while web views made on libraries/qml's surfaces
 // are still on them, and the heap is corrupted. (Those views' lifetimes are frozen code; deleting the profiles ourselves
 // crashes on the same views: editor-ui's Mac quit kit, 11-09.) Everything of ours is done by the end of ~Application, so
-// on Windows the process ends there: the settings saved now (the post routine that would save them, taken off Qt's
-// list), the running marker removed (as main's scope would), the log written out. main() already ends release builds
+// on Windows the process ends there: the settings already saved (Setting::saveBeforeQtTeardown, just before, on every
+// platform), the running marker removed (as main's scope would), the log written out. main() already ends release builds
 // with _exit, only after that teardown. Compiled everywhere so every build checks it; called on Windows only.
 [[maybe_unused]] static void endBeforeQtTeardown(FileLogger* logger) {
     qCDebug(interfaceapp) << "Quit: settings saved and the process ended before Qt's late teardown (Windows)";
-    qRemovePostRoutine(Setting::cleanupSettingsSaveThread);
-    Setting::cleanupSettingsSaveThread();
     RunningMarker(RUNNING_MARKER_FILENAME).deleteRunningMarkerFile();
     if (logger) {
         logger->sync();
@@ -367,6 +362,12 @@ Application::~Application() {
         qCDebug(interfaceapp).noquote() << "Quit:" << webEngineFolderNote;
     }
 #endif
+
+    // Every platform: the settings changed during the quit go to the file now, so a crash inside Qt's own teardown
+    // (the web engine's runs before the settings' save there) can't lose them. The save at Qt's teardown
+    // still runs after this on a clean quit.
+    Setting::saveBeforeQtTeardown();
+    qCDebug(interfaceapp) << "Quit: settings saved at the end of the app's own shutdown";
 
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     endBeforeQtTeardown(_logger);   // still logging to the file here
