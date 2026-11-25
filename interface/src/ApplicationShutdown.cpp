@@ -18,6 +18,9 @@
 #include "Application.h"
 #include "ApplicationConstants.h"
 #include "graphics/GraphicsBackendChoice.h"
+#include "LiveWebViews.h"
+#include "MacWebEngineFolder.h"
+#include <RenderableWebEntityItem.h>
 #include <thread>
 #include <QtCore/QThreadPool>
 #include <QProcessEnvironment>
@@ -37,6 +40,7 @@
 
 #include <LogHandler.h>
 #include <RunningMarker.h>
+#include <SettingInterface.h>
 #include <MainWindow.h>
 #include <hfm/ModelFormatRegistry.h>
 #include <model-networking/ModelCacheScriptingInterface.h>
@@ -155,6 +159,10 @@ void Application::cleanupBeforeQuit() {
     QString webengineRemoteDebugging = QProcessEnvironment::systemEnvironment().value("QTWEBENGINE_REMOTE_DEBUGGING", "false");
     qCDebug(interfaceapp) << "QTWEBENGINE_REMOTE_DEBUGGING =" << webengineRemoteDebugging;
 
+    // the same count as at the end of ~Application, read here before anything is let go: with a page up this reads 1
+    // or more, which shows the count sees that kind of page (a number only)
+    qCDebug(interfaceapp) << "Quit: web views alive at the start of cleanupBeforeQuit:" << countLiveWebViews();
+
     DependencyManager::prepareToExit();
 
     if (tracing::enabled()) {
@@ -188,6 +196,15 @@ void Application::cleanupBeforeQuit() {
     graphics::endBuildAhead();
 
     getEntities()->shutdown(); // tell the entities system we're shutting down, so it will stop running scripts
+
+    // The Web entities' pages go now, inside the quit: their renderers live on in the render scene until the
+    // application object ends, after the event loop, when nothing deletes a page any more (a web view left alive
+    // there crashed in Qt's own teardown). Let go here, a page ends inside the quit: deleted when the loop returns, or
+    // with the page cache below. Not the VR screen's kept surfaces: those are its own (ui/VrScreen.cpp). A count only.
+    {
+        const int pagesLetGo = render::entities::WebEntityRenderer::releaseAllWebSurfacesForQuit();
+        qCDebug(interfaceapp) << "Quit: Web entity pages let go:" << pagesLetGo;
+    }
 
     // Clear any queued processing (I/O, FBX/OBJ/Texture parsing)
     QThreadPool::globalInstance()->clear();
@@ -270,21 +287,15 @@ void Application::cleanupBeforeQuit() {
     qCDebug(interfaceapp) << "Application::cleanupBeforeQuit() complete";
 }
 
-namespace Setting {
-    void cleanupSettingsSaveThread();   // SettingInterface.cpp: stops the settings thread and saves every setting
-}
-
 // The Windows quit crash (qa + windowz 11-09: 2 of Caity's 3 quits of 1.1.4's cand-4): Qt WebEngine's own teardown, a
 // post routine inside ~QApplication, deletes our shared web profiles while web views made on libraries/qml's surfaces
 // are still on them, and the heap is corrupted. (Those views' lifetimes are frozen code; deleting the profiles ourselves
 // crashes on the same views: editor-ui's Mac quit kit, 11-09.) Everything of ours is done by the end of ~Application, so
-// on Windows the process ends there: the settings saved now (the post routine that would save them, taken off Qt's
-// list), the running marker removed (as main's scope would), the log written out. main() already ends release builds
+// on Windows the process ends there: the settings already saved (Setting::saveBeforeQtTeardown, just before, on every
+// platform), the running marker removed (as main's scope would), the log written out. main() already ends release builds
 // with _exit, only after that teardown. Compiled everywhere so every build checks it; called on Windows only.
 [[maybe_unused]] static void endBeforeQtTeardown(FileLogger* logger) {
     qCDebug(interfaceapp) << "Quit: settings saved and the process ended before Qt's late teardown (Windows)";
-    qRemovePostRoutine(Setting::cleanupSettingsSaveThread);
-    Setting::cleanupSettingsSaveThread();
     RunningMarker(RUNNING_MARKER_FILENAME).deleteRunningMarkerFile();
     if (logger) {
         logger->sync();
@@ -364,6 +375,26 @@ Application::~Application() {
     _window->setMenuBar(nullptr);
 
     _window->deleteLater();
+
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // the empty folder this run's web helpers made inside the app (it breaks the app's code signature): normally every
+    // web view of ours is gone by now and nothing starts a new helper; the last moment with the log file. Best effort:
+    // a folder still in use stays, and the next start removes it (main.cpp)
+    const QString webEngineFolderNote = removeWebEngineStrayFolder();
+    if (!webEngineFolderNote.isEmpty()) {
+        qCDebug(interfaceapp).noquote() << "Quit:" << webEngineFolderNote;
+    }
+#endif
+
+    // how many web views are still alive at the end of this body (counted from Qt's windows, LiveWebViews.h): the
+    // log file still written, on every platform, before the settings' save and the Windows early end. A number only.
+    qCDebug(interfaceapp) << "Quit: web views still alive at the end of ~Application:" << countLiveWebViews();
+
+    // Every platform: the settings changed during the quit go to the file now, so a crash inside Qt's own teardown
+    // (the web engine's runs before the settings' save there) can't lose them. The save at Qt's teardown
+    // still runs after this on a clean quit.
+    Setting::saveBeforeQtTeardown();
+    qCDebug(interfaceapp) << "Quit: settings saved at the end of the app's own shutdown";
 
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     endBeforeQtTeardown(_logger);   // still logging to the file here

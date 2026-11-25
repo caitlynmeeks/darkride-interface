@@ -22,6 +22,12 @@ namespace Setting {
 
     void init();
 
+    // The quit's early save (main thread only): stops the settings thread and writes every waiting setting to the file
+    // now, while the application object still exists. The save at Qt's teardown (a post routine) stays and runs once
+    // more, so a clean quit writes what it always wrote; a quit that crashes inside Qt's teardown keeps everything
+    // set up to this call. Safe to call more than once.
+    void saveBeforeQtTeardown();
+
     class Interface {
     public:
         const QString& getKey() const { return _key; }
