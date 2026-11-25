@@ -18,6 +18,7 @@
 #include "Application.h"
 #include "ApplicationConstants.h"
 #include "graphics/GraphicsBackendChoice.h"
+#include "LiveWebViews.h"
 #include "MacWebEngineFolder.h"
 #include <thread>
 #include <QtCore/QThreadPool>
@@ -153,6 +154,10 @@ void Application::cleanupBeforeQuit() {
     // add a logline indicating if QTWEBENGINE_REMOTE_DEBUGGING is set or not
     QString webengineRemoteDebugging = QProcessEnvironment::systemEnvironment().value("QTWEBENGINE_REMOTE_DEBUGGING", "false");
     qCDebug(interfaceapp) << "QTWEBENGINE_REMOTE_DEBUGGING =" << webengineRemoteDebugging;
+
+    // the same count as at the end of ~Application, read here before anything is let go: with a page up this reads 1
+    // or more, which shows the count sees that kind of page (a number only)
+    qCDebug(interfaceapp) << "Quit: web views alive at the start of cleanupBeforeQuit:" << countLiveWebViews();
 
     DependencyManager::prepareToExit();
 
@@ -362,6 +367,10 @@ Application::~Application() {
         qCDebug(interfaceapp).noquote() << "Quit:" << webEngineFolderNote;
     }
 #endif
+
+    // how many web views are still alive at the end of this body (counted from Qt's windows, LiveWebViews.h): the
+    // log file still written, on every platform, before the settings' save and the Windows early end. A number only.
+    qCDebug(interfaceapp) << "Quit: web views still alive at the end of ~Application:" << countLiveWebViews();
 
     // Every platform: the settings changed during the quit go to the file now, so a crash inside Qt's own teardown
     // (the web engine's runs before the settings' save there) can't lose them. The save at Qt's teardown
