@@ -20,6 +20,9 @@ private slots:
     void testEveryItemButQuit();
     // the closing dialog's own right-button menus (menucut::noContextMenus)
     void testNoContextMenus();
+    // BY SOURCE (reads Editor.cpp's text, runs none of it): Build mode's guard stands before the one place the
+    // editor's app-wide event filter is installed
+    void testBuildModeStaysOffBySource();
 };
 
 #endif // hifi_MenuCutTests_h

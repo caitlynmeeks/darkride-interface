@@ -10,6 +10,8 @@
 
 #include "MenuCutTests.h"
 
+#include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtGui/QAction>
 #include <QtTest/QtTest>
 #include <QtGui/QContextMenuEvent>
@@ -203,4 +205,47 @@ void MenuCutTests::testNoContextMenus() {
     // copying by the keyboard stays: the text can still be selected and read back
     closing.box->selectAll();
     QVERIFY(!closing.box->textCursor().selectedText().isEmpty());
+}
+
+// a source file of the tree this test was built from (the build folder lies inside it); empty when not found
+static QByteArray sourceText(const QString& path) {
+    QDir root(QCoreApplication::applicationDirPath());
+    bool there = false;
+    for (int up = 0; up < 10 && !there; ++up) {
+        there = root.exists(path) && root.exists("tests/menu-cut/src/MenuCutTests.cpp");
+        if (!there && !root.cdUp()) {
+            break;
+        }
+    }
+    QFile file(root.filePath(path));
+    return (there && file.open(QIODevice::ReadOnly)) ? file.readAll() : QByteArray();
+}
+
+void MenuCutTests::testBuildModeStaysOffBySource() {
+    // Qt offers an event to the NEWEST app-wide filter first, so a filter installed after the loss would stand in
+    // front of the input cut. The editor installs its own in createPanels, the first time Build mode is switched
+    // on. This row reads the text only: that the guard is there, before the call, is what it proves; that the app
+    // obeys it is the kit's row (the log line below).
+    const QByteArray editor = sourceText("interface/src/editor/Editor.cpp");
+    QVERIFY2(!editor.isEmpty(), "the source tree was not found above the test's folder");
+    // one install of the editor's filter in the file, inside createPanels, and one call of createPanels
+    QCOMPARE(editor.count("installEventFilter("), 1);
+    QCOMPARE(editor.count("createPanels();"), 1);
+    const int panels = editor.indexOf("void Editor::createPanels() {");
+    const int panelsEnd = editor.indexOf("\n}\n", panels);
+    const int install = editor.indexOf("qApp->installEventFilter(this);");
+    QVERIFY(panels > 0 && install > panels && install < panelsEnd);
+    // setActive: the guard, its line, the menu's tick put back and the return, all before createPanels is called
+    const int setActive = editor.indexOf("void Editor::setActive(bool active) {");
+    const int setActiveEnd = editor.indexOf("\n}\n", setActive);
+    const int guard = editor.indexOf("if (active && graphics::inputCutAfterLoss()) {", setActive);
+    const int line = editor.indexOf("\"Build mode: not switched on after a lost picture\"", guard);
+    const int untick = editor.indexOf("setIsOptionChecked(MenuOption::BuildMode, false);", line);
+    const int leave = editor.indexOf("return;", untick);
+    const int call = editor.indexOf("createPanels();", setActive);
+    QVERIFY(setActive > 0 && guard > setActive && line > guard && untick > line && leave > untick);
+    QVERIFY(call > leave && call < setActiveEnd);
+    // nothing is switched before the guard: the editor's state changes only after it
+    const int state = editor.indexOf("_active = active;", setActive);
+    QVERIFY(state > leave && state < call);
 }
