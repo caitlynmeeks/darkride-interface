@@ -3,7 +3,7 @@ import QtWebEngine   // Qt 6: versionless (this +qt6 twin of the Qt 5 file besid
 
 import "qrc:///qml/dialogs/alert"
 
-// A web page asks for the microphone, the camera, the location or the screen: the alert every popup uses, naming the
+// A web page asks for the camera, the location or the screen: the alert every popup uses, naming the
 // site that asks, over the page.
 AlertPanel {
     id: root
@@ -16,10 +16,9 @@ AlertPanel {
 
     // What the question can name, by the request's type. It's also the allow-list: a request of any other type never
     // reaches the visitor (PermissionPopupBackground.ask ends it denied).
+    // The microphone isn't in it, alone or with the camera: a page never gets the microphone, so there is nothing to ask.
     readonly property var permissionLanguage: ({
-        [WebEnginePermission.PermissionType.MediaAudioCapture]: "wants to use your microphone",
         [WebEnginePermission.PermissionType.MediaVideoCapture]: "wants to use your camera",
-        [WebEnginePermission.PermissionType.MediaAudioVideoCapture]: "wants to use your microphone and camera",
         [WebEnginePermission.PermissionType.Geolocation]: "wants to know your location",
         [WebEnginePermission.PermissionType.DesktopVideoCapture]: "wants to share your screen",
         [WebEnginePermission.PermissionType.DesktopAudioVideoCapture]: "wants to share your screen and its sound"

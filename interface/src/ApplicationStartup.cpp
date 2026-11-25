@@ -24,6 +24,7 @@
 #include "ApplicationServices.h"
 #include "ApplicationConstants.h"
 #include "ClientOptions.h"
+#include "WebViewSwitches.h"
 #include "graphics/GraphicsBackendChoice.h"
 #include "graphics/VulkanSetting.h"
 #include <gpu/BackendChoice.h>
@@ -1923,8 +1924,9 @@ static QOpenGLContext* makeChromiumShareContext() {
 }
 
 // The web views' switches, read with an OpenGL context current (initializeGL: the view's; initializeViewWithoutOpenGL:
-// the QML share context)
-static void setWebViewSwitches() {
+// the QML share context). panelsDrawnWithOpenGL: what this launch's panels and pages are drawn with; both callers
+// say true today (the panels are OpenGL under either view).
+static void setWebViewSwitches(bool panelsDrawnWithOpenGL) {
     QStringList chromiumFlags;
     // HACK: re-expose mic and camera to prevent crash on domain-change in chromium's media::FakeAudioInputStream::ReadAudioFromSource()
     // This isn't necessary because there's a permission popup when the webcam is requested 
@@ -1937,6 +1939,32 @@ static void setWebViewSwitches() {
     std::string vendor{ vendorText ? vendorText : "" };
     if ((vendor.find("AMD") != std::string::npos) || (vendor.find("ATI") != std::string::npos)) {
         chromiumFlags << "--disable-distance-field-text";
+    }
+
+    // Windows, the panels drawn with OpenGL, any card but NVIDIA's (or a maker that could not be read): the web
+    // engine draws pages in software and hands them over as plain pictures (the rule: WebViewSwitches.h). One line
+    // says which way this launch went, with the maker as the driver gave it. DARKRIDE_WEB_PAGES_ON_CARD=1 keeps
+    // the pages on the card in a launch where the rule says software (support's switch, read here once, nowhere
+    // else; it does nothing in any other launch) and has its own line.
+#ifdef Q_OS_WIN
+    const bool onWindows = true;
+#else
+    const bool onWindows = false;
+#endif
+    const bool softwareByTheRule = webviewswitches::pagesDrawnInSoftware(onWindows, panelsDrawnWithOpenGL, vendor);
+    const bool keptOnTheCard = softwareByTheRule
+        && webviewswitches::pagesKeptOnCard(qEnvironmentVariable("DARKRIDE_WEB_PAGES_ON_CARD").toStdString());
+    const QString makerText = vendor.empty() ? QStringLiteral("not read") : QString::fromStdString(vendor);
+    if (softwareByTheRule && !keptOnTheCard) {
+        chromiumFlags << "--disable-gpu";
+        qCInfo(interfaceapp).noquote() << "Web views: pages are drawn in software in this launch (OpenGL panels; the card's maker:"
+                                       << makerText + QLatin1Char(')');
+    } else if (keptOnTheCard) {
+        qCInfo(interfaceapp).noquote() << "Web views: pages are kept on the card in this launch by DARKRIDE_WEB_PAGES_ON_CARD=1"
+                                       << "(without it they would be drawn in software; OpenGL panels; the card's maker:"
+                                       << makerText + QLatin1Char(')');
+    } else if (onWindows && panelsDrawnWithOpenGL) {
+        qCInfo(interfaceapp) << "Web views: pages are drawn on the card in this launch (OpenGL panels on an NVIDIA card)";
     }
 
     // Enable autoplay
@@ -2014,7 +2042,7 @@ void Application::initializeGL() {
         gl::ContextInfo::get(true);
     }
 
-    setWebViewSwitches();
+    setWebViewSwitches(true);
 
     if (!globalShareContext) {
         globalShareContext = _glWidget->qglContext();
@@ -2093,7 +2121,7 @@ bool Application::initializeViewWithoutOpenGL() {
         }
         // what initializeGL reads with the view's context current, read with this one
         gl::ContextInfo::get(true);
-        setWebViewSwitches();
+        setWebViewSwitches(true);   // the panels are OpenGL under this view too (the QML share context above)
         OffscreenQmlSurface::setSharedContext(_qmlShareContext->getContext());
         _qmlShareContext->doneCurrent();
     }
