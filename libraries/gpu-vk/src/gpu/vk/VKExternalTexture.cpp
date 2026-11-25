@@ -132,6 +132,9 @@ struct PanelState {
     // serials whose import the device refused in this generation: not tried again until the generation changes
     // (performance's M1: else a refusing card pays the whole making at the panel's picture rate, for good)
     std::array<uint64_t, 3> refused {};
+    // the device, by its count in this process (vkutil::windowsDevice().serial), that `imports` and `refused` were
+    // made with. Another count = another device: its images are not this device's to copy from or to destroy.
+    uint64_t importDevice { 0 };
 #else
     // the shared surfaces taken in as Vulkan images, by identity
     struct Import {
@@ -236,6 +239,8 @@ uint64_t importRefusalsOverwritten { 0 };  // a refusal with all three places ta
 // importOlderGenerationPictures = 0
 uint64_t importGenerationsSeen { 0 };      // a first picture of a generation not held (also after a new source)
 uint64_t importFourthTextureRetires { 0 }; // a fourth serial inside one generation: all three were let go
+uint64_t importsOfAnEndedDevice { 0 };     // imports found kept from a device that has ended: forgotten, never
+                                           // handed to the device that lives now (0 wanted: endPanels retires them)
 uint64_t importOlderGenerationPictures { 0 };   // a picture of a LOWER generation than the one held (a pool's generation
                                            // only counts up): a flip between two generations would import every
                                            // picture and still pass 'at most 3 x', so it has its own count
@@ -325,6 +330,18 @@ void retireImport(const vkutil::Context* device, PanelState::Import& taken) {
 #endif
 
 void retireImports(const vkutil::Context* device, PanelState& state) {
+#if defined(Q_OS_WIN)
+    // Kept from ANOTHER device than the one that lives now (importFor's rule, for the callers that come here without
+    // a new picture: a panel's end, a new source, the end of the panels): forgotten, not destroyed through this one.
+    if (state.importDevice != vkutil::windowsDevice().serial) {
+        for (auto& taken : state.imports) {
+            if (taken.image != VK_NULL_HANDLE) {
+                ++importsOfAnEndedDevice;
+            }
+            taken = PanelState::Import();
+        }
+    }
+#endif
     for (auto& taken : state.imports) {
         retireImport(device, taken);
     }
@@ -339,6 +356,28 @@ void retireImports(const vkutil::Context* device, PanelState& state) {
 #if defined(Q_OS_WIN)
 // the shared texture as a Vulkan image, made ONCE per texture (by its serial): three a panel, at a size change only
 PanelState::Import* importFor(const vkutil::Context& context, PanelState& state, const SharedD3D11Picture& picture) {
+    // The device that lives NOW, by its count (the device's own answers are not members of the context:
+    // vk/WindowsDevice.h). Count 0 = no device, or one ending or being made at this very read: nothing is taken in,
+    // nothing is said and nothing is remembered; the next picture asks again.
+    const vkutil::WindowsDevice windows = vkutil::windowsDevice();
+    if (windows.serial == 0) {
+        ++counts.importsFailed;
+        return nullptr;
+    }
+    // WHAT THE PANEL KEEPS BELONGS TO ONE DEVICE. Kept from a device that has ended (the end found the list busy, or a
+    // lost device): forgotten here, NOT retired: the images went with their device, and this device must neither
+    // copy from them nor destroy them. The refusals and the generation go with them.
+    if (state.importDevice != windows.serial) {
+        for (auto& taken : state.imports) {
+            if (taken.image != VK_NULL_HANDLE) {
+                ++importsOfAnEndedDevice;
+            }
+            taken = PanelState::Import();
+        }
+        state.refused.fill(0);
+        state.importGeneration = 0;
+        state.importDevice = windows.serial;
+    }
     // A NEW GENERATION (the panel's size changed): what was kept of the one before goes at its FIRST picture, so the
     // three places are free for the new three: exactly three imports a size change. (A picture of an OLDER
     // generation cannot come after a newer one's: the mailbox retires the older set at the remake.)
@@ -395,8 +434,7 @@ PanelState::Import* importFor(const vkutil::Context& context, PanelState& state,
     // The one call of the extension this file makes, asked of the device by name, once a DEVICE: this file is
     // compiled without the platform define, so the function table's header declares no pointer for it here. The
     // pointer is kept with its device's count and asked again when the device is another. Not given = as if the
-    // extension were not offered. (The device's own answers are not members of the context: vk/WindowsDevice.h.)
-    const vkutil::WindowsDevice windows = vkutil::windowsDevice();
+    // extension were not offered.
     if (handlePropertiesOf != windows.serial) {
         handlePropertiesOf = windows.serial;
         handleProperties = (windows.serial != 0 && windows.externalMemoryWin32)
@@ -859,7 +897,8 @@ void reportCounts() {
     qInfo().nospace() << "Vulkan panels so far (Windows): refused textures met again " << importsRefusedRemembered << ", failed tries "
                       << importFailTries << " (ns sum " << importFailNsSum << ", worst " << importFailNsMax << "), refusals overwritten "
                       << importRefusalsOverwritten << ", generations seen " << importGenerationsSeen << ", fourth-texture retires "
-                      << importFourthTextureRetires << ", older-generation pictures " << importOlderGenerationPictures;
+                      << importFourthTextureRetires << ", older-generation pictures " << importOlderGenerationPictures
+                      << ", kept from an ended device " << importsOfAnEndedDevice;
 #endif
 }
 

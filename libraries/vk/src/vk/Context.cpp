@@ -376,14 +376,6 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         return false;
     }
     volkLoadDevice(device);   // the device's functions straight from the device (one device in a process)
-#if defined(_WIN32)
-    // this device's answers, then its number LAST: a reader that sees the new number sees this device's answers
-    windowsExternalMemory.store(externalMemoryWin32);
-    windowsLuidValid.store(luidValid);
-    windowsLuidLow.store(luidLow);
-    windowsLuidHigh.store(luidHigh);
-    windowsDeviceSerial.store(++windowsDevicesMade);
-#endif
     // the device's answers on formats, once (Context.h, formatAnswers): 184 queries of the physical device, here and
     // nowhere later
     formatAnswers.clear();
@@ -449,6 +441,16 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         error = failed("vmaCreateAllocator", result);
         return false;
     }
+#if defined(_WIN32)
+    // At the function's SUCCESSFUL end only: a making that fails after vkCreateDevice names no device (a caller may
+    // give such a start up without destroy()). This device's answers, then its number LAST: a reader that sees the
+    // new number sees this device's answers.
+    windowsExternalMemory.store(externalMemoryWin32);
+    windowsLuidValid.store(luidValid);
+    windowsLuidLow.store(luidLow);
+    windowsLuidHigh.store(luidHigh);
+    windowsDeviceSerial.store(++windowsDevicesMade);
+#endif
     return true;
 }
 
