@@ -239,18 +239,21 @@ uint64_t importOlderGenerationPictures { 0 };   // a picture of a LOWER generati
                                            // only counts up): a flip between two generations would import every
                                            // picture and still pass 'at most 3 x', so it has its own count
 
-bool handlePropertiesAsked { false };
+// Two answers kept, EACH WITH THE DEVICE IT CAME FROM: a pointer the device gave by name belongs to that one device,
+// and the format's answer to that one card. A device made again in the process (after a lost one, or a view started
+// a second time) is another device: both are asked again, never used across.
+VkDevice handlePropertiesOf { VK_NULL_HANDLE };
 PFN_vkGetMemoryWin32HandlePropertiesKHR handleProperties { nullptr };
-bool formatAsked { false };
+VkPhysicalDevice formatAskedOf { VK_NULL_HANDLE };
 bool formatImportable { false };
 
 // The spec asks that the format is asked of the device for this handle kind before an image is made for it. Once a
-// process (one device is live in a process); the answer is kept.
+// card; the answer is kept with the card it was asked of.
 bool sharedFormatImportable(const vkutil::Context& context) {
-    if (formatAsked) {
+    if (formatAskedOf == context.physical) {
         return formatImportable;
     }
-    formatAsked = true;
+    formatAskedOf = context.physical;
     VkPhysicalDeviceExternalImageFormatInfo outside { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO };
     outside.handleType = HANDLE_KIND;
     VkPhysicalDeviceImageFormatInfo2 asked { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2 };
@@ -382,12 +385,15 @@ PanelState::Import* importFor(const vkutil::Context& context, PanelState& state,
         }
         ++counts.importsFailed;
     };
-    // The one call of the extension this file makes, asked of the device by name, once a process (one device is live
-    // in a process): this file is compiled without the platform define, so the function table's header declares no
-    // pointer for it here. Not given = as if the extension were not offered.
-    if (!handlePropertiesAsked && context.externalMemoryWin32) {
-        handlePropertiesAsked = true;
-        handleProperties = (PFN_vkGetMemoryWin32HandlePropertiesKHR)vkGetDeviceProcAddr(context.device, "vkGetMemoryWin32HandlePropertiesKHR");
+    // The one call of the extension this file makes, asked of the device by name, once a DEVICE: this file is
+    // compiled without the platform define, so the function table's header declares no pointer for it here. The
+    // pointer is kept with its device and asked again when the device is another. Not given = as if the extension
+    // were not offered.
+    if (handlePropertiesOf != context.device) {
+        handlePropertiesOf = context.device;
+        handleProperties = context.externalMemoryWin32
+            ? (PFN_vkGetMemoryWin32HandlePropertiesKHR)vkGetDeviceProcAddr(context.device, "vkGetMemoryWin32HandlePropertiesKHR")
+            : nullptr;
     }
     if (!context.externalMemoryWin32 || !handleProperties) {
         if (!noExtensionSaid) {
