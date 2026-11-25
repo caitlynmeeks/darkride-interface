@@ -26,6 +26,12 @@
 //  graphics::inputCutAfterLoss pass through to here). It is never undone: install only where the app does not go
 //  on. No signal, no slot, no property, nothing a script can find.
 //
+//  NOTHING ELSE may install a filter on the application object after a loss: Qt asks the filter installed last
+//  first, so a later one would see each event before this one takes it. The app has two other such installs, both
+//  made before a loss can matter: the application's own at start-up, and Build mode's when it is first switched on,
+//  which is why Build mode is not switched on after a loss (Editor::setActive). tests/loss-input-cut lists the
+//  installs on the application object by source: a new one stops that row until it is ruled here.
+//
 
 #ifndef hifi_LossInputCut_h
 #define hifi_LossInputCut_h

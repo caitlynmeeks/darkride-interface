@@ -12,6 +12,7 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QDirIterator>
 #include <QtCore/QFile>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
@@ -336,4 +337,88 @@ void LossInputCutTests::testTheHandOffsGuardBySource() {
     QVERIFY(line > guard && line < follow);
     const int lineEnd = mainText.indexOf('\n', line);
     QVERIFY(mainText.mid(line, lineEnd - line).endsWith("closing\");"));
+}
+
+namespace {
+
+// how the app's source writes the application object where it installs something on it
+const QList<QByteArray> APP_OBJECT_RECEIVERS { "qApp->", "qGuiApp->", "app->", "QCoreApplication::instance()->",
+    "QGuiApplication::instance()->", "QApplication::instance()->" };
+
+// every line under interface/src that installs an event filter on the application object, as "file: the line", sorted.
+// Found by the receiver's spelling: the names above, and `this` (or no receiver) in the Application*.cpp files, where
+// `this` is the application object. NOT found: an install through a pointer under another name; a new install on the
+// application object is expected to be written like the three there are.
+QStringList appObjectInstalls(int& filesRead) {
+    QStringList found;
+    filesRead = 0;
+    QDir root(QCoreApplication::applicationDirPath());
+    bool there = false;
+    for (int up = 0; up < 10 && !there; ++up) {
+        there = root.exists("interface/src/main.cpp") && root.exists("tests/loss-input-cut/src/LossInputCutTests.cpp");
+        if (!there && !root.cdUp()) {
+            break;
+        }
+    }
+    if (!there) {
+        return found;
+    }
+    const QDir sources(root.filePath("interface/src"));
+    QDirIterator each(sources.path(), { "*.cpp", "*.h", "*.mm", "*.inl" }, QDir::Files, QDirIterator::Subdirectories);
+    while (each.hasNext()) {
+        const QString path = each.next();
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        ++filesRead;
+        const QString name = sources.relativeFilePath(path);
+        const bool theAppsOwnFile = name.startsWith("Application") && name.endsWith(".cpp");
+        const QList<QByteArray> lines = file.readAll().split('\n');
+        for (const QByteArray& whole : lines) {
+            const QByteArray line = whole.trimmed();
+            const int call = line.indexOf("installEventFilter(");
+            if (call < 0 || line.startsWith("//")) {
+                continue;
+            }
+            const QByteArray before = line.left(call);
+            bool onTheApp = theAppsOwnFile && (before.isEmpty() || before.endsWith("this->"));
+            for (const QByteArray& receiver : APP_OBJECT_RECEIVERS) {
+                if (!before.endsWith(receiver)) {
+                    continue;
+                }
+                // the whole name, not the end of a longer one (`mapp->`, `thing.app->`)
+                const int at = before.size() - receiver.size();
+                const char previous = at > 0 ? before.at(at - 1) : ' ';
+                if (!QChar::fromLatin1(previous).isLetterOrNumber() && previous != '_' && previous != '>' && previous != '.') {
+                    onTheApp = true;
+                }
+            }
+            if (onTheApp) {
+                found << name + ": " + QString::fromUtf8(line);
+            }
+        }
+    }
+    found.sort();
+    return found;
+}
+
+}   // namespace
+
+void LossInputCutTests::testTheAppObjectsFiltersBySource() {
+    // Qt asks the filter installed LAST first, so a filter put on the application object after a loss would see every
+    // event before the cut takes it. The installs on the application object are these three and no other: the
+    // application's own (start-up), Build mode's (its first switch-on, refused after a loss) and the cut itself.
+    int filesRead = 0;
+    const QStringList found = appObjectInstalls(filesRead);
+    QVERIFY2(filesRead > 100, "the app's sources were not found above the test's folder");
+    const QStringList known {
+        "ApplicationStartup.cpp: this->installEventFilter(this);",
+        "editor/Editor.cpp: qApp->installEventFilter(this);",
+        "graphics/LossInputCut.cpp: app->installEventFilter(new Filter(app));" };
+    QCOMPARE(found, known);
+    // Build mode's is made where Build mode is switched on, and that asks the cut first
+    const QByteArray editor = sourceText("interface/src/editor/Editor.cpp");
+    QVERIFY(editor.contains("inputCutAfterLoss()"));
+    QCOMPARE(editor.count("installEventFilter("), 1);
 }

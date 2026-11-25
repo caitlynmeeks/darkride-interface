@@ -23,6 +23,8 @@ private slots:
     void testTheInstallsPlaceBySource();
     // the app's source: an address handed over by another launch asks the cut first
     void testTheHandOffsGuardBySource();
+    // the app's source: the filters installed on the application object are the known three, no other
+    void testTheAppObjectsFiltersBySource();
 };
 
 #endif // hifi_LossInputCutTests_h
