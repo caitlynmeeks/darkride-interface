@@ -46,6 +46,9 @@ class RenderEventHandler;
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 class MetalRenderHandler;
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+class D3D11RenderHandler;
+#endif
 
 class SharedObject : public QObject {
     Q_OBJECT
@@ -53,6 +56,9 @@ class SharedObject : public QObject {
     friend class RenderEventHandler;
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     friend class MetalRenderHandler;   // the render thread's handler when panels are drawn with Metal (MetalSurfaces.mm)
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    friend class D3D11RenderHandler;   // the render thread's handler when panels are drawn with Direct3D 11 for the Vulkan view (D3D11Surfaces.cpp)
 #endif
 
 public:
