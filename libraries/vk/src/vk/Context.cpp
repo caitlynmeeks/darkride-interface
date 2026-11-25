@@ -205,6 +205,12 @@ WindowsDevice windowsDevice() {
     now.luidValid = windowsLuidValid.load();
     now.luidLow = windowsLuidLow.load();
     now.luidHigh = windowsLuidHigh.load();
+    // The count is read AGAIN: a device ended, or ended and made again, between the loads above could pair one
+    // device's count with another's answers. Then nothing is answered (count 0 = no picture is taken in); the next
+    // call reads the settled values.
+    if (windowsDeviceSerial.load() != now.serial) {
+        return WindowsDevice();
+    }
     return now;
 }
 

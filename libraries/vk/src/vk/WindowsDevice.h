@@ -37,8 +37,8 @@ struct WindowsDevice {
     int32_t luidHigh { 0 };
 };
 
-// Any thread; no lock, no wait (five loads). The values change only where a device is made or ended, and no picture
-// is taken in across either moment.
+// Any thread; no lock, no wait (six loads: the count is read before and after the four answers, and when the two
+// readings differ, a device having ended or been made in between, the answer is "no device": count 0).
 WindowsDevice windowsDevice();
 
 }  // namespace vkutil
