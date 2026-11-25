@@ -26,7 +26,9 @@
 // - `ioSurface` is an IOSurfaceRef (macOS) AND NOTHING ELSE: only an object whose class implements this interface
 //   may hand one out, and only the Mac's Vulkan backend may cast it back. It is not retained for the caller: it is
 //   good until the hold it came with has been given back, and a reader that keeps using the surface longer takes
-//   its own retain first.
+//   its own retain first. On Windows (master plan entry 63) the same pointer is a `const SharedD3D11Picture*`
+//   (SharedD3D11Picture.h) AND NOTHING ELSE, under the same rule: good until its hold has been given back, and only
+//   Windows' Vulkan backend may cast it back.
 // - A hold is given back to the SAME source it was taken from, also after the texture it was read through has been
 //   pointed at another source.
 // - Held by std::shared_ptr; a reader keeps its pointer for as long as it has a hold of this source out.
