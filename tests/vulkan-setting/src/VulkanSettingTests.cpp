@@ -335,6 +335,11 @@ void VulkanSettingTests::testStartCannotGoOnIsAClosingKind() {
 
 // many failed panels, many callers: one signal in a session, with the first one's kind, and none after a closing signal
 void VulkanSettingTests::testPanelCouldNotStartOnceASession() {
+    // Qt 5's QSignalSpy keeps a signal's argument only when its type is registered under the spelling the signal
+    // uses (Qt 6 finds a Q_ENUM by itself): without this line the spy holds an empty value on Qt 5 and the kind reads
+    // as the enum's first, DockedPanel. Test code only: the app's one connection to this signal is direct, on the
+    // main thread (ui/VulkanNoticeText.cpp), and needs no registration.
+    qRegisterMetaType<graphics::VulkanNotices::PanelKind>("graphics::VulkanNotices::PanelKind");
     {
         graphics::VulkanNotices notices;
         QSignalSpy panel(&notices, &graphics::VulkanNotices::panelCouldNotStart);

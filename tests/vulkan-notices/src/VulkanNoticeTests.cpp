@@ -239,6 +239,9 @@ void VulkanNoticeTests::testPanelSignalShowsTheLine() {
                                     [](const vulkannotice::Dialog&, const QString&) {});
     graphics::VulkanNotices notices;
     listener.listenTo(&notices);
+    // Qt 5's QSignalSpy keeps the kind only when its type is registered under the signal's own spelling (Qt 6 finds a
+    // Q_ENUM by itself); this spy only counts, but an unregistered argument writes a warning that reads like a fault
+    qRegisterMetaType<graphics::VulkanNotices::PanelKind>("graphics::VulkanNotices::PanelKind");
     QSignalSpy sent(&notices, &graphics::VulkanNotices::panelCouldNotStart);
 
     notices.notePanelCouldNotStart(PanelKind::WebEntity);     // a Web entity
