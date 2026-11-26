@@ -920,6 +920,23 @@ void VrScreen::mousePressed(const EntityItemID& id, const PointerEvent& event) {
     }
 }
 
+namespace {
+// Whether an item keeps a press for itself (a slider being dragged, text being selected, a list flicking). A Qt Quick
+// Controls ScrollView's own list doesn't count: it takes the press from the row under it, but the ScrollView swallows a
+// mouse's moves on their way to it (qquickscrollview.cpp childMouseEventFilter: only touch drags it), so it never moves,
+// and every panel page is one (panel/Page.qml). Those pages scroll by the wheel here (editor-ui's read of Qt 6.11 and an
+// offscreen test, 11-26: a 150 px drag from a row scrolled a plain Flickable 979 px and the ScrollView 0)
+bool keepsPress(QQuickItem* item) {
+    if (!item->keepMouseGrab()) {
+        return false;
+    }
+    QQuickItem* parent = item->parentItem();
+    const bool scrollViewsList = parent && parent->inherits("QQuickScrollView") &&
+        qvariant_cast<QQuickItem*>(parent->property("contentItem")) == item;
+    return !scrollViewsList;
+}
+}
+
 void VrScreen::mouseMoved(const EntityItemID& id, const PointerEvent& event) {
     if (_pressPiece < 0 || _pressTheirs || event.getID() != _pressPointer || id != EntityItemID(_pieces[_pressPiece]) ||
         !(event.getButtons() & PointerEvent::PrimaryButton)) {
@@ -938,7 +955,7 @@ void VrScreen::mouseMoved(const EntityItemID& id, const PointerEvent& event) {
         // the laser only on the next (editor-ui's read of Qt 6.11's qquickflickable.cpp drag() and filterPointerEvent)
         QQuickItem* holder = qobject_cast<QQuickItem*>(pressHolder(window));
         for (QQuickItem* item = holder; item; item = item->parentItem()) {
-            if (item->keepMouseGrab()) {
+            if (keepsPress(item)) {
                 _pressTheirs = true;
                 return;
             }
