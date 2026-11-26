@@ -13,6 +13,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QHash>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
 
 #include <PathUtils.h>
 
@@ -51,8 +52,22 @@ namespace {
     }
 
     QVariantMap tile(const QString& id, const QString& label, bool open, bool desktopOnly) {
-        return { { "id", id }, { "label", label }, { "icon", iconFor(label) }, { "open", open },
-                 { "desktopOnly", desktopOnly } };
+        const QString icon = iconFor(label);
+        return { { "id", id }, { "label", label }, { "icon", icon }, { "ownIcon", icon.isEmpty() ? QString() : label },
+                 { "open", open }, { "desktopOnly", desktopOnly } };
+    }
+
+    const QString HOUSE = "Home";
+    bool isOwnIcon(const QString& name) {
+        if (name == HOUSE) {
+            return true;
+        }
+        for (const Fixed& fixed : FIXED) {
+            if (fixed.name == name) {
+                return true;
+            }
+        }
+        return false;
     }
 }
 
@@ -78,6 +93,29 @@ QVariantList ScreenHome::groups() const {
         }
     }
     return { QVariantMap { { "heading", QString() }, { "tiles", own } } };
+}
+
+QString ScreenHome::icon(const QString& name, const QColor& color) const {
+    if (!isOwnIcon(name) || !color.isValid()) {
+        return QString();
+    }
+    const QString key = name + ' ' + color.name(QColor::HexArgb);
+    auto it = _icons.constFind(key);
+    if (it == _icons.constEnd()) {
+        // the bar's icons are white strokes (icons/bar/*.svg): the same drawing with the colour in the white's place
+        QString picture;
+        QFile file(PathUtils::resourcesPath() + "icons/bar/" + name.toLower().replace(' ', '-') + ".svg");
+        if (file.open(QFile::ReadOnly)) {
+            QString drawing = QString::fromUtf8(file.readAll());
+            drawing.replace("#ffffff", color.name(QColor::HexRgb), Qt::CaseInsensitive);
+            if (color.alpha() < 255) {
+                drawing.replace("<svg ", QString("<svg opacity=\"%1\" ").arg(color.alphaF()));
+            }
+            picture = "data:image/svg+xml;utf8," + QString::fromLatin1(QUrl::toPercentEncoding(drawing));
+        }
+        it = _icons.insert(key, picture);
+    }
+    return it.value();
 }
 
 void ScreenHome::press(const QString& id) {

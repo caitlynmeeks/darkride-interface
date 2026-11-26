@@ -15,16 +15,20 @@
 #ifndef hifi_ScreenHome_h
 #define hifi_ScreenHome_h
 
+#include <QtCore/QHash>
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QVariant>
+#include <QtGui/QColor>
 
 class Panels;
 
 class ScreenHome : public QObject {
     Q_OBJECT
-    /// the groups, in order: { heading (plain text, "" for Darkride's own), tiles: [ { id, label, icon, open,
-    /// desktopOnly } ] }; open: the panel is open; desktopOnly: it can't be used in the headset yet (shown dimmed)
+    /// the groups, in order: { heading (plain text, "" for Darkride's own), tiles: [ { id, label, icon, ownIcon, open,
+    /// desktopOnly } ] }; icon: its picture's address ("" for none); ownIcon: the name to ask icon() for when the
+    /// picture is one of Darkride's line icons, which take the theme's colour ("" otherwise); open: the panel is
+    /// open; desktopOnly: it can't be used in the headset yet (shown dimmed)
     Q_PROPERTY(QVariantList groups READ groups NOTIFY groupsChanged)
     /// a line of words for the visitor after a press that can't do what was asked ("" when there is none); it goes
     /// by itself after a few seconds
@@ -35,6 +39,11 @@ public:
 
     QVariantList groups() const;
     QString notice() const { return _notice; }
+
+    /// One of Darkride's own line icons (drawn in white) in a colour of the theme, as a picture's address (the
+    /// file's text with the colour put in): "Home" for the house, or a fixed tile's ownIcon. "" for any other name
+    /// or a file that isn't there
+    Q_INVOKABLE QString icon(const QString& name, const QColor& color) const;
 
     /// a tile pressed: only an id that groups() gives now does anything. A panel's tile opens it; it never closes it
     Q_INVOKABLE void press(const QString& id);
@@ -47,6 +56,7 @@ private:
     void setNotice(const QString& notice);
     Panels* _panels;
     QString _notice;
+    mutable QHash<QString, QString> _icons;   // icon()'s answers, by name and colour (a handful: one per scheme used)
     int _noticeTurn { 0 };   // only the newest notice's timer clears it
 };
 

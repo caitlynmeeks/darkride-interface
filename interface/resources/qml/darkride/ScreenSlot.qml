@@ -67,9 +67,9 @@ Rectangle {
                 width: 28 * Theme.unit
                 height: 28 * Theme.unit
                 sourceSize: Qt.size(112, 112)
-                source: "qrc:///icons/bar/home.svg"
+                // its tab's word colour (the components rule: mary)
+                source: root.home ? root.home.icon("Home", root.homeInFront ? Theme.text : Theme.secondaryText) : ""
                 visible: status === Image.Ready
-                opacity: root.homeInFront ? 1 : 0.7
             }
             Text {
                 id: houseWord

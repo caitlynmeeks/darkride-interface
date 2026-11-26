@@ -90,15 +90,27 @@ Item {
                                     // under the pointer it lights at once: no animation (mary)
                                     border.width: press.containsMouse ? 3 * Theme.unit : 0
                                     border.color: Theme.tint
+                                    // one of Darkride's line icons takes the theme's tint (a scheme or a skin
+                                    // restyles it; never white on a light plate: mary)
                                     Image {
+                                        id: tinted
                                         anchors.centerIn: parent
                                         width: parent.width * 0.48
                                         height: width
                                         // never decoded bigger than it is drawn at the screen's scale
                                         sourceSize: Qt.size(216, 216)
                                         fillMode: Image.PreserveAspectFit
+                                        source: modelData.ownIcon && root.home ? root.home.icon(modelData.ownIcon, Theme.tint) : ""
+                                    }
+                                    // another picture as it is; and a line icon as its file if the coloured one
+                                    // can't be shown, only on a dark plate (a white drawing)
+                                    Image {
+                                        anchors.fill: tinted
+                                        sourceSize: Qt.size(216, 216)
+                                        fillMode: Image.PreserveAspectFit
                                         asynchronous: true
-                                        source: modelData.icon
+                                        visible: !modelData.ownIcon || (tinted.status === Image.Error && Theme.card.hslLightness < 0.5)
+                                        source: visible ? modelData.icon : ""
                                     }
                                 }
                                 Text {
