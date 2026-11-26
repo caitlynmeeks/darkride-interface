@@ -545,6 +545,9 @@ void VrScreen::makePiece(Piece piece, const Arrangement& places) {
     properties.setTransparentBackground(piece == Bar || piece == Keys);
     properties.getGrab().setGrabbable(false);
     properties.setIgnorePickIntersection(false);
+    // no gold frame around the piece a press gives the typing to (KeyboardFocus's highlight, for a world's Web entities):
+    // the laser and the page itself show it (Caity, 11-25)
+    properties.setShowKeyboardFocusHighlight(false);
     properties.setAlpha(1.0f);
     properties.setVisible(true);
 
