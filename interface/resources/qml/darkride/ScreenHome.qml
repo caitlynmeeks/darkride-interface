@@ -122,11 +122,12 @@ Item {
                                     color: Theme.secondaryText
                                     font.pixelSize: 18 * Theme.unit
                                 }
-                                // open: a dot beside the name's line, as a running app's mark; the ring stays the pointer's
+                                // open: a dot in the gap between the plate and the name, as a running app's mark
+                                // (mary: about 8 px, tint; a different mark from the pointer's ring)
                                 Rectangle {
                                     visible: !!modelData.open
-                                    anchors { horizontalCenter: plate.horizontalCenter; top: plate.bottom; topMargin: 2 * Theme.unit }
-                                    width: 6 * Theme.unit
+                                    anchors { horizontalCenter: plate.horizontalCenter; verticalCenter: plate.bottom; verticalCenterOffset: Theme.gap / 2 }
+                                    width: 8 * Theme.unit
                                     height: width
                                     radius: width / 2
                                     color: Theme.tint

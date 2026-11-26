@@ -49,9 +49,11 @@ Rectangle {
         height: root.hasTabs ? tabHeight + 16 * Theme.unit : 0
         anchors { left: parent.left; right: parent.right; top: parent.top }
 
-        // the house: filled while Home is in front. The word shows until mary's house is drawn (and if it fails)
+        // the house: filled while Home is in front. The word shows only if the picture fails
         Rectangle {
             id: house
+            Accessible.role: Accessible.PageTab
+            Accessible.name: "Home"
             anchors { left: parent.left; leftMargin: 12 * Theme.unit; verticalCenter: parent.verticalCenter }
             width: Math.max(tabRow.target, houseWord.visible ? houseWord.implicitWidth + 40 * Theme.unit : 0)
             height: tabRow.tabHeight

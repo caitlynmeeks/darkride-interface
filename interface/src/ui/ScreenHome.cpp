@@ -11,6 +11,7 @@
 #include "ScreenHome.h"
 
 #include <QtCore/QFile>
+#include <QtCore/QHash>
 #include <QtCore/QTimer>
 
 #include <PathUtils.h>
@@ -37,9 +38,16 @@ namespace {
     const QString BUILD_NOTICE = "Build mode works on the desktop for now.";   // mary's words (11-25)
 
     // the bar's line icon for a name ("My Files": icons/bar/my-files.svg), "" where there is none
+    // (looked for once a name for the run: the list is read again whenever a panel opens or closes. Main thread)
     QString iconFor(const QString& name) {
-        const QString path = "icons/bar/" + name.trimmed().toLower().replace(' ', '-') + ".svg";
-        return QFile::exists(PathUtils::resourcesPath() + path) ? PathUtils::resourcesUrl(path).toString() : QString();
+        static QHash<QString, QString> found;
+        auto it = found.constFind(name);
+        if (it == found.constEnd()) {
+            const QString path = "icons/bar/" + name.trimmed().toLower().replace(' ', '-') + ".svg";
+            it = found.insert(name, QFile::exists(PathUtils::resourcesPath() + path)
+                                        ? PathUtils::resourcesUrl(path).toString() : QString());
+        }
+        return it.value();
     }
 
     QVariantMap tile(const QString& id, const QString& label, bool open, bool desktopOnly) {
@@ -49,7 +57,15 @@ namespace {
 }
 
 ScreenHome::ScreenHome(Panels* panels) : QObject(panels), _panels(panels) {
-    connect(panels, &Panels::openChanged, this, &ScreenHome::groupsChanged);
+    // only a panel that has a tile changes the list (its open mark): Chat or the console opening doesn't
+    connect(panels, &Panels::openChanged, this, [this](const QString& name) {
+        for (const Fixed& fixed : FIXED) {
+            if (!fixed.desktopOnly && fixed.name == name && _panels->hasScreenSlot(name)) {
+                emit groupsChanged();
+                return;
+            }
+        }
+    });
 }
 
 QVariantList ScreenHome::groups() const {
