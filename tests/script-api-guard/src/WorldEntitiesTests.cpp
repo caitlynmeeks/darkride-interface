@@ -387,7 +387,8 @@ void WorldEntitiesTests::testWorldClones() {
     QVERIFY(find(_tree, worldsCloneOfRack)->isMyAvatarEntity());
     QCOMPARE(int(find(_tree, worldsCloneOfRack)->getLocalOwner()), int(entity::LocalOwner::WORLD));
     QVERIFY(find(_tree, visitorsCloneOfRack)->isMyAvatarEntity());
-    QCOMPARE(int(find(_tree, visitorsCloneOfRack)->getLocalOwner()), int(entity::LocalOwner::NONE));
+    // a copy of a world's entity is the world's, whoever asks for it
+    QCOMPARE(int(find(_tree, visitorsCloneOfRack)->getLocalOwner()), int(entity::LocalOwner::WORLD));
     QVERIFY(find(_tree, visitorsCloneOfOwn)->isLocalEntity());
     QCOMPARE(int(find(_tree, visitorsCloneOfOwn)->getLocalOwner()), int(entity::LocalOwner::VISITOR));
 }
