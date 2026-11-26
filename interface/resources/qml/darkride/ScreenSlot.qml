@@ -226,6 +226,10 @@ Rectangle {
     property real pageScale: 1
     // the room a page leaves under its last row for the keyboard button (panel/Page.qml reads it): the button and
     // its margin above and below; none where there is no button
+    // how much of this slot the keyboard panel hides from the visitor's head, from the bottom edge, in the layout
+    // units of Panels.screenSlotSize (vr's VrScreen sets it at the keyboard's raise, at the end of a drag and at its
+    // lower; 0 when nothing is hidden). panel/Page.qml reads it and keeps the box being typed in above that line.
+    property real coveredBelow: 0
     readonly property real pageEndRoom: hasTabs ? (52 + 2 * 14) * Theme.unit : 0
     function updateScale() {
         var layout = Panels.screenSlotSize(slot);
