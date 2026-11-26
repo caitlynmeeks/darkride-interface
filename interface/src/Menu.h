@@ -21,6 +21,10 @@ class Menu : public ui::Menu {
 
 public:
     static Menu* getInstance();
+
+    // After the picture is lost for good (a lost graphics device): every item is disabled for the rest of the run
+    // except Quit (ui/MenuCut.h). The main thread; never undone.
+    void cutForLoss();
     Menu();
     Q_INVOKABLE void addMenuItem(const MenuItemProperties& properties);
 };

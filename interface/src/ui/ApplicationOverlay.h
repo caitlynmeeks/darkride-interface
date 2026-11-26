@@ -32,8 +32,11 @@ public:
     gpu::TexturePointer getOverlayTexture(); 
 
     // Once, by the start-up code, main thread, after a view that another graphics backend than OpenGL draws has
-    // started and before the first frame (Application::initializeViewWithoutOpenGL): that view cannot read the UI's
-    // picture (an OpenGL texture), so renderQmlUi issues nothing. Never set with OpenGL; never changed afterwards.
+    // started and before the first frame (Application::initializeViewWithoutOpenGL), and ONLY where this run's
+    // panels are not drawn with Metal (!hifi::qml::panelsOnMetal(): every such start but the Mac's with Qt 6): that
+    // view cannot read the UI's picture (an OpenGL texture), so renderQmlUi issues nothing. Never set with OpenGL,
+    // never set where the panels are on Metal (there the view imports the 2D layer's shared pictures and the
+    // overlays are drawn); never changed afterwards.
     void setViewCannotReadUiPicture() { _viewCannotReadUiPicture = true; }
     uint64_t uiDrawsSkipped() const { return _uiDrawsSkipped; }
 

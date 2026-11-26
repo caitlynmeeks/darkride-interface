@@ -29,6 +29,7 @@
 #include "scripting/WindowScriptingInterface.h"
 #include "graphics/GraphicsBackendChoice.h"
 #include "graphics/VulkanSetting.h"
+#include "ui/MenuCut.h"
 #include "ui/Popup.h"
 #include "ui/QuitCheck.h"
 #include "ui/VulkanQuitEventMac.h"
@@ -48,6 +49,20 @@ static const int LOADING_HOLD_MS = (660 + 90 + 30) * 1000;
 static void showLine(const QString& line) {
     // the sentence alone: no title
     new popup::Banner(popup::appIcon(), QString(), line, qApp->getWindow(), LINE_MS);
+}
+
+// THE CLOSING DIALOGS ON THE SCREEN (those whose answer closes the app), oldest first; main thread only. The newest
+// live one is the dialog whose input still arrives after a lost picture (graphics::lossDialogIs), and on the Mac the
+// one a quit from outside the app closes.
+static QList<QPointer<QDialog>> closingDialogs;
+
+static QDialog* newestClosingDialog() {
+    for (auto it = closingDialogs.crbegin(); it != closingDialogs.crend(); ++it) {
+        if (*it) {
+            return it->data();
+        }
+    }
+    return nullptr;
 }
 
 // A failure's dialog over the main window: it doesn't stop the app's loop (the view keeps drawing behind it).
@@ -78,29 +93,34 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
             }, Qt::QueuedConnection);
         });
     }
-#if defined(Q_OS_MACOS)
     if (then) {
+        // A CLOSING DIALOG IS THE ONE THING THAT STILL TAKES INPUT AFTER A LOST PICTURE: it is handed to the input
+        // cut by its own object just before it is shown, and nothing else ever is (a start's notice, a line in the
+        // corner). With several up, the newest live one is handed over, as it is the one on top; when one goes the
+        // newest left is handed over again, and none when none is left (then nothing passes the cut). Before a loss
+        // the hand-over changes nothing: there is no cut yet. Its own right-button menus go first (ui/MenuCut.h).
+        menucut::noContextMenus(alert);
+        closingDialogs.append(alert);
+        graphics::lossDialogIs(alert);
+#if defined(Q_OS_MACOS)
         // A QUIT ASKED FROM OUTSIDE THE APP WHILE THIS DIALOG IS UP CLOSES IT (the Dock's Quit, another app, a log
         // out). Such a quit is turned away while an application-modal dialog is on the screen, and this dialog's
         // one answer is to close the app, so the person is asking for the same thing. The app takes the quit event
         // while any such dialog is up (VulkanQuitEventMac.h) and closes the newest one from the event loop; what
         // follows is what follows its button. When the last one has gone, macOS's own handling is back.
-        static QList<QPointer<QDialog>> closingDialogs;
-        closingDialogs.append(alert);
         const bool taken = mac::takeQuitEvent([]() {
             QMetaObject::invokeMethod(qApp, []() {
-                for (auto it = closingDialogs.crbegin(); it != closingDialogs.crend(); ++it) {
-                    if (*it) {
-                        qCDebug(interfaceapp) << "Vulkan notice: a quit from outside the app closes the dialog";
-                        (*it)->reject();
-                        return;
-                    }
+                if (QDialog* newest = newestClosingDialog()) {
+                    qCDebug(interfaceapp) << "Vulkan notice: a quit from outside the app closes the dialog";
+                    newest->reject();
                 }
             }, Qt::QueuedConnection);
         });
         qCDebug(interfaceapp) << "Vulkan notice: outside quit while the dialog is up:" << (taken ? "taken" : "not taken");
-        // when it has gone, by its answer or, should it ever go without one, by its end: the event is given back
-        // as soon as no such dialog is left (a second give-back does nothing). The pointer is only compared.
+#endif
+        // when it has gone, by its answer or, should it ever go without one, by its end: the hand-over moves to the
+        // newest one left, and on the Mac the quit event is given back as soon as none is left (a second give-back
+        // does nothing). The pointer is only compared.
         const QDialog* gone = alert;
         auto leave = [gone]() {
             for (int i = closingDialogs.size() - 1; i >= 0; --i) {
@@ -108,14 +128,16 @@ static void showDialog(const vulkannotice::Dialog& dialog, const QString& detail
                     closingDialogs.removeAt(i);
                 }
             }
+            graphics::lossDialogIs(newestClosingDialog());
+#if defined(Q_OS_MACOS)
             if (closingDialogs.isEmpty()) {
                 mac::giveBackQuitEvent();
             }
+#endif
         };
         QObject::connect(alert, &QDialog::finished, qApp, [leave](int) { leave(); });
         QObject::connect(alert, &QObject::destroyed, qApp, [leave]() { leave(); });
     }
-#endif
     // one line when it goes, by its button or any other way (a test tells a press that arrived from one that never
     // did). The same fixed title; nothing else.
     const QString title = dialog.title;

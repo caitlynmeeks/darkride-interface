@@ -43,6 +43,7 @@
 #include <ui/types/TivoliWebEngineProfile.h>
 
 #include "Application.h"
+#include "ui/MenuCut.h"
 #include "LODManager.h"
 #include <RenderableModelEntityItem.h>
 #include <ToneMapAndResampleTask.h>
@@ -82,6 +83,10 @@
 #include "scripting/RenderScriptingInterface.h"
 
 extern bool DEV_DECIMATE_TEXTURES;
+
+void Menu::cutForLoss() {
+    menucut::cutAllButQuit(this);
+}
 
 Menu* Menu::getInstance() {
     // At quit a script thread can still ask for the menu after the application object is gone: there is none then.

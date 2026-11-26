@@ -1247,9 +1247,16 @@ bool VulkanDisplayPlugin::activate() {
     _linkTimer->start();
     thread.setPlugin(this);   // waits for the present thread's customize()
     _pacing = true;
+    // ONE line, its 2D-layer sentence by platform (the same test as getHUDOperator's: gpu/Texture.h). Text only.
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    qCDebug(displayPlugins) << "Vulkan view: active: the 3D view is drawn by the Vulkan backend. The 2D layer (the"
+        " overlays) is drawn too, from the panels' shared pictures. The Vsync setting does nothing here (the presents"
+        " are paced, never synced by the swap). Test.holdPresents and Test.setPresentLoad do nothing here";
+#else
     qCDebug(displayPlugins) << "Vulkan view: active: the 3D view is drawn by the Vulkan backend. Not drawn at this step: the 2D"
         " layer (panels and menus). The Vsync setting does nothing here (the presents are paced, never synced by the"
         " swap). Test.holdPresents and Test.setPresentLoad do nothing here";
+#endif
     return Parent::activate();
 }
 

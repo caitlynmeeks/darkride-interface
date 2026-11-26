@@ -31,6 +31,8 @@
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
+class QDialog;
+
 namespace graphics {
 
 // Once, from main(), after the single-instance check (a launch that only hands its address to a running client
@@ -112,6 +114,17 @@ void backendCouldNotStart();
 // again four times a second until the shutdown has begun (Application::isShutdownBegun), because an exit asked while
 // a start-up dialog's own loop runs ends only that loop. Every exit after a loss goes through here. Main thread only.
 void exitAfterLoss();
+
+// The closing dialog after a lost picture: the ONE object whose input still arrives from the loss on. The dialog's
+// own code (ui/VulkanMenuItem.cpp) calls this just before it shows a closing dialog, and for nothing else. Kept as a
+// guarded pointer: a dialog that has gone lets nothing through. Main thread only; a no-op in a build without the
+// setting.
+void lossDialogIs(QDialog* dialog);
+
+// Whether the input cut after a lost picture is on: true from the moment the app-wide filter is installed to the end
+// of the run, false before and always false in a build without the setting. From then on no question can be put to
+// a person but the closing dialog (editor-ui's quit check asks nothing once this is true). Main thread only.
+bool inputCutAfterLoss();
 
 // Pipeline build-ahead (entry 57; gpu/BuildAhead.h), the application's three lines. Each is one test and a return
 // where the backend does not build ahead (OpenGL): no list, no timer, no line; and an empty function in a build
