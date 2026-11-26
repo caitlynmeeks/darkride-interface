@@ -404,6 +404,7 @@ void VrScreen::showInFront(bool dialogOnly) {
     endDrag();
     faceHead();
     movePieces();
+    tellCovered();
     if (_dialogOnly && !dialogOnly) {
         _dialogOnly = false;
         makeOtherPieces(arrangement());
@@ -444,6 +445,7 @@ void VrScreen::hide() {
     }
     _shown = false;
     _dialogOnly = false;
+    tellCovered();   // nothing hides the kept slots now
     for (const QMetaObject::Connection& connection : _entityConnections) {
         disconnect(connection);
     }
@@ -656,6 +658,12 @@ QSharedPointer<OffscreenQmlSurface> VrScreen::makeSurface(const QString& url, bo
                     }
                 });
             }
+            // a slot's page arriving while the keyboard is up: what it hides, once the page is the piece's
+            QMetaObject::invokeMethod(this, [this] {
+                if (_shown && !_pieces[Keys].isNull()) {
+                    tellCovered();
+                }
+            }, Qt::QueuedConnection);
         });
     }
     {
@@ -1596,6 +1604,7 @@ void VrScreen::endDrag() {
         // the keyboard alone turns to face you where you are now, and stays; the screen doesn't move
         _keysHead = headNow();
         movePieces(false, true);
+        tellCovered();
         qCDebug(interfaceapp) << "VR screen: keyboard put down, yaw" << _keysYaw << "pitch" << _keysPitch << "distance" << _keysDistance;
         return;
     }
@@ -1603,6 +1612,7 @@ void VrScreen::endDrag() {
     updateHead();
     movePieces(true, false);
     tellState();
+    tellCovered();
     qCDebug(interfaceapp) << "VR screen: put down, yaw" << _yaw << "pitch" << _pitch << "distance" << _distance;
 }
 
@@ -1635,8 +1645,9 @@ bool VrScreen::showKeys(bool raised) {
             }
             qCDebug(interfaceapp) << "VR screen: keyboard up, yaw" << _keysYaw << "pitch" << _keysPitch << "distance" << _keysDistance;
         }
-        // where the typing goes now (a raise for another box while it's up, too)
+        // where the typing goes now (a raise for another box while it's up, too), and what it hides
         tellKeysLater();
+        tellCovered();
     } else if (!_pieces[Keys].isNull()) {
         if (_dragging && _dragKeys) {
             endDrag();
@@ -1646,6 +1657,7 @@ bool VrScreen::showKeys(bool raised) {
         _changing = true;
         deletePiece(Keys);
         _changing = false;
+        tellCovered();
         // put away by anything (Done, a world's page, the app): no slot still says it's up, so the next box pressed in
         // one raises it again. Each slot's change asks the Keyboard to lower once more, which finds the piece gone
         ScreenSlotHook::lowerAll();
@@ -1691,93 +1703,173 @@ QQuickItem* VrScreen::keysRoot() const {
     return nullptr;
 }
 
-void VrScreen::tellKeys() {
-    QQuickItem* keys = keysRoot();
-    if (!_shown || _pieces[Keys].isNull() || !keys) {
-        return;   // down, or its page not made yet (it's told as its root item comes: makeSurface)
+VrScreen::KeysLine VrScreen::describeKeys(const KeyboardFocus::TypingTarget& target) const {
+    KeysLine line;
+    QQuickItem* field = target.field.data();
+    if (!field) {
+        return line;   // "Choose a box to type in"
     }
-    // whether a text box has the keyboard: the one the typed text would go to answers the input method's question, as
-    // the keyboard's hook asks it before every key (ui/ScreenHooks)
-    // its hints say its kind too, for our panels and web pages alike (Qt's password echo and QtWebEngine's <input>
-    // types set them): hidden text, numbers only, several lines
-    QInputMethodQueryEvent query(Qt::ImEnabled | Qt::ImHints);
-    const bool hasBox = qApp->getKeyboardFocus().deliverInputMethodEvent(&query);
-    const int hints = hasBox ? query.value(Qt::ImHints).toInt() : 0;
-    // one of the screen's own panels, when its piece has the app's keyboard focus: the slot holds what its text box said
-    // as it took the keyboard (OffscreenQmlSurface::setKeyboardRaised: passwordField, punctuationMode) and its page's
-    // name. Otherwise a page in this world, which says a password through Keyboard.password, as for the 3D keyboard
+    line.hasBox = true;
+    // the field's hints say its kind, for our panels and web pages alike (Qt's password echo and QtWebEngine's <input>
+    // types set them): hidden text, numbers only, several lines. A password whenever anything says so (the safe side:
+    // no words offered, none kept)
+    const int hints = field->inputMethodQuery(Qt::ImHints).toInt();
+    line.password = (hints & Qt::ImhHiddenText) != 0;
+    line.numbers = (hints & (Qt::ImhDigitsOnly | Qt::ImhFormattedNumbersOnly | Qt::ImhDialableCharactersOnly)) != 0;
+    line.multiLine = (hints & Qt::ImhMultiLine) != 0;
+
+    if (target.entity.isNull()) {
+        // a field of the app's overlay: ours, unless it's in a dialog a world opened (its world mark, as WorldDialogs
+        // puts on a world's dialog): then the world's words
+        for (QQuickItem* item = field; item; item = item->parentItem()) {
+            if (!item->property("world").toString().isEmpty()) {
+                line.worldDialog = true;
+                return line;
+            }
+        }
+        line.panelName = "this panel";
+        return line;
+    }
+
+    // one of the screen's own panels: the slot holds what its text box said as it took the keyboard
+    // (OffscreenQmlSurface::setKeyboardRaised: passwordField, punctuationMode) and what page is in front
     QQuickItem* slot = nullptr;
-    const QUuid focused = qApp->getKeyboardFocusEntity();
     for (Piece piece : { Left, Middle, Right }) {
-        QQuickWindow* window = !_pieces[piece].isNull() && focused == _pieces[piece] ? pageWindow(piece) : nullptr;
+        QQuickWindow* window = !_pieces[piece].isNull() && target.entity == _pieces[piece] ? pageWindow(piece) : nullptr;
         OffscreenQmlSurface* surface = window ? surfaceOf(window) : nullptr;
         if (surface) {
             slot = surface->getRootItem();
         }
     }
-    // a password whenever anything says so (the safe side: no words offered, none kept)
-    bool password = (hints & Qt::ImhHiddenText) != 0;
-    bool numbers = (hints & (Qt::ImhDigitsOnly | Qt::ImhFormattedNumbersOnly | Qt::ImhDialableCharactersOnly)) != 0;
-    const bool multiLine = (hints & Qt::ImhMultiLine) != 0;
-    QString panelName;
-    bool worldDialog = false;
-    bool scriptPage = false;
-    QString scriptName;
-    if (slot) {
-        password = password || slot->property("passwordField").toBool();
-        numbers = numbers || slot->property("punctuationMode").toBool();
-        // Darkride's own name for the page in front of that slot (never a page's own title): the slot's pageName
-        // (editor-ui), else the middle's tab in front; "this panel" if neither says. The tablet's tab holds a script's
-        // page: its script's file name as Darkride writes it (the slot's pageScript), or none
-        // A world's dialog over the middle (the slot's pageWorld, editor-ui: the newest one's world, '' with none) takes
-        // the typing whatever page is under it: said in our own words, never the world's name (a world names itself, and
-        // this line is the app's)
-        const QString pageWorld = slot->property("pageWorld").toString();
-        // and a page a world's script opened in the tablet's tab (pageFromWorld, editor-ui): a page in this world
-        const bool pageFromWorld = slot->property("pageFromWorld").toBool();
-        const QString pageName = slot->property("pageName").toString();
-        const QString pageScript = slot->property("pageScript").toString();
-        const QStringList tabs = slot->property("tabs").toStringList();
-        const bool middle = slot->property("slot").toString() == "middle";
-        worldDialog = !pageWorld.isEmpty();
-        if (worldDialog) {
-            // no panel's name, no script's: ScreenKeys.qml's "Typing your answer to this world" (mary, 11-26)
-        } else if (pageFromWorld) {
-            // no panel's name, no script's either: "Typing in a page in this world"
-        } else if (!pageScript.isEmpty()) {
-            scriptPage = true;
-            scriptName = pageScript;
-        } else if (!pageName.isEmpty()) {
-            panelName = pageName;
-        } else if (slot->property("homeInFront").toBool()) {
-            panelName = "Home";
-        } else if (middle && !tabs.isEmpty()) {
-            panelName = tabs.last();
-        }
-        if (!scriptPage && middle && panelName == TABLET_TAB) {
-            scriptPage = true;
-            panelName.clear();
-        }
-        if (!worldDialog && !pageFromWorld && !scriptPage && panelName.isEmpty()) {
-            panelName = "this panel";
-        }
-    } else {
-        password = password || DependencyManager::get<Keyboard>()->isPassword();
+    if (!slot) {
+        // a page in this world, which says a password through Keyboard.password too, as for the 3D keyboard
+        line.password = line.password || DependencyManager::get<Keyboard>()->isPassword();
+        return line;
     }
+    line.password = line.password || slot->property("passwordField").toBool();
+    line.numbers = line.numbers || slot->property("punctuationMode").toBool();
+    // In order: a world's dialog over the middle (the slot's pageWorld: the newest one's world, '' with none) takes the
+    // typing whatever page is under it, said in our own words, never the world's name (a world names itself, and this
+    // line is the app's); a page a world's script opened in the tablet's tab (pageFromWorld): a page in this world; a
+    // script's page (pageScript: its file name as Darkride writes it); Darkride's own name for the page in front
+    // (pageName), else Home, else the middle's tab in front; "this panel" if none says. The tablet's tab holds a
+    // script's page with no name
+    const QString pageWorld = slot->property("pageWorld").toString();
+    const bool pageFromWorld = slot->property("pageFromWorld").toBool();
+    const QString pageName = slot->property("pageName").toString();
+    const QString pageScript = slot->property("pageScript").toString();
+    const QStringList tabs = slot->property("tabs").toStringList();
+    const bool middle = slot->property("slot").toString() == "middle";
+    if (!pageWorld.isEmpty()) {
+        line.worldDialog = true;   // "Typing your answer to this world"
+        return line;
+    }
+    if (pageFromWorld) {
+        return line;   // "Typing in a page in this world"
+    }
+    if (!pageScript.isEmpty()) {
+        line.scriptPage = true;
+        line.scriptName = pageScript;
+        return line;
+    }
+    if (!pageName.isEmpty()) {
+        line.panelName = pageName;
+    } else if (slot->property("homeInFront").toBool()) {
+        line.panelName = "Home";
+    } else if (middle && !tabs.isEmpty()) {
+        line.panelName = tabs.last();
+    }
+    if (middle && line.panelName == TABLET_TAB) {
+        line.scriptPage = true;
+        line.panelName.clear();
+    } else if (line.panelName.isEmpty()) {
+        line.panelName = "this panel";
+    }
+    return line;
+}
+
+void VrScreen::tellKeys() {
+    QQuickItem* keys = keysRoot();
+    if (!_shown || _pieces[Keys].isNull() || !keys) {
+        return;   // down, or its page not made yet (it's told as its root item comes: makeSurface)
+    }
+    // where the typing goes now, decided where the typing is delivered (KeyboardFocus::typingTarget), and what the line
+    // says about it: both kept, so each key can check the line still names its target (keysTargetCurrent)
+    _keysTarget = qApp->getKeyboardFocus().typingTarget();
+    _keysLine = describeKeys(_keysTarget);
     if (_keysResetPending) {
         _keysResetPending = false;
         QMetaObject::invokeMethod(keys, "reset");
     } else {
-        // told at a raise, a press on a panel or a panel's focus moving: the box, or the caret in it, may have changed,
-        // so the word its suggestions finish starts again (editor-ui's E18 read)
+        // told at a raise, a press on a panel, a panel's focus moving or a target that changed under the line: the box,
+        // or the caret in it, may have changed, so the word its suggestions finish starts again
         QMetaObject::invokeMethod(keys, "clearWord");
     }
-    keys->setProperty("hasBox", hasBox);
-    keys->setProperty("worldDialog", worldDialog);
-    keys->setProperty("panelName", panelName);
-    keys->setProperty("scriptPage", scriptPage);
-    keys->setProperty("scriptName", scriptName);
-    keys->setProperty("password", password);
-    keys->setProperty("numbers", numbers);
-    keys->setProperty("multiLine", multiLine);
+    keys->setProperty("hasBox", _keysLine.hasBox);
+    keys->setProperty("worldDialog", _keysLine.worldDialog);
+    keys->setProperty("panelName", _keysLine.panelName);
+    keys->setProperty("scriptPage", _keysLine.scriptPage);
+    keys->setProperty("scriptName", _keysLine.scriptName);
+    keys->setProperty("password", _keysLine.password);
+    keys->setProperty("numbers", _keysLine.numbers);
+    keys->setProperty("multiLine", _keysLine.multiLine);
+}
+
+bool VrScreen::keysTargetCurrent(const KeyboardFocus::TypingTarget& now) {
+    if (_shown && !_pieces[Keys].isNull() && now == _keysTarget && describeKeys(now) == _keysLine) {
+        return true;
+    }
+    // the typing would go somewhere the line doesn't say (a press elsewhere moved the focus, the idle clock dropped it,
+    // the page went, or the box turned into a password one): the line is told again first, and this key goes nowhere
+    tellKeysLater();
+    return false;
+}
+
+void VrScreen::tellCovered() {
+    // How much of each slot the keyboard hides from the head: lines from the head through points along the keyboard's
+    // top edge, to each slot's face; how far up the slot the highest one lands that's on the slot and behind the
+    // keyboard, in the slot's own layout units from its bottom edge (ScreenSlot.qml's coveredBelow: its page keeps the
+    // box being typed in above that line). 0 with the keyboard down. At a raise, a lower, a drag's end, a re-place and
+    // a slot's page arriving, never a frame
+    const bool keysUp = _shown && !_pieces[Keys].isNull();
+    const Arrangement places = arrangement();
+    const Pose keys = keysUp ? placedPiece(places, Keys) : Pose();
+    static const char* NAMES[] = { "left", "middle", "right" };
+    for (Piece piece : { Left, Middle, Right }) {
+        QQuickWindow* window = _pieces[piece].isNull() ? nullptr : pageWindow(piece);
+        OffscreenQmlSurface* surface = window ? surfaceOf(window) : nullptr;
+        QQuickItem* root = surface ? surface->getRootItem() : nullptr;
+        if (!root) {
+            continue;
+        }
+        float covered = 0.0f;
+        const Pose slot = placedPiece(places, piece);
+        if (keysUp && slot.size.y > 0.0f) {
+            const glm::vec3 normal = slot.rotation * glm::vec3(0.0f, 0.0f, 1.0f);
+            const int SAMPLES = 9;
+            for (int i = 0; i < SAMPLES; ++i) {
+                const float across = keys.size.x * ((float)i / (float)(SAMPLES - 1) - 0.5f);
+                const glm::vec3 point = keys.position + keys.rotation * glm::vec3(across, 0.5f * keys.size.y, 0.0f);
+                const glm::vec3 ray = point - _head;
+                const float facing = glm::dot(ray, normal);
+                if (std::abs(facing) < 1.0e-6f) {
+                    continue;
+                }
+                const float along = glm::dot(slot.position - _head, normal) / facing;
+                if (along <= 1.0f) {
+                    continue;   // the slot isn't behind the keyboard along this line
+                }
+                const glm::vec3 onSlot = glm::inverse(slot.rotation) * (_head + along * ray - slot.position);
+                if (std::abs(onSlot.x) > 0.5f * slot.size.x) {
+                    continue;
+                }
+                covered = std::max(covered, glm::clamp(onSlot.y + 0.5f * slot.size.y, 0.0f, slot.size.y));
+            }
+        }
+        const int slotUnits = DependencyManager::get<Panels>()->screenSlotSize(NAMES[piece]).height();
+        const float units = slot.size.y > 0.0f ? std::round(covered / slot.size.y * (float)slotUnits) : 0.0f;
+        if (root->property("coveredBelow").toReal() != (qreal)units) {
+            root->setProperty("coveredBelow", units);
+        }
+    }
 }

@@ -29,6 +29,7 @@
 #include <QtCore/QSet>
 #include <QtCore/QSharedPointer>
 #include <QtCore/QSize>
+#include <QtCore/QString>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QTimer>
 #include <QtCore/QUuid>
@@ -39,6 +40,7 @@
 #include <controllers/Forward.h>
 #include <controllers/Pose.h>
 
+#include "KeyboardFocus.h"
 #include "VrScreenLayout.h"
 
 class OffscreenQmlSurface;
@@ -79,6 +81,10 @@ public:
     /// screen at its first raise in a show and keeps its place until the screen hides; the visitor's grip moves it alone.
     /// Its surface is made at the first raise (none before) and kept paused while it's down, as the slots' are
     bool showKeys(bool raised);
+    /// For the keyboard panel's text and keys (ScreenKeysHook), before each: whether the line its page shows still names
+    /// where the typing would go now (the target KeyboardFocus::typingTarget() just gave, which the caller then delivers
+    /// to). If not, the page is told again on the next turn and the caller drops this one. Main thread
+    bool keysTargetCurrent(const KeyboardFocus::TypingTarget& now);
 
     // The pieces' QML surfaces, for the app's acquire and release operators (ApplicationStartup.cpp). Making a surface
     // and its first draw block the main thread about 5 + 20-35 ms each, 130-190 ms for a show (results/20261101-1511-joint,
@@ -177,6 +183,25 @@ private:
     // a raise or a press can come from inside a page's own event, under the Web entity renderer's lock. Coalesced
     void tellKeysLater();
     void tellKeys();
+    // what the keyboard's page says about where the typing goes: its line, and whether it offers words
+    struct KeysLine {
+        bool hasBox { false };
+        bool password { false };
+        bool numbers { false };
+        bool multiLine { false };
+        bool worldDialog { false };
+        bool scriptPage { false };
+        QString panelName;
+        QString scriptName;
+        bool operator==(const KeysLine& other) const {
+            return hasBox == other.hasBox && password == other.password && numbers == other.numbers &&
+                multiLine == other.multiLine && worldDialog == other.worldDialog && scriptPage == other.scriptPage &&
+                panelName == other.panelName && scriptName == other.scriptName;
+        }
+    };
+    KeysLine describeKeys(const KeyboardFocus::TypingTarget& target) const;
+    // each slot's coveredBelow: how much of it the keyboard hides from the head (ScreenSlot.qml)
+    void tellCovered();
     void keysDidntLoad();
     QQuickItem* keysRoot() const;
 
@@ -208,6 +233,9 @@ private:
     QTimer _keysLoadTimer;
     bool _keysFailed { false };
     bool _keysResetPending { false };   // a new raise: the page back to its letters, as it comes up
+    // where the typing went when the page was last told, and what its line said about it
+    KeyboardFocus::TypingTarget _keysTarget;
+    KeysLine _keysLine;
     glm::vec3 _keysHead { 0.0f };
     float _keysYaw { 0.0f };
     float _keysPitch { vrscreen::DEFAULT_PITCH_DEGREES };
