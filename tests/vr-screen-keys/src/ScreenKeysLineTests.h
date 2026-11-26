@@ -35,6 +35,14 @@ public:
     Q_INVOKABLE bool showsWorldPage() const { return true; }
 };
 
+// A stand-in with the web view's class name (QtWebEngine isn't linked here): the walk (ScreenKeysLine::inWebView) asks
+// only the class's name.
+class QQuickWebEngineView : public QQuickItem {
+    Q_OBJECT
+public:
+    using QQuickItem::QQuickItem;
+};
+
 /// The keyboard panel's line in a headset: what it says about where the typing goes (interface/src/ui/ScreenKeysLine.h).
 class ScreenKeysLineTests : public QObject {
     Q_OBJECT
@@ -42,6 +50,10 @@ private slots:
     void testTheLineComparesEveryField();
     void testAFieldsHintsSayItsKind();
     void testTheSameFieldTurningIntoAPasswordBoxChangesTheLine();
+    void testABoxAskingForNoWordsGetsNone();
+    void testAWebViewsBoxIsOfferedWords();
+    void testASuggestionReplacesOnlyWhatTheBoxShows();
+    void testASuggestionInARealTextBox();
     void testAnOverlayFieldIsNeverOurs();
     void testAWorldsMarkIsAStringThatIsntEmpty();
     void testAWindowShowingAWorldsPage();
@@ -58,6 +70,8 @@ private slots:
     void testTheLineChangesWhenWhatIsInFrontChanges();
     void testVrScreenUsesTheseDecisions();
     void testTheSlotAndTheKeyboardHaveTheProperties();
+    void testTheHookAsksTheBoxBeforeItReplaces();
+    void testTheWordsLoadInTheBackground();
 };
 
 #endif // hifi_ScreenKeysLineTests_h

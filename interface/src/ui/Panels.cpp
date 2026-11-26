@@ -732,6 +732,7 @@ void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
         if (!host->findChild<ScreenKeysHook*>(QString(), Qt::FindDirectChildrenOnly)) {
             auto hook = new ScreenKeysHook(host);
             connect(host, SIGNAL(commitText(QString)), hook, SLOT(commitText(QString)));
+            connect(host, SIGNAL(replaceWord(QString,int)), hook, SLOT(replaceWord(QString,int)));
             connect(host, SIGNAL(keyPressed(int,int)), hook, SLOT(keyPressed(int,int)));
             connect(host, SIGNAL(hideWanted()), hook, SLOT(hideWanted()));
         }

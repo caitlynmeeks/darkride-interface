@@ -25,6 +25,7 @@
 #include "Keyboard.h"
 #include "Panels.h"
 #include "QmlDock.h"
+#include "ScreenKeysLine.h"
 #include "VrScreen.h"
 
 namespace {
@@ -42,18 +43,6 @@ namespace {
             return KeyboardFocus::TypingTarget();
         }
         return target;
-    }
-
-    // whether an item is a web view or part of one. The item with the focus in a web page is the view itself or an
-    // item the view made inside itself (which one is Qt's business and differs by version), so the item and everything
-    // above it are asked
-    bool inWebView(const QQuickItem* item) {
-        for (; item; item = item->parentItem()) {
-            if (item->inherits("QQuickWebEngineView")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     bool keyAllowed(int key, Qt::KeyboardModifiers modifiers) {
@@ -95,7 +84,8 @@ void ScreenSlotHook::lowerAll() {
             if (focused && focused != item && item->isAncestorOf(focused)) {
                 QInputMethodQueryEvent query(Qt::ImEnabled);
                 QCoreApplication::sendEvent(focused, &query);
-                if (query.value(Qt::ImEnabled).toBool() && !inWebView(focused) && !QmlDock::holdsWebView(focused)) {
+                if (query.value(Qt::ImEnabled).toBool() && !ScreenKeysLine::inWebView(focused) &&
+                    !QmlDock::holdsWebView(focused)) {
                     focused->setFocus(false);
                 }
             }
@@ -128,6 +118,42 @@ void ScreenKeysHook::commitText(const QString& text) {
         commit.setCommitString(text);
         if (!target.field || !qApp->getKeyboardFocus().deliverTo(target, &commit)) {
             qCDebug(interfaceapp) << "Screen keys: text with no text box the keyboard names, dropped";   // never the text
+        }
+    }, Qt::QueuedConnection);
+}
+
+void ScreenKeysHook::replaceWord(const QString& text, int typed) {
+    if (text.isEmpty() || text.size() > TEXT_LIMIT || typed < 1 || typed >= text.size()) {
+        return;
+    }
+    // one turn later, as text is (commitText): the box is asked about its text and caret in the same call that
+    // commits, so nothing can move between the check and the commit. A password box is never asked for its text (its
+    // hints first). What a box says stays here: never logged or kept
+    QMetaObject::invokeMethod(this, [text, typed] {
+        const KeyboardFocus::TypingTarget target = checkedTarget();
+        auto& focus = qApp->getKeyboardFocus();
+        QInputMethodQueryEvent kind(Qt::ImHints);
+        if (!target.field || !focus.deliverTo(target, &kind)) {
+            qCDebug(interfaceapp) << "Screen keys: a suggestion with no text box the keyboard names, dropped";
+            return;
+        }
+        const int hints = kind.value(Qt::ImHints).toInt();
+        if (ScreenKeysLine::forField(hints).password) {
+            qCDebug(interfaceapp) << "Screen keys: a suggestion for a password box, dropped";
+            return;
+        }
+        QInputMethodQueryEvent query(Qt::ImSurroundingText | Qt::ImCursorPosition | Qt::ImAnchorPosition);
+        if (!focus.deliverTo(target, &query)) {
+            return;
+        }
+        const QVariant anchor = query.value(Qt::ImAnchorPosition);
+        const QVariant cursor = query.value(Qt::ImCursorPosition);
+        const ScreenKeysLine::Commit commit = ScreenKeysLine::commitFor(query.value(Qt::ImSurroundingText).toString(),
+            cursor.isValid() ? cursor.toInt() : -1, anchor.isValid() ? anchor.toInt() : -1, text, typed, hints);
+        QInputMethodEvent event;
+        event.setCommitString(commit.text, commit.replaceFrom, commit.replaceLength);
+        if (commit.text.isEmpty() || !focus.deliverTo(target, &event)) {
+            qCDebug(interfaceapp) << "Screen keys: a suggestion the text box didn't take, dropped";   // never the text
         }
     }, Qt::QueuedConnection);
 }

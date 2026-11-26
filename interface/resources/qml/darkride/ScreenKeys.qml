@@ -6,7 +6,8 @@
 //  Every key shows at once and takes the lasers' presses as any panel does; the grip on it moves it on its own. What
 //  it types goes through the app's hook on this item (ui/ScreenHooks: ScreenKeysHook, which Panels puts here only in
 //  the screen's own window): text whole, as an input method commits it, and the few keys that aren't text. Nothing
-//  here is callable by a script, and no typed word is kept anywhere but in `word` below, until the next space.
+//  here is callable by a script, and no typed word is kept anywhere but in `word` below, until the next space. The
+//  suggestion words (ScreenKeyWords.js and its list) load in the background after the page is first shown.
 //
 //  Copyright 2026 Darkride.
 //
@@ -17,7 +18,6 @@
 import QtQuick 2.15
 import QtQuick.Window 2.15
 import "panel"
-import "ScreenKeyWords.js" as Words
 
 Rectangle {
     id: root
@@ -31,7 +31,7 @@ Rectangle {
     // whether a text box has it at all; Darkride's own panel's name when it's ours; a script's page in one of our panels
     // (with the script's file name as Darkride writes it, or ""); a world's dialog over the middle panel (its name never
     // said: the world chooses it); otherwise a page in this world. And the box's kind: a password, a number box, a box of
-    // several lines
+    // several lines, a box asking for no suggested words (ScreenKeysLine::asksNoWords)
     property bool hasBox: true
     property bool worldDialog: false
     property string panelName: ""
@@ -40,8 +40,12 @@ Rectangle {
     property bool password: false
     property bool numbers: false
     property bool multiLine: false
+    property bool noWords: false
 
     signal commitText(string text)
+    // a suggestion that changes the case of the typed letters ("tue" gives "Tuesday "): the app replaces those letters
+    // only if the box shows them right before its caret, else it types the rest (ScreenKeysHook::replaceWord)
+    signal replaceWord(string text, int typed)
     signal keyPressed(int key, int modifiers)
     signal hideWanted()
 
@@ -78,9 +82,10 @@ Rectangle {
         (password ? "Typing a password in a page in this world" : "Typing in a page in this world")
 
     // the word being typed, as this keyboard typed it (a press in the box elsewhere isn't seen: a space, Enter or a
-    // stop starts a new word), and the words it may become. None for a password: nothing it types is kept
+    // stop starts a new word), and the words it may become. None for a password (nothing it types is kept), none for
+    // a box asking for none, and none until the words are loaded (no spinner: the strip is just empty)
     property string word: ""
-    readonly property var suggestions: password || !hasBox ? [] : Words.suggest(word)
+    readonly property var suggestions: password || noWords || !hasBox || !words.ready ? [] : words.item.suggest(word)
 
     // Quick Phrases (mary's draft 2, team/mary/brand/vr-next/QUICK-PHRASES.md, until Caity's own list): one line each,
     // by group, typed whole on a press
@@ -107,14 +112,20 @@ Rectangle {
         word = "";
     }
 
-    // a suggestion taken: the rest of the word and a space are typed. Every suggestion begins with what was typed, as
-    // typed (Words.suggest), so nothing is deleted: if the box changed unseen, the visitor gets a few letters too many,
-    // never their own text gone
+    // a suggestion taken: the rest of the word and a space are typed. Every suggestion begins with what was typed, in
+    // some case (ScreenKeyWords.suggest): as typed, only the rest is typed; in another case ("tue" gives "Tuesday"),
+    // the app is asked to replace the typed letters, which it does only when the box shows them right before its caret
+    // (else it types the rest). Either way, if the box changed unseen, the visitor gets a few letters too many, never
+    // their own text gone
     function take(suggestion) {
-        if (suggestion.indexOf(word) !== 0) {
+        if (suggestion.toLowerCase().indexOf(word.toLowerCase()) !== 0) {
             return;
         }
-        type(suggestion.substring(word.length) + " ");
+        if (suggestion.indexOf(word) === 0) {
+            type(suggestion.substring(word.length) + " ");
+        } else {
+            root.replaceWord(suggestion + " ", word.length);
+        }
         word = "";
         if (shifted && !capsLock) {
             shifted = false;
@@ -218,7 +229,9 @@ Rectangle {
             Text {
                 id: whereText
                 anchors { left: parent.left; leftMargin: 8 * root.k; verticalCenter: parent.verticalCenter }
-                width: root.password ? parent.width - 16 * root.k : Math.min(implicitWidth, parent.width * 0.38)
+                // the whole strip when it has no words to share it with (Quick Phrases' groups still need their part)
+                width: root.password || (root.noWords && !root.phrases) ? parent.width - 16 * root.k :
+                    Math.min(implicitWidth, parent.width * 0.38)
                 text: root.whereLine
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
@@ -228,7 +241,7 @@ Rectangle {
 
             Row {
                 id: strip
-                visible: !root.password && !root.phrases
+                visible: !root.password && !root.noWords && !root.phrases
                 anchors { left: whereText.right; leftMargin: 8 * root.k; right: parent.right; top: parent.top; bottom: parent.bottom }
                 readonly property var shown: root.suggestions.length === 3
                     ? [root.suggestions[1], root.suggestions[0], root.suggestions[2]] : root.suggestions
@@ -419,17 +432,36 @@ Rectangle {
         }
     }
 
+    // The suggestion words (ScreenKeyWords.js and words/WordList.js, about 400 KB of script): loaded in the background,
+    // a moment after this page is made and first shown at the keyboard's first raise, never in the raise's own turn
+    // (performance 11-26), so the keys come up at once; until they're in, the strip is empty. Loaded once: the page
+    // stays made while the keyboard goes up and down
+    Loader {
+        id: words
+        readonly property bool ready: status === Loader.Ready && item !== null
+        asynchronous: true
+        active: false
+        source: "ScreenKeyWordsItem.qml"
+    }
+    Timer {
+        id: wordsLater
+        interval: 250
+        onTriggered: words.active = true
+    }
+
     // as a screen slot does: in its window, it tells Panels, which puts the app's hook for its keys on it only in the
     // screen's own window. It's never made ahead, so it always tells
     readonly property bool inWindow: root.Window.window !== null
     onInWindowChanged: {
         if (inWindow) {
             Panels.screenSlotReady("keys", root);
+            wordsLater.start();
         }
     }
     Component.onCompleted: {
         if (inWindow) {
             Panels.screenSlotReady("keys", root);
+            wordsLater.start();
         }
     }
 

@@ -1706,7 +1706,10 @@ VrScreen::KeysLine VrScreen::describeKeys(const KeyboardFocus::TypingTarget& tar
     if (!field) {
         return KeysLine();   // "Choose a box to type in"
     }
-    KeysLine line = ScreenKeysLine::forField(field->inputMethodQuery(Qt::ImHints).toInt());
+    // a web view says "no predictions" of every box it has (ScreenKeysLine::asksNoWords): its items are walked only when
+    // the hints say it
+    const int hints = field->inputMethodQuery(Qt::ImHints).toInt();
+    KeysLine line = ScreenKeysLine::forField(hints, (hints & Qt::ImhNoPredictiveText) && ScreenKeysLine::inWebView(field));
     if (target.entity.isNull()) {
         ScreenKeysLine::describeOverlay(line, field);   // a box of the app's overlay: never said as ours
         return line;
@@ -1753,6 +1756,7 @@ void VrScreen::tellKeys() {
     keys->setProperty("password", _keysLine.password);
     keys->setProperty("numbers", _keysLine.numbers);
     keys->setProperty("multiLine", _keysLine.multiLine);
+    keys->setProperty("noWords", _keysLine.noWords);
 }
 
 bool VrScreen::keysTargetCurrent(const KeyboardFocus::TypingTarget& now) {
