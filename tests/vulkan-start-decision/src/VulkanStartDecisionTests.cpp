@@ -1186,8 +1186,15 @@ void VulkanStartDecisionTests::testTheCallersClearTheMarkOnlyWhereTheRulesSay() 
     const int markEmptied = pair.indexOf("graphics::clearStartMark(false);");
     const int unticked = pair.indexOf("graphics::untickVulkanSettingAndSave();");
     QVERIFY(markEmptied > 0 && unticked > markEmptied);
-    // an untick only by a plan's or a decision's word, or the loss's own (unchanged)
-    QCOMPARE(choice.count("graphics::untickVulkanSettingAndSave();"), 6);
+    // an untick only by a plan's or a decision's word, or the loss's own (unchanged). Seven in the text, six in any
+    // one build: the loss's own is written twice in viewLostOnMain, Windows' form (skipped by the one loss that
+    // keeps the setting: testTheLossReportsCallers) and every other platform's under the #else
+    QCOMPARE(choice.count("graphics::untickVulkanSettingAndSave();"), 7);
+    const QByteArray lostView = bodyOf(choice, "void viewLostOnMain(const gpu::ViewLoss& loss) {");
+    QCOMPARE(lostView.count("graphics::untickVulkanSettingAndSave();"), 2);
+    QVERIFY(lostView.contains("#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)\n"
+                              "    if (!thisLossKeepsTheTick) {\n        graphics::untickVulkanSettingAndSave();\n    }\n"
+                              "#else\n    graphics::untickVulkanSettingAndSave();\n#endif\n"));
 }
 
 // The tick's key and the mark's key: each named in ONE file of the app, and every settings handle on them a local
@@ -1389,7 +1396,9 @@ void VulkanStartDecisionTests::testTheLossReportsCallers() {
     QVERIFY(askAgain > 0 && closing > askAgain && under > closing);
     QVERIFY(under < after.indexOf("VehicleSimulation::localDriverLetGo();"));
     QVERIFY(under < after.indexOf("closeAtOnce("));
-    QVERIFY(under < after.indexOf("installEventFilter("));
+    // (the input cut's filter is installed through graphics/LossInputCut.h: the call here is losscut::install)
+    QVERIFY(after.indexOf("losscut::install(qApp)") > 0 && under < after.indexOf("losscut::install(qApp)"));
+    QCOMPARE(after.count("installEventFilter("), 0);
     QCOMPARE(choice.count("lossReports.noteTheEndIsUnderWay();"), 1);
     // one report is taken before the call is queued, and the wait is asked for after it: in ONE function, which
     // both kinds of loss go through
@@ -1463,7 +1472,7 @@ void VulkanStartDecisionTests::testTheLossReportsCallers() {
     QCOMPARE(after.count("if (thisLossKeepsTheTick) {"), 2);
     const int keeps = after.indexOf("if (thisLossKeepsTheTick) {");
     const int noDialog = after.indexOf("if (!dialogHasReceiver) {\n        closeAtOnce(whyNoDialog);\n        return;\n    }");
-    const int cut = after.indexOf("installEventFilter(");
+    const int cut = after.indexOf("losscut::install(qApp)");
     QVERIFY(keeps > under && noDialog > keeps && cut > noDialog);
     const QByteArray chosen = after.mid(keeps, noDialog - keeps);
     QVERIFY(chosen.contains("dialogHasReceiver = notices->panelStoppedRespondingHasReceiver();"));
