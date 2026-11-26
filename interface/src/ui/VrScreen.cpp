@@ -15,9 +15,15 @@
 #include <memory>
 
 #include <QtCore/QThread>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QStyleHints>
+#include <QtGui/QWheelEvent>
 #include <QtQml/QQmlContext>
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QtGui/QPointingDevice>
+#endif
 
 #include <AbstractViewStateInterface.h>
 
@@ -233,6 +239,8 @@ void VrScreen::showPieces(bool dialogOnly) {
         connect(entities.data(), &EntityScriptingInterface::deletingEntity, this, &VrScreen::entityDeleted),
         connect(entities.data(), &EntityScriptingInterface::mousePressOnEntity, this, &VrScreen::mousePressed),
         connect(entities.data(), &EntityScriptingInterface::mouseReleaseOnEntity, this, &VrScreen::mouseReleased),
+        // a press's moves, for a scroll by a drag (one comparison unless a press on a page is held)
+        connect(entities.data(), &EntityScriptingInterface::mouseMoveOnEntity, this, &VrScreen::mouseMoved),
         // the bar's capsule brightens while a laser is on it (ScreenGrabBar.qml)
         connect(entities.data(), &EntityScriptingInterface::hoverEnterEntity, this, [this](const EntityItemID& id) { barHovered(id, true); }),
         connect(entities.data(), &EntityScriptingInterface::hoverLeaveEntity, this, [this](const EntityItemID& id) { barHovered(id, false); }),
@@ -243,6 +251,14 @@ void VrScreen::showPieces(bool dialogOnly) {
         auto mapper = DependencyManager::get<UserInputMapper>();
         _gripInputs[0] = (int)mapper->findDeviceInput("Standard.LeftGrip").getID();
         _gripInputs[1] = (int)mapper->findDeviceInput("Standard.RightGrip").getID();
+    }
+    // A trigger's pull tips the hand, and its laser moved past Qt's drag distance (10 pixels) before the release, so a list
+    // or a page took the press as the start of a drag and the row or button under it took no click (Caity, 11-25: the
+    // menu's rows, Settings' graphics choices). While the screen is up a press must move further to be a drag. It's the
+    // whole app's while the screen is up (the desktop docks' pages too), and put back at the hide
+    if (_savedDragDistance < 0) {
+        _savedDragDistance = QGuiApplication::styleHints()->startDragDistance();
+        QGuiApplication::styleHints()->setStartDragDistance(SCREEN_DRAG_DISTANCE);
     }
     // a grip already squeezed before the show (or let go while hidden) is no new squeeze
     _gripHeld[0] = _gripHeld[1] = false;
@@ -313,6 +329,11 @@ void VrScreen::hide() {
         return;
     }
     endDrag();
+    endPress();
+    if (_savedDragDistance >= 0) {
+        QGuiApplication::styleHints()->setStartDragDistance(_savedDragDistance);
+        _savedDragDistance = -1;
+    }
     _shown = false;
     _dialogOnly = false;
     for (const QMetaObject::Connection& connection : _entityConnections) {
@@ -485,6 +506,21 @@ QSharedPointer<OffscreenQmlSurface> VrScreen::makeSurface(const QString& url, bo
         surface->load(url);
     }
     _surfaceUrls.insert(surface.data(), url);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // who holds a press on this page (a scroll by a drag never takes one its holder keeps): its own mouse device says,
+    // only when a grab changes (a press, a release, a list or a slider taking it over)
+    const QPointingDevice* device = surface->mouseDevice();
+    connect(device, &QPointingDevice::grabChanged, this,
+            [this, device](QObject* grabber, QPointingDevice::GrabTransition transition, const QPointerEvent*, const QEventPoint&) {
+        if (transition == QPointingDevice::GrabExclusive) {
+            _pressHolders.insert(device, grabber);
+        } else if ((transition == QPointingDevice::UngrabExclusive || transition == QPointingDevice::CancelGrabExclusive) &&
+                   _pressHolders.value(device) == grabber) {
+            _pressHolders.remove(device);
+        }
+    });
+    connect(device, &QObject::destroyed, this, [this, device] { _pressHolders.remove(device); });
+#endif
     return surface;
 }
 
@@ -742,6 +778,9 @@ void VrScreen::movePieces() {
     const glm::quat sensorToWorldRotation = glmExtractRotation(sensorToWorld);
     const Arrangement places = arrangement();
     auto entities = DependencyManager::get<EntityScriptingInterface>();
+    _sentYaw = _yaw;
+    _sentPitch = _pitch;
+    _sentDistance = _distance;
     for (int piece = 0; piece < PIECE_COUNT; ++piece) {
         if (_pieces[piece].isNull()) {
             continue;
@@ -845,15 +884,137 @@ void VrScreen::barHovered(const EntityItemID& id, bool hovered) {
 }
 
 void VrScreen::mousePressed(const EntityItemID& id, const PointerEvent& event) {
-    if (_shown && !_dragging && id == EntityItemID(_pieces[Bar]) && event.getButton() == PointerEvent::PrimaryButton) {
+    if (!_shown || event.getButton() != PointerEvent::PrimaryButton) {
+        return;
+    }
+    if (!_dragging && id == EntityItemID(_pieces[Bar])) {
         beginDrag();
+        return;
+    }
+    // a press on a page, one at a time (the other hand's press while one is held is the page's alone). The page has had
+    // it already (its own handler is connected first), so its holder, if any, is known
+    if (_pressPiece >= 0) {
+        return;
+    }
+    for (Piece piece : { Left, Middle, Right }) {
+        if (_pieces[piece].isNull() || id != EntityItemID(_pieces[piece])) {
+            continue;
+        }
+        auto renderer = qApp->getEntities();
+        auto web = renderer ? std::dynamic_pointer_cast<render::entities::WebEntityRenderer>(renderer->renderableForEntityId(id))
+                            : nullptr;
+        QQuickWindow* window = web ? qobject_cast<QQuickWindow*>(web->getEventHandler()) : nullptr;
+        if (!window) {
+            return;
+        }
+        _pressPiece = piece;
+        _pressPointer = event.getID();
+        _pressWindow = window;
+        // the page's own pixels, as its Web entity sends the laser's spot to it
+        _pressPixelsPerMetre = METRES_TO_INCHES * (float)(uint16_t)pieceSpec(piece, arrangement()).dpi;
+        _pressStart = QPointF(event.getPos2D().x * _pressPixelsPerMetre, event.getPos2D().y * _pressPixelsPerMetre);
+        _pressLastY = (float)_pressStart.y();
+        _pressScrolling = false;
+        _pressTheirs = false;
+        return;
     }
 }
 
+void VrScreen::mouseMoved(const EntityItemID& id, const PointerEvent& event) {
+    if (_pressPiece < 0 || _pressTheirs || event.getID() != _pressPointer || id != EntityItemID(_pieces[_pressPiece]) ||
+        !(event.getButtons() & PointerEvent::PrimaryButton)) {
+        return;
+    }
+    QQuickWindow* window = qobject_cast<QQuickWindow*>(_pressWindow.data());
+    if (!window) {
+        endPress();
+        return;
+    }
+    const QPointF at(event.getPos2D().x * _pressPixelsPerMetre, event.getPos2D().y * _pressPixelsPerMetre);
+    if (!_pressScrolling) {
+        // never a press its holder keeps (a slider being dragged, text being selected, a list already flicking by
+        // itself): it stays theirs until the release, whatever the laser does
+        QQuickItem* holder = qobject_cast<QQuickItem*>(pressHolder(window));
+        if (holder && holder->keepMouseGrab()) {
+            _pressTheirs = true;
+            return;
+        }
+        const QPointF moved = at - _pressStart;
+        if (!isScrollDrag((float)moved.x(), (float)moved.y())) {
+            return;
+        }
+        // a scroll: whatever the press began on lets it go (cancelled, not clicked), and the page scrolls from here
+        if (holder) {
+            holder->ungrabMouse();
+        }
+        _pressScrolling = true;
+        _pressLastY = (float)_pressStart.y();
+        sendScroll(window, at, 0, Qt::ScrollBegin);
+    }
+    // the page follows the laser: down the panel, the page comes down with it
+    const int pixels = (int)std::round((float)at.y() - _pressLastY);
+    if (pixels != 0) {
+        _pressLastY += (float)pixels;
+        sendScroll(window, at, pixels, Qt::ScrollUpdate);
+    }
+    _pressAt = at;
+}
+
 void VrScreen::mouseReleased(const EntityItemID& id, const PointerEvent& event) {
-    if (_dragging && !_dragByGrip && id == EntityItemID(_pieces[Bar]) && event.getButton() == PointerEvent::PrimaryButton) {
+    if (event.getButton() != PointerEvent::PrimaryButton) {
+        return;
+    }
+    if (_pressPiece >= 0 && event.getID() == _pressPointer) {
+        endPress();
+    }
+    if (_dragging && !_dragByGrip && id == EntityItemID(_pieces[Bar])) {
         endDrag();
     }
+}
+
+void VrScreen::endPress() {
+    QQuickWindow* window = qobject_cast<QQuickWindow*>(_pressWindow.data());
+    if (_pressScrolling && window) {
+        sendScroll(window, _pressAt, 0, Qt::ScrollEnd);
+    }
+    _pressPiece = -1;
+    _pressWindow = nullptr;
+    _pressScrolling = false;
+    _pressTheirs = false;
+}
+
+void VrScreen::sendScroll(QQuickWindow* window, const QPointF& at, int pixels, Qt::ScrollPhase phase) {
+    const QPoint delta(0, pixels);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // as the page's own mouse, never the real one (whose last position it would move)
+    OffscreenQmlSurface* surface = surfaceOf(window);
+    if (!surface) {
+        return;
+    }
+    QWheelEvent wheel(at, at, delta, delta, Qt::NoButton, Qt::NoModifier, phase, false, Qt::MouseEventNotSynthesized,
+                      surface->mouseDevice());
+#else
+    QWheelEvent wheel(at, at, delta, delta, Qt::NoButton, Qt::NoModifier, phase, false);
+#endif
+    QCoreApplication::sendEvent(window, &wheel);
+}
+
+OffscreenQmlSurface* VrScreen::surfaceOf(QQuickWindow* window) const {
+    for (auto it = _surfaceUrls.cbegin(); it != _surfaceUrls.cend(); ++it) {
+        if (it.key()->getWindow() == window) {
+            return it.key();
+        }
+    }
+    return nullptr;
+}
+
+QObject* VrScreen::pressHolder(QQuickWindow* window) const {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    OffscreenQmlSurface* surface = surfaceOf(window);
+    return surface ? _pressHolders.value(surface->mouseDevice()).data() : nullptr;
+#else
+    return window->mouseGrabberItem();
+#endif
 }
 
 void VrScreen::gripChanged(int input, float value) {
@@ -885,6 +1046,11 @@ void VrScreen::gripChanged(int input, float value) {
 }
 
 int VrScreen::pointedPiece(bool rightHand) const {
+    glm::vec2 spot;
+    return pointedSpot(rightHand, spot);
+}
+
+int VrScreen::pointedSpot(bool rightHand, glm::vec2& spot) const {
     auto avatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
     const controller::Pose hand = avatar->getControllerPoseInSensorFrame(
         rightHand ? controller::Action::RIGHT_HAND : controller::Action::LEFT_HAND);
@@ -894,12 +1060,18 @@ int VrScreen::pointedPiece(bool rightHand) const {
     // a hand's laser runs along its pose's up axis
     const glm::vec3 direction = hand.getRotation() * Vectors::UP;
     const Arrangement places = arrangement();
+    std::array<Pose, PIECE_COUNT> poses;
+    std::array<bool, PIECE_COUNT> there;
     for (int piece = 0; piece < PIECE_COUNT; ++piece) {
-        if (!_pieces[piece].isNull() && rayHits(placedPiece(places, (Piece)piece), hand.getTranslation(), direction, POINT_MARGIN)) {
-            return piece;
-        }
+        there[piece] = !_pieces[piece].isNull();
+        poses[piece] = placedPiece(places, (Piece)piece);
     }
-    return -1;
+    vrscreen::RayHit hit;   // (the physics library has a RayHit of its own)
+    const int piece = pointedAmong(poses.data(), there.data(), PIECE_COUNT, hand.getTranslation(), direction, POINT_MARGIN, hit);
+    if (piece >= 0) {
+        spot = hit.spot;
+    }
+    return piece;
 }
 
 bool VrScreen::nearGrabbable(bool rightHand) const {
@@ -986,6 +1158,10 @@ void VrScreen::startDrag(bool rightHand, bool byGrip) {
     _dragWantedYaw = _yaw;
     _dragWantedPitch = _pitch;
     _dragWantedDistance = _distance;
+    // the pieces are where the screen is (shown, or last moved, there)
+    _sentYaw = _yaw;
+    _sentPitch = _pitch;
+    _sentDistance = _distance;
     _dragging = true;
     _dragClock.start();
     _dragTimer.start();
@@ -1013,7 +1189,11 @@ void VrScreen::dragTick() {
     _yaw += ease * yawDifference(_dragWantedYaw, _yaw);
     _pitch += ease * (_dragWantedPitch - _pitch);
     _distance += ease * (_dragWantedDistance - _distance);
-    movePieces();
+    // a still hand: nothing to send (each send is an entity edit per piece on the main thread, about 90 a second while
+    // held; the pieces ride the play space as they are, parented to it). Let go, endDrag sends the last place
+    if (movedSinceSent(_yaw, _pitch, _distance, _sentYaw, _sentPitch, _sentDistance)) {
+        movePieces();
+    }
 }
 
 void VrScreen::endDrag() {

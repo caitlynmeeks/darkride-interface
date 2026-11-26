@@ -32,6 +32,14 @@ private slots:
     void testTopsLineUp_data() { sidePanelRows(); }
     void testTopsLineUp();
     void testFoldedRightMovesNothing();
+    void testStillHandSendsNothing_data();
+    void testStillHandSendsNothing();
+    void testLaserFindsEachPiece();
+    void testLaserOnTheBarIsTheBar();
+    void testNearerPieceWins();
+    void testMarginOnlyAndMisses();
+    void testWhenADragScrolls_data();
+    void testWhenADragScrolls();
 
 private:
     // the screens the rows are run on: side panels narrow and wide, at the first, middle and both far distances

@@ -172,11 +172,19 @@ inline float pushedDistance(float startDistance, float push) {
     return glm::clamp(startDistance + DEPTH_GAIN * push, MIN_DISTANCE, MAX_DISTANCE);
 }
 
-// A ray (a hand's laser) on a flat piece, with a margin all round (metres): where the laser meets it, or past it
-inline bool rayHits(const Pose& piece, const glm::vec3& origin, const glm::vec3& direction, float margin = 0.0f) {
+// Where a ray (a hand's laser) meets a flat piece: how far along the ray (in the ray direction's lengths), and the spot,
+// -0.5 to 0.5 across (left to right, seen from its front) and up (bottom to top), past that in the margin
+struct RayHit {
+    float along { 0.0f };
+    glm::vec2 spot { 0.0f };
+    bool inside { false };   // on the piece itself, not only in its margin
+};
+
+// the ray on a flat piece, with a margin all round (metres): where the laser meets it, or past it
+inline bool rayHit(const Pose& piece, const glm::vec3& origin, const glm::vec3& direction, float margin, RayHit& hit) {
     const glm::vec3 normal = piece.rotation * glm::vec3(0.0f, 0.0f, 1.0f);
     const float facing = glm::dot(direction, normal);
-    if (std::fabs(facing) < 1.0e-4f) {
+    if (std::fabs(facing) < 1.0e-4f || piece.size.x <= 0.0f || piece.size.y <= 0.0f) {
         return false;
     }
     const float along = glm::dot(piece.position - origin, normal) / facing;
@@ -184,7 +192,40 @@ inline bool rayHits(const Pose& piece, const glm::vec3& origin, const glm::vec3&
         return false;
     }
     const glm::vec3 local = glm::inverse(piece.rotation) * (origin + direction * along - piece.position);
-    return std::fabs(local.x) <= piece.size.x * 0.5f + margin && std::fabs(local.y) <= piece.size.y * 0.5f + margin;
+    const glm::vec2 half = piece.size * 0.5f;
+    if (std::fabs(local.x) > half.x + margin || std::fabs(local.y) > half.y + margin) {
+        return false;
+    }
+    hit.along = along;
+    hit.spot = glm::vec2(local.x / piece.size.x, local.y / piece.size.y);
+    hit.inside = std::fabs(local.x) <= half.x && std::fabs(local.y) <= half.y;
+    return true;
+}
+
+inline bool rayHits(const Pose& piece, const glm::vec3& origin, const glm::vec3& direction, float margin = 0.0f) {
+    RayHit hit;
+    return rayHit(piece, origin, direction, margin, hit);
+}
+
+// The piece a laser points at, of count pieces (one not there is skipped): a piece it meets on itself before one it
+// meets only in the margin (a laser on the bar's top is on the bar, not in the middle panel's margin above it, as the
+// laser's own pick sees it), then the nearest along the ray (a piece in front of another). -1 when it meets none
+inline int pointedAmong(const Pose* pieces, const bool* there, int count, const glm::vec3& origin, const glm::vec3& direction,
+                        float margin, RayHit& pointed) {
+    int found = -1;
+    for (int piece = 0; piece < count; ++piece) {
+        RayHit hit;
+        if (!there[piece] || !rayHit(pieces[piece], origin, direction, margin, hit)) {
+            continue;
+        }
+        const bool better = found < 0 || (hit.inside && !pointed.inside) ||
+            (hit.inside == pointed.inside && hit.along < pointed.along);
+        if (better) {
+            found = piece;
+            pointed = hit;
+        }
+    }
+    return found;
 }
 
 // the shortest way between two yaws, degrees
@@ -200,6 +241,28 @@ inline float yawDifference(float to, float from) {
 
 inline bool isParked(float pitchDegrees) {
     return pitchDegrees >= PARKED_PITCH_DEGREES;
+}
+
+// A held screen is sent again only once it is this far from where it was last sent (degrees around the head, metres in
+// or out), so a hand held still costs no entity edits, and a moving one never shows a step: 0.02 degrees is half a
+// pixel at a headset's 25 a degree, and 0.5 mm nearer changes a panel's size by under a quarter of a pixel
+const float RESEND_DEGREES = 0.02f;
+const float RESEND_METRES = 0.0005f;
+
+// A press on the screen's pages that moves this far, in the page's pixels, is a drag and no longer a press: one number for
+// Qt's own drag distance while the screen is up (it's 10; a trigger's pull tips the laser further) and for a scroll by a
+// drag (V6, V7)
+const int SCREEN_DRAG_DISTANCE = 40;
+
+// A press's move (page pixels, from where it began) that becomes a scroll: past the drag distance up or down, and mostly
+// up or down, so a slider's sideways drag that wobbles is never one
+inline bool isScrollDrag(float dx, float dy, float dragDistance = (float)SCREEN_DRAG_DISTANCE) {
+    return std::fabs(dy) > dragDistance && std::fabs(dy) >= 2.0f * std::fabs(dx);
+}
+
+inline bool movedSinceSent(float yaw, float pitch, float distance, float sentYaw, float sentPitch, float sentDistance) {
+    return std::fabs(yawDifference(yaw, sentYaw)) >= RESEND_DEGREES || std::fabs(pitch - sentPitch) >= RESEND_DEGREES ||
+        std::fabs(distance - sentDistance) >= RESEND_METRES;
 }
 
 // Web entity sizes: the surface's pixels are a Web entity's metres x METRES_TO_INCHES x its whole-number dpi. The dpi is

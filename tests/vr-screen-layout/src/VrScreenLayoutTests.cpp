@@ -55,6 +55,22 @@ float flatDistance(const glm::vec3& a, const glm::vec3& b) {
     return glm::length(glm::vec2(a.x - b.x, a.z - b.z));
 }
 
+// the screen's pieces in VrScreen's order (Left, Middle, Right, Bar), all there, and what a laser from the head through a
+// point on one of them points at
+enum { LEFT = 0, MIDDLE, RIGHT, BAR, COUNT };
+const float POINT_MARGIN = 0.02f;   // VrScreen.cpp's
+
+int pointedFromHead(const Arrangement& arrangement, const glm::vec3& through, RayHit& hit, bool rightThere = true) {
+    const Pose pieces[COUNT] = { arrangement.left, arrangement.middle, arrangement.right, arrangement.bar };
+    const bool there[COUNT] = { true, true, rightThere, true };
+    return pointedAmong(pieces, there, COUNT, glm::vec3(0.0f), glm::normalize(through), POINT_MARGIN, hit);
+}
+
+// a point on a piece: across and up from its middle, in its own widths and heights
+glm::vec3 onPiece(const Pose& pose, float across, float up) {
+    return pose.position + pose.rotation * glm::vec3(across * pose.size.x, up * pose.size.y, 0.0f);
+}
+
 }   // namespace
 
 void VrScreenLayoutTests::sidePanelRows() {
@@ -134,4 +150,138 @@ void VrScreenLayoutTests::testFoldedRightMovesNothing() {
     QVERIFY(glm::length(open.middle.position - folded.middle.position) < METRES);
     QVERIFY(glm::length(open.left.position - folded.left.position) < METRES);
     QVERIFY(glm::length(open.bar.position - folded.bar.position) < METRES);
+}
+
+void VrScreenLayoutTests::testStillHandSendsNothing_data() {
+    // where the screen is now (yaw, pitch, distance) against where its pieces were last sent, and whether to send again
+    QTest::addColumn<float>("yaw");
+    QTest::addColumn<float>("pitch");
+    QTest::addColumn<float>("distance");
+    QTest::addColumn<float>("sentYaw");
+    QTest::addColumn<float>("sentPitch");
+    QTest::addColumn<float>("sentDistance");
+    QTest::addColumn<bool>("send");
+    // a step is RESEND_DEGREES or RESEND_METRES; the rows sit well clear of it either side (floats can't say exactly)
+    const float d = DEFAULT_DISTANCE, p = DEFAULT_PITCH_DEGREES;
+    const float step = RESEND_DEGREES * 1.5f, under = RESEND_DEGREES * 0.5f;
+    const float push = RESEND_METRES * 1.5f, little = RESEND_METRES * 0.5f;
+    QTest::newRow("held still") << 10.0f << p << d << 10.0f << p << d << false;
+    QTest::newRow("a twitch's last ease, under a step") << 10.0f + under << p + under << d + little << 10.0f << p << d << false;
+    QTest::newRow("turned a step") << 10.0f + step << p << d << 10.0f << p << d << true;
+    QTest::newRow("turned a step the other way") << 10.0f - step << p << d << 10.0f << p << d << true;
+    QTest::newRow("tilted a step") << 10.0f << p - step << d << 10.0f << p << d << true;
+    QTest::newRow("pushed a step") << 10.0f << p << d + push << 10.0f << p << d << true;
+    QTest::newRow("pulled a step") << 10.0f << p << d - push << 10.0f << p << d << true;
+    QTest::newRow("still, behind you (yaw wraps)") << 180.0f - under * 0.5f << p << d << -180.0f + under * 0.5f << p << d << false;
+    QTest::newRow("turned a step, behind you") << 180.0f - step * 0.5f << p << d << -180.0f + step * 0.5f << p << d << true;
+    QTest::newRow("still, yaw counted past a turn") << 370.0f << p << d << 10.0f << p << d << false;
+}
+
+void VrScreenLayoutTests::testStillHandSendsNothing() {
+    QFETCH(float, yaw);
+    QFETCH(float, pitch);
+    QFETCH(float, distance);
+    QFETCH(float, sentYaw);
+    QFETCH(float, sentPitch);
+    QFETCH(float, sentDistance);
+    QFETCH(bool, send);
+    QCOMPARE(movedSinceSent(yaw, pitch, distance, sentYaw, sentPitch, sentDistance), send);
+}
+
+void VrScreenLayoutTests::testLaserFindsEachPiece() {
+    const Arrangement arrangement = arrangementFor(320.0f, 320.0f, 720.0f, DEFAULT_DISTANCE);
+    RayHit hit;
+    QCOMPARE(pointedFromHead(arrangement, arrangement.middle.position, hit), (int)MIDDLE);
+    QVERIFY(hit.inside);
+    QVERIFY(glm::length(hit.spot) < 0.001f);
+    QCOMPARE(pointedFromHead(arrangement, arrangement.left.position, hit), (int)LEFT);
+    QCOMPARE(pointedFromHead(arrangement, arrangement.right.position, hit), (int)RIGHT);
+    QCOMPARE(pointedFromHead(arrangement, arrangement.bar.position, hit), (int)BAR);
+    // the spot: across to the right and up, as seen from the front (where a scroll or a click lands)
+    QCOMPARE(pointedFromHead(arrangement, onPiece(arrangement.middle, 0.4f, 0.3f), hit), (int)MIDDLE);
+    QVERIFY(std::fabs(hit.spot.x - 0.4f) < 0.001f && std::fabs(hit.spot.y - 0.3f) < 0.001f);
+    QCOMPARE(pointedFromHead(arrangement, onPiece(arrangement.left, -0.45f, -0.45f), hit), (int)LEFT);
+    QVERIFY(std::fabs(hit.spot.x + 0.45f) < 0.001f && std::fabs(hit.spot.y + 0.45f) < 0.001f);
+    // the radio off: its piece isn't there, and nothing is where it was
+    QCOMPARE(pointedFromHead(arrangement, arrangement.right.position, hit, false), -1);
+}
+
+void VrScreenLayoutTests::testLaserOnTheBarIsTheBar() {
+    // the bar's top is within the margin under the middle panel; the bar is what the laser is on (first in order, the
+    // middle won: a grip there was the middle's, and a scroll would have gone to the page)
+    const Arrangement arrangement = arrangementFor(320.0f, 320.0f, 720.0f, DEFAULT_DISTANCE);
+    RayHit hit;
+    QCOMPARE(pointedFromHead(arrangement, onPiece(arrangement.bar, 0.0f, 0.45f), hit), (int)BAR);
+    QVERIFY(hit.inside);
+    // and just under the middle panel's bottom edge, above the bar: the middle's margin
+    const glm::vec3 underMiddle = arrangement.middle.position -
+        glm::vec3(0.0f, arrangement.middle.size.y * 0.5f + 0.003f, 0.0f);
+    QCOMPARE(pointedFromHead(arrangement, underMiddle, hit), (int)MIDDLE);
+    QVERIFY(!hit.inside);
+}
+
+void VrScreenLayoutTests::testNearerPieceWins() {
+    // a small piece in front of a big one (the keyboard over the middle panel's lower edge, branch 3): the small one, in
+    // either order
+    Pose back, front;
+    back.position = glm::vec3(0.0f, 0.0f, -1.2f);
+    back.size = glm::vec2(1.0f, 1.0f);
+    front.position = glm::vec3(0.0f, 0.0f, -0.6f);
+    front.size = glm::vec2(0.2f, 0.2f);
+    const bool there[2] = { true, true };
+    const glm::vec3 ahead(0.0f, 0.0f, -1.0f);
+    RayHit hit;
+    const Pose backFirst[2] = { back, front };
+    QCOMPARE(pointedAmong(backFirst, there, 2, glm::vec3(0.0f), ahead, POINT_MARGIN, hit), 1);
+    QVERIFY(std::fabs(hit.along - 0.6f) < 0.001f);
+    const Pose frontFirst[2] = { front, back };
+    QCOMPARE(pointedAmong(frontFirst, there, 2, glm::vec3(0.0f), ahead, POINT_MARGIN, hit), 0);
+    // just past the small one's edge, in its margin, the laser is on the big one behind it
+    const glm::vec3 pastFront = glm::normalize(glm::vec3(0.11f, 0.0f, -0.6f));
+    QCOMPARE(pointedAmong(backFirst, there, 2, glm::vec3(0.0f), pastFront, POINT_MARGIN, hit), 0);
+    QVERIFY(hit.inside);
+}
+
+void VrScreenLayoutTests::testMarginOnlyAndMisses() {
+    Pose piece;
+    piece.position = glm::vec3(0.0f, 0.0f, -1.0f);
+    piece.size = glm::vec2(0.4f, 0.3f);
+    RayHit hit;
+    // just past the right edge, within the margin: still the piece, not inside, spot past 0.5
+    QVERIFY(rayHit(piece, glm::vec3(0.0f), glm::normalize(glm::vec3(0.21f, 0.0f, -1.0f)), POINT_MARGIN, hit));
+    QVERIFY(!hit.inside);
+    QVERIFY(hit.spot.x > 0.5f);
+    // past the margin, behind the hand, edge on, or a piece folded to nothing: no
+    QVERIFY(!rayHit(piece, glm::vec3(0.0f), glm::normalize(glm::vec3(0.23f, 0.0f, -1.0f)), POINT_MARGIN, hit));
+    QVERIFY(!rayHit(piece, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), POINT_MARGIN, hit));
+    QVERIFY(!rayHit(piece, glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), POINT_MARGIN, hit));
+    Pose folded = piece;
+    folded.size = glm::vec2(0.0f);
+    QVERIFY(!rayHit(folded, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), POINT_MARGIN, hit));
+}
+
+void VrScreenLayoutTests::testWhenADragScrolls_data() {
+    // a press's move on a page, in its pixels (y down), and whether it's a scroll
+    QTest::addColumn<float>("dx");
+    QTest::addColumn<float>("dy");
+    QTest::addColumn<bool>("scrolls");
+    const float d = (float)SCREEN_DRAG_DISTANCE;
+    QTest::newRow("still") << 0.0f << 0.0f << false;
+    QTest::newRow("a trigger's pull, under the drag distance") << 6.0f << 30.0f << false;
+    QTest::newRow("at the drag distance, not past it") << 0.0f << d << false;
+    QTest::newRow("down past it") << 0.0f << d + 1.0f << true;
+    QTest::newRow("up past it") << 0.0f << -(d + 1.0f) << true;
+    QTest::newRow("down and a little sideways") << 25.0f << 60.0f << true;
+    QTest::newRow("as much sideways as half the way down") << 30.0f << 60.0f << true;
+    QTest::newRow("a slider's drag with a wobble") << 120.0f << 45.0f << false;
+    QTest::newRow("diagonal") << 50.0f << 60.0f << false;
+    QTest::newRow("only sideways") << 200.0f << 0.0f << false;
+    QVERIFY(SCREEN_DRAG_DISTANCE == 40);   // Qt's while the screen is up (V7), the same number
+}
+
+void VrScreenLayoutTests::testWhenADragScrolls() {
+    QFETCH(float, dx);
+    QFETCH(float, dy);
+    QFETCH(bool, scrolls);
+    QCOMPARE(isScrollDrag(dx, dy), scrolls);
 }

@@ -22,6 +22,8 @@
 #include <QtCore/QHash>
 #include <QtCore/QList>
 #include <QtCore/QObject>
+#include <QtCore/QPointF>
+#include <QtCore/QPointer>
 #include <QtCore/QSharedPointer>
 #include <QtCore/QSize>
 #include <QtCore/QElapsedTimer>
@@ -115,9 +117,21 @@ private:
     void barHovered(const EntityItemID& id, bool hovered);
     void mousePressed(const EntityItemID& id, const PointerEvent& event);
     void mouseReleased(const EntityItemID& id, const PointerEvent& event);
+    // A trigger press on a page scrolls it once it's a mostly up-or-down drag (isScrollDrag) that nothing on the page
+    // keeps for itself (a slider being dragged, text being selected, a list already flicking): wheel events at the laser
+    void mouseMoved(const EntityItemID& id, const PointerEvent& event);
+    void endPress();
+    void sendScroll(QQuickWindow* window, const QPointF& at, int pixels, Qt::ScrollPhase phase);
+    // the item holding the press on one of the pages, by its window (Qt 6 keeps a grab on the event's device, and each
+    // page sends its mouse events as a device of its own: QQuickWindow::mouseGrabberItem() outside an event is the real
+    // mouse's)
+    QObject* pressHolder(QQuickWindow* window) const;
+    OffscreenQmlSurface* surfaceOf(QQuickWindow* window) const;
     // the grip: a hand's grip squeezed while its laser is on the screen moves it, as the bar does
     void gripChanged(int input, float value);
     int pointedPiece(bool rightHand) const;
+    // the piece the hand's laser points at (pointedAmong), and the spot on it: -0.5 to 0.5 across and up
+    int pointedSpot(bool rightHand, glm::vec2& spot) const;
     bool nearGrabbable(bool rightHand) const;
     glm::vec3 headNow() const;
     float handPush(const controller::Pose& hand) const;
@@ -134,7 +148,7 @@ private:
     bool _wasHeadset { false };
     uint64_t _lastToggle { 0 };
     std::array<QUuid, PIECE_COUNT> _pieces;
-    std::array<QMetaObject::Connection, 6> _entityConnections;
+    std::array<QMetaObject::Connection, 7> _entityConnections;
 
     // the screen's place, in the play space: the head it's arranged around, its turn around that head and how far it is
     // (kept from show to show: how far you like it; DEFAULT_DISTANCE until the first push or pull)
@@ -178,6 +192,26 @@ private:
     float _dragWantedPitch { 0.0f };
     float _dragWantedDistance { vrscreen::DEFAULT_DISTANCE };
     QElapsedTimer _dragClock;
+    // where the pieces were last sent (movePieces): a tick sends them again only once the screen has moved from there
+    float _sentYaw { 0.0f };
+    float _sentPitch { vrscreen::DEFAULT_PITCH_DEGREES };
+    float _sentDistance { vrscreen::DEFAULT_DISTANCE };
+
+    // a trigger press on a page (V6): its piece (-1: none), its page's window, where it began and was last scrolled to
+    // (the page's pixels), whether it's a scroll now, or its holder's until the release
+    int _pressPiece { -1 };
+    uint32_t _pressPointer { 0 };     // the laser's pointer (the other hand's is another)
+    QPointer<QObject> _pressWindow;   // a QQuickWindow
+    float _pressPixelsPerMetre { 0.0f };
+    QPointF _pressStart;
+    QPointF _pressAt;                 // the laser's last spot, where the scroll's end goes
+    float _pressLastY { 0.0f };
+    bool _pressScrolling { false };
+    bool _pressTheirs { false };
+    // each page's press holder, by its mouse device (Qt 6), as the device tells it
+    QHash<const QObject*, QPointer<QObject>> _pressHolders;
+    // Qt's drag distance before the screen came up (V7), put back at the hide; -1 while it's Qt's own
+    int _savedDragDistance { -1 };
 
     // the grips, Standard.LeftGrip and RightGrip, heard only while the screen is shown: held, by hand
     int _gripInputs[2] { -1, -1 };
