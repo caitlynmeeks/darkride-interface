@@ -48,7 +48,9 @@ const int SHADOW = 24;  // elsewhere the popup paints its own
 // where it gives them, its font, and its "popup" frame in place of the rounded panel
 std::shared_ptr<const Look> currentLook() {
     auto look = std::make_shared<Look>();
-    const QVariantMap skin = DependencyManager::get<PanelTheme>()->getSkin();
+    // a popup may be asked for before the app's services are up (a failure at the start): Darkride's own look then
+    const auto theme = DependencyManager::isSet<PanelTheme>() ? DependencyManager::get<PanelTheme>() : nullptr;
+    const QVariantMap skin = theme ? theme->getSkin() : QVariantMap();
     if (skin.isEmpty()) {
         return look;
     }

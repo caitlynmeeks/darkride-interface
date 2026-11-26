@@ -32,10 +32,26 @@ public:
     gpu::TexturePointer getOverlayTexture(); 
 
     // Once, by the start-up code, main thread, after a view that another graphics backend than OpenGL draws has
-    // started and before the first frame (Application::initializeViewWithoutOpenGL): that view cannot read the UI's
-    // picture (an OpenGL texture), so renderQmlUi issues nothing. Never set with OpenGL; never changed afterwards.
+    // started and before the first frame (Application::initializeViewWithoutOpenGL), and ONLY where this run's
+    // panels are not drawn with Metal (!hifi::qml::panelsOnMetal(): every such start but the Mac's with Qt 6): that
+    // view cannot read the UI's picture (an OpenGL texture), so renderQmlUi issues nothing. Never set with OpenGL,
+    // never set where the panels are on Metal (there the view imports the 2D layer's shared pictures and the
+    // overlays are drawn); never changed afterwards.
     void setViewCannotReadUiPicture() { _viewCannotReadUiPicture = true; }
     uint64_t uiDrawsSkipped() const { return _uiDrawsSkipped; }
+
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    // THE 2D LAYER'S SHARED PICTURES (master plan entry 61, the Mac when the view is drawn with Vulkan:
+    // hifi::qml::panelsOnMetal()). renderQmlUi runs on the RENDER thread and the 2D layer's surface gives its
+    // producer on the main thread only, so the producer is NAMED on the UI's texture from the main thread, at events:
+    // - the constructor (main thread, before the render thread exists) makes the texture, which is never written
+    //   again, and asks to hear when the 2D layer's surface has its root item;
+    // - then the producer is named on it (once in a run: the 2D layer's surface is made once, at start-up);
+    // - letUiSurfaceGo, main thread, once, at shutdown BEFORE the 2D layer's surface is destroyed: null.
+    // In such a run renderQmlUi fetches nothing, takes no lock and looks nothing up. With OpenGL none of this is
+    // made and the texture is made by the first draw, as always.
+    void letUiSurfaceGo();
+#endif
 
 private:
     void renderStatsAndLogs(RenderArgs* renderArgs);

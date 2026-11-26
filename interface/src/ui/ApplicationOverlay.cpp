@@ -30,6 +30,9 @@
 #include "OffscreenUi.h"
 #include "InterfaceLogging.h"
 #include <QQmlContext>
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <qml/PanelPictures.h>   // the Mac's panels on Vulkan (master plan entry 61)
+#endif
 
 const vec4 CONNECTION_STATUS_BORDER_COLOR{ 1.0f, 0.0f, 0.0f, 0.8f };
 static const float ORTHO_NEAR_CLIP = -1000.0f;
@@ -41,7 +44,41 @@ ApplicationOverlay::ApplicationOverlay()
     _domainStatusBorder = geometryCache->allocateID();
     _magnifierBorder = geometryCache->allocateID();
     _qmlGeometryId = geometryCache->allocateID();
+
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    // Panels drawn with Metal (Vulkan chosen; the header). This object is a member of the application object: made
+    // on the main thread, after the services (the 2D layer's surface among them) and long before the render thread.
+    if (hifi::qml::panelsOnMetal()) {
+        _uiTexture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda());
+        _uiTexture->setSource("ApplicationOverlay::renderQmlUi");
+        if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
+            // main thread (this object's and the surface's), after the surface has made its producer. The surface is
+            // asked again when the signal comes: nothing but `this` is carried by the connection.
+            connect(offscreenUi.data(), &hifi::qml::OffscreenSurface::rootItemCreated, this, [this](QQuickItem*) {
+                if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
+                    _uiTexture->setSharedSurfaceSource(offscreenUi->sharedSurfaceSource());
+                }
+            });
+            // and now, should the surface have its root item already (today it never has: the desktop is made
+            // later in the start-up; a changed order must not leave a run with no menus)
+            if (offscreenUi->getRootItem()) {
+                _uiTexture->setSharedSurfaceSource(offscreenUi->sharedSurfaceSource());
+            }
+        } else {
+            qCWarning(interfaceapp) << "The 2D layer's surface does not exist yet; its pictures will not be drawn";
+        }
+    }
+#endif
 }
+
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+void ApplicationOverlay::letUiSurfaceGo() {
+    if (hifi::qml::panelsOnMetal() && _uiTexture) {
+        // the pointer the texture held is let go here, on the main thread, as the setter returns
+        _uiTexture->setSharedSurfaceSource(nullptr);
+    }
+}
+#endif
 
 ApplicationOverlay::~ApplicationOverlay() {
     auto geometryCache = DependencyManager::get<GeometryCache>();
@@ -88,9 +125,11 @@ void ApplicationOverlay::renderOverlay(RenderArgs* renderArgs) {
 }
 
 void ApplicationOverlay::renderQmlUi(RenderArgs* renderArgs) {
-    // A view drawn by another graphics backend than OpenGL (set once at start-up, see the header): the UI's picture
-    // is an OpenGL texture that view cannot read, and its quad would cover the world with the backend's stand-in.
-    // So nothing is fetched and nothing is drawn; counted, said once. The panels step removes this, per platform.
+    // A view drawn by another graphics backend than OpenGL whose platform has no way yet to hand it the UI's picture
+    // (set once at start-up, see the header): the picture is an OpenGL texture that view cannot read, and its quad
+    // would cover the world with the backend's stand-in. So nothing is fetched and nothing is drawn; counted, said
+    // once. NOT set where this run's panels are drawn with Metal (the Mac with Qt 6, hifi::qml::panelsOnMetal()):
+    // there the branch below draws the quad from the 2D layer's shared pictures.
     if (_viewCannotReadUiPicture) {
         if (_uiDrawsSkipped++ == 0) {
             qCWarning(interfaceapp) << "The 2D layer (panels and menus) is not drawn on this graphics backend at this step";
@@ -99,6 +138,25 @@ void ApplicationOverlay::renderQmlUi(RenderArgs* renderArgs) {
     }
 
     PROFILE_RANGE(render, __FUNCTION__);
+
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    // Panels drawn with Metal (Vulkan chosen; the header): the texture was made by the constructor and names the 2D
+    // layer's producer, from which the backend takes the pictures. Nothing is fetched, no lock is taken and no
+    // surface is looked up: the quad is drawn as below and that is all. With OpenGL chosen: this test (two loads, the
+    // global's address then its byte, a compare and a branch), then the lines as always.
+    if (hifi::qml::panelsOnMetal()) {
+        auto geometryCache = DependencyManager::get<GeometryCache>();
+        gpu::Batch& batch = *renderArgs->_batch;
+        geometryCache->useSimpleDrawPipeline(batch);
+        batch.setProjectionTransform(mat4());
+        batch.setModelTransform(Transform());
+        batch.resetViewTransform();
+        batch.setResourceTexture(0, _uiTexture);
+        geometryCache->renderUnitQuad(batch, glm::vec4(1), _qmlGeometryId);
+        batch.setResourceTexture(0, nullptr);
+        return;
+    }
+#endif
 
     if (!_uiTexture) {
         _uiTexture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda());

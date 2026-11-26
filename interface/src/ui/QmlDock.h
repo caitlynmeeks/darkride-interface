@@ -18,6 +18,11 @@
 //  libraries/ui's DockWidget has always been, so the main window stays as it is on Qt 5. It runs on the basic render
 //  loop (the main thread, swap interval 0): QSG_RENDER_LOOP is process-wide, so any on-screen QQuickWindow added later
 //  inherits that loop too. Today there is none; the offscreen surfaces have no render loop.
+//  A panel whose Qt Quick graphics can't start in a run that draws the world with Vulkan (Qt 6, a build with the
+//  Vulkan setting) shows a card of plain widgets in its place: two sentences in the skin's font and colours
+//  (ui/VulkanNoticeText.h). Qt tells a window of that failure once and never tries that window again, and with nobody
+//  listening it ends the app; so the dock listens, lets the page and its view go, and keeps the card for the rest of
+//  the session (the card's own line says what brings the panel back). Every other run is as it was.
 //
 //  Copyright 2026 Darkride.
 //
@@ -86,6 +91,7 @@ protected:
 
 private:
     void makeContent();
+    void showCouldNotStartCard();
 
     QString _name;   // the panel's name (Panels'), for its page: dockPanelName
     QUrl _source;
@@ -96,6 +102,7 @@ private:
 #else
     QQuickWidget* _view { nullptr };
 #endif
+    QPointer<QWidget> _card;   // in the panel's place when its graphics couldn't start (see the top)
     bool _releasing { false };
     bool _away { false };   // the page is on the VR screen
 };

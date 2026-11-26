@@ -38,6 +38,16 @@
 #include "RenderEventHandler.h"
 #include "TextureCache.h"
 
+// THE MAC'S PANELS WHEN THE 3D VIEW IS DRAWN WITH VULKAN (master plan entry 61). In such a run (panelsOnMetal(),
+// ../PanelPictures.h: one plain bool set once in main()) a panel is drawn by Qt Quick with Metal, by a
+// MetalRenderHandler in place of the RenderEventHandler, and no OpenGL texture is ever handed out here. Every place
+// below that differs tests panelsOnMetal() FIRST; the handler's atomic pointer is loaded only inside that branch. In
+// every other run, and on every other platform and Qt, the lines are the ones that were here before.
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include "../PanelPictures.h"
+#include "MetalSurfaces.h"
+#endif
+
 // Time between receiving a request to render the offscreen UI actually triggering
 // the render.  Could possibly be increased depending on the framerate we expect to
 // achieve.
@@ -79,6 +89,10 @@ SharedObject::SharedObject() {
     // renderer samples the surfaces' GL textures directly; any other backend would be a copy per frame). This is the
     // right call only if no QQuickWindow was made before the first surface: main() is where it belongs (R2, to do).
     static std::once_flag graphicsApiOnce;
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // not in a run whose panels are drawn with Metal: main() named Metal already, and this would name OpenGL over it
+    if (!panelsOnMetal())
+#endif
     std::call_once(graphicsApiOnce, [] { QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL); });
 #endif
     QQuickWindow::setDefaultAlphaBuffer(true);
@@ -121,6 +135,15 @@ SharedObject::~SharedObject() {
         delete _renderObject;
         _renderObject = nullptr;
     }
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // The Metal handler (never both): the pointer is set to null FIRST, then the handler is deleted, both here on
+    // the main thread, the only thread that reads the pointer for its pool (sharedSurfaceSource). Its render thread
+    // has ended (destroy() above waited for it).
+    if (panelsOnMetal()) {
+        MetalRenderHandler* metal = _metalRenderObject.exchange(nullptr);
+        delete metal;
+    }
+#endif
 
     if (_renderControl) {
         delete _renderControl;
@@ -190,6 +213,12 @@ void SharedObject::setRootItem(QQuickItem* rootItem) {
     _renderThread->start();
 
     // Create event handler for the render thread
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (panelsOnMetal()) {
+        // made here, on the main thread, before any event reaches the render thread; _renderObject stays null
+        _metalRenderObject.store(new MetalRenderHandler(this, _renderThread));
+    } else
+#endif
     _renderObject = new RenderEventHandler(this, _renderThread);
     QCoreApplication::postEvent(this, new OffscreenEvent(OffscreenEvent::Initialize));
 
@@ -222,6 +251,13 @@ void SharedObject::destroy() {
     {
         QMutexLocker lock(&_mutex);
         _quit = true;
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        if (panelsOnMetal()) {
+            if (MetalRenderHandler* metal = _metalRenderObject.load()) {
+                QCoreApplication::postEvent(metal, new OffscreenEvent(OffscreenEvent::Quit), Qt::HighEventPriority);
+            }
+        } else
+#endif
         if (_renderObject) {
             QCoreApplication::postEvent(_renderObject, new OffscreenEvent(OffscreenEvent::Quit), Qt::HighEventPriority);
         }
@@ -387,6 +423,14 @@ void SharedObject::setSize(const QSize& size) {
         QMutexLocker locker(&_mutex);
         _size = size;
     }
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // a panel that could not start at a size tries once more at the next: its tick compares this count (no lock)
+    if (panelsOnMetal()) {
+        if (MetalRenderHandler* metal = _metalRenderObject.load()) {
+            metal->sizeChanged();
+        }
+    }
+#endif
 
     qCDebug(qmlLogging) << "Offscreen UI resizing to " << size.width() << "x" << size.height();
     _quickWindow->setGeometry(QRect(QPoint(), size));
@@ -462,6 +506,12 @@ void SharedObject::requestRenderSync() {
 }
 
 bool SharedObject::fetchTexture(TextureAndFence& textureAndFence) {
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // no OpenGL texture exists to hand out: the 3D side takes the panel's pictures from sharedSurfaceSource()
+    if (panelsOnMetal()) {
+        return false;
+    }
+#endif
     QMutexLocker locker(&_mutex);
     if (!_latestTextureAndFence.first) {
         return false;
@@ -470,6 +520,30 @@ bool SharedObject::fetchTexture(TextureAndFence& textureAndFence) {
     std::swap(textureAndFence, _latestTextureAndFence);
     return true;
 }
+
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// THE MAIN THREAD ONLY, checked here: the handler is made (setRootItem), its pointer set to null and it is deleted
+// (the destructor) on the main thread and nowhere else, so on this thread the pointer loaded below cannot be of a
+// deleted handler. Off the main thread the answer is null and one warning. The pool's pointer inside the handler is
+// set in its constructor and never assigned again, so the copy made here races no write. After quit: null.
+std::shared_ptr<SharedSurfaceSource> SharedObject::sharedSurfaceSource() const {
+    if (!panelsOnMetal()) {
+        return nullptr;
+    }
+    if (!qApp) {
+        return nullptr;   // the application object is gone (the app's last steps): no thread to compare, no warning
+    }
+    if (QThread::currentThread() != qApp->thread()) {
+        qCWarning(qmlLogging) << "A panel's shared pictures were asked for off the main thread; not given";
+        return nullptr;
+    }
+    if (_quit) {
+        return nullptr;
+    }
+    const MetalRenderHandler* metal = _metalRenderObject.load();
+    return metal ? metal->source() : nullptr;
+}
+#endif
 
 void SharedObject::addToDeletionList(QObject* object) {
     _deletionList.append(QPointer<QObject>(object));
@@ -494,6 +568,11 @@ void SharedObject::onInitialize() {
     _renderControl->prepareThread(_renderThread);
 
     // Set up the render thread
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (panelsOnMetal()) {
+        QCoreApplication::postEvent(_metalRenderObject.load(), new OffscreenEvent(OffscreenEvent::Initialize));
+    } else
+#endif
     QCoreApplication::postEvent(_renderObject, new OffscreenEvent(OffscreenEvent::Initialize));
 
     requestRender();
@@ -513,14 +592,32 @@ void SharedObject::onRender() {
         return;
     }
 
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // one frame in flight: the tick starts no other until the panel's thread has ended this one
+    if (panelsOnMetal()) {
+        if (MetalRenderHandler* metal = _metalRenderObject.load()) {
+            metal->frameStarted();
+        }
+    }
+#endif
     if (_syncRequested) {
         _renderControl->polishItems();
         QMutexLocker lock(&_mutex);
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        if (panelsOnMetal()) {
+            QCoreApplication::postEvent(_metalRenderObject.load(), new OffscreenEvent(OffscreenEvent::RenderSync));
+        } else
+#endif
         QCoreApplication::postEvent(_renderObject, new OffscreenEvent(OffscreenEvent::RenderSync));
         // sync and render request, main and render threads must be synchronized
         wait();
         _syncRequested = false;
     } else {
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        if (panelsOnMetal()) {
+            QCoreApplication::postEvent(_metalRenderObject.load(), new OffscreenEvent(OffscreenEvent::Render));
+        } else
+#endif
         QCoreApplication::postEvent(_renderObject, new OffscreenEvent(OffscreenEvent::Render));
     }
     _renderRequested = false;
@@ -528,6 +625,23 @@ void SharedObject::onRender() {
 
 void SharedObject::onTimer() {
     getTextureCache().report();
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // Panels on Metal: a tick only reads (atomics, no lock). A sync that is owed (a frame given up, or new surfaces
+    // just made) is asked again; a frame starts only when a shared surface is free, no finished picture waits to be
+    // taken, no new surfaces are being made, and the panel has not failed to start.
+    if (panelsOnMetal()) {
+        MetalRenderHandler* metal = _metalRenderObject.load();
+        if (!metal) {
+            return;
+        }
+        if (metal->takeRetrySync()) {
+            requestRenderSync();
+        }
+        if (!_renderRequested || !metal->canStartFrame()) {
+            return;
+        }
+    }
+#endif
     if (!_renderRequested) {
         return;
     }
@@ -577,6 +691,15 @@ void SharedObject::pause() {
     if (_renderTimer) {
         _renderTimer->stop();
     }
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // a finished picture nobody took is not kept across a pause (the panel may come back as another page's): one
+    // posted event, dropped on the panel's own thread
+    if (panelsOnMetal()) {
+        if (MetalRenderHandler* metal = _metalRenderObject.load()) {
+            metal->paused();
+        }
+    }
+#endif
 }
 
 void SharedObject::resume() {

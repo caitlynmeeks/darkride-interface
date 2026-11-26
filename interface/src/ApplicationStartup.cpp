@@ -26,6 +26,7 @@
 #include "ClientOptions.h"
 #include "WebViewSwitches.h"
 #include "graphics/GraphicsBackendChoice.h"
+#include "graphics/VulkanSetting.h"
 #include <gpu/BackendChoice.h>
 #include "DeadlockWatchdog.h"
 #include <thread>
@@ -81,6 +82,9 @@
 #include <RenderableEntityItem.h>
 #include <RenderableTextEntityItem.h>
 #include <RenderableWebEntityItem.h>
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <qml/PanelPictures.h>   // the Mac's panels on Vulkan (master plan entry 61)
+#endif
 #include <StencilMaskPass.h>
 #include "AudioClient.h"
 #include "avatar/AvatarManager.h"
@@ -706,6 +710,8 @@ void Application::connectServices() {
         }
         // and the pipeline build-ahead list, false as well as true (with OpenGL: one pointer read)
         graphics::buildAheadWorldPresented(physicsEnabled);
+        // and the Vulkan start's watch: its timer ends at the first arrival (with OpenGL, and later: one pointer test)
+        graphics::startWatchWorldPresented(physicsEnabled);
     });
     connect(&domainHandler, &DomainHandler::connectedToDomain, &_display, &Display::updateWindowTitle);
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [] { StartupProfiler::instant("connected to a domain"); });
@@ -1671,6 +1677,36 @@ void Application::installOperators() {
         const uint8_t TABLET_FPS = 120;
         webSurface->setMaxFps(isTablet ? TABLET_FPS : DEFAULT_MAX_FPS);
     });
+#ifdef TIVOLI_WEB_PANEL_FAILED_START
+    // A Web entity's panel that could not start with Vulkan and shows its card (RenderableWebEntityItem.h): the
+    // notices object says so once a session. Nothing calls this until a run can have such a panel.
+    render::entities::WebEntityRenderer::setPanelCouldNotStartOperator([] {
+        graphics::vulkanNotices()->notePanelCouldNotStart(graphics::VulkanNotices::PanelKind::WebEntity);
+    });
+    // How a Web entity's panel has started, only in a run whose panels are drawn with Metal (Vulkan chosen; set by
+    // main() before the application object): the renderer hands in the producer it keeps, and the answer is the
+    // producer's own (atomics, any thread). With OpenGL chosen the function is never set and a Web entity's renderer
+    // makes none of its failed-start parts.
+    if (hifi::qml::panelsOnMetal()) {
+        render::entities::WebEntityRenderer::setPanelStartOperator([](const SharedSurfaceSource& source) {
+            render::entities::WebEntityRenderer::PanelStart report;
+            int failedWidth = 0;
+            int failedHeight = 0;
+            switch (source.startState(failedWidth, failedHeight)) {
+                case SharedSurfaceSource::Start::Starting:
+                    break;
+                case SharedSurfaceSource::Start::Failed:
+                    report.state = render::entities::WebEntityRenderer::PanelStart::State::Failed;
+                    report.failedAt = QSize(failedWidth, failedHeight);
+                    break;
+                case SharedSurfaceSource::Start::Started:
+                    report.state = render::entities::WebEntityRenderer::PanelStart::State::Started;
+                    break;
+            }
+            return report;
+        });
+    }
+#endif
     render::entities::WebEntityRenderer::setReleaseWebSurfaceOperator([=](QSharedPointer<OffscreenQmlSurface>& webSurface, bool& cachedWebSurface, std::vector<QMetaObject::Connection>& connections) {
         // the VR screen's pieces keep their surfaces, paused, for the next show (ui/VrScreen.h); the Web entity's own
         // connections go, as for a cached surface, and the next renderer makes its own
@@ -2060,8 +2096,15 @@ bool Application::initializeViewWithoutOpenGL() {
             return false;
         }
         _glWidget->setViewWindowHooks(std::move(hooks.windowGoing), std::move(hooks.windowCame));
-        // such a view cannot read the UI's picture until its platform's panels step (ui/ApplicationOverlay.h)
-        _applicationOverlay.setViewCannotReadUiPicture();
+        // The overlays (the interface drawn inside the 3D view: the microphone's Muted pill, Emote, Snap, the
+        // loading bar, tooltips). Where this run's panels are drawn with Metal into shared surfaces (the Mac with
+        // Qt 6, master plan entry 61: hifi::qml::panelsOnMetal(), set by main() before the application object)
+        // the view imports their pictures and the overlays are drawn (ui/ApplicationOverlay.cpp's Metal branch,
+        // VulkanDisplayPlugin::getHUDOperator). Everywhere else such a view cannot read the UI's picture until
+        // its platform's own step: nothing is drawn there, counted and said once (ui/ApplicationOverlay.h).
+        if (!hifi::qml::panelsOnMetal()) {
+            _applicationOverlay.setViewCannotReadUiPicture();
+        }
     }
 
     auto globalShareContext = qt_gl_global_share_context();

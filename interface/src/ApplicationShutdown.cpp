@@ -108,6 +108,9 @@ void Application::onAboutToQuit() {
     // FIRST LINE, before any step that runs events: a repeated exit request (the lost picture's close-at-once,
     // graphics/GraphicsBackendChoice.cpp) stops asking once this is true, so it never ends a loop a step below waits in
     _shutdownBegun = true;
+    // the Vulkan start's watch ends here; its start mark is cleared only by its own rule for a clean quit (one
+    // load, nothing waited for; with OpenGL: one test)
+    graphics::startWatchQuit();
     showClosingNotice(_window);
     // quickly save AvatarEntityData before the EntityTree is dismantled
     getMyAvatar()->saveAvatarEntityDataToSettings();
@@ -259,6 +262,11 @@ void Application::cleanupBeforeQuit() {
     DependencyManager::get<Panels>()->releaseQml();
     DependencyManager::destroy<TabletScriptingInterface>();
     DependencyManager::destroy<ToolbarScriptingInterface>();
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    // the Mac's panels on Vulkan (master plan entry 61): the 2D layer's texture stops naming the surface's pictures
+    // before the surface goes (ui/ApplicationOverlay.h)
+    _applicationOverlay.letUiSurfaceGo();
+#endif
     DependencyManager::destroy<OffscreenUi>();
 
     DependencyManager::destroy<OffscreenQmlSurfaceCache>();

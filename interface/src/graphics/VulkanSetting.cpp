@@ -54,18 +54,17 @@ namespace {
 
 // Under the settings' private group, which no script may write (SettingsScriptingInterface::setValue). The value is
 // the version of the app that stored the tick; no value, an empty one, or another version's, is no tick.
+// NO HANDLE ON THIS KEY MAY OUTLIVE THE CALL THAT MADE IT: a settings handle answers from a copy of its own and
+// saves that copy again when it ends (Setting::Interface::deinit), so one kept across an untick would store the
+// tick again. Every handle below is a local of one function; this file alone names the key
+// (tests/vulkan-start-decision, testNoHandleOnTheTickOrTheMarkOutlivesItsCall).
 const char* const TICK_KEY = "private/graphicsVulkanTickedForVersion";
-
-// A fixed sentence: nothing from a driver or a device goes into it.
-const char* const TICKED_IN_THIS_BUILD_LINE =
-    "Use Vulkan (experimental) was ticked and stored. This build has no Vulkan backend yet: the next start still "
-    "draws with OpenGL.";
 
 }   // namespace
 
 bool graphics::vulkanSettingOffered() {
 #if defined(Q_OS_MAC) || defined(Q_OS_WIN)
-    return true;
+    return PANELS_DRAWN_IN_VULKAN;
 #else
     return false;
 #endif
@@ -80,7 +79,6 @@ void graphics::setVulkanSettingTicked(bool ticked) {
     Setting::Handle<QString> tick(QString::fromLatin1(TICK_KEY), QString());
     if (ticked) {
         tick.set(BuildInfo::VERSION);
-        qWarning().noquote() << TICKED_IN_THIS_BUILD_LINE;
     } else {
         // An empty value, not a removed key: for a few seconds after a removal a new handle still reads the value
         // last written to the settings file, and the menu would show the box ticked again.
@@ -143,8 +141,21 @@ QStringList graphics::lossDetails(const QString& place, int result, const QStrin
     return details;   // four lines at most, by construction
 }
 
+namespace {
+// the start's one notice: made at the first call, never at launch; the main thread's alone
+graphics::BackendStartNotice& startNotice() {
+    static graphics::BackendStartNotice notice;
+    return notice;
+}
+}
+
 graphics::BackendStartNotice graphics::backendStartNotice() {
-    return BackendStartNotice();
+    return startNotice();
+}
+
+void graphics::setBackendStartNotice(BackendStartNotice::Kind kind, const QStringList& details) {
+    startNotice().kind = kind;
+    startNotice().details = details;
 }
 
 graphics::VulkanNotices::VulkanNotices(QObject* parent) : QObject(parent) {
@@ -174,6 +185,22 @@ void graphics::VulkanNotices::notePictureLost(const QStringList& details) {
     emit pictureLost(details);
 }
 
+void graphics::VulkanNotices::noteStartCannotGoOn(const QStringList& details) {
+    if (_lossSent) {
+        return;
+    }
+    _lossSent = true;
+    emit startCannotGoOn(details);
+}
+
+void graphics::VulkanNotices::notePanelCouldNotStart(PanelKind kind) {
+    if (_lossSent || _panelCouldNotStartSent) {
+        return;
+    }
+    _panelCouldNotStartSent = true;
+    emit panelCouldNotStart(kind);
+}
+
 bool graphics::VulkanNotices::shadersDrewPlainHasReceiver() const {
     return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::shadersDrewPlain));
 }
@@ -184,6 +211,10 @@ bool graphics::VulkanNotices::gpuLostHasReceiver() const {
 
 bool graphics::VulkanNotices::pictureLostHasReceiver() const {
     return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::pictureLost));
+}
+
+bool graphics::VulkanNotices::startCannotGoOnHasReceiver() const {
+    return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::startCannotGoOn));
 }
 
 graphics::VulkanNotices* graphics::vulkanNotices() {

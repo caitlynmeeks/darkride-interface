@@ -34,10 +34,13 @@ private slots:
     void testNoticesGpuLostOnce();
     void testNoticesPictureLostOnce();
     void testOneLossOfEitherKindInARun();
+    void testStartCannotGoOnIsAClosingKind();
+    void testPanelCouldNotStartOnceASession();
     void testALossHasAReceiverOnlyWhenConnected();
     void testTheMicrophoneFactIsSetOnlyByItsNote();
     void testLossDetailsAreCappedAndPlain();
     void testTheUntickIsSavedAtOnce();
+    void testAHandleThatOutlivesTheUntickStoresTheTickAgain();
     void testTheExitCodeAfterALoss();
 
 private:

@@ -29,6 +29,7 @@
 #include "InterfaceLogging.h"
 #include "Popup.h"
 #include "editor/Editor.h"
+#include "graphics/GraphicsBackendChoice.h"
 
 namespace quitcheck {
 
@@ -187,6 +188,18 @@ bool mayQuit() {
     }
     if (asking) {
         return false;   // a second quit while the first one asks: the first one's answer stands
+    }
+    if (graphics::inputCutAfterLoss()) {
+        // AFTER A LOST PICTURE NOTHING IS ASKED: from the input cut on, only the closing dialog takes clicks and
+        // keys, so a "Quit without saving?" question could never be answered and the app would never close. The
+        // closing dialog has already named the unsaved scripts; the terrain is saved as at any quit (once, 15 s at
+        // most; saved or not, the log says which), and the quit goes ahead.
+        asking = true;
+        saveTerrain();
+        asking = false;
+        goingAheadNow = true;
+        qCDebug(interfaceapp) << "QuitCheck: after a lost picture: no question";
+        return true;
     }
     asking = true;
     const QString terrainReason = saveTerrain();

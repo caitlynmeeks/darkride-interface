@@ -11,10 +11,11 @@
 //  item, the stored tick, the notice of the last start, and the two things that can happen during a run. The menu
 //  never names the Settings key; it calls the functions below.
 //
-//  This is the interface only. Nothing here starts Vulkan and nothing reads the tick at start-up: a ticked box still
-//  starts OpenGL until the Vulkan backend arrives. With the build option DARKRIDE_VULKAN_SETTING off (the default,
-//  and every shipped build) the item is not offered, no setting is named, read or stored, and nothing in this file
-//  runs unless a caller asks.
+//  This is the interface only. Nothing here starts Vulkan. The start reads the tick through vulkanSettingTicked()
+//  (graphics/GraphicsBackendChoice.cpp, by the rules of graphics/VulkanStartDecision.h), and only on a platform
+//  whose panels and menus are drawn in Vulkan (PANELS_DRAWN_IN_VULKAN below): elsewhere the item is not offered and
+//  the key is never read. With the build option DARKRIDE_VULKAN_SETTING off (the default) the item is not offered,
+//  no setting is named, read or stored, and nothing in this file runs unless a caller asks.
 //
 //  Everything here is plain C++ for the app's own code on the main thread. Nothing is invokable: no slot, no
 //  property, no Q_INVOKABLE, and no object of this file is ever handed to a script engine or a QML context.
@@ -31,8 +32,13 @@
 
 namespace graphics {
 
-// Whether this build shows the menu item at all: the build option is on and the platform is one the setting is
-// offered on (macOS and Windows). False = no item.
+// "THIS PLATFORM'S PANELS AND MENUS ARE DRAWN IN VULKAN": one constant for the build. While it is false a tick
+// could only give a 3D view with no menus over it, so the item is hidden and a start never reads the tick or the
+// start mark. It turns true per platform, in that platform's own commit, when its panels step is in.
+const bool PANELS_DRAWN_IN_VULKAN = false;
+
+// Whether this build shows the menu item at all: the build option is on, the platform is one the setting is
+// offered on (macOS and Windows), and PANELS_DRAWN_IN_VULKAN. False = no item.
 bool vulkanSettingOffered();
 
 // The stored tick, as THIS version of the app reads it: a tick stored by another version reads as not ticked (an
@@ -45,9 +51,10 @@ void setVulkanSettingTicked(bool ticked);
 // THE ONE UNTICK THE APP MAKES BY ITSELF: clears the tick and SAVES it to the settings file before it returns (the
 // settings' own writer is asked to write now and waited for: one small file write), so a process that ends right
 // after starts on its usual graphics next time. The same private key as the functions above. Main thread. Its
-// callers are the app's own two failure paths and nothing else: a start whose device stopped answering, and a
-// picture lost during a run (both in graphics/GraphicsBackendChoice.cpp). A build without the setting: nothing is
-// named, read or stored.
+// callers are the app's own failure paths and nothing else, all in graphics/GraphicsBackendChoice.cpp: a start
+// that found the last one's mark, a probe that found no usable Vulkan, a view or a 2D layer panel that could not
+// start, a start whose device stopped answering, and a picture lost during a run. A build without the setting:
+// nothing is named, read or stored.
 void untickVulkanSettingAndSave();
 
 // The process's exit code after the picture was lost with Vulkan, whichever way the app closes: the closing dialog's
@@ -69,14 +76,24 @@ struct BackendStartNotice {
         NoVulkanHere,           // Vulkan was asked for and this computer has none
         CouldNotStart,          // Vulkan was asked for and could not start; the app is on its usual graphics
         HungLastTime,           // the last start with Vulkan hung; the box was unticked
-        RunningWithoutPanels    // Vulkan runs, in a build whose panels and menus are not drawn in its view yet
+        RunningWithoutPanels,   // Vulkan runs, in a build whose panels and menus are not drawn in its view yet
+        StartedAgainAfterFailure,  // Vulkan could not go on during its start, and the app started again on its
+                                   // usual graphics. Added after the first five: no earlier value moves. Nothing
+                                   // returns it yet.
+        SettingsNotSaved           // the settings could not be saved before Vulkan was tried, so it was not tried:
+                                   // the app is on its usual graphics and the box is as the person left it. LAST on
+                                   // purpose: no earlier value moves.
     };
     Kind kind { Kind::None };
     QStringList details;
 };
 
-// Until the Vulkan backend arrives: always None, with no details.
+// What this start has to say: None until the start's decision sets something else.
 BackendStartNotice backendStartNotice();
+
+// The start's decision sets it (graphics/GraphicsBackendChoice.cpp, its only caller): main thread, before the menu
+// asks. The details are plain lines the caller has made from checked fields, a few at most.
+void setBackendStartNotice(BackendStartNotice::Kind kind, const QStringList& details);
 
 // The things that can happen DURING a run with Vulkan. Signals only. The app's one object is vulkanNotices()
 // (below); a listener is written against the class and tested with its own object.
@@ -99,12 +116,28 @@ public:
     void noteGpuLost(const QStringList& details);
     void notePictureLost(const QStringList& details);
 
+    // A start with Vulkan that cannot go on after the app is up (its own panels and menus could not start): sends
+    // startCannotGoOn. It is a closing kind like the two losses: AT MOST ONE of the three, ONCE, in a run. The
+    // details are plain lines as lossDetails() makes them, never a world's text. Main thread. Its one caller is the
+    // start's watch (graphics/GraphicsBackendChoice.cpp), and only by planAfterPanelFailure's answer.
+    void noteStartCannotGoOn(const QStringList& details);
+
+    // A panel (a Web entity's in the world, or a docked one) could not start with Vulkan and shows its card: sends
+    // panelCouldNotStart ONCE in a session, however many panels fail and whoever calls (the once is kept here), and
+    // never after a closing signal. It carries the KIND of the first one that failed (the corner's line names it: "a
+    // page" for a Web entity, "a panel" for a docked one) and nothing else: no entity, no address, no title. Main
+    // thread.
+    enum class PanelKind { DockedPanel, WebEntity };
+    Q_ENUM(PanelKind)
+    void notePanelCouldNotStart(PanelKind kind);
+
     // Whether anything is connected to that kind's signal now: with no receiver the app closes at once instead.
     // (for shadersDrewPlain: the app's caller waits to pass a count until something listens, so a count that left
     // zero before the corner text was connected at start-up is not sent to nobody)
     bool shadersDrewPlainHasReceiver() const;
     bool gpuLostHasReceiver() const;
     bool pictureLostHasReceiver() const;
+    bool startCannotGoOnHasReceiver() const;
 
     // A FACT FOR THE CLOSING DIALOG'S MICROPHONE LINE: true once the app's loss path has asked the audio client to
     // silence the microphone for the rest of this run and that request was accepted. Set by that path only, BEFORE
@@ -118,10 +151,13 @@ signals:
     void shadersDrewPlain(int count);
     void gpuLost(const QStringList& details);
     void pictureLost(const QStringList& details);
+    void startCannotGoOn(const QStringList& details);
+    void panelCouldNotStart(graphics::VulkanNotices::PanelKind kind);
 
 private:
     int _shadersDrawnPlain { 0 };
     bool _lossSent { false };
+    bool _panelCouldNotStartSent { false };
     bool _microphoneMutedForThisRun { false };
 };
 

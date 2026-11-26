@@ -378,6 +378,11 @@ static void refuseStored(const Texture& texture, const char* why) {
 
 VKTexture* VKTexture::imageOf(const Texture& texture) {
     VKTexture* const made = Backend::getGPUObject<VKTexture>(texture);
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    if (made && made->panel) {
+        return nullptr;   // a panel's copy is no target and no source of anything but a draw's read (bindPanel)
+    }
+#endif
     return (made && made->hasImage()) ? made : nullptr;
 }
 
@@ -681,6 +686,13 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
 }
 
 VKTexture* VKTexture::sync(const vkutil::Context& context, const Texture& texture) {
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    if (texture.getUsageType() == TextureUsageType::EXTERNAL) {
+        // A panel's texture is never a target and never made here: its object may HAVE an image (the backend's
+        // copy), which only the draw's bind reads, through bindPanel (VKExternalTexture.cpp).
+        return nullptr;
+    }
+#endif
     const bool stored = texture.getUsageType() == TextureUsageType::RESOURCE
         || texture.getUsageType() == TextureUsageType::STRICT_RESOURCE;
     if (stored && !_fileNameChecked) {
@@ -1088,16 +1100,29 @@ VKTexture* VKTexture::syncCleared(const vkutil::Context& context, const Texture&
 }
 
 
+// ONE BODY ON EVERY PLATFORM (a marked exception to "added lines only" in this file; master plan entry 61, M7): the
+// destructor's steps are dropImage's, which a panel's object on the Mac also runs when its source changes.
 VKTexture::~VKTexture() {
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    if (panel) {
+        panelObjectDied();   // its holds and the surfaces taken in are the next frame start's (VKExternalTexture.cpp)
+    }
+#endif
+    dropImage();
+}
+
+// the image and its views go to the trash (a frame in flight may still read them); the object then has no image
+void VKTexture::dropImage() {
     if (!hasImage()) {
         return;   // an object with no image (refused, or texels not arrived): nothing of the device's to let go
     }
     noteDeviceObjectDied();
     // through the trash (VKLive.h): at once when not live, at the next emptying in the client
     std::vector<VkImageView> views;
-    for (VkImageView view : _sampleViews) {
+    for (VkImageView& view : _sampleViews) {
         if (view != VK_NULL_HANDLE) {
             views.push_back(view);
+            view = VK_NULL_HANDLE;
         }
     }
     for (VkImageView view : _layerViews) {
@@ -1105,9 +1130,14 @@ VKTexture::~VKTexture() {
             views.push_back(view);
         }
     }
+    _layerViews.clear();
     const vkutil::Context* device = &context;
     const VkImage deadImage = image;
     const VmaAllocation deadAllocation = allocation;
+    image = VK_NULL_HANDLE;
+    allocation = VK_NULL_HANDLE;
+    layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    written.reset(0);
     destroyLater([device, views, deadImage, deadAllocation] {
         for (VkImageView view : views) {
             vkDestroyImageView(device->device, view, nullptr);

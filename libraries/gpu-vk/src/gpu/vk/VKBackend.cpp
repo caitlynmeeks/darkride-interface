@@ -162,6 +162,12 @@ void VKBackend::beginFrame(VkCommandBuffer commands, bool newFrame) {
     resetState();
     const float noBlendColour[4] { 0.0f, 0.0f, 0.0f, 0.0f };
     vkCmdSetBlendConstants(_commands, noBlendColour);
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+    // the panels' new pictures (the Mac with Qt 6), copied in before any drawing; with no panel, one load
+    if (isLive()) {
+        VKTexture::pollPanels(*_context, commands, newFrame);
+    }
+#endif
 }
 
 bool VKBackend::continueIn(VkCommandBuffer commands) {

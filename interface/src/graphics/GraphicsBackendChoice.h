@@ -11,11 +11,13 @@
 //  was asked for cannot be had, the client draws with OpenGL.
 //
 //  A build that CAN run Vulkan (the top CMakeLists' DARKRIDE_VULKAN_BACKEND option, off by default) has our own Vulkan
-//  backend compiled in. Asking for Vulkan (--graphics-backend vulkan, or DARKRIDE_GRAPHICS_BACKEND=vulkan) looks for
-//  the system's Vulkan library and a GPU and says what it found in one log line; found, the 3D view's start tries
-//  Vulkan first (the record in gpu/BackendChoice.h is filled here, the one place), and a start that fails leaves the
-//  launch on OpenGL, said in the same line. With nothing asked, chooseBackend returns at its first test: no Vulkan
-//  library is opened and no code of the Vulkan libraries runs.
+//  backend compiled in. Asking for Vulkan (--graphics-backend vulkan, or DARKRIDE_GRAPHICS_BACKEND=vulkan; or, on a
+//  platform whose panels and menus are drawn in Vulkan, the Vulkan checkbox) looks for the system's Vulkan library
+//  and a GPU and says what it found in one log line; found, the 3D view's start tries Vulkan first (the record in
+//  gpu/BackendChoice.h is filled here, the one place). A start that fails leaves the launch on OpenGL, said in the
+//  same line, or, where this launch's panels are no longer OpenGL's (the Mac), ends the launch. Who asked, what is
+//  stored and said, and when the start mark is cleared: the rules of graphics/VulkanStartDecision.h. With nothing
+//  asked and nothing ticked no Vulkan library is opened and no code of the Vulkan libraries runs.
 //
 //  A build that cannot (the option off: every build that ships until its platform's step) links neither Vulkan
 //  library of ours and holds no code that opens one. Asking it for Vulkan, by the option or the variable, is refused
@@ -27,11 +29,25 @@
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
+class QDialog;
+
 namespace graphics {
 
 // Once, from main(), after the single-instance check (a launch that only hands its address to a running client
-// never probes) and before the Application exists. asked: ClientOptions::graphicsBackend.
-void chooseBackend(const QString& asked);
+// never probes) and before the Application exists. asked: ClientOptions::graphicsBackend. beforeProbe: called once,
+// right before the Vulkan library is first opened, ONLY for a start asked by the Vulkan checkbox (main.cpp hands in
+// the Windows join of its TLS warm-up); may be null.
+void chooseBackend(const QString& asked, void (*beforeProbe)() = nullptr);
+
+// THE START'S WATCH (graphics/VulkanStartDecision.h, StartWatch), the application's two lines. Main thread. Each
+// is one test and a return with OpenGL, and an empty function in a build with no Vulkan backend compiled in.
+// worldPresented: the arrival gate. At the first arrival of a run the watch's timer is stopped and deleted; for a
+// start asked by the checkbox whose mark is not cleared yet, ONE single shot is left to fire once, within five
+// seconds (two loads and at most an unwaited clear of the mark). Later arrivals, and false: one pointer test.
+// quit: Application::onAboutToQuit, after its first line: the watch's timers go, and the mark is cleared (unwaited,
+// written by the quit's own settings save) only by the rules' quit().
+void startWatchWorldPresented(bool presented);
+void startWatchQuit();
 
 // The one line every start-up log carries: "Graphics backend: OpenGL", or what a Vulkan probe found.
 QString backendChoiceLine();
@@ -89,6 +105,17 @@ void backendCouldNotStart();
 // again four times a second until the shutdown has begun (Application::isShutdownBegun), because an exit asked while
 // a start-up dialog's own loop runs ends only that loop. Every exit after a loss goes through here. Main thread only.
 void exitAfterLoss();
+
+// The closing dialog after a lost picture: the ONE object whose input still arrives from the loss on. The dialog's
+// own code (ui/VulkanMenuItem.cpp) calls this just before it shows a closing dialog, and for nothing else. Kept as a
+// guarded pointer: a dialog that has gone lets nothing through. Main thread only; a no-op in a build without the
+// setting.
+void lossDialogIs(QDialog* dialog);
+
+// Whether the input cut after a lost picture is on: true from the moment the app-wide filter is installed to the end
+// of the run, false before and always false in a build without the setting. From then on no question can be put to
+// a person but the closing dialog (editor-ui's quit check asks nothing once this is true). Main thread only.
+bool inputCutAfterLoss();
 
 // Pipeline build-ahead (entry 57; gpu/BuildAhead.h), the application's three lines. Each is one test and a return
 // where the backend does not build ahead (OpenGL): no list, no timer, no line; and an empty function in a build

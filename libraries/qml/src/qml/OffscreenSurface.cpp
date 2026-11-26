@@ -117,6 +117,17 @@ bool OffscreenSurface::fetchTexture(TextureAndFence& textureAndFence) {
     return result;
 }
 
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// THE MAIN THREAD ONLY: the panel's shared object checks the thread itself (off the main thread it answers null and
+// warns). The shared object is made in this surface's constructor and lives until its destructor, so there is always
+// one to ask; it answers null, with no warning, on every run whose panels are drawn with OpenGL, before the panel's
+// render thread exists (before load) and after quit. What is handed out is the panel's pool, which holds no picture
+// for the caller: the 3D side clears the name on its texture when it lets the surface go.
+std::shared_ptr<SharedSurfaceSource> OffscreenSurface::sharedSurfaceSource() const {
+    return _sharedObject ? _sharedObject->sharedSurfaceSource() : nullptr;
+}
+#endif
+
 void OffscreenSurface::resize(const QSize& newSize_) {
     const uint32_t MAX_OFFSCREEN_DIMENSION = 4096;
     _sharedObject->setSize(clampSize(newSize_, MAX_OFFSCREEN_DIMENSION));

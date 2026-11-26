@@ -966,6 +966,32 @@ Texture::ExternalUpdates Texture::getUpdates() const {
     return result;
 }
 
+#if GPU_TEXTURE_SHARED_SURFACE_SOURCE
+void Texture::setSharedSurfaceSource(std::shared_ptr<SharedSurfaceSource> source) {
+    {
+        Lock lock(_externalMutex);
+        _sharedSurfaceSource.swap(source);
+        _sharedSurfaceSourceStamp.fetch_add(1, std::memory_order_release);
+    }
+    // `source` now holds the pointer the texture had: let go here, after the lock, never under it
+}
+
+bool Texture::tryGetSharedSurfaceSource(std::shared_ptr<SharedSurfaceSource>& source, uint32_t& stamp) const {
+    std::shared_ptr<SharedSurfaceSource> now;
+    {
+        Lock lock(_externalMutex, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            return false;
+        }
+        now = _sharedSurfaceSource;
+        stamp = _sharedSurfaceSourceStamp.load(std::memory_order_relaxed);
+    }
+    // after the lock: `now` leaves holding the pointer the caller handed in, let go as this function returns
+    source.swap(now);
+    return true;
+}
+#endif
+
 void Texture::setStorage(std::unique_ptr<Storage>& newStorage) {
     _storage.swap(newStorage);
 }

@@ -30,6 +30,21 @@ QString shadersPlainLine() {
     return QStringLiteral("Shaders in this world show plain with Vulkan for now.");
 }
 
+QString panelCardTitle() {
+    return QStringLiteral("Vulkan couldn't show this panel");
+}
+
+QString panelCardLine() {
+    return QStringLiteral("To see it, untick Developer > Render > Use Vulkan (experimental) and restart Darkride.");
+}
+
+QString panelCouldNotShowLine(PanelKind kind) {
+    if (kind == PanelKind::WebEntity) {
+        return QStringLiteral("Vulkan couldn't show a page. To see it, use the usual graphics (OpenGL).");
+    }
+    return QStringLiteral("Vulkan couldn't show a panel. To see it, use the usual graphics (OpenGL).");
+}
+
 bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
     using Kind = graphics::BackendStartNotice::Kind;
     switch (kind) {
@@ -47,8 +62,18 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
             return true;
         case Kind::HungLastTime:
             dialog = { QStringLiteral("Vulkan couldn't start last time"),
-                       QStringLiteral("Darkride closed while starting with Vulkan. It's using its usual graphics "
+                       QStringLiteral("Darkride didn't finish starting with Vulkan. It's using its usual graphics "
                                       "(OpenGL) now, and the Vulkan setting is off."),
+                       QStringLiteral("Continue") };
+            return true;
+        case Kind::StartedAgainAfterFailure:
+            dialog = startedAgainDialog();
+            return true;
+        case Kind::SettingsNotSaved:
+            // the box is NOT said to be off: nothing of Vulkan's failed and the setting was left as it was
+            dialog = { QStringLiteral("Vulkan couldn't start"),
+                       QStringLiteral("Darkride couldn't save its settings, so it's using its usual graphics (OpenGL). "
+                                      "Check that your disk isn't full, then restart Darkride."),
                        QStringLiteral("Continue") };
             return true;
         case Kind::None:
@@ -66,6 +91,16 @@ static QString closingBody() {
 
 Dialog gpuLostDialog() {
     return { QStringLiteral("Graphics stopped working"), closingBody(), QStringLiteral("Close Darkride") };
+}
+
+Dialog startedAgainDialog() {
+    return { QStringLiteral("Vulkan couldn't start"),
+             QStringLiteral("Darkride started again with its usual graphics (OpenGL), and the Vulkan setting is off."),
+             QStringLiteral("Continue") };
+}
+
+Dialog startCannotGoOnDialog() {
+    return { QStringLiteral("Vulkan couldn't start"), closingBody(), QStringLiteral("Close Darkride") };
 }
 
 Dialog pictureLostDialog() {
@@ -160,6 +195,39 @@ void Listener::listenTo(graphics::VulkanNotices* notices) {
             _showClosing(pictureLostDialog(), detailsText(details));
         }
     });
+    // a start that cannot go on is a closing dialog too, shown as it is: one in a run with the two losses
+    connect(notices, &graphics::VulkanNotices::startCannotGoOn, this, [this](const QStringList& details) {
+        if (!_closingShown) {
+            _closingShown = true;
+            const ShowClosing& show = _showStartCannotGoOn ? _showStartCannotGoOn : _showClosing;
+            show(startCannotGoOnDialog(), detailsText(details));
+        }
+    });
+    connect(notices, &graphics::VulkanNotices::panelCouldNotStart, this,
+            [this](PanelKind kind) { panelCouldNotStart(kind); });
+}
+
+void Listener::panelCouldNotStart(PanelKind kind) {
+    if (_panelLineShown || _closingShown) {
+        return;
+    }
+    if (_panelLineHeld) {
+        kind = _heldPanelKind;   // the line names the kind that failed first, whatever is told while it is held
+    }
+    if (_isLoading && _isLoading()) {
+        _panelLineHeld = true;
+        _heldPanelKind = kind;
+        return;
+    }
+    _panelLineShown = true;
+    _panelLineHeld = false;
+    _showLine(panelCouldNotShowLine(kind));
+}
+
+void Listener::loadingEnded() {
+    if (_panelLineHeld) {
+        panelCouldNotStart(_heldPanelKind);   // shown now, or held on if a world is loading again already
+    }
 }
 
 }   // namespace vulkannotice

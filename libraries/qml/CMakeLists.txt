@@ -11,3 +11,11 @@ if (QT_VERSION_MAJOR EQUAL 6)
   find_package(Qt6 COMPONENTS GuiPrivate REQUIRED)
   target_link_libraries(${TARGET_NAME} Qt6::GuiPrivate)
 endif()
+
+if (APPLE AND QT_VERSION_MAJOR EQUAL 6)
+  # The Mac's panels when the 3D view is drawn with Vulkan (master plan entry 61): Qt Quick draws a panel with Metal
+  # into shared surfaces (IOSurfaces). Objective-C++ with automatic reference counting, for this one file only.
+  target_sources(${TARGET_NAME} PRIVATE src/qml/impl/MetalSurfaces.mm)
+  set_source_files_properties(src/qml/impl/MetalSurfaces.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(${TARGET_NAME} "-framework Metal" "-framework IOSurface" "-framework Foundation")
+endif()

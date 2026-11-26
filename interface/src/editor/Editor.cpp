@@ -93,6 +93,7 @@
 #include "avatar/AvatarManager.h"
 #include "avatar/MyAvatar.h"
 #include "EditorCreate.h"
+#include "graphics/GraphicsBackendChoice.h"
 #include "SizeNoticeLine.h"
 #include "EditorWorld.h"
 #include "EditorEntityList.h"
@@ -348,6 +349,15 @@ void Editor::setActive(bool active) {
     }
     if (active && !_ready) {
         // the menu's saved state, restored at startup: build mode always starts off
+        Menu::getInstance()->setIsOptionChecked(MenuOption::BuildMode, false);
+        return;
+    }
+    if (active && graphics::inputCutAfterLoss()) {
+        // AFTER A LOST PICTURE BUILD MODE IS NOT SWITCHED ON: the app is closing and only its closing dialog takes
+        // clicks and keys. Switching on for the first time would install this editor's app-wide event filter
+        // (createPanels) in front of that cut, and Qt offers every event to the newest filter first. The menus are
+        // disabled by then; this stops the ways in that need no input (a script, a file opened, a panel's call).
+        qCDebug(interfaceapp) << "Build mode: not switched on after a lost picture";
         Menu::getInstance()->setIsOptionChecked(MenuOption::BuildMode, false);
         return;
     }

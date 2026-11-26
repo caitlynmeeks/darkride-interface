@@ -69,7 +69,10 @@ void VulkanSettingTests::init() {
 
 void VulkanSettingTests::testOfferedOnThisPlatform() {
 #if defined(Q_OS_MAC) || defined(Q_OS_WIN)
-    QVERIFY(graphics::vulkanSettingOffered());
+    // offered only where the panels and menus are drawn in Vulkan. Pinned BY VALUE until a platform's lift (the
+    // lift's commit changes these two lines and adds the row for the platform not lifted): no item anywhere.
+    QVERIFY(!graphics::PANELS_DRAWN_IN_VULKAN);
+    QVERIFY(!graphics::vulkanSettingOffered());
 #else
     QVERIFY(!graphics::vulkanSettingOffered());
 #endif
@@ -122,6 +125,13 @@ void VulkanSettingTests::testTheStartNoticeIsNone() {
     const graphics::BackendStartNotice notice = graphics::backendStartNotice();
     QVERIFY(notice.kind == graphics::BackendStartNotice::Kind::None);
     QVERIFY(notice.details.isEmpty());
+    // what the start's decision sets is what the menu is answered, kind and details, until it is set again
+    graphics::setBackendStartNotice(graphics::BackendStartNotice::Kind::HungLastTime, { QStringLiteral("Step: view") });
+    QVERIFY(graphics::backendStartNotice().kind == graphics::BackendStartNotice::Kind::HungLastTime);
+    QCOMPARE(graphics::backendStartNotice().details, QStringList({ QStringLiteral("Step: view") }));
+    graphics::setBackendStartNotice(graphics::BackendStartNotice::Kind::None, QStringList());
+    QVERIFY(graphics::backendStartNotice().kind == graphics::BackendStartNotice::Kind::None);
+    QVERIFY(graphics::backendStartNotice().details.isEmpty());
 }
 
 void VulkanSettingTests::testNoticesShadersDrawnPlain() {
@@ -194,6 +204,10 @@ void VulkanSettingTests::testALossHasAReceiverOnlyWhenConnected() {
     QVERIFY(!notices.pictureLostHasReceiver());
     connect(&notices, &graphics::VulkanNotices::pictureLost, &receiver, [](const QStringList&) {});
     QVERIFY(notices.pictureLostHasReceiver());
+    // the start that cannot go on: its own signal's receiver, not the losses'
+    QVERIFY(!notices.startCannotGoOnHasReceiver());
+    connect(&notices, &graphics::VulkanNotices::startCannotGoOn, &receiver, [](const QStringList&) {});
+    QVERIFY(notices.startCannotGoOnHasReceiver());
 }
 
 // false in a new object and after either loss was noted; true only once its own note was called
@@ -253,6 +267,109 @@ void VulkanSettingTests::testTheUntickIsSavedAtOnce() {
     QVERIFY2(!unticked.contains(version), unticked.constData());
 }
 
+// A SECOND HANDLE on the tick's key, as the settings library is: the untick is read by a fresh handle and is in the
+// file; a handle that stored the tick before the untick still answers from a copy of its own, and SAVES THAT COPY
+// AGAIN WHEN IT ENDS (Setting::Interface::deinit): after the settings' next write the tick is back in the file.
+// The library has no "the untick beats a second writer". So the app keeps no handle on this key past the call
+// that made it: tests/vulkan-start-decision, testNoHandleOnTheTickOrTheMarkOutlivesItsCall, pins that.
+void VulkanSettingTests::testAHandleThatOutlivesTheUntickStoresTheTickAgain() {
+    const QByteArray version = BuildInfo::VERSION.toUtf8();
+    const auto fileBytes = [] {
+        QFile file(QSettings().fileName());
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    const auto saveAll = [] {
+        auto manager = DependencyManager::get<Setting::Manager>();
+        return manager && QMetaObject::invokeMethod(manager.data(), "saveAll", manager->thread() == QThread::currentThread()
+                                                                                 ? Qt::DirectConnection : Qt::BlockingQueuedConnection);
+    };
+    QVERIFY(!graphics::vulkanSettingTicked());                         // the first read: off
+    {
+        Setting::Handle<QString> another(TICK_KEY, QString());
+        another.set(BuildInfo::VERSION);                               // stored behind the first reader's back
+        QVERIFY(graphics::vulkanSettingTicked());                      // control: the other handle's value counts
+        QVERIFY(saveAll());
+        QVERIFY(fileBytes().contains(version));                        // control: the tick is on disk before the untick
+        graphics::untickVulkanSettingAndSave();
+        QVERIFY(Setting::Handle<QString>(TICK_KEY, QString()).get().isEmpty());   // a fresh handle
+        QVERIFY(!graphics::vulkanSettingTicked());
+        QVERIFY(!fileBytes().contains(version));                       // the untick is in the file
+        QCOMPARE(another.get(), BuildInfo::VERSION);                   // the old handle: its own copy still
+    }                                                                  // the old handle ends here and saves its copy
+    QVERIFY(saveAll());                                                // the settings' next write
+    QVERIFY(fileBytes().contains(version));                            // THE TICK IS BACK IN THE FILE
+    QVERIFY(graphics::vulkanSettingTicked());
+    graphics::untickVulkanSettingAndSave();                            // the rows after this one start unticked
+    QVERIFY(!fileBytes().contains(version));
+    QVERIFY(!graphics::vulkanSettingTicked());
+}
+
 void VulkanSettingTests::testTheExitCodeAfterALoss() {
     QCOMPARE(graphics::EXIT_CODE_AFTER_LOSS, 44);
+}
+
+// a start that cannot go on is a closing kind: once, never after a loss, and no loss after it
+void VulkanSettingTests::testStartCannotGoOnIsAClosingKind() {
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy cannotGoOn(&notices, &graphics::VulkanNotices::startCannotGoOn);
+        QSignalSpy gpuLost(&notices, &graphics::VulkanNotices::gpuLost);
+        QSignalSpy pictureLost(&notices, &graphics::VulkanNotices::pictureLost);
+        notices.noteStartCannotGoOn({ "step: panels" });
+        notices.noteStartCannotGoOn({ "again" });
+        notices.noteGpuLost({ "later" });
+        notices.notePictureLost({ "later" });
+        QCOMPARE(cannotGoOn.count(), 1);
+        QCOMPARE(cannotGoOn[0][0].toStringList(), QStringList({ "step: panels" }));
+        QCOMPARE(gpuLost.count(), 0);
+        QCOMPARE(pictureLost.count(), 0);
+    }
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy cannotGoOn(&notices, &graphics::VulkanNotices::startCannotGoOn);
+        notices.noteGpuLost({ "first" });
+        notices.noteStartCannotGoOn({ "after a loss" });
+        QCOMPARE(cannotGoOn.count(), 0);
+    }
+}
+
+// many failed panels, many callers: one signal in a session, with the first one's kind, and none after a closing signal
+void VulkanSettingTests::testPanelCouldNotStartOnceASession() {
+    // Qt 5's QSignalSpy keeps a signal's argument only when its type is registered under the spelling the signal
+    // uses (Qt 6 finds a Q_ENUM by itself): without this line the spy holds an empty value on Qt 5 and the kind reads
+    // as the enum's first, DockedPanel. Test code only: the app's one connection to this signal is direct, on the
+    // main thread (ui/VulkanNoticeText.cpp), and needs no registration.
+    qRegisterMetaType<graphics::VulkanNotices::PanelKind>("graphics::VulkanNotices::PanelKind");
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy panel(&notices, &graphics::VulkanNotices::panelCouldNotStart);
+        using PanelKind = graphics::VulkanNotices::PanelKind;
+        for (int i = 0; i < 20; ++i) {
+            notices.notePanelCouldNotStart(i == 0 ? PanelKind::WebEntity : PanelKind::DockedPanel);
+        }
+        QCOMPARE(panel.count(), 1);
+        QCOMPARE(panel[0].size(), 1);        // the kind, and nothing else
+        QCOMPARE(panel[0][0].value<PanelKind>(), PanelKind::WebEntity);   // the first that failed
+        // it is not a closing kind: a loss after it is still told
+        QSignalSpy gpuLost(&notices, &graphics::VulkanNotices::gpuLost);
+        notices.noteGpuLost({ "later" });
+        QCOMPARE(gpuLost.count(), 1);
+    }
+    {
+        // the other order: a docked panel first, a Web entity after it
+        using PanelKind = graphics::VulkanNotices::PanelKind;
+        graphics::VulkanNotices notices;
+        QSignalSpy panel(&notices, &graphics::VulkanNotices::panelCouldNotStart);
+        notices.notePanelCouldNotStart(PanelKind::DockedPanel);
+        notices.notePanelCouldNotStart(PanelKind::WebEntity);
+        QCOMPARE(panel.count(), 1);
+        QCOMPARE(panel[0][0].value<PanelKind>(), PanelKind::DockedPanel);
+    }
+    {
+        graphics::VulkanNotices notices;
+        QSignalSpy panel(&notices, &graphics::VulkanNotices::panelCouldNotStart);
+        notices.notePictureLost({ "first" });
+        notices.notePanelCouldNotStart(graphics::VulkanNotices::PanelKind::DockedPanel);
+        QCOMPARE(panel.count(), 0);
+    }
 }

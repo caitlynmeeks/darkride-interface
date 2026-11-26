@@ -43,6 +43,10 @@ struct ProbeResult {
     std::string driverVersion;         // its driver's version number as the driver packs it, and its Vulkan version
     uint32_t gpusSeen { 0 };
     std::vector<std::string> layers;   // the layers the loader knows on this machine, by name (overlays are among them)
+    // The Mac only: the picked GPU offers VK_EXT_metal_objects, which the panels' shared surfaces need when the view
+    // is drawn with Vulkan (Context.h). Read from the picked card's own extension list; no device is made. Elsewhere,
+    // and with no GPU picked, it stays true: nothing there depends on it.
+    bool panelsExtension { true };
 };
 
 // Loads the library, makes an instance, reads the GPUs and the layers' names, destroys the instance.
