@@ -68,10 +68,14 @@ Rectangle {
 
     // the line at the strip's left end: where the typing goes, in Darkride's words only (never a page's own title;
     // a script's file name in curly quotes, as Home's "From" headings write it; mary 11-26)
-    readonly property string whereLine: password ? "Typing a password" : !hasBox ? "Choose a box to type in" :
-        worldDialog ? "Typing your answer to this world" :
-        scriptPage ? (scriptName !== "" ? "Typing in a page from \u201c" + scriptName + "\u201d" : "Typing in a script's page") :
-        panelName !== "" ? "Typing in " + panelName : "Typing in a page in this world"
+    // WHERE first, then "a password" for a password box: a box that isn't ours always says whose it is, so a world or a
+    // script asking for a password can't hide behind "Typing a password" (mary 11-26, team/mary/brand/vr-next/README.md)
+    readonly property string scriptWhere: scriptName !== "" ? "a page from \u201c" + scriptName + "\u201d" : "a script's page"
+    readonly property string whereLine: !hasBox ? "Choose a box to type in" :
+        worldDialog ? (password ? "Typing a password for this world" : "Typing your answer to this world") :
+        scriptPage ? (password ? "Typing a password in " : "Typing in ") + scriptWhere :
+        panelName !== "" ? (password ? "Typing a password" : "Typing in " + panelName) :
+        (password ? "Typing a password in a page in this world" : "Typing in a page in this world")
 
     // the word being typed, as this keyboard typed it (a press in the box elsewhere isn't seen: a space, Enter or a
     // stop starts a new word), and the words it may become. None for a password: nothing it types is kept
