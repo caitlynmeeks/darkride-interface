@@ -27,13 +27,17 @@ Rectangle {
     color: Theme.background
     radius: 18 * k
 
-    // Where the typing goes, set by the app at each raise from the box that has the keyboard (ScreenKeysHook):
-    // whether a text box has it at all, Darkride's own panel's name when it's ours ("" for a page in this world),
-    // a password box, a number box
+    // Where the typing goes, set by the app at each raise and after each press while it's up (VrScreen::tellKeys):
+    // whether a text box has it at all; Darkride's own panel's name when it's ours; a script's page in one of our panels
+    // (with the script's file name as Darkride writes it, or ""); otherwise a page in this world. And the box's kind:
+    // a password, a number box, a box of several lines
     property bool hasBox: true
     property string panelName: ""
+    property bool scriptPage: false
+    property string scriptName: ""
     property bool password: false
     property bool numbers: false
+    property bool multiLine: false
 
     signal commitText(string text)
     signal keyPressed(int key, int modifiers)
@@ -60,8 +64,10 @@ Rectangle {
     readonly property bool upper: shifted || capsLock
     readonly property bool showPad: numbers && !padOff && !phrases
 
-    // the line at the strip's left end: where the typing goes, in Darkride's words only (never a script's)
+    // the line at the strip's left end: where the typing goes, in Darkride's words only (never a page's own title;
+    // a script's file name in curly quotes, as Home's "From" headings write it; mary 11-26)
     readonly property string whereLine: password ? "Typing a password" : !hasBox ? "Choose a box to type in" :
+        scriptPage ? (scriptName !== "" ? "Typing in a page from \u201c" + scriptName + "\u201d" : "Typing in a script's page") :
         panelName !== "" ? "Typing in " + panelName : "Typing in a page in this world"
 
     // the word being typed, as this keyboard typed it (a press in the box elsewhere isn't seen: a space, Enter or a
@@ -69,12 +75,12 @@ Rectangle {
     property string word: ""
     readonly property var suggestions: password || !hasBox ? [] : Words.suggest(word)
 
-    // Quick Phrases (mary's draft 1, team/mary/brand/vr-next/QUICK-PHRASES.md, until Caity's own list): one line each,
+    // Quick Phrases (mary's draft 2, team/mary/brand/vr-next/QUICK-PHRASES.md, until Caity's own list): one line each,
     // by group, typed whole on a press
     readonly property var phraseGroups: [
-        { name: "Hello", phrases: ["Hi everyone! 👋", "Hey!", "Nice to meet you!", "Welcome!"] },
+        { name: "Hello", phrases: ["Hi everyone! 👋", "Hey!", "Nice to meet you!", "Welcome!", "Thank you!"] },
         { name: "Together", phrases: ["Follow me!", "Want to ride together?", "Hop on!", "Where's everyone going?", "Wait for me!"] },
-        { name: "Short", phrases: ["Be right back", "Thank you!", "See you later!", "Typing in a headset, one sec!"] },
+        { name: "Away", phrases: ["Be right back", "See you later!", "Typing in a headset, one sec!"] },
         { name: "Fun", phrases: ["Wheeeee!", "So cool!", "lol", "<3", "¯\\_(ツ)_/¯"] }
     ]
 
@@ -352,7 +358,9 @@ Rectangle {
                         readonly property real span: typeof spec === "string" ? 1 : spec.span
                         readonly property bool usable: !(typeof spec !== "string" && spec.needsBox) || root.hasBox
                         readonly property bool lit: (kind === "shift" && root.upper) || (kind === "phrases" && root.phrases)
-                        readonly property bool filled: kind === "enter"
+                        // the key that finishes what's typed: Enter in a one-line box; in a box of several lines
+                        // Enter is a new line and no key is filled (mary 11-26). Done is never filled
+                        readonly property bool filled: kind === "enter" && !root.multiLine
                         readonly property string label: special ? spec.label : root.shownText(typeof spec === "string" ? spec : spec.text)
                         width: root.keyWidth * span + root.gap * (span - 1)
                         height: root.keyHeight

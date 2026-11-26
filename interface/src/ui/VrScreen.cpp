@@ -66,6 +66,8 @@ const QString GRAB_BAR_URL = "qrc:///qml/darkride/ScreenGrabBar.qml";
 // the screen's own keyboard: one page, its keys and the suggestion strip above them
 const QString KEYS_URL = "qrc:///qml/darkride/ScreenKeys.qml";
 const glm::vec2 KEYS_PIXELS { 680.0f, 300.0f };
+// the middle slot's tab for the tablet's content, a script's page (Panels' TABLET_TAB)
+const QString TABLET_TAB = "Tablet";
 // where the keyboard first comes up in a show: this much below the screen's middle, at the nearest the screen can be
 // (where a lap keyboard is; windowslab's draft, as Caity tried it 11-25)
 const float KEYS_BELOW_DEGREES = 20.0f;
@@ -1633,8 +1635,11 @@ void VrScreen::tellKeys() {
     }
     // whether a text box has the keyboard: the one the typed text would go to answers the input method's question, as
     // the keyboard's hook asks it before every key (ui/ScreenHooks)
-    QInputMethodQueryEvent query(Qt::ImEnabled);
+    // its hints say its kind too, for our panels and web pages alike (Qt's password echo and QtWebEngine's <input>
+    // types set them): hidden text, numbers only, several lines
+    QInputMethodQueryEvent query(Qt::ImEnabled | Qt::ImHints);
     const bool hasBox = qApp->getKeyboardFocus().deliverInputMethodEvent(&query);
+    const int hints = hasBox ? query.value(Qt::ImHints).toInt() : 0;
     // one of the screen's own panels, when its piece has the app's keyboard focus: the slot holds what its text box said
     // as it took the keyboard (OffscreenQmlSurface::setKeyboardRaised: passwordField, punctuationMode) and its page's
     // name. Otherwise a page in this world, which says a password through Keyboard.password, as for the 3D keyboard
@@ -1647,26 +1652,42 @@ void VrScreen::tellKeys() {
             slot = surface->getRootItem();
         }
     }
-    bool password = DependencyManager::get<Keyboard>()->isPassword();
-    bool numbers = false;
+    // a password whenever anything says so (the safe side: no words offered, none kept)
+    bool password = (hints & Qt::ImhHiddenText) != 0;
+    bool numbers = (hints & (Qt::ImhDigitsOnly | Qt::ImhFormattedNumbersOnly | Qt::ImhDialableCharactersOnly)) != 0;
+    const bool multiLine = (hints & Qt::ImhMultiLine) != 0;
     QString panelName;
+    bool scriptPage = false;
+    QString scriptName;
     if (slot) {
-        password = slot->property("passwordField").toBool();
-        numbers = slot->property("punctuationMode").toBool();
-        // Darkride's own name for the page in front of that slot (never a script's): the slot's pageName (editor-ui),
-        // else the middle's tab in front; "this panel" if neither says
+        password = password || slot->property("passwordField").toBool();
+        numbers = numbers || slot->property("punctuationMode").toBool();
+        // Darkride's own name for the page in front of that slot (never a page's own title): the slot's pageName
+        // (editor-ui), else the middle's tab in front; "this panel" if neither says. The tablet's tab holds a script's
+        // page: its script's file name as Darkride writes it (the slot's pageScript), or none
         const QVariant pageName = slot->property("pageName");
+        const QVariant pageScript = slot->property("pageScript");
         const QStringList tabs = slot->property("tabs").toStringList();
-        if (pageName.isValid()) {
+        const bool middle = slot->property("slot").toString() == "middle";
+        if (pageScript.isValid() && !pageScript.toString().isEmpty()) {
+            scriptPage = true;
+            scriptName = pageScript.toString();
+        } else if (pageName.isValid()) {
             panelName = pageName.toString();
         } else if (slot->property("homeInFront").toBool()) {
             panelName = "Home";
-        } else if (!tabs.isEmpty() && slot->property("slot").toString() == "middle") {
+        } else if (middle && !tabs.isEmpty()) {
             panelName = tabs.last();
         }
-        if (panelName.isEmpty()) {
+        if (!scriptPage && middle && panelName == TABLET_TAB) {
+            scriptPage = true;
+            panelName.clear();
+        }
+        if (!scriptPage && panelName.isEmpty()) {
             panelName = "this panel";
         }
+    } else {
+        password = password || DependencyManager::get<Keyboard>()->isPassword();
     }
     if (_keysResetPending) {
         _keysResetPending = false;
@@ -1674,6 +1695,9 @@ void VrScreen::tellKeys() {
     }
     keys->setProperty("hasBox", hasBox);
     keys->setProperty("panelName", panelName);
+    keys->setProperty("scriptPage", scriptPage);
+    keys->setProperty("scriptName", scriptName);
     keys->setProperty("password", password);
     keys->setProperty("numbers", numbers);
+    keys->setProperty("multiLine", multiLine);
 }
