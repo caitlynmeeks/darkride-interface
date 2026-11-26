@@ -71,6 +71,11 @@ const QString TABLET_TAB = "Tablet";
 // where the keyboard first comes up in a show: this much below the screen's middle, at the nearest the screen can be
 // (where a lap keyboard is; windowslab's draft, as Caity tried it 11-25)
 const float KEYS_BELOW_DEGREES = 20.0f;
+// a key's press, felt in the hand that pressed it: a short tick, softer than the menu hold's
+const float KEY_PULSE_STRENGTH = 0.6f;
+const float KEY_PULSE_MS = 13.0f;
+// the keyboard's page comes within this of its first raise (one surface and a small page), or it failed
+const int KEYS_LOAD_LIMIT_MS = 3000;
 const glm::vec2 GRAB_BAR_PIXELS { 240.0f, 35.0f };
 const char* SLOT_RIGHT = "right";
 const float PIECE_THICKNESS = 0.01f;
@@ -169,6 +174,9 @@ VrScreen::VrScreen() {
     connect(qApp, &Application::activeDisplayPluginChanged, this, &VrScreen::displayChanged);
     // the kept surfaces go before QML stops, as any hidden piece's would (connected before any surface's own quit)
     connect(qApp, &QCoreApplication::aboutToQuit, this, &VrScreen::stopKeeping);
+    _keysLoadTimer.setSingleShot(true);
+    _keysLoadTimer.setInterval(KEYS_LOAD_LIMIT_MS);
+    connect(&_keysLoadTimer, &QTimer::timeout, this, &VrScreen::keysDidntLoad);
     _menuHoldTimer.setSingleShot(true);
     _menuHoldTimer.setInterval(MENU_HOLD_MS);
     connect(&_menuHoldTimer, &QTimer::timeout, this, &VrScreen::menuHeld);
@@ -453,6 +461,7 @@ void VrScreen::hide() {
     // the keyboard went with the other pieces (its surface is kept, paused); the next show's first raise places it
     // afresh. The Keyboard is told before it's lowered, which the panel no longer takes (the screen isn't up)
     _keysPlaced = false;
+    _keysLoadTimer.stop();
     DependencyManager::get<Keyboard>()->setPanelEntity(QUuid());
     DependencyManager::get<Keyboard>()->setRaised(false);
     DependencyManager::get<HMDScriptingInterface>()->setShouldShowTablet(false);
@@ -627,7 +636,10 @@ QSharedPointer<OffscreenQmlSurface> VrScreen::makeSurface(const QString& url, bo
     });
     if (url == KEYS_URL) {
         // the keyboard's page, made at its first raise: told where the typing goes as soon as it's there
-        QObject::connect(surface.data(), &hifi::qml::OffscreenSurface::rootItemCreated, this, [this] { tellKeysLater(); });
+        QObject::connect(surface.data(), &hifi::qml::OffscreenSurface::rootItemCreated, this, [this] {
+            _keysLoadTimer.stop();
+            tellKeysLater();
+        });
     }
     {
         AppMadeEntityScope appMade;
@@ -1019,6 +1031,16 @@ void VrScreen::mousePressed(const EntityItemID& id, const PointerEvent& event) {
     }
     if (!_dragging && id == EntityItemID(_pieces[Bar])) {
         beginDrag();
+        return;
+    }
+    if (!_pieces[Keys].isNull() && id == EntityItemID(_pieces[Keys])) {
+        // a press on the keyboard, felt in the hand that pressed it (mary's short buzz; the click sound comes later)
+        auto pointers = DependencyManager::get<PointerManager>();
+        const bool right = pointers->isRightHand(event.getID());
+        if (right || pointers->isLeftHand(event.getID())) {
+            DependencyManager::get<UserInputMapper>()->triggerHapticPulse(KEY_PULSE_STRENGTH, KEY_PULSE_MS,
+                                                                          right ? controller::Hand::RIGHT : controller::Hand::LEFT);
+        }
         return;
     }
     // a press on a page, one at a time (the other hand's press while one is held is the page's alone). The page has had
@@ -1572,8 +1594,9 @@ void VrScreen::tellState() {
 }
 
 bool VrScreen::showKeys(bool raised) {
-    // up for a world's dialog alone, the 3D keyboard does it, as before the panel (the middle slot is all there is)
-    if (!_shown || _dialogOnly) {
+    // up for a world's dialog alone, the 3D keyboard does it, as before the panel (the middle slot is all there is);
+    // and if the panel's page ever failed to load
+    if (!_shown || _dialogOnly || _keysFailed) {
         return false;
     }
     auto keyboard = DependencyManager::get<Keyboard>();
@@ -1590,6 +1613,9 @@ bool VrScreen::showKeys(bool raised) {
             makePiece(Keys, arrangement());
             keyboard->setPanelEntity(_pieces[Keys]);
             _keysResetPending = true;
+            if (!keysRoot()) {
+                _keysLoadTimer.start();   // its first raise: the page is made now
+            }
             qCDebug(interfaceapp) << "VR screen: keyboard up, yaw" << _keysYaw << "pitch" << _keysPitch << "distance" << _keysDistance;
         }
         // where the typing goes now (a raise for another box while it's up, too)
@@ -1598,6 +1624,7 @@ bool VrScreen::showKeys(bool raised) {
         if (_dragging && _dragKeys) {
             endDrag();
         }
+        _keysLoadTimer.stop();
         keyboard->setPanelEntity(QUuid());
         _changing = true;
         deletePiece(Keys);
@@ -1605,6 +1632,22 @@ bool VrScreen::showKeys(bool raised) {
         qCDebug(interfaceapp) << "VR screen: keyboard down";
     }
     return true;
+}
+
+void VrScreen::keysDidntLoad() {
+    if (!_shown || _pieces[Keys].isNull() || keysRoot()) {
+        return;
+    }
+    // Its page never came (ScreenKeys.qml failed to load: the log above says why). The visitor still types: the 3D
+    // keyboard comes up in its place, now and for the rest of the session
+    qCWarning(interfaceapp) << "VR screen: the keyboard panel's page didn't load; the 3D keyboard is used instead";
+    _keysFailed = true;
+    auto keyboard = DependencyManager::get<Keyboard>();
+    keyboard->setPanelEntity(QUuid());
+    _changing = true;
+    deletePiece(Keys);
+    _changing = false;
+    keyboard->setRaised(true);   // the panel no longer takes it (_keysFailed): the 3D keyboard's own raise
 }
 
 void VrScreen::tellKeysLater() {

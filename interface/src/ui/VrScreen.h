@@ -177,6 +177,7 @@ private:
     // a raise or a press can come from inside a page's own event, under the Web entity renderer's lock. Coalesced
     void tellKeysLater();
     void tellKeys();
+    void keysDidntLoad();
     QQuickItem* keysRoot() const;
 
     bool _connected { false };
@@ -203,6 +204,9 @@ private:
     // keyboard is), then where the visitor's grip puts it, until the screen hides. Moving the screen doesn't move it
     bool _keysPlaced { false };
     bool _keysTellPending { false };
+    // the keyboard's page didn't come (its QML failed): the 3D keyboard does the typing from then on, this session
+    QTimer _keysLoadTimer;
+    bool _keysFailed { false };
     bool _keysResetPending { false };   // a new raise: the page back to its letters, as it comes up
     glm::vec3 _keysHead { 0.0f };
     float _keysYaw { 0.0f };
