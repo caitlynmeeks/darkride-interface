@@ -458,7 +458,6 @@ public:
         uint32_t refusedAtMake { 0 };         // not kept: the format's content was not the key's (never expected)
         uint32_t keysNotKnown { 0 };          // draws left out: a number of 0 in the key (never expected)
         uint32_t formatsPastTable { 0 };      // asks answered 0 at the table's ceiling (never expected)
-        uint32_t formatsRefusedFromMeshes { 0 };  // asks answered 0: the meshes' share was used (a script's doing)
         uint32_t statesPastTable { 0 };       // state asks answered 0 at the states' ceiling (never expected)
         uint32_t statesFoundAgain { 0 };      // a Pipeline's state was changed in place since its number (never expected)
         uint32_t stateContentsKnown { 0 };    // distinct state contents in the process's table
@@ -480,7 +479,6 @@ public:
         int64_t newestAfterLoadingNs { 0 };
         uint32_t formatWalks { 0 };
         uint32_t formatContentsKnown { 0 };
-        uint32_t formatContentsFromMeshes { 0 };  // of them, first met in a format built from a mesh's attributes
         uint32_t formatLookupsLastFrame { 0 };
         uint32_t stateNumbersLastFrame { 0 };
         uint64_t deadProgramsSwept { 0 };

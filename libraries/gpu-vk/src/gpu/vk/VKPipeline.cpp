@@ -400,7 +400,6 @@ uint32_t VKPipelineCache::numberFormat(const Stream::Format& format, uint32_t ge
         // no number: the refusal is kept in the format (formatContentId), and counted
         format.setContentNumbered(generation, 0);
         if (answer == FormatContentTable::Answer::FromMeshesFull) {
-            ++_counts.formatsRefusedFromMeshes;
             // the builder's line, ONCE in the process's life (no world name, no address); the count comes at the end
             if (formatsRefusedFromMeshesEver.fetch_add(1) == 0) {
                 vkutil::logLine("vertex formats: meshes made or changed by scripts have used the %u different vertex layouts "
@@ -914,7 +913,6 @@ VKPipelineCache::Counts VKPipelineCache::counts() const {
     Counts counts = _counts;
     counts.formatWalks = formatWalks;
     counts.formatContentsKnown = processFormats().known();
-    counts.formatContentsFromMeshes = processFormats().knownFromMeshes();
     counts.stateContentsKnown = processStates().known();
     counts.stateTableAsks = stateTableAsks;
     counts.stateTableAsksMostAFrame = stateTableAsksMostAFrame;
