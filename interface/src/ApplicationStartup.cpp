@@ -1409,6 +1409,9 @@ void Application::installOperators() {
     auto keyboardFocusOperator = [this, pointers = pointerManager.data()](const QUuid& id, const PointerEvent& event) {
         if (event.shouldFocus() && !pointers->isWorldPointer(event.getID())) {
             auto keyboard = DependencyManager::get<Keyboard>();
+            if (keyboard->isPanelEntity(id)) {
+                return;   // a press on the VR screen's keyboard panel keeps the typing in the box it types into
+            }
             if (getEntities()->wantsKeyboardFocus(id)) {
                 _keyboardFocus.setFocusedEntity(id);
             } else if (!keyboard->containsID(id)) { // FIXME: this is a hack to make the keyboard work for now, since the keys would otherwise steal focus

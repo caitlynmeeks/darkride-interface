@@ -13,6 +13,7 @@
 #define hifi_Keyboard_h
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -95,7 +96,15 @@ public:
     void reset();
     void registerKeyboardHighlighting();
     bool isRaised() const;
+    /// Any thread: from another (a script's, through KeyboardScriptingInterface) it's queued to the main thread, where
+    /// the keyboard's entities and the VR screen's keyboard panel are made and changed
     void setRaised(bool raised);
+    /// The VR screen's keyboard panel (VrScreen): asked first at each raise and lower, on the main thread; true when it
+    /// took it (the screen is up), and the 3D keyboard then stays as it is. Main thread
+    void setPanelHandler(std::function<bool(bool raised)> handler);
+    /// the keyboard panel's entity while it's shown (a press on it keeps the typing where it was); null otherwise
+    void setPanelEntity(const QUuid& id);
+    bool isPanelEntity(const QUuid& id) const;
     void setResetKeyboardPositionOnRaise(bool reset);
     bool isPassword() const;
     void setPassword(bool password);
@@ -179,7 +188,11 @@ private:
     bool _password { false };
     bool _capsEnabled { false };
     int _layerIndex { 0 };
-    Setting::Handle<bool> _preferMalletsOverLasers { "preferMalletsOverLaser", true };
+    // The lasers type on the 3D keyboard unless the visitor chose mallets (Caity in the headset, 11-25: the lasers did
+    // nothing on the keys and there were no mallets). A saved choice stays as it was
+    Setting::Handle<bool> _preferMalletsOverLasers { "preferMalletsOverLaser", false };
+    std::function<bool(bool raised)> _panelHandler;   // main thread only
+    QUuid _panelEntity;                               // under the lock
     unsigned int _leftHandStylus { 0 };
     unsigned int _rightHandStylus { 0 };
     unsigned int _leftHandLaser { 0 };

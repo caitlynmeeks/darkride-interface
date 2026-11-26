@@ -361,6 +361,18 @@ bool Keyboard::isRaised() const {
 }
 
 void Keyboard::setRaised(bool raised) {
+    if (QThread::currentThread() != thread()) {
+        // a script's write of Keyboard.raised: on the main thread, where the entities and the screen's panel are made
+        // (no script writes it today; stylusInput.js only reads it)
+        QMetaObject::invokeMethod(this, [this, raised] { setRaised(raised); }, Qt::QueuedConnection);
+        return;
+    }
+    // the VR screen's keyboard panel first: while the screen is up it takes the raise and the lower, and the 3D
+    // keyboard stays as it is. Keyboard.raised says what the visitor sees either way
+    if (_panelHandler && _panelHandler(raised)) {
+        withWriteLock([&] { _raised = raised; });
+        return;
+    }
     if (!raised) {
         _raiseWhenReady = false;
     } else if (!_built) {
@@ -1108,6 +1120,19 @@ void Keyboard::disableRightMallet() {
     auto pointerManager = DependencyManager::get<PointerManager>();
     pointerManager->setRenderState(_rightHandStylus, "events off");
     pointerManager->disablePointer(_rightHandStylus);
+}
+
+void Keyboard::setPanelHandler(std::function<bool(bool raised)> handler) {
+    Q_ASSERT(QThread::currentThread() == thread());
+    _panelHandler = std::move(handler);
+}
+
+void Keyboard::setPanelEntity(const QUuid& id) {
+    withWriteLock([&] { _panelEntity = id; });
+}
+
+bool Keyboard::isPanelEntity(const QUuid& id) const {
+    return resultWithReadLock<bool>([&] { return !id.isNull() && _panelEntity == id; });
 }
 
 bool Keyboard::containsID(const QUuid& id) const {
