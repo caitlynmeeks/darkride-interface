@@ -7,8 +7,8 @@
 //  Distributed under the MIT License.
 //  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
 //
-//  Windows with Qt 6 (master plan entry 63, row N1, the half that touches no frozen file): the device's checks,
-//  the shared textures and their handles, the panel's wait for the GPU. Every Direct3D, DXGI and Windows call
+//  Windows with Qt 6 (master plan entry 63, row N1): the device's checks, the shared textures and their handles,
+//  the panel's wait for the GPU, and the panel's render handler. Every Direct3D, DXGI and Windows call
 //  below is as the lab tool made it (tools/panel-handoff-win PanelD3D11.cpp, vulkan-panel-win-lab-1 5837a8ac4e,
 //  which ran on both laptop cards) or from the documentation.
 //  DO NOT copy a line of this into the Qt 6 frozen files (libraries/qml/src/qml: impl/SharedObject.cpp,
@@ -43,11 +43,26 @@
 #include <atomic>
 #include <mutex>
 #include <utility>
+#include <vector>
 
+#include <QtCore/QCoreApplication>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QMutexLocker>
+#include <QtCore/QString>
+#include <QtCore/QThread>
+#include <QtCore/QTimer>
+#include <QtQuick/QQuickGraphicsDevice>
 #include <QtQuick/QQuickRenderTarget>
+#include <QtQuick/QQuickWindow>
+#include <QtQuick/QSGRendererInterface>
 
+#include <SharedUtil.h>
 #include <shared/SharedD3D11Picture.h>
 
+#include "../Logging.h"
+#include "RenderControl.h"
+#include "RenderEventHandler.h"   // OffscreenEvent, the four events both handlers take
+#include "SharedObject.h"
 #include "SurfaceMailbox.h"
 
 using Microsoft::WRL::ComPtr;
@@ -150,6 +165,23 @@ void releaseOnSystemPool(SharedSurface* moved) {
         // the system refused the work: the texture is kept, never released on this thread. Counted; 0 wanted.
         releasesNotDoneEver.fetch_add(1, std::memory_order_relaxed);
     }
+}
+
+// THE LIVE POOLS, for the mark by address (markAsWorldsPage). ONE object for the process's whole life, never
+// destroyed (a leaked new behind a function-local static, so its making is thread-safe and it outlives every other
+// static): a pool that ends during or after the process's exit still finds it. The mutex is held ONLY for an add, a
+// remove or a walk: no call out, no log, nothing waited for under it.
+struct LivePools {
+    std::mutex mutex;
+    std::vector<const D3D11SurfacePool*> list;
+    size_t most = 0;
+    size_t mostTold = 0;                      // the most a panel's end line has printed so far
+    LivePools() { list.reserve(64); }         // here, once: an add allocates under the lock only at a 65th live panel
+};
+
+LivePools& livePools() {
+    static LivePools* const pools = new LivePools();
+    return *pools;
 }
 
 }  // namespace
@@ -366,6 +398,12 @@ struct D3D11SurfacePool::Impl {
     // back goes to the system's pool. Both sides use the default (sequentially consistent) order: the view stores
     // its place and THEN loads this; the panel's thread stores this and THEN sweeps; so one of the two sees the other.
     std::atomic<bool> panelThreadGone { false };
+    // true when a texture may sit in a parked place: set by the view's thread AFTER its pointer store, cleared by the
+    // panel's thread BEFORE it walks the places (both in the default order), so a texture parked beside a walk is
+    // either taken by that walk or leaves the flag set for the next. The frame's-end sweep is ONE LOAD when nothing
+    // was given back (the Mac has no such step on a frame's path). The sweeps round a new size, at the close, at the
+    // panel's thread's end and in the destructor walk every place whatever the flag says.
+    std::atomic<bool> anyParked { false };
 
     void sweep() {
         for (std::atomic<SharedSurface*>& place : parked) {
@@ -383,6 +421,7 @@ struct D3D11SurfacePool::Impl {
         for (std::atomic<SharedSurface*>& place : parked) {
             SharedSurface* expected = nullptr;
             if (place.compare_exchange_strong(expected, moved)) {
+                anyParked.store(true);
                 if (panelThreadGone.load()) {
                     // the panel's thread ended meanwhile: it may or may not have swept this place
                     SharedSurface* still = place.exchange(nullptr);
@@ -413,9 +452,55 @@ struct D3D11SurfacePool::Impl {
     }
 };
 
-D3D11SurfacePool::D3D11SurfacePool() : _impl(new Impl) {}
+// The main thread, where SharedObject makes the panel's handler.
+D3D11SurfacePool::D3D11SurfacePool() : _impl(new Impl) {
+    LivePools& pools = livePools();
+    std::lock_guard<std::mutex> lock(pools.mutex);
+    pools.list.push_back(this);
+    pools.most = std::max(pools.most, pools.list.size());
+}
 
-D3D11SurfacePool::~D3D11SurfacePool() = default;
+// WHICH THREAD: the pool is held by shared_ptr by the handler AND by the view's side (the texture's source, the
+// backend's holds), so the LAST let-go, and with it this destructor, can run on the 3D VIEW'S THREAD: that thread then
+// takes the live pools' mutex ONCE in the pool's life, for a swap-and-pop, contended only by another pool's making or
+// end or by a mark on the main thread.
+D3D11SurfacePool::~D3D11SurfacePool() {
+    LivePools& pools = livePools();
+    std::lock_guard<std::mutex> lock(pools.mutex);
+    const auto found = std::find(pools.list.begin(), pools.list.end(), this);
+    if (found != pools.list.end()) {
+        *found = pools.list.back();
+        pools.list.pop_back();
+    }
+}
+
+void hifi::qml::impl::markAsWorldsPage(const SharedSurfaceSource* source) {
+    bool found = false;
+    {
+        LivePools& pools = livePools();
+        std::lock_guard<std::mutex> lock(pools.mutex);
+        for (const D3D11SurfacePool* pool : pools.list) {
+            if (static_cast<const SharedSurfaceSource*>(pool) == source) {   // the pool's OWN upcast: addresses compared
+                pool->_worldsPage.store(true, std::memory_order_release);
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found) {   // outside the lock
+        qCWarning(qmlLogging) << "A world's page could not be marked: its surface is not a live panel's. It is treated as the app's own.";
+    }
+}
+
+uint64_t D3D11SurfacePool::takeNewMostAlive() {
+    LivePools& pools = livePools();
+    std::lock_guard<std::mutex> lock(pools.mutex);
+    if (pools.most == pools.mostTold) {
+        return 0;
+    }
+    pools.mostTold = pools.most;
+    return (uint64_t)pools.most;
+}
 
 int D3D11SurfacePool::serial() const {
     return _impl->serial;
@@ -607,6 +692,10 @@ void D3D11SurfacePool::close() {
 }
 
 void D3D11SurfacePool::sweep() {
+    if (!_impl->anyParked.load()) {
+        return;
+    }
+    _impl->anyParked.store(false);   // BEFORE the walk (see anyParked)
     _impl->sweep();
 }
 
@@ -664,6 +753,559 @@ uint64_t D3D11SurfacePool::releasesNotDone() {
 
 uint64_t D3D11SurfacePool::remakesHeldOff() {
     return remakesHeldOffEver.load(std::memory_order_relaxed);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The panel's render handler (the twin of MetalRenderHandler, MetalSurfaces.mm)
+// ---------------------------------------------------------------------------------------------------------------
+//
+// THE SAME AS THE MAC'S: the four events and the fifth (drop the picture nobody fetched); the main thread's three
+// calls (canStartFrame, frameStarted, takeRetrySync: loads and one store, no lock); the frame-in-flight gate (the
+// mailbox's); a new size: frames held off FIRST, the main thread let go, then the remake, at most one in 100 ms
+// (RemakeFloor); the parked sizes (PanelParkedSize); the one-at-a-time lock round render(); failForLife's line.
+// NOT THE SAME, four things:
+//   (1) THE WAIT FOR THE GPU IS OURS. Qt's Direct3D end-of-frame flushes and does not wait, so after endFrame() the
+//       panel's thread waits on its fence (D3D11PanelGpu::waitForGpu, at most GPU_WAIT_MS) and publishes only then.
+//       THE SYNC IS LET GO BEFORE THAT WAIT: the main thread is woken inside preRender(), as on the Mac and with
+//       OpenGL, and render(), endFrame() and the wait all come after it. Nothing of SharedObject's is held across
+//       the wait: not its mutex, not the one-at-a-time lock.
+//   (2) A WAIT THAT DOES NOT END gives that frame up (the picture is not published, the texture goes back as unused,
+//       counted). The next frame draws over it. Nothing waits twice.
+//   (3) THE DEVICE REMOVED (a driver update, the laptop switching cards): the panel draws no more frames and KEEPS
+//       ITS LAST PICTURE (its start state is not changed to Failed, its pool is not closed), one log line, and the
+//       process is told ONCE through a function the app names at start. What the app does then is not in this file.
+//   (4) THE END, on the panel's own thread, in this order: one last wait for the GPU when work may still be on it;
+//       the render target taken off Qt's window; the pool closed (its textures let go while the device lives); our
+//       references to Qt's device let go; Qt's renderer invalidated; and LAST the pool is told the panel's thread
+//       has ended (from then a texture the view gives back goes to the system's pool).
+// PER FRAME of a panel, on the panel's own thread, more than the Mac has: the fence wait, and AT THE FRAME'S END one
+// sweep of the parked places (one load when nothing is parked). The sweep is NEVER made while the main thread stands
+// in a sync: it runs after frameEnded(), on every way out of the frame, when the main thread has long been let go.
+// On the main thread's timer and at the view's frame start: NOTHING new.
+
+namespace {
+const int WAIT_TIMEOUTS_IN_A_ROW = 3;      // a sick driver: one drawn-and-thrown-away frame a second for good otherwise
+const qint64 HOLD_AFTER_TIMEOUTS_MS = 5000;
+// one more event than OffscreenEvent's four, this handler's own: "drop the picture nobody fetched" (paused())
+const QEvent::Type DROP_UNFETCHED_EVENT = static_cast<QEvent::Type>(OffscreenEvent::Quit + 1);
+std::atomic<void (*)(long)> deviceRemovedHandler { nullptr };
+std::atomic_flag deviceRemovedTold = ATOMIC_FLAG_INIT;
+// the hold begun this many times with no picture published between: the waiting ends (stoppedAnswering)
+const int HOLDS_WITH_NO_PICTURE_BEFORE_THE_END = 2;
+std::atomic<void (*)()> stoppedAnsweringHandler { nullptr };
+std::atomic_flag stoppedAnsweringTold = ATOMIC_FLAG_INIT;
+}
+
+void hifi::qml::impl::setPanelStoppedAnsweringHandler(void (*handler)()) {
+    stoppedAnsweringHandler.store(handler);
+}
+
+void hifi::qml::impl::setPanelDeviceRemovedHandler(void (*handler)(long reason)) {
+    deviceRemovedHandler.store(handler);
+}
+
+struct D3D11RenderHandler::Impl {
+    D3D11PanelGpu gpu;                 // the panel's thread's alone
+    QSize pixelSize;                   // the size the textures were last made, or tried, at
+    RemakeFloor floor;
+    QElapsedTimer clock;
+    bool initialized { false };
+    bool wakePending { false };
+    bool closed { false };
+    bool firstPicture { false };
+    bool deviceGone { false };
+    bool stoppedAnswering { false };   // the waiting was ended; no frame is drawn any more
+    int holdsWithNoPicture { 0 };      // holds begun since the last published picture
+    // THE GPU IS KNOWN IDLE: set when a wait ended Done (a published frame, a made set of textures), cleared where
+    // work is issued (a frame's begin, a remake's start). The quit skips its wait when it is set (performance's H1).
+    bool gpuIdle { false };
+    qint64 quitWaitNs { -1 };          // -1: the quit's wait was not made; else how long it took (nanoseconds)
+    const char* quitWaitWhy { "idle" }; // why it was not made: idle | the device is gone | the last wait timed out
+    qint64 quitToEndNs { -1 };         // from the Quit event's arrival to this thread's last line (the main thread
+                                       // stands in SharedObject::destroy's wait for all of it)
+    bool lastWaitTimedOut { false };   // the newest GPU wait did not end in GPU_WAIT_MS
+    int waitTimeoutsInARow { 0 };
+    qint64 holdFramesUntilMs { 0 };    // after WAIT_TIMEOUTS_IN_A_ROW time-outs: no frame is drawn before this clock time
+    bool heldSyncOwed { false };       // a frame with a sync arrived while held: asked again when the hold ends
+    uint64_t framesHeldAfterTimeouts { 0 };
+    uint64_t framesDrawn { 0 };
+    uint64_t framesGivenUp { 0 };
+    uint64_t gpuWaitsTimedOut { 0 };   // frames given up because the fence did not come in GPU_WAIT_MS
+    uint64_t sizesTried { 0 };
+    uint64_t sizesFailed { 0 };
+};
+
+D3D11RenderHandler::D3D11RenderHandler(SharedObject* shared, QThread* targetThread) :
+    _shared(shared), _pool(std::make_shared<D3D11SurfacePool>()), _impl(new Impl) {
+    _impl->clock.start();
+    moveToThread(targetThread);
+}
+
+// The main thread, after the panel's thread has ended (SharedObject::destroy waits for it). One line a panel, behind
+// the developer log switch; numbers only, and whose page it was: 'a world's page' or 'the app's own' (the mark, seen).
+D3D11RenderHandler::~D3D11RenderHandler() {
+    const uint64_t mostAlive = D3D11SurfacePool::takeNewMostAlive();
+    qCDebug(qmlLogging).nospace() << "Panel " << _pool->serial()
+                                  << (_pool->worldsPage() ? " (a world's page)" : " (the app's own)")
+                                  << " at its end: frames started " << _framesStarted
+                                  << ", started while failed " << _framesStartedWhileFailed << ", drawn "
+                                  << _impl->framesDrawn << ", given up " << _impl->framesGivenUp << " (of them "
+                                  << _impl->gpuWaitsTimedOut << " at the GPU wait), sizes tried " << _impl->sizesTried
+                                  << ", sizes with no textures " << _impl->sizesFailed << ", remakes held off "
+                                  << D3D11SurfacePool::remakesHeldOff() << ", releases not done "
+                                  << D3D11SurfacePool::releasesNotDone() << " (all panels); frames held after GPU-wait "
+                                  << "time-outs " << _impl->framesHeldAfterTimeouts << "; the end's GPU wait "
+                                  << (_impl->quitWaitNs < 0 ? QStringLiteral("skipped (") + QLatin1String(_impl->quitWaitWhy) + QStringLiteral(")")
+                                                            : QString::number(_impl->quitWaitNs / 1.0e6, 'f', 2) + QStringLiteral(" ms"))
+                                  << "; Quit to the thread's end " << QString::number(_impl->quitToEndNs / 1.0e6, 'f', 2) << " ms"
+                                  << (mostAlive ? QStringLiteral("; most panels alive at one time so far ") + QString::number(mostAlive)
+                                                : QString());
+}
+
+bool D3D11RenderHandler::prepareWindow(QQuickWindow* window) {
+    uint32_t low = 0;
+    int32_t high = 0;
+    if (!window || !panelsAdapter(low, high)) {
+        return false;
+    }
+    // Qt makes the device itself, on the panel's thread, at initialize(); here it is only told WHICH card
+    window->setGraphicsDevice(QQuickGraphicsDevice::fromAdapter(low, high));
+    return true;
+}
+
+bool D3D11RenderHandler::canStartFrame() const {
+    if (!_parked.allowsFrame()) {
+        return false;
+    }
+    if (_holdFrames.load(std::memory_order_acquire)) {
+        return false;
+    }
+    return _pool->canStartFrame();
+}
+
+void D3D11RenderHandler::frameStarted() {
+    _pool->frameStarted();
+    ++_framesStarted;
+    const PanelParkedSize::State failed = _parked.state();
+    if (failed == PanelParkedSize::FAILED_FOR_LIFE || failed == PanelParkedSize::FAILED_AT_SIZE) {
+        ++_framesStartedWhileFailed;
+    }
+}
+
+bool D3D11RenderHandler::takeRetrySync() {
+    return _retrySync.load(std::memory_order_acquire) && _retrySync.exchange(false);
+}
+
+void D3D11RenderHandler::paused() {
+    QCoreApplication::postEvent(this, new QEvent(DROP_UNFETCHED_EVENT));
+}
+
+bool D3D11RenderHandler::event(QEvent* e) {
+    switch (static_cast<int>(e->type())) {
+        case OffscreenEvent::Initialize:
+            onInitialize();
+            return true;
+        case OffscreenEvent::Render:
+            qmlRender(false);
+            return true;
+        case OffscreenEvent::RenderSync:
+            qmlRender(true);
+            return true;
+        case OffscreenEvent::Quit:
+            onQuit();
+            return true;
+        case DROP_UNFETCHED_EVENT:
+            if (!_impl->closed) {
+                _pool->dropUnfetched();   // also lets go what the view gave back of an older size
+            }
+            return true;
+        default:
+            break;
+    }
+    return QObject::event(e);
+}
+
+void D3D11RenderHandler::letMainGo() {
+    QMutexLocker lock(&_shared->_mutex);
+    _shared->wake();
+}
+
+void D3D11RenderHandler::failForLife(const char* why) {
+    _pool->setStartFailed(_shared->getSize());
+    _parked.failedForLife();
+    qCWarning(qmlLogging).nospace() << "Panel " << _pool->serial() << " could not start: " << why << ". It draws nothing.";
+}
+
+// The panel's Direct3D device was removed AFTER the panel had started: no more frames, the last picture stays.
+void D3D11RenderHandler::deviceGone(long reason) {
+    if (_impl->deviceGone) {
+        return;
+    }
+    _impl->deviceGone = true;
+    _parked.failedForLife();   // the tick's one load: no frame is started any more. The start state is NOT changed.
+    qCWarning(qmlLogging).nospace() << "Panel " << _pool->serial() << " lost its graphics device (reason 0x"
+                                    << Qt::hex << (quint32)reason << Qt::dec << "). It keeps its last picture.";
+    if (!deviceRemovedTold.test_and_set()) {
+        if (void (*told)(long) = deviceRemovedHandler.load()) {
+            told(reason);
+        }
+    }
+}
+
+// The hold after time-outs has begun a second time with no picture published between: this panel's GPU work
+// does not come back. No more frames here either way (the tick's one load, as for a removed device).
+//   A PANEL MARKED AS A WORLD'S PAGE ENDS ALONE: its start state becomes Failed, so the 3D side shows the card it
+//   has for a panel that could not start, in place of a page that looks alive and is not; one line; nobody is told.
+//   The mark is read HERE, at the end, so a mark set any time before it counts.
+//   ANY OTHER PANEL is the app's own: its last picture stays and the app is told, once a process.
+void D3D11RenderHandler::stoppedAnswering() {
+    if (_impl->stoppedAnswering || _impl->deviceGone) {
+        return;
+    }
+    _impl->stoppedAnswering = true;
+    _parked.failedForLife();
+    if (_pool->worldsPage()) {
+        _impl->firstPicture = false;
+        _pool->setStartFailed(_shared->getSize());
+        qCWarning(qmlLogging).nospace() << "Panel " << _pool->serial() << " (a world's page) stopped answering: its "
+                                        << "graphics work timed out again and again. It is closed; nothing else is.";
+        return;
+    }
+    qCWarning(qmlLogging).nospace() << "Panel " << _pool->serial() << " stopped answering: its graphics work timed "
+                                    << "out again and again. It keeps its last picture.";
+    if (!stoppedAnsweringTold.test_and_set()) {
+        if (void (*told)() = stoppedAnsweringHandler.load()) {
+            told();
+        }
+    }
+}
+
+void D3D11RenderHandler::onInitialize() {
+    if (_shared->isQuit()) {
+        return;
+    }
+    // the window was told its card on the main thread (prepareWindow); Qt makes its Direct3D 11 device here
+    if (!_shared->_renderControl->initialize()) {
+        failForLife("Qt Quick did not start");
+        return;
+    }
+    QSGRendererInterface* renderer = _shared->_quickWindow->rendererInterface();
+    if (!renderer || renderer->graphicsApi() != QSGRendererInterface::Direct3D11) {
+        failForLife("Qt Quick is not drawing with Direct3D 11");
+        return;
+    }
+    const char* why = "";
+    if (!_impl->gpu.start(renderer->getResource(_shared->_quickWindow, QSGRendererInterface::DeviceResource),
+                          renderer->getResource(_shared->_quickWindow, QSGRendererInterface::DeviceContextResource), why)) {
+        failForLife(why);
+        return;
+    }
+    // once a panel, behind the developer log switch: numbers only, never the card's name
+    qCDebug(qmlLogging).nospace() << "Panel " << _pool->serial() << " draws with Direct3D 11 on card vendor 0x" << Qt::hex
+                                  << _impl->gpu.vendorId() << " device 0x" << _impl->gpu.deviceId() << ", creation flags 0x"
+                                  << _impl->gpu.creationFlags() << Qt::dec;
+    _impl->initialized = true;
+}
+
+void D3D11RenderHandler::scheduleRemake() {
+    const qint64 wait = _impl->floor.waitMs(_impl->clock.elapsed());
+    if (wait <= 0) {
+        remakeNow();
+        return;
+    }
+    if (_impl->wakePending) {
+        return;
+    }
+    _impl->wakePending = true;
+    QTimer::singleShot((int)wait, Qt::PreciseTimer, this, [this] {
+        _impl->wakePending = false;
+        if (!_impl->closed) {
+            remakeNow();
+        }
+    });
+}
+
+void D3D11RenderHandler::remakeNow() {
+    const uint32_t change = _parked.changeNow();   // BEFORE the sizes, as on the Mac
+    const QSize size = _shared->getSize();
+    const QSize pixelSize = _shared->getPixelSize();
+    _shared->_quickWindow->setRenderTarget(QQuickRenderTarget());   // before any texture is let go
+    _pool->retireAll();                                             // the size before goes FIRST
+    _impl->pixelSize = pixelSize;
+    if (pixelSize.isEmpty()) {
+        _parked.park(PanelParkedSize::EMPTY_SIZE, change);
+    } else {
+        ++_impl->sizesTried;
+        const char* why = "";
+        _impl->gpuIdle = false;
+        const bool made = _pool->remake(_impl->gpu, pixelSize, why);   // its one GPU wait is here, on this thread
+        _impl->gpuIdle = made;   // a made set was waited for (Done); a failed one may have left work issued
+        _impl->floor.made(_impl->clock.elapsed());
+        if (made) {
+            _parked.made();
+            _retrySync.store(true, std::memory_order_release);
+        } else {
+            _impl->firstPicture = false;
+            _pool->setStartFailed(size);
+            _parked.park(PanelParkedSize::FAILED_AT_SIZE, change);
+            if (++_impl->sizesFailed == 1) {
+                qCWarning(qmlLogging).nospace()
+                    << "Panel " << _pool->serial() << " has no shared surfaces at " << pixelSize.width() << "x"
+                    << pixelSize.height() << ": " << why << ". Later sizes that fail are counted, not logged.";
+            }
+            long reason = 0;
+            if (_impl->gpu.deviceRemoved(reason)) {
+                deviceGone(reason);
+            }
+        }
+    }
+    _holdFrames.store(false, std::memory_order_release);   // LAST
+}
+
+// THE WAKE, PATH BY PATH (physics' MUST). The main thread posts a RenderSync HOLDING the panel's lock and
+// then waits on it with no time limit (SharedObject::onRender); every wake below is made under that same lock
+// (letMainGo, SharedObject::preRender), so a wake cannot come before the wait and be lost. A frame that came with a
+// sync wakes the main thread on EVERY way through this function, and always BEFORE any wait for the GPU:
+//   after Quit ......................... the first return below
+//   not started / device lost / the waiting was ended ('stopped answering') ... the second return
+//   a new size: new surfaces are to be made ... woken BEFORE the re-make is scheduled; while they are made the tick
+//                                        posts nothing (canStartFrame answers false while _holdFrames), and a sync
+//                                        already queued is handled, and woken, when the re-make returns
+//   nothing to draw (parked) ........... woken, return
+//   held after GPU-wait time-outs ...... woken, the sync is owed and asked again when the hold ends
+//   no free surface .................... woken, the sync is asked again
+//   a frame is drawn ................... SharedObject::preRender wakes: at once when the panel is paused, else
+//                                        right after Qt's sync; the draw and OUR wait for the GPU come after it
+// What stays untimed, said so: the time from the post to this function's start (this thread ending an earlier
+// frame: at most one GPU wait, GPU_WAIT_MS, or one re-make of the surfaces), and Qt's own sync.
+void D3D11RenderHandler::qmlRender(bool sceneGraphSync) {
+    // however this frame ends, the main thread may start the next; and only THEN, with the main thread let go on
+    // every path (the sync's wake or letMainGo came before any return), what the view gave back of an older size
+    // is let go
+    struct FrameEnd {
+        D3D11SurfacePool& pool;
+        bool sweepToo { false };
+        ~FrameEnd() {
+            pool.frameEnded();
+            if (sweepToo) {
+                pool.sweep();
+            }
+        }
+    } frameEnd { *_pool };
+    if (_shared->isQuit()) {
+        // NO SWEEP on this way out: after onQuit this object lives on the MAIN thread, and a Render event still
+        // queued then is delivered there. No texture is ever let go on the main thread, by this line and not only
+        // by the pool holding nothing parked then.
+        // A frame that came with a sync wakes the main thread on this way out too. By reading it has no
+        // waiter here (the quit flag is set only in SharedObject::destroy, under the panel's lock, on the thread
+        // that would be waiting), and a wake with no waiter does nothing; the line makes 'every path wakes' true
+        // without that argument. The panel's lock is still alive here: isQuit() above has just taken it.
+        if (sceneGraphSync) {
+            letMainGo();
+        }
+        return;
+    }
+    frameEnd.sweepToo = true;   // from here this call is on the panel's own thread, with its device alive
+    if (!_impl->initialized || _impl->deviceGone || _impl->stoppedAnswering) {
+        if (sceneGraphSync) {
+            letMainGo();
+        }
+        return;
+    }
+    const uint32_t change = _parked.changeNow();
+    const bool sizeIsNew = _shared->getPixelSize() != _impl->pixelSize;
+    const PanelParkedSize::Frame frame = _parked.frameArrived(change, sizeIsNew, _pool->ready());
+    if (frame == PanelParkedSize::Frame::NewSize) {
+        _holdFrames.store(true, std::memory_order_release);
+        if (sceneGraphSync) {
+            letMainGo();
+        }
+        scheduleRemake();
+        return;
+    }
+    if (frame == PanelParkedSize::Frame::Nothing) {
+        if (sceneGraphSync) {
+            letMainGo();
+        }
+        return;
+    }
+    if (_impl->holdFramesUntilMs != 0) {
+        // held after GPU-wait time-outs in a row: nothing is drawn; a sync that came with this frame is asked again
+        // when the hold ends (the single-shot timer set where the hold began)
+        if (_impl->clock.elapsed() < _impl->holdFramesUntilMs) {
+            ++_impl->framesHeldAfterTimeouts;
+            _shared->_lastRenderTime = usecTimestampNow();   // a held frame is paced at the panel's cap
+            if (sceneGraphSync) {
+                _impl->heldSyncOwed = true;
+                letMainGo();
+            }
+            return;
+        }
+        _impl->holdFramesUntilMs = 0;
+    }
+    const int index = _pool->acquire();
+    if (index < 0) {
+        ++_impl->framesGivenUp;
+        if (sceneGraphSync) {
+            _retrySync.store(true, std::memory_order_release);
+            letMainGo();
+        }
+        return;
+    }
+    // The rate gate's stamp is the frame's START time, taken here and assigned only once the draw has
+    // happened (below), never after the GPU wait
+    const quint64 frameStartUsec = usecTimestampNow();
+    _shared->_quickWindow->setRenderTarget(_pool->target(index));
+    const bool idleBefore = _impl->gpuIdle;
+    _impl->gpuIdle = false;   // work is issued from here
+    _shared->_renderControl->beginFrame();
+    // THE SYNC, and the main thread's wake inside it, as with OpenGL and on the Mac. FROM HERE the main thread is
+    // free: everything below (the draw, Qt's flush, OUR WAIT FOR THE GPU) is this thread's alone.
+    const bool rendered = _shared->preRender(sceneGraphSync);
+    if (rendered) {
+        static std::mutex oneAtATime;   // one panel renders at a time, as the OpenGL handler's lock round render()
+        std::lock_guard<std::mutex> lock(oneAtATime);
+        _shared->_renderControl->render();
+    }
+    _shared->_renderControl->endFrame();   // Qt flushes here and does NOT wait
+    if (!rendered) {
+        _pool->unused(index);
+        // NOTHING WAS DRAWN. preRender answers false in two cases (SharedObject.cpp:452-474): the panel is PAUSED
+        // (no sync was run, nothing was issued: an empty frame began and ended), or a sync ran and said no (it may
+        // have issued uploads). In the paused case the flag goes back to what it was before this frame: a paused
+        // or spare panel is exactly the one that gets closed, and its close must not make a GPU wait on the main
+        // thread's time (performance's H1-b). Paused is known for sure when the frame came with no sync; with a
+        // sync it is read under the panel's lock (if the pause came just after a sync that said no, the flag is
+        // put back with a few uploads still in flight: the quit's wait is then skipped, which costs nothing but
+        // the wait: Direct3D lets objects go with work in flight by itself).
+        bool paused = !sceneGraphSync;
+        if (!paused) {
+            QMutexLocker lock(&_shared->_mutex);
+            paused = _shared->_paused;
+        }
+        if (paused) {
+            _impl->gpuIdle = idleBefore;
+        }
+        return;
+    }
+    // The draw happened: the rate gate measures from this frame's start, whatever the wait below does
+    // (a frame given up at the wait has moved the stamp, as the OpenGL handler's frame with a slow fence does)
+    _shared->_lastRenderTime = frameStartUsec;
+    // nothing is published before the whole draw has finished on the GPU: the wait is ours, outside every lock
+    // THE QUIT IS NOTICED INSIDE THE WAIT (asked only after 10 ms with the GPU still busy, then every 10 ms): the main
+    // thread stands in SharedObject::destroy's wait for this thread once it has asked the panel to quit, and the time
+    // BEFORE the Quit event is handled is the main thread's too (physics, 19:05 11-24)
+    const D3D11PanelGpu::Wait waited = _impl->gpu.waitForGpu(
+        [](void* shared) { return static_cast<SharedObject*>(shared)->isQuit(); }, _shared);
+    if (waited == D3D11PanelGpu::Wait::GivenUp) {
+        _pool->unused(index);            // the panel is going: not published, nothing counted as a fault
+        _impl->lastWaitTimedOut = true;  // the end must not wait for the same work again
+        return;
+    }
+    if (waited != D3D11PanelGpu::Wait::Done) {
+        _pool->unused(index);            // not published; a later frame draws over it
+        ++_impl->framesGivenUp;
+        _impl->lastWaitTimedOut = waited == D3D11PanelGpu::Wait::TimedOut;
+        if (waited == D3D11PanelGpu::Wait::TimedOut) {
+            ++_impl->gpuWaitsTimedOut;
+            if (++_impl->waitTimeoutsInARow >= WAIT_TIMEOUTS_IN_A_ROW) {
+                // no frame for HOLD_AFTER_TIMEOUTS_MS; ONE single-shot timer on this thread ends the hold's debt
+                _impl->waitTimeoutsInARow = 0;
+                if (++_impl->holdsWithNoPicture >= HOLDS_WITH_NO_PICTURE_BEFORE_THE_END) {
+                    // Six time-outs and a 5 s hold with nothing published: the waiting ends. No hold,
+                    // no retry: the panel draws no more frames. (Not when the device is gone: that is the card's
+                    // own report, made below as before.)
+                    long gone = 0;
+                    if (_impl->gpu.deviceRemoved(gone)) {
+                        deviceGone(gone);
+                    } else {
+                        stoppedAnswering();
+                    }
+                    return;
+                }
+                _impl->holdFramesUntilMs = _impl->clock.elapsed() + HOLD_AFTER_TIMEOUTS_MS;
+                QTimer::singleShot((int)HOLD_AFTER_TIMEOUTS_MS, Qt::CoarseTimer, this, [this] {
+                    if (!_impl->closed && _impl->heldSyncOwed) {
+                        _impl->heldSyncOwed = false;
+                        _retrySync.store(true, std::memory_order_release);
+                    }
+                });
+            }
+        }
+        long reason = 0;
+        if (_impl->gpu.deviceRemoved(reason)) {
+            deviceGone(reason);
+        } else if (sceneGraphSync) {
+            // the scene was synced but its picture never published: a STILL panel gets no next frame by itself, so
+            // the sync is asked again (physics, 18:58 11-24). Not after a removed device: no frame starts then.
+            _retrySync.store(true, std::memory_order_release);
+        }
+        return;
+    }
+    _impl->gpuIdle = true;            // everything issued so far has finished
+    _impl->lastWaitTimedOut = false;
+    _impl->waitTimeoutsInARow = 0;
+    _impl->holdsWithNoPicture = 0;    // a picture was published
+    _pool->publish(index);            // (the rate gate's stamp was assigned after the draw)
+    ++_impl->framesDrawn;
+    if (!_impl->firstPicture) {
+        _impl->firstPicture = true;
+        _pool->setStarted();
+    }
+}
+
+// THE END. The MAIN thread stands in SharedObject::destroy's wait for this thread through ALL of it (SharedObject.cpp
+// 266-270 at 5a204944d3), so everything here is the main thread's time too, mid-ride as well. WHAT IS DRIVER WORK
+// HERE, against the Mac's handler at the same place:
+//   the Mac's end: the render target taken off Qt's window; Qt's renderer invalidated (its Metal objects let go);
+//                  the pool closed (up to three shared surfaces let go).
+//   Windows, THE SAME IN KIND: the render target off; the pool closed (up to three shared textures let go); Qt's
+//                  renderer invalidated (its Direct3D objects let go).
+//   Windows, MORE THAN THE MAC: (1) the GPU wait, ONLY when the GPU is not known idle (H1: skipped after a published
+//                  frame, a made set, a paused panel's empty frame, a removed device or a timed-out wait; when
+//                  made it is clocked and printed, at most GPU_WAIT_MS); (2) up to three NT
+//                  handles and the fence's event closed, the fence let go (kernel calls, no GPU work); (3) one last
+//                  sweep of what the view gave back of an older size (usually nothing: the frame's end swept it).
+// The time from the Quit event to the last line is clocked (one read at each end, nanoseconds) and printed in the panel's
+// end line as INFO. THE JUDGED NUMBER of entry 63's close row is the MAIN thread's time of the frame that holds the
+// close, read from the frame trace on both sides (performance, 19:03 11-24): the OpenGL handler prints no such time
+// and no clock is added to the frozen SharedObject.cpp for it. (The OpenGL handler's end on Windows, for the
+// comparison: its context made current, Qt's renderer invalidated, its textures let go: the same in kind.)
+void D3D11RenderHandler::onQuit() {
+    QElapsedTimer quitClock;
+    quitClock.start();
+    _impl->closed = true;
+    if (_impl->initialized) {
+        // THE MAIN THREAD WAITS FOR THIS THREAD at a panel's end (SharedObject::destroy), so this wait is the main
+        // thread's too: it is made ONLY when work may still be on the GPU. Every published frame and every made set
+        // of textures has waited already (gpuIdle); then nothing is signalled, flushed or waited for here.
+        // WHAT THE WAIT BUYS: an orderly end only (the last frame's work finished before its target is let go).
+        // Direct3D lets objects go with work in flight by itself, so nothing breaks without it; and after a removed
+        // device or a wait that just timed out it cannot help anyone and would cost the main thread up to a second:
+        // it is NOT made then (physics' point 3).
+        if (_impl->deviceGone) {
+            _impl->quitWaitWhy = "the device is gone";
+        } else if (_impl->lastWaitTimedOut || _impl->stoppedAnswering) {   // nor after the waiting was ended
+            _impl->quitWaitWhy = "the last wait timed out";
+        } else if (!_impl->gpuIdle) {
+            QElapsedTimer quitWait;
+            quitWait.start();
+            _impl->gpu.waitForGpu();   // its answer is not used: the end goes on
+            _impl->quitWaitNs = quitWait.nsecsElapsed();
+        }
+        _shared->_quickWindow->setRenderTarget(QQuickRenderTarget());
+    }
+    // from here a take answers Nothing and no frame starts; the textures go while their device lives
+    _pool->close();
+    _impl->gpu.stop();             // our references to Qt's device and context, and the fence, BEFORE Qt lets its own go
+    if (_impl->initialized) {
+        _shared->_renderControl->invalidate();
+    }
+    _pool->panelThreadEnded();     // LAST of the panel's Direct3D work: later give-backs go to the system's pool
+    _impl->quitToEndNs = quitClock.nsecsElapsed();   // read by the destructor on the main thread, after this thread ended
+    letMainGo();
+    moveToThread(qApp->thread());
+    QThread::currentThread()->quit();
 }
 
 #endif  // Windows with Qt 6

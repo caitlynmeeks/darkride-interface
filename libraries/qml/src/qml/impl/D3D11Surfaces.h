@@ -7,12 +7,12 @@
 //  Distributed under the MIT License.
 //  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
 //
-//  Windows with Qt 6 (master plan entry 63, row N1, the half that touches no frozen file): the Direct3D 11 device a
-//  panel is drawn with for a Vulkan view, its shared textures and the wait for the GPU.
+//  Windows with Qt 6 (master plan entry 63, row N1): the Direct3D 11 device a panel is drawn with for a Vulkan view,
+//  its shared textures, the wait for the GPU, and the panel's render handler.
 //  DO NOT copy a line of this into the Qt 6 frozen files (libraries/qml/src/qml: impl/SharedObject.cpp,
 //  impl/SharedObject.h, OffscreenSurface.cpp, OffscreenSurface.h) or into any file of the frozen vehicle list
-//  (VulkanDisplayPlugin.cpp/.h, the vk Swapchain). The panel's render handler (the twin of MetalRenderHandler) is NOT
-//  here: it needs SharedObject's friend line, which is entry 63's frozen N5 and comes with that commit.
+//  (VulkanDisplayPlugin.cpp/.h, the vk Swapchain). The panel's render handler (the twin of MetalRenderHandler) reads
+//  SharedObject's private members through the friend line in impl/SharedObject.h (entry 63's N5a).
 //
 
 #ifndef hifi_qml_impl_D3D11Surfaces_h
@@ -22,16 +22,25 @@
 
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
+#include <QtCore/QObject>
 #include <QtCore/QSize>
 
 #include <shared/SharedSurfaceSource.h>
 
+#include "PanelParkedSize.h"
+
+class QEvent;
 class QQuickRenderTarget;
+class QQuickWindow;
+class QThread;
 
 namespace hifi { namespace qml { namespace impl {
+
+class SharedObject;
 
 // The graphics card every panel's Direct3D 11 device must be on: the card of the 3D view's Vulkan device, by its id
 // (entry 63's TW1). Set ONCE by the start path on the main thread, before the first panel is made, and only when
@@ -92,6 +101,14 @@ private:
     const std::unique_ptr<Impl> _impl;
 };
 
+// THE MARK, BY ADDRESS. The app's own code says that the surface behind `source` shows A WORLD'S PAGE (a Web entity's
+// page). One way: never unsaid. `source` is compared BY ADDRESS with the live Windows pools and never followed, cast
+// or asked what it is; the caller takes it from a shared_ptr it HOLDS for the whole call (so the address is a live
+// pool's), never from a kept raw pointer. Nothing a page or a script can write reaches this call, and EVERY NEW PLACE
+// that shows a world-named page must call it too. An address that is no live pool: one log line, nothing else.
+// Main thread.
+void markAsWorldsPage(const SharedSurfaceSource* source);
+
 // A panel's shared pictures on Windows when the 3D view is drawn with Vulkan: Qt Quick draws the panel with Direct3D
 // 11, on the panel's own thread and its own device, into one of three shared textures (NT handle, no keyed mutex,
 // RGBA8, the panel's pixel size), and the 3D view reads the newest finished one. The bookkeeping and its rules are
@@ -114,6 +131,11 @@ public:
 
     // a number for log lines: never a page's address, title or name
     int serial() const;
+
+    // ---- any thread: one atomic read ----
+
+    // true once the app's own code has marked this panel as showing a world's page (markAsWorldsPage)
+    bool worldsPage() const { return _worldsPage.load(std::memory_order_acquire); }
 
     // ---- the 3D view's thread, at the start of a frame. Neither call waits, and neither releases a texture there ----
 
@@ -141,8 +163,9 @@ public:
     // The panel is going: as retireAll; from here on a take answers Nothing and no frame starts. Call it BEFORE
     // D3D11PanelGpu::stop() and before Qt's renderer is invalidated: the textures go while their device lives.
     void close();
-    // Lets go the textures the view has given back since the last call. At each frame's start, round a new size and
-    // at the end.
+    // Lets go the textures the view has given back since the last call. At each frame's END (never while the main
+    // thread stands in a sync), round a new size and at the end. ONE LOAD when nothing was given back since the
+    // last call.
     void sweep();
     // The panel's thread's LAST act (after close(), D3D11PanelGpu::stop() and Qt's renderer's end): from here on
     // nothing sweeps, and a texture the view gives back is let go on the system's pool.
@@ -164,10 +187,71 @@ public:
     static uint64_t handlesClosed();
     static uint64_t releasesNotDone();   // parked places all taken, or the system's pool refused: kept, 0 wanted
     static uint64_t remakesHeldOff();    // size changes not tried within 5 s of a remake whose clear timed out
+    // The main thread, for a panel's end line: the most panels alive at one time so far, ONCE for each new most
+    // (0: no new most since the last call).
+    static uint64_t takeNewMostAlive();
 
 private:
+    friend void markAsWorldsPage(const SharedSurfaceSource* source);
     struct Impl;
     const std::unique_ptr<Impl> _impl;
+    mutable std::atomic<bool> _worldsPage { false };   // written by markAsWorldsPage only, false to true, once
+};
+
+// The app's function for "a panel's graphics device was removed", named ONCE at start on the main thread, before any
+// panel. It is called at most once in the process, FROM A PANEL'S RENDER THREAD, with the reason as a number: it
+// must only hand the news to the main thread (a queued call), never act there.
+void setPanelDeviceRemovedHandler(void (*handler)(long reason));
+
+// The app's function for "a panel's GPU work timed out again and again" (no removed device), named ONCE at start on
+// the main thread, before any panel. Called at most once in the process, FROM A PANEL'S RENDER THREAD, and only by a
+// panel that is the app's own (the 2D layer, a dock): a panel marked as showing a world's page never calls it, it
+// ends alone. It must only hand the news to the main thread (a queued call), never act there.
+void setPanelStoppedAnsweringHandler(void (*handler)());
+
+// The panel's render handler on Windows when the 3D view is drawn with Vulkan: the twin of MetalRenderHandler
+// (MetalSurfaces.h), the same events and the same three calls of the main thread. What is NOT the Mac's is said in
+// D3D11Surfaces.cpp: the wait for the GPU is ours and comes after the main thread is let go; a wait that does not end
+// gives that frame up; a removed device keeps the last picture and is reported once; the end's order.
+
+class D3D11RenderHandler : public QObject {
+public:
+    D3D11RenderHandler(SharedObject* shared, QThread* targetThread);
+    ~D3D11RenderHandler() override;
+
+    // ---- the MAIN thread only ----
+
+    // BEFORE the panel's renderer starts (called where SharedObject makes its window: a frozen line of N5b): the
+    // window is told the graphics card BY THE 3D VIEW'S CARD'S ID. false: no card was named (panelsAdapter()).
+    static bool prepareWindow(QQuickWindow* window);
+    std::shared_ptr<SharedSurfaceSource> source() const { return _pool; }
+    bool canStartFrame() const;
+    void frameStarted();
+    bool takeRetrySync();
+    void sizeChanged() { _parked.sizeChanged(); }
+    void paused();
+
+private:
+    bool event(QEvent* e) override;
+    void onInitialize();
+    void qmlRender(bool sceneGraphSync);
+    void onQuit();
+    void scheduleRemake();
+    void remakeNow();
+    void failForLife(const char* why);
+    void stoppedAnswering();
+    void deviceGone(long reason);
+    void letMainGo();
+
+    SharedObject* const _shared;
+    const std::shared_ptr<D3D11SurfacePool> _pool;
+    struct Impl;
+    const std::unique_ptr<Impl> _impl;
+    PanelParkedSize _parked;
+    std::atomic<bool> _retrySync { false };
+    std::atomic<bool> _holdFrames { false };
+    uint64_t _framesStarted { 0 };              // the main thread's alone
+    uint64_t _framesStartedWhileFailed { 0 };
 };
 
 }}}  // namespace hifi::qml::impl
