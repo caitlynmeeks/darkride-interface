@@ -173,6 +173,26 @@ void FormatContentTests::testAFormatIsMadeFromCodeUnlessSaidOtherwise() {
     changed.setAttribute(Stream::POSITION, 0, Element(VEC3, FLOAT, XYZ), 0);
     changed.setAttribute(Stream::TEXCOORD0, 1, Element(VEC2, FLOAT, UV), 0);
     QVERIFY(changed.origin() == Origin::MeshAttributes);
+
+    // the origin is the generation word's top bit and no member of its own: a format made without an origin starts
+    // at the generation every format began at before there was an origin, and each change moves the generation and
+    // leaves the origin, for both origins
+    Stream::Format plain;
+    QCOMPARE(plain.contentGeneration(), 1u);
+    Stream::Format fromMesh(Origin::MeshAttributes);
+    QCOMPARE(fromMesh.contentGeneration(), 0x80000001u);
+    uint32_t plainBefore = plain.contentGeneration();
+    uint32_t meshBefore = fromMesh.contentGeneration();
+    for (int change = 0; change < 1000; change++) {
+        plain.setAttribute(Stream::POSITION, 0, Element(VEC3, FLOAT, XYZ), (Offset)change);
+        fromMesh.setAttribute(Stream::POSITION, 0, Element(VEC3, FLOAT, XYZ), (Offset)change);
+        QVERIFY(plain.contentGeneration() != plainBefore);
+        QVERIFY(fromMesh.contentGeneration() != meshBefore);
+        QVERIFY(plain.origin() == Origin::Code);
+        QVERIFY(fromMesh.origin() == Origin::MeshAttributes);
+        plainBefore = plain.contentGeneration();
+        meshBefore = fromMesh.contentGeneration();
+    }
 }
 
 void FormatContentTests::testTheWalkLeavesTheOriginOut() {
@@ -247,8 +267,13 @@ void FormatContentTests::testTheOneMakerMarksItsFormatsBySource() {
                                 "void Mesh::removeAttribute(Slot slot) {" }) {
         QVERIFY2(bodyOf(geometry, setter).contains("evalVertexFormat();"), setter);
     }
-    // the format's origin: fixed when it is made, Code by default
-    QVERIFY(stream.contains("const Origin _origin { Origin::Code };"));
+    // the format's origin: fixed when it is made, Code by default. It is the generation word's top bit: the word
+    // starts at 1 (the bit clear) unless the one constructor with an origin says otherwise, the header names the
+    // bit in three places only (the constant, that constructor, the reader), and the class has no member for it
+    QVERIFY(stream.contains("std::atomic<uint32_t> _contentGeneration { 1 };"));
+    QVERIFY(stream.contains(": _contentGeneration(origin == Origin::MeshAttributes ? (ORIGIN_BIT | 1u) : 1u) {}"));
+    QCOMPARE(stream.count("ORIGIN_BIT"), 3);
+    QVERIFY(!stream.contains("Origin _origin"));
 }
 
 void FormatContentTests::testARefusedFormatKeepsItsRefusalBySource() {
