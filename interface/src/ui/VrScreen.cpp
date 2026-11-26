@@ -932,12 +932,16 @@ void VrScreen::mouseMoved(const EntityItemID& id, const PointerEvent& event) {
     }
     const QPointF at(event.getPos2D().x * _pressPixelsPerMetre, event.getPos2D().y * _pressPixelsPerMetre);
     if (!_pressScrolling) {
-        // never a press its holder keeps (a slider being dragged, text being selected, a list already flicking by
-        // itself): it stays theirs until the release, whatever the laser does
+        // never a press its holder keeps (a slider being dragged, text being selected), or a list it sits in keeps (a
+        // list flicking by itself): it stays theirs until the release, whatever the laser does. A list marks itself on
+        // the move that first passes the drag distance, the same move as ours, and takes the press from the item under
+        // the laser only on the next (editor-ui's read of Qt 6.11's qquickflickable.cpp drag() and filterPointerEvent)
         QQuickItem* holder = qobject_cast<QQuickItem*>(pressHolder(window));
-        if (holder && holder->keepMouseGrab()) {
-            _pressTheirs = true;
-            return;
+        for (QQuickItem* item = holder; item; item = item->parentItem()) {
+            if (item->keepMouseGrab()) {
+                _pressTheirs = true;
+                return;
+            }
         }
         const QPointF moved = at - _pressStart;
         if (!isScrollDrag((float)moved.x(), (float)moved.y())) {
