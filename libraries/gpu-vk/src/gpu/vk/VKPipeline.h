@@ -104,6 +104,35 @@ private:
     std::vector<State::Data> _values;   // by number - 1
 };
 
+// The table of vertex-format CONTENTS and their numbers (1, 2, ...), as StateContentTable is for states: a number is
+// a content's place, never reused and never given to two contents (kept pipelines are keyed by it). A content is a
+// format's words (VKPipelineCache::walkFormat). BOUNDED TWICE (security's S5, 11-26): at most `ceiling` contents, and
+// of those at most `fromMeshesCeiling` FIRST MET in a format built from a mesh's attribute list
+// (Stream::Format::Origin::MeshAttributes: every mesh a script makes or changes). Past either, or for a content of
+// more than `wordsCeiling` words, a NEW content gets no number (0), and the answer says why. A content already in the
+// table is found whichever origin asks: the origin is NOT part of the content. So the formats the engine's code
+// writes and every model file's (at most 192 layouts, model-baker MeshVertexLayout.h) always find room: scripts
+// never hold more than `fromMeshesCeiling` places. Nothing is ever taken out. Any thread (one mutex; asked once for
+// each new or changed format, never at a draw that finds its number). A class, so the unit rows fill one of their
+// own; the process uses ONE, with the ceilings MAX_FORMAT_CONTENTS and MAX_FORMAT_CONTENTS_FROM_MESHES.
+class FormatContentTable {
+public:
+    enum class Answer { Numbered, Found, Full, FromMeshesFull, TooLong };
+    FormatContentTable(uint32_t ceiling, uint32_t fromMeshesCeiling, uint32_t wordsCeiling)
+        : _ceiling(ceiling), _fromMeshesCeiling(fromMeshesCeiling), _wordsCeiling(wordsCeiling) {}
+    // the content's number: found, or given now when there is room for it; 0 with the reason otherwise
+    uint32_t numberOf(const uint64_t* words, uint32_t count, Stream::Format::Origin origin, Answer& answer);
+    uint32_t known() const;              // contents numbered
+    uint32_t knownFromMeshes() const;    // of them, first met in a format built from a mesh's attribute list
+private:
+    const uint32_t _ceiling;
+    const uint32_t _fromMeshesCeiling;
+    const uint32_t _wordsCeiling;
+    mutable std::mutex _mutex;
+    std::map<std::string, uint32_t> _numbers;
+    uint32_t _fromMeshes { 0 };
+};
+
 // Everything a Vulkan pipeline is fixed for. The cache's tables are keyed on what a pipeline IS, never on which
 // gpu object asked nor on where an object is (a dead object's address can be the next one's, and a pipeline found
 // for it would fetch vertices at another format's offsets or draw with another program's modules):
@@ -383,7 +412,10 @@ public:
     // keeps its own (Stream.h: a generation its setters bump, and the generation + number it was numbered at): an
     // ask of an unchanged format is two loads and a compare; a new or changed format is walked once and the
     // process's table asked once. Nothing is in the format's gpuObject place. Drawing thread.
-    // 0 for a format the process's table has no room for (MAX_FORMAT_CONTENTS): its draws are left out, counted.
+    // 0 for a format the process's table gives no number (FormatContentTable: no room, scripts' layouts used up, or
+    // too long): its draws are left out, counted. Such a format keeps its refusal (its numbered word holds the
+    // generation with 0), so it is not walked or asked again until it changes: a refused format costs a draw no
+    // more than a numbered one.
     uint32_t formatContentId(const Stream::Format& format);
     // The channels the format with this number feeds, as bits, for the key's stride loop (kept at the one walk)
     uint32_t formatChannels(uint32_t id, const Stream::Format& format);
@@ -391,6 +423,22 @@ public:
     // content met after the table is full gets none (0). The engine's own meshes give some tens of contents; a
     // script reaches the table through the Graphics mesh calls (each new attribute layout is a new content).
     static const uint32_t MAX_FORMAT_CONTENTS = 4096;
+    // Of those places, at most this many go to contents first met in a format built from a mesh's attribute list (a
+    // script's meshes, and three of the engine's own): a world's script can use these up, never the rest
+    // (security's S5, 11-26: once they are used, a later world's script mesh with a layout not seen before is not
+    // drawn with Vulkan until the app restarts, said once in the log; everything else draws).
+    static const uint32_t MAX_FORMAT_CONTENTS_FROM_MESHES = 1024;
+    // A format's content as words, two an attribute (slot, channel, element and frequency in the first; the offset
+    // in the second; each at a fixed width: Stream::Format::getKey is not used, its offset has no fixed width, so two
+    // contents could in principle spell one key), and the channels its attributes use. The origin is not in it.
+    // Past MAX_FORMAT_CONTENT_WORDS the words are only counted (the table then gives no number).
+    static const uint32_t MAX_FORMAT_CONTENT_WORDS = 2 * 64;   // 64 attributes (the engine's formats have under 16)
+    struct FormatContent {
+        uint64_t words[MAX_FORMAT_CONTENT_WORDS];
+        uint32_t count { 0 };
+        uint32_t channels { 0 };   // bits 0-15
+    };
+    static void walkFormat(const Stream::Format& format, FormatContent& content);
     // A key refused at make because its format's content is not the one the key names is NOT kept: its draw is left
     // out once, and the next draw's key names what the format holds now. True once after such a refusal.
     bool takeFormatRefusal() { const bool refused = _formatRefusedNow; _formatRefusedNow = false; return refused; }
@@ -410,6 +458,7 @@ public:
         uint32_t refusedAtMake { 0 };         // not kept: the format's content was not the key's (never expected)
         uint32_t keysNotKnown { 0 };          // draws left out: a number of 0 in the key (never expected)
         uint32_t formatsPastTable { 0 };      // asks answered 0 at the table's ceiling (never expected)
+        uint32_t formatsRefusedFromMeshes { 0 };  // asks answered 0: the meshes' share was used (a script's doing)
         uint32_t statesPastTable { 0 };       // state asks answered 0 at the states' ceiling (never expected)
         uint32_t statesFoundAgain { 0 };      // a Pipeline's state was changed in place since its number (never expected)
         uint32_t stateContentsKnown { 0 };    // distinct state contents in the process's table
@@ -431,6 +480,7 @@ public:
         int64_t newestAfterLoadingNs { 0 };
         uint32_t formatWalks { 0 };
         uint32_t formatContentsKnown { 0 };
+        uint32_t formatContentsFromMeshes { 0 };  // of them, first met in a format built from a mesh's attributes
         uint32_t formatLookupsLastFrame { 0 };
         uint32_t stateNumbersLastFrame { 0 };
         uint64_t deadProgramsSwept { 0 };

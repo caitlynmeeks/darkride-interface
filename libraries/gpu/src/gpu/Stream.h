@@ -103,6 +103,16 @@ public:
         };
         typedef std::map< Slot, ChannelInfo > ChannelMap;
 
+        // WHERE THE FORMAT COMES FROM, for the Vulkan backend's table of format contents (gpu-vk VKPipeline.h,
+        // FormatContentTable): written in the engine's code or by the model loader (Origin::Code, the default), or
+        // built at run time from a mesh's own attribute list (Origin::MeshAttributes: graphics::Mesh::evalVertexFormat
+        // is its one maker, and every script that makes or changes a mesh reaches it). Fixed when the format is made.
+        // It is NOT part of the content: two formats with one layout share one number, whichever origin they have.
+        enum class Origin : uint8_t { Code, MeshAttributes };
+        Format() = default;
+        explicit Format(Origin origin) : _origin(origin) {}
+        Origin origin() const { return _origin; }
+
         size_t getNumAttributes() const { return _attributes.size(); }
         const AttributeMap& getAttributes() const { return _attributes; }
 
@@ -149,6 +159,7 @@ public:
         std::string _key;
         std::atomic<uint32_t> _contentGeneration { 1 };
         mutable std::atomic<uint64_t> _contentNumbered { 0 };
+        const Origin _origin { Origin::Code };
 
         friend class Serializer;
         friend class Deserializer;
