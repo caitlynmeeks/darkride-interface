@@ -1134,11 +1134,25 @@ void VulkanStartDecisionTests::testTheCallersClearTheMarkOnlyWhereTheRulesSay() 
     // the view's mark could not be saved and the launch goes on with OpenGL: the earlier stage's mark is stored
     // empty (unwaited), with the notice and before the return; never an untick on that path, and the path that
     // ends the launch keeps the mark (the function's clears: this one, the plan's own, the alert's saved one)
-    const int goesOn = view.indexOf("if (!plan.endLaunch) {\n        if (markNotSaved) {");
-    const int goesOnElse = view.indexOf("} else {", goesOn);
+    // (between the launch going on and that test: nothing, or Windows' one guarded block that takes back the
+    // graphics card given to Qt, QtCardVariable.h; it clears no mark, unticks nothing and does not return)
+    const QByteArray goesOnLine("if (!plan.endLaunch) {\n");
+    const int goesOn = view.indexOf(goesOnLine);
+    const int notSavedTest = view.indexOf("        if (markNotSaved) {", goesOn);
+    QVERIFY(goesOn > 0 && notSavedTest > goesOn);
+    const QByteArray between = view.mid(goesOn + goesOnLine.size(), notSavedTest - goesOn - goesOnLine.size());
+    if (!between.isEmpty()) {
+        QVERIFY(between.startsWith("#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)\n"));
+        QVERIFY(between.endsWith("#endif\n"));
+        QCOMPARE(between.count("#if"), 1);
+        QCOMPARE(between.count("#endif"), 1);
+        QCOMPARE(between.count("graphics::qtcard::putBack();"), 1);
+        QVERIFY(!between.contains("clearStartMark(") && !between.contains("untick") && !between.contains("return"));
+    }
+    const int goesOnElse = view.indexOf("} else {", notSavedTest);
     const int goesOnReturn = view.indexOf("return;", goesOn);
-    QVERIFY(goesOn > 0 && goesOnElse > goesOn && goesOnReturn > goesOnElse && goesOnReturn < alert);
-    const QByteArray notSaved = view.mid(goesOn, goesOnElse - goesOn);
+    QVERIFY(goesOnElse > notSavedTest && goesOnReturn > goesOnElse && goesOnReturn < alert);
+    const QByteArray notSaved = view.mid(notSavedTest, goesOnElse - notSavedTest);
     QCOMPARE(notSaved.count("graphics::clearStartMark(false);"), 1);
     QVERIFY(notSaved.indexOf("graphics::clearStartMark(false);") < notSaved.indexOf("Kind::SettingsNotSaved"));
     QVERIFY(notSaved.indexOf("Kind::SettingsNotSaved") > 0);
