@@ -54,6 +54,7 @@
 #include "scripting/HMDScriptingInterface.h"
 #include "ui/Keyboard.h"
 #include "ui/Panels.h"
+#include "ui/ScreenHooks.h"
 
 using namespace vrscreen;
 
@@ -464,6 +465,9 @@ void VrScreen::hide() {
     _keysLoadTimer.stop();
     DependencyManager::get<Keyboard>()->setPanelEntity(QUuid());
     DependencyManager::get<Keyboard>()->setRaised(false);
+    // and no slot still says it's up (kept slots come back with the next show): the Keyboard is asked to lower again
+    // by each, which the panel no longer takes either
+    ScreenSlotHook::lowerAll();
     DependencyManager::get<HMDScriptingInterface>()->setShouldShowTablet(false);
     if (_keeping && (!_toWarm.isEmpty() || _warmLoaded || _warmDrawing || !_warmUnpaused.isEmpty())) {
         warmLater();
@@ -1629,6 +1633,9 @@ bool VrScreen::showKeys(bool raised) {
         _changing = true;
         deletePiece(Keys);
         _changing = false;
+        // put away by anything (Done, a world's page, the app): no slot still says it's up, so the next box pressed in
+        // one raises it again. Each slot's change asks the Keyboard to lower once more, which finds the piece gone
+        ScreenSlotHook::lowerAll();
         qCDebug(interfaceapp) << "VR screen: keyboard down";
     }
     return true;
