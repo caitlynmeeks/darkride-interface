@@ -68,7 +68,9 @@ const BufferView Mesh::getAttributeBuffer(int attrib) const {
 }
 
 void Mesh::evalVertexFormat() {
-    auto vf = new VertexFormat();
+    // a format built from this mesh's own attribute list: a script's mesh (made or changed), or one of the engine's
+    // few built this way. The Vulkan backend gives such formats their own budget of layouts (gpu-vk VKPipeline.h)
+    auto vf = new VertexFormat(gpu::Stream::Format::Origin::MeshAttributes);
     int channelNum = 0;
     if (hasVertexData()) {
         vf->setAttribute(gpu::Stream::POSITION, channelNum, _vertexBuffer._element, 0);
