@@ -82,9 +82,7 @@
 #include <RenderableEntityItem.h>
 #include <RenderableTextEntityItem.h>
 #include <RenderableWebEntityItem.h>
-#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-#include <qml/PanelPictures.h>   // the Mac's panels on Vulkan (master plan entry 61)
-#endif
+#include <qml/PanelPictures.h>   // panelsOnMetal(): the Mac's panels on Vulkan (entry 61); an inline false elsewhere
 #include <StencilMaskPass.h>
 #include "AudioClient.h"
 #include "avatar/AvatarManager.h"
