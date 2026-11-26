@@ -107,12 +107,17 @@ void ScreenKeysHook::commitText(const QString& text) {
     if (text.isEmpty() || text.size() > TEXT_LIMIT) {
         return;
     }
-    const KeyboardFocus::TypingTarget target = checkedTarget();
-    QInputMethodEvent commit;
-    commit.setCommitString(text);
-    if (!target.field || !qApp->getKeyboardFocus().deliverTo(target, &commit)) {
-        qCDebug(interfaceapp) << "Screen keys: text with no text box the keyboard names, dropped";   // never the text
-    }
+    // one turn later: the keyboard's own press is still being handled (under its Web entity renderer's lock), and what
+    // the text lands in might open something of its own. Each text and key is one queued call, so they keep their order;
+    // the check and the delivery happen together inside it
+    QMetaObject::invokeMethod(this, [text] {
+        const KeyboardFocus::TypingTarget target = checkedTarget();
+        QInputMethodEvent commit;
+        commit.setCommitString(text);
+        if (!target.field || !qApp->getKeyboardFocus().deliverTo(target, &commit)) {
+            qCDebug(interfaceapp) << "Screen keys: text with no text box the keyboard names, dropped";   // never the text
+        }
+    }, Qt::QueuedConnection);
 }
 
 void ScreenKeysHook::keyPressed(int key, int modifiers) {
@@ -121,19 +126,22 @@ void ScreenKeysHook::keyPressed(int key, int modifiers) {
         qCDebug(interfaceapp) << "Screen keys: a key that isn't one of the keyboard's, dropped";
         return;
     }
-    const KeyboardFocus::TypingTarget target = checkedTarget();
-    if (!target.field) {
-        return;   // no text box the keyboard names: Copy, Paste or Backspace go nowhere
-    }
-    // a press and a release to the box's own window: a key it doesn't take goes nowhere else (not to the app's own
-    // keys, Build mode or a world's scripts)
-    auto& focus = qApp->getKeyboardFocus();
-    QKeyEvent press(QEvent::KeyPress, key, held);
-    if (!focus.deliverTo(target, &press)) {
-        return;
-    }
-    QKeyEvent release(QEvent::KeyRelease, key, held);
-    focus.deliverTo(target, &release);
+    // one turn later, as text is (commitText)
+    QMetaObject::invokeMethod(this, [key, held] {
+        const KeyboardFocus::TypingTarget target = checkedTarget();
+        if (!target.field) {
+            return;   // no text box the keyboard names: Copy, Paste or Backspace aren't delivered
+        }
+        // a press and a release to the box's own window, which may hand one its field doesn't take to that window's own
+        // items (a dialog's Return); never to the app's own keys, Build mode or a world's scripts
+        auto& focus = qApp->getKeyboardFocus();
+        QKeyEvent press(QEvent::KeyPress, key, held);
+        if (!focus.deliverTo(target, &press)) {
+            return;
+        }
+        QKeyEvent release(QEvent::KeyRelease, key, held);
+        focus.deliverTo(target, &release);
+    }, Qt::QueuedConnection);
 }
 
 void ScreenKeysHook::hideWanted() {
