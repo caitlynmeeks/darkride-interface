@@ -136,11 +136,11 @@ private:
     std::array<QMetaObject::Connection, 6> _entityConnections;
 
     // the screen's place, in the play space: the head it's arranged around, its turn around that head and how far it is
-    // (kept from show to show: how far you like it)
+    // (kept from show to show: how far you like it; DEFAULT_DISTANCE until the first push or pull)
     glm::vec3 _head { 0.0f };
     float _yaw { 0.0f };
     float _pitch { vrscreen::DEFAULT_PITCH_DEGREES };
-    float _distance { vrscreen::DISTANCE };
+    float _distance { vrscreen::DEFAULT_DISTANCE };
 
     // the surface pool: every surface of the screen's (handed out or kept), and the kept ones by address
     bool _keeping { false };   // in the headset, or a Desktop test
@@ -171,7 +171,7 @@ private:
     float _dragStartHandPush { 0.0f };
     float _dragStartYaw { 0.0f };
     float _dragStartPitch { 0.0f };
-    float _dragStartDistance { vrscreen::DISTANCE };
+    float _dragStartDistance { vrscreen::DEFAULT_DISTANCE };
 
     // the grips, Standard.LeftGrip and RightGrip, heard only while the screen is shown: held, by hand
     int _gripInputs[2] { -1, -1 };

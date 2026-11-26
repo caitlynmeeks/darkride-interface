@@ -22,7 +22,11 @@ namespace vrscreen {
 
 const float DISTANCE = 1.2f;                     // from the head, a little over arm's length
 const float GAP_DEGREES = 1.5f;                  // between panels
-const float DEFAULT_PITCH_DEGREES = -8.0f;       // a little below the eye line, tilted toward you
+// Where the screen first comes up (Caity, 11-25: "a menu at a restaurant: you can still see your friends at the table"):
+// low and tilted toward you like a menu held at the lap, the tops near the eye line, a little nearer than DISTANCE. The
+// pitch is set at each show (faceHead); the distance only at the first, then it's where you put it (mary, 11-25).
+const float DEFAULT_PITCH_DEGREES = -22.0f;
+const float DEFAULT_DISTANCE = 1.15f;
 const float PARKED_PITCH_DEGREES = 35.0f;        // let go above this, the screen is parked overhead
 const float MIN_PITCH_DEGREES = -60.0f;          // low like a dashboard
 const float MAX_PITCH_DEGREES = 75.0f;
@@ -40,6 +44,9 @@ const float MAX_DISTANCE = 1.5f * DISTANCE;
 // the screen moves this much farther for each metre the hand moves away from the head: a whole arm's reach (about 0.3 m
 // from pulled in to stretched out) covers the range
 const float DEPTH_GAIN = 3.0f;
+
+// the side panels' hinge: rounds of turning to face the head (arrange)
+const int HINGE_ROUNDS = 6;
 
 // A layout pixel's size by angle sets the type's size. The tablet's is 0.058 degrees (0.525 mm a pixel at about 0.515 m).
 const float DEFAULT_DEGREES_PER_PIXEL = 0.058f;
@@ -82,7 +89,9 @@ inline float degreesForMetres(float metres, float distance) {
 // panel's size in metres comes from its pixels at DISTANCE, whatever the distance (the same surface, nearer looks
 // bigger), and the arc closes up around it, so the panels and their gaps stay side by side. The middle panel stays
 // straight ahead whether or not the right one is folded, so nothing moves when the radio turns on or off. The tops line
-// up.
+// up. Each side panel hangs on the middle one's edge like a cupboard door, turned until it faces the head from its own
+// middle (Caity in the headset, 11-25: standing on the arc by its own middle, a narrower panel's inner edge came nearer
+// than the middle's edge, "pulled forward", worst on the narrow radio).
 inline Arrangement arrange(const SlotPixels& pixels, float degreesPerPixel, float distance = DISTANCE) {
     const glm::vec3 UP { 0.0f, 1.0f, 0.0f };
     distance = glm::clamp(distance, MIN_DISTANCE, MAX_DISTANCE);
@@ -100,12 +109,31 @@ inline Arrangement arrange(const SlotPixels& pixels, float degreesPerPixel, floa
     const float middleDegrees = degreesForMetres(size(pixels.middle).x, distance);
     const float top = size(pixels.middle).y * 0.5f;
 
+    // side: +1 the left panel, -1 the right. The hinge is the middle panel's edge; the door's inner edge stays the gap
+    // from it. Its yaw is where its own middle lies seen from the head, which moves a little as the door turns: a few
+    // rounds settle it (each round shrinks the error by about the door's half width over the distance, under a third)
+    const float gapMetres = metresForDegrees(GAP_DEGREES);
+    const float middleHalfWidth = size(pixels.middle).x * 0.5f;
+    auto hinged = [&](const glm::vec2& px, float side, float yawDegrees) {
+        Pose pose;
+        pose.size = size(px);
+        const glm::vec3 hinge(-side * middleHalfWidth, top - pose.size.y * 0.5f, -distance);
+        const glm::vec3 fromHinge(-side * (gapMetres + pose.size.x * 0.5f), 0.0f, 0.0f);
+        for (int round = 0; round < HINGE_ROUNDS; ++round) {
+            const glm::vec3 position = hinge + glm::angleAxis(glm::radians(yawDegrees), UP) * fromHinge;
+            yawDegrees = glm::degrees(std::atan2(-position.x, -position.z));
+        }
+        pose.rotation = glm::angleAxis(glm::radians(yawDegrees), UP);
+        pose.position = hinge + pose.rotation * fromHinge;
+        return pose;
+    };
+
     Arrangement arrangement;
     arrangement.middle = panel(pixels.middle, 0.0f, top);
     const float leftDegrees = degreesForMetres(size(pixels.left).x, distance);
-    arrangement.left = panel(pixels.left, (middleDegrees + leftDegrees) * 0.5f + gapDegrees, top);
+    arrangement.left = hinged(pixels.left, 1.0f, (middleDegrees + leftDegrees) * 0.5f + gapDegrees);
     const float rightDegrees = degreesForMetres(size(pixels.right).x, distance);
-    arrangement.right = panel(pixels.right, -((middleDegrees + rightDegrees) * 0.5f + gapDegrees), top);
+    arrangement.right = hinged(pixels.right, -1.0f, -((middleDegrees + rightDegrees) * 0.5f + gapDegrees));
     arrangement.bar.size = BAR_SIZE;
     arrangement.bar.position = arrangement.middle.position -
         glm::vec3(0.0f, arrangement.middle.size.y * 0.5f + BAR_GAP + BAR_SIZE.y * 0.5f, 0.0f);
