@@ -25,39 +25,161 @@ Rectangle {
     // up only for a world's dialog (Panels sets it): no tabs and no page, only the dialog (security's terms)
     property bool dialogOnly: false
     readonly property bool hasTabs: slot === "middle" && !dialogOnly
+    // Home (ScreenHome.qml): the house at the left end of the tabs, always there; in front while the last of the tabs
+    // is "Home" (Panels), which is never drawn as a tab of its own
+    property var home: null   // ui/ScreenHome: the grid's list and its presses (Panels hands it to the middle slot)
+    readonly property bool homeInFront: hasTabs && tabs.length > 0 && tabs[tabs.length - 1] === "Home"
 
     color: Theme.background
 
-    Row {
+    // the close box, top right of the middle slot: the app hears it through an object of its own on this item
+    // (ui/ScreenHooks.h) and puts the screen away as the menu button does
+    signal closeWanted()
+
+    // the tabs' row: twice the desktop tab's size, for a hand's laser (Caity's headset runs, 11-25; mary's
+    // VR-HOME-2.png). The house at its left end and the close box at its right stay put; the panels' tabs between
+    // them scroll sideways when there are more than fit
+    Item {
         id: tabRow
         visible: root.hasTabs
-        height: root.hasTabs ? Theme.controlHeight + 12 * Theme.unit : 0
-        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 12 * Theme.unit }
-        spacing: 4 * Theme.unit
+        readonly property real tabHeight: 2 * Theme.controlHeight
+        readonly property real tabText: 26 * Theme.unit
+        readonly property real tabRadius: 14 * Theme.unit
+        readonly property real target: 60 * Theme.unit   // the least a laser's target is, each way (mary)
+        height: root.hasTabs ? tabHeight + 16 * Theme.unit : 0
+        anchors { left: parent.left; right: parent.right; top: parent.top }
 
-        Repeater {
+        // the house: filled while Home is in front. The word shows until mary's house is drawn (and if it fails)
+        Rectangle {
+            id: house
+            anchors { left: parent.left; leftMargin: 12 * Theme.unit; verticalCenter: parent.verticalCenter }
+            width: Math.max(tabRow.target, houseWord.visible ? houseWord.implicitWidth + 40 * Theme.unit : 0)
+            height: tabRow.tabHeight
+            radius: tabRow.tabRadius
+            color: root.homeInFront || houseArea.pressed ? Theme.fill : "transparent"
+            border.width: houseArea.containsMouse ? 2 * Theme.unit : 0
+            border.color: Theme.tint
+            Image {
+                id: houseIcon
+                anchors.centerIn: parent
+                width: 28 * Theme.unit
+                height: 28 * Theme.unit
+                sourceSize: Qt.size(112, 112)
+                source: "qrc:///icons/bar/home.svg"
+                visible: status === Image.Ready
+                opacity: root.homeInFront ? 1 : 0.7
+            }
+            Text {
+                id: houseWord
+                visible: !houseIcon.visible
+                anchors.centerIn: parent
+                text: "Home"
+                textFormat: Text.PlainText
+                color: root.homeInFront ? Theme.text : Theme.secondaryText
+                font.pixelSize: tabRow.tabText
+                font.weight: root.homeInFront ? Font.DemiBold : Font.Normal
+            }
+            MouseArea {
+                id: houseArea
+                anchors.centerIn: parent
+                width: Math.max(parent.width, tabRow.target)
+                height: Math.max(parent.height, tabRow.target)
+                hoverEnabled: true
+                onClicked: Panels.showHome()
+            }
+        }
+
+        // between the house and the panels' tabs
+        Rectangle {
+            id: houseLine
+            visible: tabList.count > 0
+            anchors { left: house.right; leftMargin: 8 * Theme.unit; verticalCenter: parent.verticalCenter }
+            width: Math.max(1, Theme.unit)
+            height: tabRow.tabHeight * 0.6
+            color: Theme.separator
+        }
+
+        ListView {
+            id: tabList
+            anchors {
+                left: houseLine.right; leftMargin: 8 * Theme.unit
+                right: closeBox.left; rightMargin: 8 * Theme.unit
+                verticalCenter: parent.verticalCenter
+            }
+            height: tabRow.tabHeight
+            orientation: ListView.Horizontal
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+            spacing: 8 * Theme.unit
             // in the order they were first opened would shuffle as they come to the front: a steady order, the bar's
-            model: root.tabs.slice().sort()
+            // ("Home" in front is the house's, never a tab of its own)
+            model: root.tabs.filter(function (name) { return name !== "Home"; }).sort()
+            // the tab in front is brought into view as it changes
+            readonly property string frontName: root.homeInFront || root.tabs.length === 0 ? ""
+                : root.tabs[root.tabs.length - 1]
+            onFrontNameChanged: showFront()
+            onCountChanged: showFront()
+            function showFront() {
+                var at = model.indexOf(frontName);
+                if (at >= 0) {
+                    positionViewAtIndex(at, ListView.Contain);
+                }
+            }
             delegate: Rectangle {
-                readonly property bool front: root.tabs.length > 0 && root.tabs[root.tabs.length - 1] === modelData
-                anchors.verticalCenter: parent.verticalCenter
-                width: tabLabel.implicitWidth + 20 * Theme.unit
-                height: Theme.controlHeight
-                radius: 7 * Theme.unit
-                color: front ? Theme.fill : "transparent"
+                readonly property bool front: tabList.frontName === modelData
+                width: tabLabel.implicitWidth + 40 * Theme.unit
+                height: tabRow.tabHeight
+                radius: tabRow.tabRadius
+                color: front || tabArea.pressed ? Theme.fill : "transparent"
+                border.width: tabArea.containsMouse ? 2 * Theme.unit : 0
+                border.color: Theme.tint
                 Text {
                     id: tabLabel
                     anchors.centerIn: parent
                     text: root.labels[modelData] || modelData
                     textFormat: Text.PlainText
                     color: parent.front ? Theme.text : Theme.secondaryText
-                    font.pixelSize: 13 * Theme.unit
+                    font.pixelSize: tabRow.tabText
                     font.weight: parent.front ? Font.DemiBold : Font.Normal
                 }
                 MouseArea {
+                    id: tabArea
                     anchors.fill: parent
+                    hoverEnabled: true
                     onClicked: Panels.open(modelData)
                 }
+            }
+        }
+
+        // the close box: the screen put away. Drawn (two strokes) in the theme's colour: no picture to miss
+        Rectangle {
+            id: closeBox
+            anchors { right: parent.right; rightMargin: 12 * Theme.unit; verticalCenter: parent.verticalCenter }
+            width: Math.max(tabRow.tabHeight, tabRow.target)
+            height: tabRow.tabHeight
+            radius: tabRow.tabRadius
+            color: closeArea.pressed ? Theme.fill : "transparent"
+            border.width: closeArea.containsMouse ? 2 * Theme.unit : 0
+            border.color: Theme.tint
+            Repeater {
+                model: [45, -45]
+                delegate: Rectangle {
+                    anchors.centerIn: parent
+                    width: 22 * Theme.unit
+                    height: Math.max(2, 2.5 * Theme.unit)
+                    radius: height / 2
+                    rotation: modelData
+                    antialiasing: true
+                    color: Theme.secondaryText
+                }
+            }
+            MouseArea {
+                id: closeArea
+                anchors.centerIn: parent
+                width: Math.max(parent.width, tabRow.target)
+                height: Math.max(parent.height, tabRow.target)
+                hoverEnabled: true
+                onClicked: root.closeWanted()
             }
         }
     }
@@ -109,6 +231,28 @@ Rectangle {
         onWidthChanged: layoutPages()
         onHeightChanged: layoutPages()
         onChildrenChanged: layoutPages()
+    }
+
+    // Home, over the pages' place, at the slot's scale; made the first time it is in front and kept (nothing is
+    // loaded for it before, and nothing in it runs while it's hidden)
+    Loader {
+        id: homePage
+        property bool wanted: false
+        active: wanted
+        visible: root.homeInFront && !root.dialogOnly
+        x: content.x
+        y: content.y
+        width: content.width / root.pageScale
+        height: content.height / root.pageScale
+        scale: root.pageScale
+        transformOrigin: Item.TopLeft
+        source: "qrc:///qml/darkride/ScreenHome.qml"
+        onLoaded: item.home = Qt.binding(function () { return root.home; })
+    }
+    onHomeInFrontChanged: {
+        if (homeInFront) {
+            homePage.wanted = true;
+        }
     }
 
     // the app's dialogs over the middle slot (OffscreenUi's dialog host while the screen is up), over everything in it,
