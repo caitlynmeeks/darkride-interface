@@ -2104,9 +2104,21 @@ bool Application::initializeViewWithoutOpenGL() {
         // the view imports their pictures and the overlays are drawn (ui/ApplicationOverlay.cpp's Metal branch,
         // VulkanDisplayPlugin::getHUDOperator). Everywhere else such a view cannot read the UI's picture until
         // its platform's own step: nothing is drawn there, counted and said once (ui/ApplicationOverlay.h).
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        // WINDOWS' PANELS STEP (master plan entry 63, the skip's lift; the twin of the Mac's statement below, which
+        // is not changed by a byte): where this run's panels are drawn with Direct3D 11 into shared textures
+        // (hifi::qml::panelsOnDirect3D(), set by main() before the application object) the view imports their
+        // pictures and the 2D layer is drawn (ui/ApplicationOverlay.cpp's Windows twin,
+        // VulkanDisplayPlugin::getHUDOperator), so the skip is not set. One load and one branch, once, at the
+        // start. Every other Windows run keeps the skip, as before.
+        if (!hifi::qml::panelsOnDirect3D()) {
+            _applicationOverlay.setViewCannotReadUiPicture();
+        }
+#else
         if (!hifi::qml::panelsOnMetal()) {
             _applicationOverlay.setViewCannotReadUiPicture();
         }
+#endif
     }
 
     auto globalShareContext = qt_gl_global_share_context();
