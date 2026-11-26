@@ -16,6 +16,7 @@
 
 #include <QtCore/QThread>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QInputMethodQueryEvent>
 #include <QtGui/QStyleHints>
 #include <QtGui/QWheelEvent>
 #include <QtQml/QQmlContext>
@@ -47,6 +48,7 @@
 
 #include "Application.h"
 #include "InterfaceLogging.h"
+#include "KeyboardFocus.h"
 #include "avatar/AvatarManager.h"
 #include "avatar/MyAvatar.h"
 #include "scripting/HMDScriptingInterface.h"
@@ -621,6 +623,10 @@ QSharedPointer<OffscreenQmlSurface> VrScreen::makeSurface(const QString& url, bo
         // made while hidden: the slot doesn't tell Panels it's ready (it would be refused); VrScreen does at the show
         surface->getSurfaceContext()->setContextProperty("screenSlotWarm", warm);
     });
+    if (url == KEYS_URL) {
+        // the keyboard's page, made at its first raise: told where the typing goes as soon as it's there
+        QObject::connect(surface.data(), &hifi::qml::OffscreenSurface::rootItemCreated, this, [this] { tellKeysLater(); });
+    }
     {
         AppMadeEntityScope appMade;
         surface->load(url);
@@ -1035,6 +1041,10 @@ void VrScreen::mousePressed(const EntityItemID& id, const PointerEvent& event) {
         _pressLastY = (float)_pressStart.y();
         _pressScrolling = false;
         _pressTheirs = false;
+        // while the keyboard is up, a press on a panel may choose a box to type in (or another): its page is told
+        if (!_pieces[Keys].isNull()) {
+            tellKeysLater();
+        }
         return;
     }
 }
@@ -1577,8 +1587,11 @@ bool VrScreen::showKeys(bool raised) {
         if (_pieces[Keys].isNull()) {
             makePiece(Keys, arrangement());
             keyboard->setPanelEntity(_pieces[Keys]);
+            _keysResetPending = true;
             qCDebug(interfaceapp) << "VR screen: keyboard up, yaw" << _keysYaw << "pitch" << _keysPitch << "distance" << _keysDistance;
         }
+        // where the typing goes now (a raise for another box while it's up, too)
+        tellKeysLater();
     } else if (!_pieces[Keys].isNull()) {
         if (_dragging && _dragKeys) {
             endDrag();
@@ -1590,4 +1603,77 @@ bool VrScreen::showKeys(bool raised) {
         qCDebug(interfaceapp) << "VR screen: keyboard down";
     }
     return true;
+}
+
+void VrScreen::tellKeysLater() {
+    if (_keysTellPending) {
+        return;
+    }
+    _keysTellPending = true;
+    QMetaObject::invokeMethod(this, [this] {
+        _keysTellPending = false;
+        tellKeys();
+    }, Qt::QueuedConnection);
+}
+
+QQuickItem* VrScreen::keysRoot() const {
+    // the pool holds one keyboard surface at most (keepSurface keeps no second one for the same address)
+    for (auto it = _surfaceUrls.cbegin(); it != _surfaceUrls.cend(); ++it) {
+        if (it.value() == KEYS_URL) {
+            return it.key()->getRootItem();
+        }
+    }
+    return nullptr;
+}
+
+void VrScreen::tellKeys() {
+    QQuickItem* keys = keysRoot();
+    if (!_shown || _pieces[Keys].isNull() || !keys) {
+        return;   // down, or its page not made yet (it's told as its root item comes: makeSurface)
+    }
+    // whether a text box has the keyboard: the one the typed text would go to answers the input method's question, as
+    // the keyboard's hook asks it before every key (ui/ScreenHooks)
+    QInputMethodQueryEvent query(Qt::ImEnabled);
+    const bool hasBox = qApp->getKeyboardFocus().deliverInputMethodEvent(&query);
+    // one of the screen's own panels, when its piece has the app's keyboard focus: the slot holds what its text box said
+    // as it took the keyboard (OffscreenQmlSurface::setKeyboardRaised: passwordField, punctuationMode) and its page's
+    // name. Otherwise a page in this world, which says a password through Keyboard.password, as for the 3D keyboard
+    QQuickItem* slot = nullptr;
+    const QUuid focused = qApp->getKeyboardFocusEntity();
+    for (Piece piece : { Left, Middle, Right }) {
+        QQuickWindow* window = !_pieces[piece].isNull() && focused == _pieces[piece] ? pageWindow(piece) : nullptr;
+        OffscreenQmlSurface* surface = window ? surfaceOf(window) : nullptr;
+        if (surface) {
+            slot = surface->getRootItem();
+        }
+    }
+    bool password = DependencyManager::get<Keyboard>()->isPassword();
+    bool numbers = false;
+    QString panelName;
+    if (slot) {
+        password = slot->property("passwordField").toBool();
+        numbers = slot->property("punctuationMode").toBool();
+        // Darkride's own name for the page in front of that slot (never a script's): the slot's pageName (editor-ui),
+        // else the middle's tab in front; "this panel" if neither says
+        const QVariant pageName = slot->property("pageName");
+        const QStringList tabs = slot->property("tabs").toStringList();
+        if (pageName.isValid()) {
+            panelName = pageName.toString();
+        } else if (slot->property("homeInFront").toBool()) {
+            panelName = "Home";
+        } else if (!tabs.isEmpty() && slot->property("slot").toString() == "middle") {
+            panelName = tabs.last();
+        }
+        if (panelName.isEmpty()) {
+            panelName = "this panel";
+        }
+    }
+    if (_keysResetPending) {
+        _keysResetPending = false;
+        QMetaObject::invokeMethod(keys, "reset");
+    }
+    keys->setProperty("hasBox", hasBox);
+    keys->setProperty("panelName", panelName);
+    keys->setProperty("password", password);
+    keys->setProperty("numbers", numbers);
 }

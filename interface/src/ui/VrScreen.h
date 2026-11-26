@@ -42,6 +42,7 @@
 #include "VrScreenLayout.h"
 
 class OffscreenQmlSurface;
+class QQuickItem;
 class QQuickWindow;
 
 class VrScreen : public QObject, public Dependency {
@@ -172,6 +173,11 @@ private:
     void endDrag();
     void tellState();
     void menuHeld();
+    // The keyboard's page told where the typing goes (its hasBox, panelName, password and numbers), on the next turn:
+    // a raise or a press can come from inside a page's own event, under the Web entity renderer's lock. Coalesced
+    void tellKeysLater();
+    void tellKeys();
+    QQuickItem* keysRoot() const;
 
     bool _connected { false };
     bool _shown { false };
@@ -196,6 +202,8 @@ private:
     // its grip lets go, as the screen's does): under the screen and nearer at its first raise in a show (where a lap
     // keyboard is), then where the visitor's grip puts it, until the screen hides. Moving the screen doesn't move it
     bool _keysPlaced { false };
+    bool _keysTellPending { false };
+    bool _keysResetPending { false };   // a new raise: the page back to its letters, as it comes up
     glm::vec3 _keysHead { 0.0f };
     float _keysYaw { 0.0f };
     float _keysPitch { vrscreen::DEFAULT_PITCH_DEGREES };
