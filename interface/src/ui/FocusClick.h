@@ -11,7 +11,13 @@
 //  A window a world put in the view (a world's script's box, a page a world's script opened in the desktop tablet) waits
 //  like the world. A tap on a touchscreen isn't covered yet.
 //
-//  Costs nothing per frame: one line at each change of the app's state, and a look at each mouse press on the view.
+//  Two more things the same filter keeps right. A mouse button let go where the view never heard of it (behind another
+//  app, outside the window) is no longer held by the camera: at the next move with no button down, the camera's device
+//  forgets it. And a double press over a window drawn in the view stays with that window; the world behind it doesn't
+//  hear it.
+//
+//  Costs nothing per frame: one line at each change of the app's state, a look at each mouse press on the view, and
+//  at each move with no button down a look at the three mouse buttons the camera's device may hold.
 //
 //  Copyright 2026 Darkride.
 //
