@@ -14,6 +14,9 @@
 
 #include "OffscreenSurfaceTests.h"
 
+#include <QtCore/QDir>
+#include <QtCore/QDirIterator>
+#include <QtCore/QFile>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QMouseEvent>
 #include <QtQuick/QQuickItem>
@@ -144,6 +147,74 @@ void OffscreenSurfaceTests::testTheNextClickEndsAHoldWhoseReleaseWentMissing() {
     surface.sendToTheQml(QEvent::MouseButtonPress, Qt::RightButton, Qt::RightButton);
     surface.sendToTheQml(QEvent::MouseButtonRelease, Qt::RightButton, Qt::NoButton);
     QVERIFY(!surface.moveOverTheView(Qt::NoButton));
+}
+
+// ---- the plug-ins, read from the source ----
+//
+// A plug-in library holds ITS OWN COPY of the panels' surface code (openvr and openxr link libraries/qml statically),
+// so a plug-in call on one of the app's surface objects runs the plug-in's copy on the app's object. With the Vulkan
+// view the panels' pictures are shared with the view, and what keeps that safe is only this: no plug-in call on the
+// app's surface passes a place that tests how the panels are drawn (qml/PanelPictures.h says so). The row keeps the
+// list of such calls SHORT AND KNOWN: every line under plugins/ that names OffscreenUi, OffscreenQmlSurface or
+// OffscreenSurface outside an #include is listed below, as "file: the line". A new one fails here and gets a read
+// (does it reach the surface's drawing, its pictures or its start?) before it joins the list.
+
+namespace {
+
+// every such line, as "path from plugins/: the line without its indent", sorted; one "NOT FOUND" entry when the
+// source tree is not above the test's folder
+QStringList pluginLinesNamingAPanelSurface() {
+    QDir root(QCoreApplication::applicationDirPath());
+    bool there = false;
+    for (int up = 0; up < 10 && !there; ++up) {
+        there = root.exists("plugins") && root.exists("tests/qml/src/OffscreenSurfaceTests.cpp");
+        if (!there && !root.cdUp()) {
+            break;
+        }
+    }
+    if (!there) {
+        return { "NOT FOUND: the source tree" };
+    }
+    const QDir plugins(root.filePath("plugins"));
+    QStringList found;
+    QDirIterator each(plugins.path(), { "*.cpp", "*.h", "*.mm", "*.inl", "*.hpp", "*.cc", "*.c" }, QDir::Files, QDirIterator::Subdirectories);
+    while (each.hasNext()) {
+        QFile file(each.next());
+        if (!file.open(QIODevice::ReadOnly)) {
+            found << "NOT READ: " + plugins.relativeFilePath(file.fileName());
+            continue;
+        }
+        const QList<QByteArray> lines = file.readAll().split('\n');
+        for (const QByteArray& whole : lines) {
+            const QByteArray line = whole.trimmed();
+            if (line.startsWith("#include")) {
+                continue;
+            }
+            if (line.contains("OffscreenUi") || line.contains("OffscreenQmlSurface") || line.contains("OffscreenSurface")) {
+                found << plugins.relativeFilePath(file.fileName()) + ": " + QString::fromUtf8(line);
+            }
+        }
+    }
+    found.sort();
+    return found;
+}
+
+}
+
+void OffscreenSurfaceTests::testEveryPluginLineNamingAPanelSurfaceIsListed() {
+    // none of the four reaches a surface's drawing, its pictures or its start: two take the offscreen UI's pointer
+    // in the headset keyboard's code, one takes the focus off its windows, one shows a warning dialog
+    const QStringList listed = {
+        "openvr-plugin/src/OpenVrHelpers.cpp: DependencyManager::get<OffscreenUi>()->unfocusWindows();",
+        "openvr-plugin/src/OpenVrHelpers.cpp: auto offscreenUi = DependencyManager::get<OffscreenUi>();",
+        "openvr-plugin/src/OpenVrHelpers.cpp: auto offscreenUi = DependencyManager::get<OffscreenUi>();",
+        "openxr-plugin/src/OpenXrDisplayPlugin.cpp: OffscreenUi::asyncWarning(\"Headset disconnected\",",
+    };
+    const QStringList found = pluginLinesNamingAPanelSurface();
+    if (found != listed) {
+        qWarning().noquote() << "the lines found:\n" + found.join('\n');
+    }
+    QCOMPARE(found, listed);
 }
 
 // Qt's platform without a screen: a test on the shared Mac opens nothing and takes no focus.

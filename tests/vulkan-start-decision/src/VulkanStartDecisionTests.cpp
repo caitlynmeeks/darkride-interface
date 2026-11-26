@@ -1305,6 +1305,50 @@ void VulkanStartDecisionTests::testTheLossReportsCallers() {
     QVERIFY(removed.contains("viewLost(loss);") && !removed.contains("handLossOn("));
     const QByteArray lost = bodyOf(choice, "void viewLost(const gpu::ViewLoss& loss) {");
     QVERIFY(lost.contains("handLossOn(app, loss, false);"));
+    // THE TWO REPORTERS ARE HANDED TO THE PANELS' CODE ONCE EACH, in one place: at the Vulkan view's choice, right
+    // after the display path's own reporter is named, inside a Windows + Qt 6 block. Each setter's name appears
+    // nowhere else in the file, and neither reporter is marked as unused any more
+    const char* const handRemoved = "hifi::qml::impl::setPanelDeviceRemovedHandler(&panelDeviceRemoved);";
+    const char* const handStopped = "hifi::qml::impl::setPanelStoppedAnsweringHandler(&panelStoppedAnswering);";
+    QCOMPARE(choice.count(handRemoved), 1);
+    QCOMPARE(choice.count(handStopped), 1);
+    QCOMPARE(choice.count("setPanelDeviceRemovedHandler"), 1);
+    QCOMPARE(choice.count("setPanelStoppedAnsweringHandler"), 1);
+    const int named = choice.indexOf("choice.viewLost = &viewLost;\n#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)\n");
+    QVERIFY(named > 0);
+    const int handedRemoved = choice.indexOf(handRemoved, named);
+    const int handedStopped = choice.indexOf(handStopped, named);
+    const int blockEnd = choice.indexOf("#endif", named);
+    QVERIFY(handedRemoved > named && handedStopped > handedRemoved && blockEnd > handedStopped);
+    QCOMPARE(choice.count("#include <qml/impl/D3D11Surfaces.h>"), 1);
+    QVERIFY(!choice.contains("[[maybe_unused]] void panel"));
+
+    // A WEB ENTITY'S SURFACE IS MARKED WHERE IT IS BUILT (Windows + Qt 6), and the row fails when the call is gone
+    // or has moved: once as a plain call and once inside the root item's connection, both after the surface is
+    // acquired, in a Windows + Qt 6 block of their own that lies inside no other conditional block
+    const QByteArray web = sourceText("libraries/entities-renderer/src/RenderableWebEntityItem.cpp");
+    QVERIFY(!web.isEmpty());
+    const QByteArray build = bodyOf(web, "void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const QString& newSourceURL) {");
+    const int acquired = build.indexOf("WebEntityRenderer::acquireWebSurface(");
+    QVERIFY(acquired > 0);
+    const int blockStart = build.indexOf("#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)\n", acquired);
+    const int markBlockEnd = build.indexOf("#endif", blockStart);
+    QVERIFY(blockStart > acquired && markBlockEnd > blockStart);
+    const QByteArray before = build.left(blockStart);
+    QCOMPARE(before.count("\n#if"), before.count("\n#endif"));   // every earlier conditional block is closed
+    const QByteArray block = build.mid(blockStart, markBlockEnd - blockStart);
+    QVERIFY(!block.contains("\n#if") && !block.contains("\n#else"));
+    QVERIFY(block.contains("\n        markIfAWorldsPage(_webSurface, appOwned);\n"));
+    QVERIFY(block.contains("&::hifi::qml::OffscreenSurface::rootItemCreated, this,"));
+    QVERIFY(block.contains("[this, appOwned](QQuickItem*) { markIfAWorldsPage(_webSurface, appOwned); }"));
+    QCOMPARE(block.count("markIfAWorldsPage("), 2);
+    QCOMPARE(build.count("markIfAWorldsPage("), 2);
+    // the helper gives nothing on for a surface the app made itself, and it is the file's one caller of the mark
+    const QByteArray helper = bodyOf(web, "void markIfAWorldsPage(const QSharedPointer<OffscreenQmlSurface>& surface, bool appOwned) {");
+    const int appMade = helper.indexOf("if (appOwned || !surface) {\n        return;\n    }");
+    const int marked = helper.indexOf("hifi::qml::impl::markAsWorldsPage(source.get());");
+    QVERIFY(appMade > 0 && marked > appMade);
+    QCOMPARE(web.count("markAsWorldsPage("), 1);
     // the untick is skipped for that loss only
     QVERIFY(onMain.contains("if (!thisLossKeepsTheTick) {\n        graphics::untickVulkanSettingAndSave();\n    }"));
     // THAT LOSS HAS A CLOSING DIALOG OF ITS OWN (the two others say the setting is off). Before the input cut: only

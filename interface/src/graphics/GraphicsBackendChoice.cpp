@@ -86,6 +86,9 @@
 #include <shared/SharedSurfaceSource.h>
 #include <OffscreenUi.h>
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <qml/impl/D3D11Surfaces.h>   // the two setters only: where a panel's thread is told whom to report a loss to
+#endif
 #if DARKRIDE_VULKAN_BACKEND && DARKRIDE_VULKAN_SETTING
 #include <gpu/vk/VKShader.h>   // textShaderCounts: the shaders drawn plain in place of a builder's code
 #endif
@@ -472,8 +475,8 @@ void viewLost(const gpu::ViewLoss& loss) {
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 // A PANEL'S HALF OF A LOSS (Windows, Vulkan view, panels drawn with Direct3D 11; entry 63). The panels' code calls
 // these from ANY panel's thread, once a process each at most (its own told-once flag), through the two plain
-// function pointers it is handed at start (the hand-over comes with the panels' Direct3D code: until then nothing
-// calls these, which is what [[maybe_unused]] is for). Each makes a loss of the kind "the graphics device was lost or
+// function pointers it is handed at start (chooseBackend below, at the Vulkan view's choice, on the main thread and
+// before any panel exists: the one place that names them). Each makes a loss of the kind "the graphics device was lost or
 // stopped answering" (gpu::ViewLoss::Kind::GpuLost) with a FIXED place string of this file and hands it on: one report ends
 // the run for every panel and for the view, and a second one, from here or from the display path, does nothing.
 //
@@ -482,7 +485,7 @@ void viewLost(const gpu::ViewLoss& loss) {
 //
 // reason: the Direct3D device's removed reason (an HRESULT). It is a number the driver chose; it goes into the
 // loss's details as a number only, as the display path's result does.
-[[maybe_unused]] void panelDeviceRemoved(long reason) {
+void panelDeviceRemoved(long reason) {
     gpu::ViewLoss loss;
     loss.kind = gpu::ViewLoss::Kind::GpuLost;
     loss.place = "a panel's Direct3D 11 device was removed";
@@ -495,7 +498,7 @@ void viewLost(const gpu::ViewLoss& loss) {
 // panel, and a panel that looks alive but shows an old picture still takes keys: the app closes all the same. BUT
 // THE VULKAN CHECKBOX IS LEFT AS IT IS (thisLossKeepsTheTick above): the setting is the person's, and time-outs
 // alone do not show that the card cannot run Vulkan.
-[[maybe_unused]] void panelStoppedAnswering() {
+void panelStoppedAnswering() {
     QCoreApplication* app = QCoreApplication::instance();
     if (!app) {
         return;   // the process is ending: nobody is left to tell
@@ -1369,6 +1372,13 @@ void graphics::chooseBackend(const QString& asked, void (*beforeProbe)()) {
             choice.presentProgress = &vkdisplay::presentProgress;
             choice.noteWorldPresented = &vkdisplay::noteWorldPresented;
             choice.viewLost = &viewLost;
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            // THE PANELS' HALF OF A LOSS IS HANDED OVER HERE, ONCE: the main thread, at the start, before any panel
+            // (the panels' code reads the two pointers only from a panel's own thread, and no panel exists yet).
+            // Only a launch that chose the Vulkan view comes here: with OpenGL the two stay unset.
+            hifi::qml::impl::setPanelDeviceRemovedHandler(&panelDeviceRemoved);
+            hifi::qml::impl::setPanelStoppedAnsweringHandler(&panelStoppedAnswering);
+#endif
             probedCard() = QString::fromStdString(found.gpuName);
             probedDriver() = QString::fromStdString(found.driverVersion);
             unattendedStart = !ClientOptions::get().testScript.isEmpty();
