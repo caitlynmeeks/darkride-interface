@@ -41,6 +41,7 @@
 #include <controllers/Pose.h>
 
 #include "KeyboardFocus.h"
+#include "ScreenKeysLine.h"
 #include "VrScreenLayout.h"
 
 class OffscreenQmlSurface;
@@ -183,22 +184,9 @@ private:
     // a raise or a press can come from inside a page's own event, under the Web entity renderer's lock. Coalesced
     void tellKeysLater();
     void tellKeys();
-    // what the keyboard's page says about where the typing goes: its line, and whether it offers words
-    struct KeysLine {
-        bool hasBox { false };
-        bool password { false };
-        bool numbers { false };
-        bool multiLine { false };
-        bool worldDialog { false };
-        bool scriptPage { false };
-        QString panelName;
-        QString scriptName;
-        bool operator==(const KeysLine& other) const {
-            return hasBox == other.hasBox && password == other.password && numbers == other.numbers &&
-                multiLine == other.multiLine && worldDialog == other.worldDialog && scriptPage == other.scriptPage &&
-                panelName == other.panelName && scriptName == other.scriptName;
-        }
-    };
+    // what the keyboard's page says about where the typing goes: its line, and whether it offers words (the decisions
+    // are ScreenKeysLine's; this reads the target's field, its items and its slot for them)
+    using KeysLine = ScreenKeysLine::Line;
     KeysLine describeKeys(const KeyboardFocus::TypingTarget& target) const;
     // each slot's coveredBelow: how much of it the keyboard hides from the head (ScreenSlot.qml)
     void tellCovered();

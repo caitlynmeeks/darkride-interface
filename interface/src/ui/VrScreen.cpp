@@ -67,8 +67,6 @@ const QString GRAB_BAR_URL = "qrc:///qml/darkride/ScreenGrabBar.qml";
 // the screen's own keyboard: one page, its keys and the suggestion strip above them
 const QString KEYS_URL = "qrc:///qml/darkride/ScreenKeys.qml";
 const glm::vec2 KEYS_PIXELS { 680.0f, 300.0f };
-// the middle slot's tab for the tablet's content, a script's page (Panels' TABLET_TAB)
-const QString TABLET_TAB = "Tablet";
 // where the keyboard first comes up in a show: this much below the screen's middle, at the nearest the screen can be
 // (where a lap keyboard is; windowslab's draft, as Caity tried it 11-25)
 const float KEYS_BELOW_DEGREES = 20.0f;
@@ -1704,50 +1702,16 @@ QQuickItem* VrScreen::keysRoot() const {
 }
 
 VrScreen::KeysLine VrScreen::describeKeys(const KeyboardFocus::TypingTarget& target) const {
-    KeysLine line;
     QQuickItem* field = target.field.data();
     if (!field) {
-        return line;   // "Choose a box to type in"
+        return KeysLine();   // "Choose a box to type in"
     }
-    line.hasBox = true;
-    // the field's hints say its kind, for our panels and web pages alike (Qt's password echo and QtWebEngine's <input>
-    // types set them): hidden text, numbers only, several lines. A password whenever anything says so (the safe side:
-    // no words offered, none kept)
-    const int hints = field->inputMethodQuery(Qt::ImHints).toInt();
-    line.password = (hints & Qt::ImhHiddenText) != 0;
-    line.numbers = (hints & (Qt::ImhDigitsOnly | Qt::ImhFormattedNumbersOnly | Qt::ImhDialableCharactersOnly)) != 0;
-    line.multiLine = (hints & Qt::ImhMultiLine) != 0;
-
+    KeysLine line = ScreenKeysLine::forField(field->inputMethodQuery(Qt::ImHints).toInt());
     if (target.entity.isNull()) {
-        // A field of the app's overlay. In a headset Darkride's own panels are the screen's slots, so an overlay field
-        // is never said as ours: inside a dialog a world opened (the world mark WorldDialogs puts on it, a string) or a
-        // window showing a page a world's script opened (its showsWorldPage(), as Desktop.qml asks), the world's words;
-        // otherwise a script's page (a script's own window in the overlay)
-        for (QQuickItem* item = field; item; item = item->parentItem()) {
-            const QVariant mark = item->property("world");
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-            const bool isString = mark.typeId() == QMetaType::QString;
-#else
-            const bool isString = mark.userType() == QMetaType::QString;
-#endif
-            if (isString && !mark.toString().isEmpty()) {
-                line.worldDialog = true;
-                return line;
-            }
-            if (item->metaObject()->indexOfMethod("showsWorldPage()") >= 0) {
-                QVariant showsWorld;
-                if (QMetaObject::invokeMethod(item, "showsWorldPage", Q_RETURN_ARG(QVariant, showsWorld)) &&
-                    showsWorld.toBool()) {
-                    return line;   // "Typing in a page in this world"
-                }
-            }
-        }
-        line.scriptPage = true;   // "Typing in a script's page"
+        ScreenKeysLine::describeOverlay(line, field);   // a box of the app's overlay: never said as ours
         return line;
     }
-
-    // one of the screen's own panels: the slot holds what its text box said as it took the keyboard
-    // (OffscreenQmlSurface::setKeyboardRaised: passwordField, punctuationMode) and what page is in front
+    // one of the screen's own panels: its slot says what page is in front and what its box said as it took the keyboard
     QQuickItem* slot = nullptr;
     for (Piece piece : { Left, Middle, Right }) {
         QQuickWindow* window = !_pieces[piece].isNull() && target.entity == _pieces[piece] ? pageWindow(piece) : nullptr;
@@ -1756,49 +1720,10 @@ VrScreen::KeysLine VrScreen::describeKeys(const KeyboardFocus::TypingTarget& tar
             slot = surface->getRootItem();
         }
     }
-    if (!slot) {
-        // a page in this world, which says a password through Keyboard.password too, as for the 3D keyboard
-        line.password = line.password || DependencyManager::get<Keyboard>()->isPassword();
-        return line;
-    }
-    line.password = line.password || slot->property("passwordField").toBool();
-    line.numbers = line.numbers || slot->property("punctuationMode").toBool();
-    // In order: a world's dialog over the middle (the slot's pageWorld: the newest one's world, '' with none) takes the
-    // typing whatever page is under it, said in our own words, never the world's name (a world names itself, and this
-    // line is the app's); a page a world's script opened in the tablet's tab (pageFromWorld): a page in this world; a
-    // script's page (pageScript: its file name as Darkride writes it); Darkride's own name for the page in front
-    // (pageName), else Home, else the middle's tab in front; "this panel" if none says. The tablet's tab holds a
-    // script's page with no name
-    const QString pageWorld = slot->property("pageWorld").toString();
-    const bool pageFromWorld = slot->property("pageFromWorld").toBool();
-    const QString pageName = slot->property("pageName").toString();
-    const QString pageScript = slot->property("pageScript").toString();
-    const QStringList tabs = slot->property("tabs").toStringList();
-    const bool middle = slot->property("slot").toString() == "middle";
-    if (!pageWorld.isEmpty()) {
-        line.worldDialog = true;   // "Typing your answer to this world"
-        return line;
-    }
-    if (pageFromWorld) {
-        return line;   // "Typing in a page in this world"
-    }
-    if (!pageScript.isEmpty()) {
-        line.scriptPage = true;
-        line.scriptName = pageScript;
-        return line;
-    }
-    if (!pageName.isEmpty()) {
-        line.panelName = pageName;
-    } else if (slot->property("homeInFront").toBool()) {
-        line.panelName = "Home";
-    } else if (middle && !tabs.isEmpty()) {
-        line.panelName = tabs.last();
-    }
-    if (middle && line.panelName == TABLET_TAB) {
-        line.scriptPage = true;
-        line.panelName.clear();
-    } else if (line.panelName.isEmpty()) {
-        line.panelName = "this panel";
+    if (slot) {
+        ScreenKeysLine::describeSlot(line, ScreenKeysLine::slotOf(slot));
+    } else {
+        ScreenKeysLine::describeWorldPage(line, DependencyManager::get<Keyboard>()->isPassword());
     }
     return line;
 }
