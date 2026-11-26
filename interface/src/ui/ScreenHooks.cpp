@@ -25,16 +25,23 @@
 #include "Keyboard.h"
 #include "Panels.h"
 #include "QmlDock.h"
+#include "VrScreen.h"
 
 namespace {
     QList<ScreenSlotHook*> slotHooks;   // main thread: made and deleted with their slots
     const int TEXT_LIMIT = 512;         // one commit: a phrase at most
 
-    // whether a text box has the keyboard: the one the typed text would go to answers the input method's question
-    // (KeyboardFocus::deliverInputMethodEvent: the overlay's field, else the focused page's)
-    bool textBoxHasKeyboard() {
-        QInputMethodQueryEvent query(Qt::ImEnabled);
-        return qApp->getKeyboardFocus().deliverInputMethodEvent(&query);   // true only when a field answered
+    // Where the keyboard's text or key goes: the field KeyboardFocus would type into now, only while the keyboard's
+    // line still names it (VrScreen::keysTargetCurrent). If the focus moved, the page went or the box changed kind, the
+    // line is told again and nothing is returned: this text or key goes nowhere, and the visitor sees the new line
+    // before anything lands. The target returned is the one just checked, and the one delivered to
+    KeyboardFocus::TypingTarget checkedTarget() {
+        const KeyboardFocus::TypingTarget target = qApp->getKeyboardFocus().typingTarget();
+        auto screen = DependencyManager::get<VrScreen>();
+        if (!screen || !screen->keysTargetCurrent(target) || !target.field) {
+            return KeyboardFocus::TypingTarget();
+        }
+        return target;
     }
 
     bool keyAllowed(int key, Qt::KeyboardModifiers modifiers) {
@@ -100,10 +107,11 @@ void ScreenKeysHook::commitText(const QString& text) {
     if (text.isEmpty() || text.size() > TEXT_LIMIT) {
         return;
     }
+    const KeyboardFocus::TypingTarget target = checkedTarget();
     QInputMethodEvent commit;
     commit.setCommitString(text);
-    if (!qApp->getKeyboardFocus().deliverInputMethodEvent(&commit)) {
-        qCDebug(interfaceapp) << "Screen keys: text with no text box to take it, dropped";   // never the text
+    if (!target.field || !qApp->getKeyboardFocus().deliverTo(target, &commit)) {
+        qCDebug(interfaceapp) << "Screen keys: text with no text box the keyboard names, dropped";   // never the text
     }
 }
 
@@ -113,12 +121,19 @@ void ScreenKeysHook::keyPressed(int key, int modifiers) {
         qCDebug(interfaceapp) << "Screen keys: a key that isn't one of the keyboard's, dropped";
         return;
     }
-    if (!textBoxHasKeyboard()) {
-        return;   // Copy, Paste or Backspace with no text box would land wherever the app's keys go
+    const KeyboardFocus::TypingTarget target = checkedTarget();
+    if (!target.field) {
+        return;   // no text box the keyboard names: Copy, Paste or Backspace go nowhere
     }
-    // as the in-world keyboard types (Keyboard::handleTriggerBegin): a press and a release, posted to the app
-    QCoreApplication::postEvent(qApp, new QKeyEvent(QEvent::KeyPress, key, held));
-    QCoreApplication::postEvent(qApp, new QKeyEvent(QEvent::KeyRelease, key, held));
+    // a press and a release to the box's own window: a key it doesn't take goes nowhere else (not to the app's own
+    // keys, Build mode or a world's scripts)
+    auto& focus = qApp->getKeyboardFocus();
+    QKeyEvent press(QEvent::KeyPress, key, held);
+    if (!focus.deliverTo(target, &press)) {
+        return;
+    }
+    QKeyEvent release(QEvent::KeyRelease, key, held);
+    focus.deliverTo(target, &release);
 }
 
 void ScreenKeysHook::hideWanted() {
