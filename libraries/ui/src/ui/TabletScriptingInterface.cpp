@@ -89,13 +89,13 @@ QVariant TabletButtonListModel::data(const QModelIndex& index, int role) const {
     return QVariant::fromValue(_buttons.at(index.row()).data());
 }
 
-TabletButtonProxy* TabletButtonListModel::addButton(const QVariant& properties) {
+TabletButtonProxy* TabletButtonListModel::addButton(const QVariant& properties, const TabletButtonOrigin& origin) {
     QVariantMap newProperties = properties.toMap();
     if (newProperties.find(BUTTON_SORT_ORDER_KEY) == newProperties.end()) {
         newProperties[BUTTON_SORT_ORDER_KEY] = DEFAULT_BUTTON_SORT_ORDER;
     }
     int index = computeNewButtonIndex(newProperties);
-    auto button = QSharedPointer<TabletButtonProxy>(new TabletButtonProxy(newProperties));
+    auto button = QSharedPointer<TabletButtonProxy>(new TabletButtonProxy(newProperties, origin));
     beginResetModel();
     int numButtons = (int)_buttons.size();
     if (index < numButtons) {
@@ -1012,13 +1012,26 @@ void TabletProxy::loadHTMLSourceOnTopImpl(const QString& url, const QString& inj
 }
 
 TabletButtonProxy* TabletProxy::addButton(const QVariant& properties) {
+    // who adds it, read here on the calling thread before the hop, which leaves the world's mark and the thread's
+    // script behind (as worldPageAllowed)
+    if (ScriptCaller::isWorld()) {
+        // a world's script never adds a button to the visitor's tablet, bar or VR Home: the API guard already leaves
+        // addButton off a world's TabletProxy (ScriptApiPolicy); this is the second lock, for a call no guard marks
+        static std::mutex loggedMutex;
+        static std::set<int> loggedWorlds;
+        std::lock_guard<std::mutex> lock(loggedMutex);
+        if (loggedWorlds.insert(ScriptCaller::world()).second) {
+            qCWarning(uiLogging) << "Tablet addButton: a world's script may not add a button (logged once per world); refused";
+        }
+        return nullptr;
+    }
+    const TabletButtonOrigin origin = TabletButtonOrigin::ofCallingThread();
     if (QThread::currentThread() != thread()) {
-        TabletButtonProxy* result = nullptr;
-        BLOCKING_INVOKE_METHOD(this, "addButton", Q_RETURN_ARG(TabletButtonProxy*, result), Q_ARG(QVariant, properties));
-        return result;
+        // a callable, not a named member: nothing a script can call takes the origin as an argument
+        return BLOCKING_INVOKE(this, [&] { return _buttons.addButton(properties, origin); });
     }
 
-    return _buttons.addButton(properties);
+    return _buttons.addButton(properties, origin);
 }
 
 bool TabletProxy::onHomeScreen() {
@@ -1193,9 +1206,10 @@ static int s_stableOrder = 1;
  * @comment {number} imageOnOut - Internal toolbar-only property.
  * @comment {number} imageOnIn - Internal toolbar-only property.
  */
-TabletButtonProxy::TabletButtonProxy(const QVariantMap& properties) :
+TabletButtonProxy::TabletButtonProxy(const QVariantMap& properties, const TabletButtonOrigin& origin) :
     _uuid(QUuid::createUuid()),
     _stableOrder(++s_stableOrder),
+    _origin(origin),
     _properties(properties) {
     // this is used to uniquely identify this button.
     _properties[UUID_KEY] = _uuid;
