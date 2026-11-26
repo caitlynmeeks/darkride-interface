@@ -371,6 +371,8 @@ int main(int argc, const char* argv[]) {
         qCDebug(interfaceapp, "Created QT Application.");
         StartupProfiler::logReport();
         exitCode = app.exec();
+        // a quit's checkpoint (with ~Application's): a quit that hangs is placed by the last of these lines in the log
+        qCDebug(interfaceapp, "Quit: the event loop has ended (its last deferred deletes delivered); the app is taken down next");
         singleInstance.close();
 
         if (!options.traceFile.isEmpty()) {
