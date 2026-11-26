@@ -30,6 +30,10 @@
 // a panel's shared pictures (the last members of gpu::Texture, below). Qt's version is known here: <QMetaType> above
 #include <shared/SharedSurfaceSource.h>
 #define GPU_TEXTURE_SHARED_SURFACE_SOURCE 1
+#elif defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// Windows' twin (master plan entry 63, N5c): the same two last members, for a panel's Direct3D 11 pictures
+#include <shared/SharedSurfaceSource.h>
+#define GPU_TEXTURE_SHARED_SURFACE_SOURCE 1
 #else
 #define GPU_TEXTURE_SHARED_SURFACE_SOURCE 0
 #endif

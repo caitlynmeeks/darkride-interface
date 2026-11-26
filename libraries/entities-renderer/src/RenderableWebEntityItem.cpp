@@ -38,6 +38,7 @@
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <memory>
 #include <qml/impl/D3D11Surfaces.h>      // markAsWorldsPage only (master plan entry 63)
+#include <qml/PanelPictures.h>           // Windows' panels on Vulkan (entry 63, N5c): panelsOnDirect3D()
 #include <shared/SharedSurfaceSource.h>
 #endif
 #include <ui/TabletScriptingInterface.h>
@@ -845,6 +846,15 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
             return false;
         }
 
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        // WINDOWS' OWN STATEMENT (entry 63, N5c), whole and braced; the Mac's lines are under the #else, unedited.
+        // Panels drawn with Direct3D 11 (Vulkan chosen): no picture is fetched here; the backend takes the page's
+        // pictures from the source named on _texture (namePanelSource). With OpenGL chosen: one load of a global's
+        // byte and one branch, then the fetch as always.
+        if (!::hifi::qml::panelsOnDirect3D()) {
+            newTextureAvailable = _webSurface->fetchTexture(newTextureAndFence);
+        }
+#else
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
         // Panels drawn with Metal (Vulkan chosen): no picture is fetched here. The backend takes the page's pictures
         // from the source named on _texture (namePanelSource). With OpenGL chosen: this test (two loads,
@@ -853,6 +863,7 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
         if (!::hifi::qml::panelsOnMetal())
 #endif
         newTextureAvailable = _webSurface->fetchTexture(newTextureAndFence);
+#endif
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
         // only between a page's build and the main thread taking its answer: has the surface an answer yet
         if (_failedStart && _awaitsStartReport.load() && !_startReportWakeSent.load()) {
@@ -1035,6 +1046,18 @@ void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const Q
                                                     [this](QQuickItem*) { namePanelSource(); }));
         }
     }
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // WINDOWS' TWIN of the block above (entry 63, N5c), the same steps under the same reliance (buildWebSurface runs
+    // only while this renderer holds no surface): the Direct3D 11 pictures' source is named now, or when the root
+    // item is made.
+    if (::hifi::qml::panelsOnDirect3D() && _webSurface) {
+        namePanelSource();
+        if (!_panelSource) {
+            _connections.push_back(QObject::connect(_webSurface.data(), &::hifi::qml::OffscreenSurface::rootItemCreated, this,
+                                                    [this](QQuickItem*) { namePanelSource(); }));
+        }
+    }
+#endif
     // a web page's surface: the draw watches for its answer (started or failed) from now on
     if (_failedStart && _contentType == ContentType::HtmlContent) {
         _olderFailedAnswers = 0;

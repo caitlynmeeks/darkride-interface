@@ -994,14 +994,107 @@ void VulkanStartDecisionTests::testTheCallersReadFinishedFramesOnly() {
     QCOMPARE(choice.count("presentProgress"), 2);   // both in the one line that fills the slot:
     QCOMPARE(choice.count("choice.presentProgress = &vkdisplay::presentProgress;"), 1);
     QCOMPARE(choice.count("presentRate"), 0);
-    // a run whose panels are not drawn the view's own way (Windows; OpenGL panels) hands the watch Good, first
+    // a run whose panels are not shared with the view (OpenGL panels, on either system) hands the watch Good, first
     const QByteArray panel = bodyOf(choice, "sd::PanelState panelStateNow(bool mayLookUp) {");
     QVERIFY(!panel.isEmpty());
-    const int notOnMetal = panel.indexOf("if (!hifi::qml::panelsOnMetal()) {\n        return sd::PanelState::Good;\n    }");
+    const int notOnMetal = panel.indexOf("if (!hifi::qml::panelsSharedWithView()) {\n        return sd::PanelState::Good;\n    }");
     QVERIFY(notOnMetal > 0);
     QVERIFY(panel.indexOf("startWatchSource()") > notOnMetal);
     // and only a timer tick may look the producer up
     QCOMPARE(choice.count("panelStateNow(true)"), 1);
+}
+
+// WINDOWS' SWITCH (master plan entry 63, N5c), read from the source. The run's one value for "panels on Direct3D 11"
+// is set in ONE place, main's Windows start block, and only after the view's card was named for the panels; a start
+// that cannot name it gives Vulkan up there, through the one start-only function; and that function is the "goes
+// on with OpenGL" path's own, with no settings handle of its own.
+void VulkanStartDecisionTests::testTheSwitchIsSetOnlyAfterTheCardIsNamed() {
+    const QByteArray mainText = sourceText("interface/src/main.cpp");
+    const QByteArray choice = sourceText(CHOICE);
+    if (mainText.isEmpty() || choice.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    // ONE setter call in the whole tree, in main.cpp (its definition and declaration are not calls: both end in
+    // "()" followed by " {" or ";" at the line's start, counted apart below)
+    // the value itself is an extern (PanelPictures.h): a direct write would set the switch past the setter's count
+    // below, so its name is in its own two files and nowhere else (security's SHOULD, 11-26)
+    QCOMPARE(sourceFilesNaming("panelsOnDirect3DValue"), QStringList({ "libraries/qml/src/qml/PanelPictures.cpp",
+                                                                        "libraries/qml/src/qml/PanelPictures.h" }));
+    const QStringList setterFiles = sourceFilesNaming("setPanelsOnDirect3D();");
+    QVERIFY(setterFiles.contains("interface/src/main.cpp"));
+    QCOMPARE(mainText.count("hifi::qml::setPanelsOnDirect3D();"), 1);
+    for (const QString& file : setterFiles) {
+        if (file == "interface/src/main.cpp") {
+            continue;
+        }
+        // the only other file that may hold the text is the header that declares it
+        QCOMPARE(file, QString("libraries/qml/src/qml/PanelPictures.h"));
+    }
+    // THE ORDER in main's block, by place in the text: the card read, the place given to Qt, the id given to the
+    // panels, the value, and Qt Quick's API only under the value's own test
+    const int block = mainText.indexOf("    // THE SWITCH (N5c): the panels themselves.");
+    QVERIFY(block > 0);
+    const int cardRead = mainText.indexOf("if (graphics::panelsCard(place, luidLow, luidHigh) && graphics::qtcard::pin(place)) {", block);
+    const int idGiven = mainText.indexOf("hifi::qml::impl::setPanelsAdapter(luidLow, luidHigh);", block);
+    const int valueSet = mainText.indexOf("hifi::qml::setPanelsOnDirect3D();", block);
+    const int valueRead = mainText.indexOf("if (hifi::qml::panelsOnDirect3D()) {", block);
+    const int apiNamed = mainText.indexOf("QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);", block);
+    QVERIFY(cardRead > block && idGiven > cardRead && valueSet > idGiven && valueRead > valueSet && apiNamed > valueRead);
+    QCOMPARE(mainText.count("QSGRendererInterface::Direct3D11"), 1);
+    QCOMPARE(mainText.count("setPanelsAdapter("), 1);
+    // ... and the whole block stands before the application object is made
+    const int appMade = mainText.indexOf("Application app(argcExtended");
+    QVERIFY(appMade > apiNamed);
+    // THE GIVE-UP: two calls, both in main's block (the card not named; the value not true), both before the
+    // application object; no other file calls it
+    const int firstGiveUp = mainText.indexOf("graphics::vulkanGivenUpBeforeTheView(", block);
+    const int secondGiveUp = mainText.indexOf("graphics::vulkanGivenUpBeforeTheView(", firstGiveUp + 1);
+    QVERIFY(firstGiveUp > valueRead && secondGiveUp > firstGiveUp && appMade > secondGiveUp);
+    QCOMPARE(mainText.count("vulkanGivenUpBeforeTheView("), 2);
+    const QStringList giveUpFiles = sourceFilesNaming("vulkanGivenUpBeforeTheView(");
+    QCOMPARE(giveUpFiles, QStringList({ "interface/src/graphics/GraphicsBackendChoice.cpp",
+                                        "interface/src/graphics/GraphicsBackendChoice.h",
+                                        "interface/src/main.cpp" }));
+    QCOMPARE(choice.count("vulkanGivenUpBeforeTheView("), 1);   // its definition; nothing in the file calls it
+    // ITS BODY: it refuses once an application object exists or the panels are switched; then the go-on path's own
+    // function, the record emptied, the one line. No settings handle, no untick and no mark write of its own.
+    const QByteArray giveUp = bodyOf(choice, "void graphics::vulkanGivenUpBeforeTheView(const char* why) {");
+    QVERIFY(!giveUp.isEmpty());
+    const int refuses = giveUp.indexOf("if (QCoreApplication::instance() || hifi::qml::panelsOnDirect3D()) {");
+    const int goesOn = giveUp.indexOf("afterViewCouldNotStart(false);");
+    const int emptied = giveUp.indexOf("gpu::backendChoice() = gpu::BackendChoice();");
+    const int said = giveUp.indexOf("graphics::backendCouldNotStart();");
+    QVERIFY(refuses > 0 && goesOn > refuses && emptied > goesOn && said > emptied);
+    QVERIFY(!giveUp.contains("Setting::Handle"));
+    QVERIFY(!giveUp.contains("untickVulkanSettingAndSave") && !giveUp.contains("clearStartMark") && !giveUp.contains("writeStartMark"));
+    // BOTH PLANS OF A VIEW THAT CANNOT START are handed the one question of either system, so a Windows run whose
+    // panels are Direct3D 11's ends the launch as the Mac's does (the rules' own rows: testAViewThatCannotStart)
+    QCOMPARE(choice.count("hifi::qml::panelsSharedWithView(), !unattendedStart);"), 2);
+    QCOMPARE(choice.count("hifi::qml::panelsOnMetal()"), 0);
+    // THE SAVE CAN LAND: the settings and their writer are made (Setting::init) before the block, as before the
+    // decision's own early untick (graphics::chooseBackend), which also runs with no application object
+    const int settingsMade = mainText.indexOf("    Setting::init();");
+    const int decided = mainText.indexOf("    graphics::chooseBackend(");
+    QVERIFY(settingsMade > 0 && decided > settingsMade && block > decided);
+    // WINDOWS' CLOSING BOX (ui/SystemAlertWin.h; security's MUST): ONE caller in the tree, the end branch of a view
+    // that could not start, and the process's end follows it on every path: nothing returns between the box and
+    // the exit, so its thread can never be left over a running app
+    QCOMPARE(sourceFilesNaming("showClosingBox("), QStringList({ "interface/src/graphics/GraphicsBackendChoice.cpp",
+                                                                 "interface/src/ui/SystemAlertWin.cpp",
+                                                                 "interface/src/ui/SystemAlertWin.h" }));
+    QCOMPARE(choice.count("showClosingBox("), 1);
+    const QByteArray viewFailed = bodyOf(choice, "void afterViewCouldNotStart(bool markNotSaved) {");
+    QVERIFY(!viewFailed.isEmpty());
+    const int boxShown = viewFailed.indexOf("systemalert::win::showClosingBox(words.title, words.body, ALERT_SECONDS);");
+    const int goOnEnds = viewFailed.lastIndexOf("        return;\n    }\n", boxShown);   // the go-on branch's own return
+    const int exits = viewFailed.indexOf("std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);", boxShown);
+    QVERIFY(goOnEnds > 0 && boxShown > goOnEnds && exits > boxShown);
+    QVERIFY(!viewFailed.mid(boxShown, exits - boxShown).contains("return"));
+    QCOMPARE(viewFailed.count("std::_Exit("), 1);
+    // THE WEB VIEWS' SWITCHES follow the value in the same file set (plan: the same commit as the first setter call)
+    const QByteArray startup = sourceText("interface/src/ApplicationStartup.cpp");
+    QVERIFY(!startup.isEmpty());
+    QCOMPARE(startup.count("setWebViewSwitches(!hifi::qml::panelsOnDirect3D());"), 1);
 }
 
 void VulkanStartDecisionTests::testTheCallersClearTheMarkOnlyWhereTheRulesSay() {

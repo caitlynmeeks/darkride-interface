@@ -69,6 +69,10 @@
 #include "ui/SystemAlertMac.h"
 #include "ui/VulkanNoticeText.h"   // the closing words (editor-ui's): the alert shows them unchanged
 #endif
+#if DARKRIDE_VULKAN_SETTING && defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include "ui/SystemAlertWin.h"     // Windows' twin of the Mac's closing alert (entry 63, N5c)
+#include "ui/VulkanNoticeText.h"   // the same closing words, unchanged
+#endif
 
 #include <gpu/BackendChoice.h>
 #include <gpu/BuildAhead.h>
@@ -81,8 +85,9 @@
 #include <gpu/vk/VKCompiledIn.h>
 #include <gpu/vk/VKLive.h>          // lastFinishedFrame: the start's watch reads it (one atomic load)
 #include <qml/PanelPictures.h>
+#include <qml/PanelsSharedWithView.h>   // one question for the Mac's and Windows' start rules (N5c)
 #include <shared/FileLogger.h>
-#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#if (defined(Q_OS_MACOS) || defined(Q_OS_WIN)) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <shared/SharedSurfaceSource.h>
 #include <OffscreenUi.h>
 #endif
@@ -517,7 +522,8 @@ void panelStoppedAnswering() {
 // probe, one main-thread timer, the Mac's system alert, the exits. Everything below is the main thread's alone.
 // (the decision's and the watch's state is declared near the top of this namespace: the loss's code reads it)
 
-#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#if (defined(Q_OS_MACOS) || defined(Q_OS_WIN)) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// (Windows with Qt 6 too from N5c: there the producer is the 2D layer's Direct3D 11 pool, the same interface.)
 // The 2D layer's producer of shared pictures, taken ONCE (as soon as the 2D layer's surface has one) and held for
 // the watch's own use; dropped when the watch's last timer goes. Made at the first call, never at launch. The drop
 // is a count's drop only, on the main thread: the 2D layer's surface holds its own pointer until the shutdown, so
@@ -535,10 +541,10 @@ std::shared_ptr<SharedSurfaceSource>& startWatchSource() {
 // DependencyManager look-up and one call, main thread; a few ticks during start-up, before the desktop exists);
 // the single shot and the quit never look up: with no pointer held they read NotKnown.
 sd::PanelState panelStateNow(bool mayLookUp) {
-    if (!hifi::qml::panelsOnMetal()) {
+    if (!hifi::qml::panelsSharedWithView()) {
         return sd::PanelState::Good;
     }
-#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#if (defined(Q_OS_MACOS) || defined(Q_OS_WIN)) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     std::shared_ptr<SharedSurfaceSource>& source = startWatchSource();
     if (!source && mayLookUp) {
         if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
@@ -576,7 +582,7 @@ void endStartWatchTimers() {
         startWatchShot->deleteLater();
         startWatchShot = nullptr;
     }
-#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#if (defined(Q_OS_MACOS) || defined(Q_OS_WIN)) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     startWatchSource().reset();
 #endif
 }
@@ -689,7 +695,7 @@ void syncLogBeforeExit() {
 // fixed line, to the log and, flushed, to the terminal.
 [[noreturn]] void endLaunchAfterFailedStart() {
     const sd::ViewFailurePlan plan = sd::planAfterViewFailure(startWho, sd::ViewFailure::DeviceStoppedAnswering,
-                                                              hifi::qml::panelsOnMetal(), !unattendedStart);
+                                                              hifi::qml::panelsSharedWithView(), !unattendedStart);
     if (plan.untickAndSave) {
         graphics::untickVulkanSettingAndSave();
     }
@@ -703,20 +709,22 @@ void syncLogBeforeExit() {
 
 // THE VIEW COULD NOT START, CLEANLY (nothing left behind), or its display plug-ins were asked for too soon (the
 // backstop below). By sd::planAfterViewFailure:
-//  - this launch's panels still on OpenGL (Windows): the launch goes on with OpenGL. A start asked by the checkbox
-//    is unticked and its mark cleared in one saved write, and the notice is CouldNotStart. Returns.
-//  - the panels are Metal's already (the Mac): there is no OpenGL to go back to, so THE LAUNCH ENDS HERE, for the
-//    option too (never an OpenGL view over Metal panels). Asked by the checkbox: untick + save; with a person
-//    there the system's own alert (ui/SystemAlertMac.h; the watchdog paused around it; nothing of ours runs while
-//    it waits); only if its button was pressed is the mark cleared (saved). Otherwise the mark is left and the
-//    next start says it. Does not return.
+//  - this launch's panels still on OpenGL: the launch goes on with OpenGL. A start asked by the checkbox is
+//    unticked and its mark cleared in one saved write, and the notice is CouldNotStart. Returns. From N5c only ONE
+//    caller meets this on Windows: graphics::vulkanGivenUpBeforeTheView, from main, before the panels are switched.
+//  - the panels are switched already (hifi::qml::panelsSharedWithView(): Metal's on the Mac; Direct3D 11's on
+//    Windows from N5c, set by main before the application object): there is no OpenGL to go back to, so THE LAUNCH
+//    ENDS HERE, for the option too (never an OpenGL view over such panels). Asked by the checkbox: untick + save;
+//    with a person there the system's own alert (the Mac: ui/SystemAlertMac.h; Windows: ui/SystemAlertWin.h, the
+//    same words; the watchdog paused around it; nothing of ours runs while it waits); only if its button was
+//    pressed is the mark cleared (saved). Otherwise the mark is left and the next start says it. Does not return.
 // markNotSaved: the failure is that the mark for the view's stage could not be put on disk (the view was not
 // tried). Nothing of Vulkan's failed: no untick where the launch goes on (the notice is SettingsNotSaved, and the
 // earlier stage's mark is stored empty, unwaited, so the next start does not read it as a start that failed); where
 // it must end, no alert (its words say the setting is off) and the older mark, if the disk kept it, is left.
 void afterViewCouldNotStart(bool markNotSaved) {
-    const sd::ViewFailurePlan plan = sd::planAfterViewFailure(startWho, sd::ViewFailure::Clean, hifi::qml::panelsOnMetal(),
-                                                              !unattendedStart);
+    const sd::ViewFailurePlan plan = sd::planAfterViewFailure(startWho, sd::ViewFailure::Clean,
+                                                              hifi::qml::panelsSharedWithView(), !unattendedStart);
     if (!plan.endLaunch) {
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         // This launch goes on with OpenGL: it is no longer a Vulkan one, so the card main's start block wrote for
@@ -760,6 +768,18 @@ void afterViewCouldNotStart(bool markNotSaved) {
         static const int ALERT_SECONDS = 120;
         DeadlockWatchdogThread::withPause([&] {
             shown = systemalert::mac::showClosingAlert(words.title, words.body, words.button, ALERT_SECONDS);
+        });
+    }
+#endif
+#if DARKRIDE_VULKAN_SETTING && defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // WINDOWS' TWIN of the block above (entry 63, N5c): the same words, unchanged (editor-ui's and mary's), in the
+    // system's own message box, in front; the same 120 seconds; the watchdog paused around it. Before any world was
+    // asked for: nothing of a world, a card or a driver is in the box.
+    if (plan.showSystemAlert && !markNotSaved) {
+        const vulkannotice::Dialog words = vulkannotice::startCannotGoOnDialog();
+        static const int ALERT_SECONDS = 120;
+        DeadlockWatchdogThread::withPause([&] {
+            shown = systemalert::win::showClosingBox(words.title, words.body, ALERT_SECONDS);
         });
     }
 #endif
@@ -1430,6 +1450,31 @@ void graphics::startWatchWorldPresented(bool presented) {
 }
 
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// VULKAN GIVEN UP BEFORE THE VIEW (the header; N5c). main's start block only. The two tests first: an application
+// object, or panels already switched, means this is not the moment it was made for, and then NOTHING is changed
+// (after the switch the go-on path below would leave an OpenGL view over Direct3D 11 panels).
+// afterViewCouldNotStart(false) is the "view could not start cleanly" path itself: with the panels not switched its
+// plan is "go on", so it returns here (put-back, untick + mark cleared in ITS one save, the notice, startWho back
+// to nobody). Then the record is emptied, as Application::initializeViewWithoutOpenGL does after a failed start,
+// and the fall-back line is written: Application::initializeGL later finds an empty record and starts OpenGL.
+void graphics::vulkanGivenUpBeforeTheView(const char* why) {
+#if DARKRIDE_VULKAN_BACKEND
+    if (!gpu::backendChoice().startBackend) {
+        return;
+    }
+    if (QCoreApplication::instance() || hifi::qml::panelsOnDirect3D()) {
+        qCritical() << "Graphics choice: giving Vulkan up before the view was asked too late; nothing is changed";
+        return;
+    }
+    startError() = QString::fromLatin1(why);
+    afterViewCouldNotStart(false);
+    gpu::backendChoice() = gpu::BackendChoice();
+    graphics::backendCouldNotStart();   // ends the build-ahead list (none was started) and writes the one line
+#else
+    Q_UNUSED(why);
+#endif
+}
+
 // The probe's own three values, nothing worked out again. Main thread, from main's one start block.
 bool graphics::panelsCard(int& listPlace, uint32_t& luidLow, int32_t& luidHigh) {
 #if DARKRIDE_VULKAN_BACKEND

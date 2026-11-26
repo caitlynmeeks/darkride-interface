@@ -51,6 +51,7 @@ private slots:
     void testTheQuitAfterTheWatchEnded();                  // D23, D24b, D25 through quit()
     // the callers, read from the source (skipped when the source tree is not above the test's folder)
     void testTheCallersReadFinishedFramesOnly();           // qa: lastFinishedFrame(), never the round count
+    void testTheSwitchIsSetOnlyAfterTheCardIsNamed();      // entry 63, N5c: physics' A28 (2), security's four points
     void testTheCallersClearTheMarkOnlyWhereTheRulesSay(); // security: an option start's five seconds leave a mark
     void testNoHandleOnTheTickOrTheMarkOutlivesItsCall();  // security: a kept handle stores its copy again
     void testNothingAfterTheGateWaitsUnticksOrCloses();    // performance T3, physics (c)

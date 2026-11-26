@@ -40,6 +40,11 @@
 // block below)
 #include <gpu/BackendChoice.h>
 #include "graphics/QtCardVariable.h"
+// and the panels themselves on Direct3D 11 (N5c, the switch): the same block
+#include <QtQuick/QQuickWindow>
+#include <QtQuick/QSGRendererInterface>
+#include <qml/PanelPictures.h>
+#include <qml/impl/D3D11Surfaces.h>   // setPanelsAdapter only
 #endif
 #include "InterfaceLogging.h"
 #include "MacWebEngineFolder.h"
@@ -248,7 +253,22 @@ int main(int argc, const char* argv[]) {
     //    on with OpenGL (graphics/QtCardVariable.h; GraphicsBackendChoice.cpp, afterViewCouldNotStart).
     //  - Qt is never handed "no place": by the probe a launch that chose Vulkan has one (it refuses Vulkan
     //    otherwise), and if that ever stopped holding the variable is left as the launch had it and one line says so.
-    // Qt Quick's graphics API and each panel's own device are NOT named here yet: they come with the Direct3D half.
+    // THE SWITCH (N5c): the panels themselves. In this order, each step only after the one before it held:
+    //   1. the view's card is read from the probe's own answer (graphics::panelsCard: its place and its id; no
+    //      setting, no environment, nothing a script or a world can write);
+    //   2. the place is given to Qt (graphics::qtcard::pin);
+    //   3. the card's id is given to the panels (hifi::qml::impl::setPanelsAdapter): every panel's Direct3D 11
+    //      device must be on it (D3D11RenderHandler::prepareWindow reads it);
+    //   4. ONLY THEN the run's one value is set (hifi::qml::setPanelsOnDirect3D), and Qt Quick is told Direct3D 11
+    //      only if the value reads true.
+    // So no run has the value true without a card named for its panels. From step 4 this run's panels cannot go
+    // back to OpenGL, as on the Mac: a view that cannot start afterwards ends the launch (GraphicsBackendChoice.cpp,
+    // afterViewCouldNotStart).
+    // IF STEP 1 OR 2 FAILS, or the value does not read true after step 4 (none can happen: the probe refuses Vulkan
+    // without a place, and no application object exists yet): VULKAN IS GIVEN UP HERE, before any Qt object, panel
+    // or view exists (graphics::vulkanGivenUpBeforeTheView): the pin is put back, a start asked by the checkbox is
+    // unticked and its mark cleared in one save, the usual "could not start" notice is kept for the app, and this
+    // launch opens with OpenGL. What a person sees: Darkride with its usual graphics and that notice.
     if (gpu::backendChoice().startBackend) {
         joinTlsWarmup();
         int place = -1;
@@ -257,9 +277,17 @@ int main(int argc, const char* argv[]) {
         if (graphics::panelsCard(place, luidLow, luidHigh) && graphics::qtcard::pin(place)) {
             qInfo() << "Graphics choice: Qt's panels and web pages are given the 3D view's graphics card, place" << place
                     << "in the list of cards";
+            hifi::qml::impl::setPanelsAdapter(luidLow, luidHigh);
+            hifi::qml::setPanelsOnDirect3D();
+            if (hifi::qml::panelsOnDirect3D()) {
+                QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+                qInfo() << "Graphics choice: the panels and menus are drawn with Direct3D 11 on that card and shared with the 3D view";
+            } else {
+                // the card's id stays set: read by nothing in this run (its two readers are the Direct3D handler's)
+                graphics::vulkanGivenUpBeforeTheView("the panels and menus could not be set to Direct3D 11");
+            }
         } else {
-            qCritical() << "Graphics choice: Vulkan was chosen without a place for its graphics card in the list of cards;"
-                        << "Qt is given no card, and the panels and web pages may be drawn on another card than the 3D view";
+            graphics::vulkanGivenUpBeforeTheView("its graphics card has no place in the list of cards for the panels and menus");
         }
     }
 #endif

@@ -221,4 +221,11 @@ private:
     gpu::PipelinePointer _hudPipeline;
     std::mutex _hudPipelineMutex;
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // WINDOWS' TWIN of the block above (master plan entry 63, N5c): the same two members under the same rule, the
+    // last two of the class on Windows. The .cpp's lines that use them are under gpu/Texture.h's
+    // GPU_TEXTURE_SHARED_SURFACE_SOURCE, which is 1 on Windows with Qt 6 from the same commit.
+    gpu::PipelinePointer _hudPipeline;
+    std::mutex _hudPipelineMutex;
+#endif
 };
