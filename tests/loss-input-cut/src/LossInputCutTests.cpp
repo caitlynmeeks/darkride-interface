@@ -495,12 +495,12 @@ void LossInputCutTests::testTheMicrophoneLatchBySource() {
     QVERIFY(set > 0 && asked > set);
     int filesRead = 0;
     const QStringList markWrites = linesMatching("libraries/audio-client/src",
-        QRegularExpression(R"(_mutedForThisRun\s*(=[^=]|\.store\(|\.exchange\())"), filesRead);
+        QRegularExpression(R"(_mutedForThisRun\s*([|&^]?=[^=]|\.store\(|\.exchange\())"), filesRead);
     QVERIFY2(filesRead >= 5, "the audio client's sources were not found above the test's folder");
     QCOMPARE(markWrites, QStringList({ "AudioClient.cpp: if (_mutedForThisRun.exchange(true)) {" }));
 
     // the client's mute (_muted, private) has ONE writer, and it refuses an unmute before writing
-    QCOMPARE(linesMatching("libraries/audio-client/src", QRegularExpression(R"(\b_muted\s*=[^=])"), filesRead),
+    QCOMPARE(linesMatching("libraries/audio-client/src", QRegularExpression(R"(\b_muted\s*[|&^]?=[^=])"), filesRead),
              QStringList({ "AudioClient.cpp: _muted = muted;" }));
     const QStringList outsideTouches = linesMatching("interface/src", QRegularExpression(R"((->|\.)_muted\b)"), filesRead);
     QVERIFY2(filesRead >= 100, "the app's sources were not found above the test's folder");
