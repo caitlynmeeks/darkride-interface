@@ -24,6 +24,7 @@
 #include <QtCore/QObject>
 #include <QtCore/QSharedPointer>
 #include <QtCore/QSize>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QTimer>
 #include <QtCore/QUuid>
 
@@ -172,6 +173,11 @@ private:
     float _dragStartYaw { 0.0f };
     float _dragStartPitch { 0.0f };
     float _dragStartDistance { vrscreen::DEFAULT_DISTANCE };
+    // where the hand wants it now; the screen eases toward it each tick, by the time since the last (_dragClock)
+    float _dragWantedYaw { 0.0f };
+    float _dragWantedPitch { 0.0f };
+    float _dragWantedDistance { vrscreen::DEFAULT_DISTANCE };
+    QElapsedTimer _dragClock;
 
     // the grips, Standard.LeftGrip and RightGrip, heard only while the screen is shown: held, by hand
     int _gripInputs[2] { -1, -1 };

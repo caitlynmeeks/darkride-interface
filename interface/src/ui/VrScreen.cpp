@@ -58,6 +58,13 @@ const float PIECE_THICKNESS = 0.01f;
 const int MIDDLE_MAX_FPS = 90;
 const int SIDE_MAX_FPS = 30;
 const int DRAG_INTERVAL_MS = 11;     // about 90 Hz, only while the bar or a grip is held
+// A moved screen eases toward where the hand wants it (exponential smoothing by the time since the last tick, so it
+// feels the same whatever the timer's drift): about 38 ms behind, a quarter of the way each 11 ms tick (Caity, 11-25:
+// a hand's little twitches juddered the screen). A tick later than this counts as this (a stall doesn't jump it).
+const float DRAG_EASE_MS = 38.0f;
+const float DRAG_EASE_LONGEST_TICK_MS = 100.0f;
+// the hand's push in or out counts only past this (metres of hand): the depth gain triples a twitch
+const float DRAG_DEPTH_DEAD_ZONE = 0.015f;
 // The grip, as the hand controllers' scripts read it (controllerDispatcherUtils.js: a grab starts above BUMPER_ON_VALUE
 // and ends below TRIGGER_OFF_VALUE)
 const float GRIP_ON_VALUE = 0.5f;
@@ -976,7 +983,11 @@ void VrScreen::startDrag(bool rightHand, bool byGrip) {
     _dragStartYaw = _yaw;
     _dragStartPitch = _pitch;
     _dragStartDistance = _distance;
+    _dragWantedYaw = _yaw;
+    _dragWantedPitch = _pitch;
+    _dragWantedDistance = _distance;
     _dragging = true;
+    _dragClock.start();
     _dragTimer.start();
     qCDebug(interfaceapp) << "VR screen: moving, by the" << (rightHand ? "right" : "left") << (byGrip ? "grip" : "bar");
 }
@@ -989,11 +1000,19 @@ void VrScreen::dragTick() {
         endDrag();
         return;
     }
-    // it follows the hand's laser around the head, and the hand's push away or pull in, within its bounds
+    // it follows the hand's laser around the head, and the hand's push away or pull in past a small dead zone, within
+    // its bounds, eased
     const glm::vec3 direction = hand.getRotation() * Vectors::UP;
-    _yaw = _dragStartYaw + yawDifference(yawOf(direction), _dragStartHandYaw);
-    _pitch = glm::clamp(_dragStartPitch + pitchOf(direction) - _dragStartHandPitch, MIN_PITCH_DEGREES, MAX_PITCH_DEGREES);
-    _distance = pushedDistance(_dragStartDistance, handPush(hand) - _dragStartHandPush);
+    _dragWantedYaw = _dragStartYaw + yawDifference(yawOf(direction), _dragStartHandYaw);
+    _dragWantedPitch = glm::clamp(_dragStartPitch + pitchOf(direction) - _dragStartHandPitch, MIN_PITCH_DEGREES, MAX_PITCH_DEGREES);
+    const float push = handPush(hand) - _dragStartHandPush;
+    const float steadyPush = std::fabs(push) <= DRAG_DEPTH_DEAD_ZONE ? 0.0f : push - std::copysign(DRAG_DEPTH_DEAD_ZONE, push);
+    _dragWantedDistance = pushedDistance(_dragStartDistance, steadyPush);
+    const float tickMs = std::fmin((float)_dragClock.restart(), DRAG_EASE_LONGEST_TICK_MS);
+    const float ease = 1.0f - std::exp(-tickMs / DRAG_EASE_MS);
+    _yaw += ease * yawDifference(_dragWantedYaw, _yaw);
+    _pitch += ease * (_dragWantedPitch - _pitch);
+    _distance += ease * (_dragWantedDistance - _distance);
     movePieces();
 }
 
@@ -1004,6 +1023,11 @@ void VrScreen::endDrag() {
     _dragging = false;
     _dragByGrip = false;
     _dragTimer.stop();
+    // let go: where the hand last wanted it (the ease's last few centimetres at most; for Caity's headset look, the other
+    // choice is to leave it where it has eased to: drop these three lines)
+    _yaw = _dragWantedYaw;
+    _pitch = _dragWantedPitch;
+    _distance = _dragWantedDistance;
     // it turns to face you where you are now, and stays
     updateHead();
     movePieces();
