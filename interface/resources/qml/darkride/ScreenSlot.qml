@@ -29,6 +29,22 @@ Rectangle {
     // is "Home" (Panels), which is never drawn as a tab of its own
     property var home: null   // ui/ScreenHome: the grid's list and its presses (Panels hands it to the middle slot)
     readonly property bool homeInFront: hasTabs && tabs.length > 0 && tabs[tabs.length - 1] === "Home"
+    // the screen is hidden in the headset with its slots kept (Panels sets it): nothing here is looked at
+    property bool screenHidden: false
+    // Home's list is kept up to date only while Home is in view (ui/ScreenHome's watched)
+    readonly property bool homeWatched: homeInFront && !dialogOnly && !screenHidden
+    function tellHome() {
+        if (home) {
+            home.watched = homeWatched;
+        }
+    }
+    onHomeWatchedChanged: tellHome()
+    onHomeChanged: tellHome()
+    Component.onDestruction: {
+        if (home) {
+            home.watched = false;
+        }
+    }
 
     color: Theme.background
 

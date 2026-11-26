@@ -36,6 +36,9 @@ class ScreenHome : public QObject {
     /// is open, or the button is lit as the bar shows it; desktopOnly: it can't be used in the headset yet (shown
     /// dimmed). Changes only when something in it really changed
     Q_PROPERTY(QVariantList groups READ groups NOTIFY groupsChanged)
+    /// whether Home is in view: the front of the middle slot of a screen that is shown (the slot says so). The list
+    /// is only built again while it is; a change before then waits for the next time Home comes into view
+    Q_PROPERTY(bool watched READ watched WRITE setWatched)
     /// a line of words for the visitor after a press that can't do what was asked ("" when there is none); it goes
     /// by itself after a few seconds
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
@@ -47,6 +50,8 @@ public:
     void setTablet(TabletProxy* tablet);
 
     QVariantList groups() const { return _groups; }
+    bool watched() const { return _watched; }
+    void setWatched(bool watched);
     QString notice() const { return _notice; }
 
     /// One of Darkride's own line icons (drawn in white) in a colour of the theme, as a picture's address (the
@@ -66,11 +71,14 @@ private:
     void setNotice(const QString& notice);
     QVariantList build() const;   // the list as it is now
     void watchButtons();          // each button's changes (its light, its words) ask for a refresh
-    void queueRefresh();          // one refresh for a burst of changes; groupsChanged only when the list differs
+    void queueRefresh();          // one refresh for a burst of changes, and none while Home is out of view
+    void refresh();               // groupsChanged only when the list differs
     Panels* _panels;
     QPointer<TabletProxy> _tablet;
     QVariantList _groups;
     bool _refreshQueued { false };
+    bool _watched { false };
+    bool _stale { false };   // something changed while Home was out of view
     QString _notice;
     mutable QHash<QString, QString> _icons;   // icon()'s answers, by name and colour (a handful: one per scheme used)
     int _noticeTurn { 0 };   // only the newest notice's timer clears it

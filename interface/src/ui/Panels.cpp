@@ -699,6 +699,7 @@ void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
             auto tablets = DependencyManager::get<TabletScriptingInterface>();
             _home->setTablet(tablets ? tablets->getTablet(SYSTEM_TABLET) : nullptr);
         }
+        host->setProperty("screenHidden", _screenHidden);   // (a slot taken while the screen is hidden: vr's warm-up)
         host->setProperty("home", QVariant::fromValue<QObject*>(_home));
     }
     qCDebug(interfaceapp) << "Panels: screen slot ready:" << slot << host->size();
@@ -817,6 +818,9 @@ void Panels::reportScreenShown(bool shown) {
 void Panels::releaseScreenSlots() {
     const bool shown = !qApp->isHMDMode();
     homeAsked = false;
+    if (_home) {
+        _home->setWatched(false);   // the slots go: nothing of Home is in view until a middle slot says so again
+    }
     _screenDialogOnly = false;
     _screenHidden = false;
     if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
@@ -867,6 +871,7 @@ void Panels::hideScreenSlots() {
     _screenDialogOnly = false;
     if (QQuickItem* middle = _screenSlots.value(SLOT_MIDDLE)) {
         middle->setProperty("dialogOnly", false);
+        middle->setProperty("screenHidden", true);   // Home's list isn't kept up to date out of view
     }
     if (!_screenState.isEmpty()) {
         _screenState.clear();
@@ -888,6 +893,7 @@ void Panels::showKeptSlots() {
         offscreenUi->setDialogHost(middle->findChild<QQuickItem*>("dialogs"));
     }
     middle->setProperty("dialogOnly", _screenDialogOnly);
+    middle->setProperty("screenHidden", false);
 }
 
 void Panels::testHideScreenSlots() {

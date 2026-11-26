@@ -148,7 +148,7 @@ ScreenHome::ScreenHome(Panels* panels) : QObject(panels), _panels(panels) {
             }
         }
     });
-    _groups = build();
+    _groups = build();   // (no tablet yet: Darkride's panels; the buttons come with setTablet, marked stale)
 }
 
 void ScreenHome::setTablet(TabletProxy* tablet) {
@@ -174,24 +174,54 @@ void ScreenHome::watchButtons() {
 }
 
 void ScreenHome::queueRefresh() {
-    if (_refreshQueued) {
+    // out of view (another page in front, the screen hidden, the headset off) nothing is built: a script may change
+    // its button at any rate, on a ride too. The list is brought up to date as Home comes into view (setWatched)
+    _stale = true;
+    if (!_watched || _refreshQueued) {
         return;
     }
     _refreshQueued = true;
     QTimer::singleShot(0, this, [this]() {
         _refreshQueued = false;
-        // a button changes for many reasons the list doesn't show (its hover picture, its sort place): the page is
-        // told only when what it draws differs
-        QVariantList now = build();
-        if (now != _groups) {
-            _groups = now;
-            emit groupsChanged();
+        if (_watched && _stale) {
+            refresh();
         }
     });
 }
 
+void ScreenHome::refresh() {
+    _stale = false;
+    // a button changes for many reasons the list doesn't show (its hover picture, its sort place): the page is told
+    // only when what it draws differs
+    const QVariantList now = build();
+    if (now != _groups) {
+        _groups = now;
+        emit groupsChanged();
+    }
+}
+
+void ScreenHome::setWatched(bool watched) {
+    if (watched == _watched) {
+        return;
+    }
+    _watched = watched;
+    if (_watched && _stale) {
+        refresh();   // at once: Home comes into view with the list as it is now
+    }
+}
+
 QVariantList ScreenHome::build() const {
-    const QList<TabletButtonProxy*> buttons = buttonsOf(_tablet);
+    // each button read once: who added it, its words, its light
+    struct Button {
+        TabletButtonProxy* proxy;
+        QVariantMap properties;
+        QString text;
+    };
+    QList<Button> buttons;
+    for (TabletButtonProxy* proxy : buttonsOf(_tablet)) {
+        const QVariantMap properties = proxy->getProperties();
+        buttons.append({ proxy, properties, properties.value("text").toString() });
+    }
 
     // Darkride's own first, in fixed places
     QVariantList own;
@@ -202,13 +232,11 @@ QVariantList ScreenHome::build() const {
             own.append(tile(PANEL_ID + fixed.name, fixed.name, _panels->isOpen(fixed.name), false));
         } else {
             // the app's own button of that name; a visitor's script's button of the same name is not it
-            for (TabletButtonProxy* button : buttons) {
-                if (button->origin() == TabletButtonOrigin::APP) {
-                    const QVariantMap properties = button->getProperties();
-                    if (properties.value("text").toString() == fixed.name) {
-                        own.append(tile(buttonId(button), fixed.name, properties.value("isActive").toBool(), false));
-                        break;
-                    }
+            for (const Button& button : buttons) {
+                if (button.text == fixed.name && button.proxy->origin() == TabletButtonOrigin::APP) {
+                    own.append(tile(buttonId(button.proxy), fixed.name, button.properties.value("isActive").toBool(),
+                                    false));
+                    break;
                 }
             }
         }
@@ -221,16 +249,16 @@ QVariantList ScreenHome::build() const {
     QStringList keys;
     QHash<QString, QVariantList> tiles;
     QHash<QString, QString> headings;
-    for (TabletButtonProxy* button : buttons) {
-        const QString key = button->groupKey();
-        if (button->origin() != TabletButtonOrigin::VISITOR || key.isEmpty()) {
+    for (const Button& button : buttons) {
+        const QString key = button.proxy->groupKey();
+        if (button.proxy->origin() != TabletButtonOrigin::VISITOR || key.isEmpty()) {
             continue;
         }
         if (!tiles.contains(key)) {
             keys.append(key);
-            headings.insert(key, button->heading());
+            headings.insert(key, button.proxy->heading());
         }
-        tiles[key].append(scriptTile(buttonId(button), button->getProperties()));
+        tiles[key].append(scriptTile(buttonId(button.proxy), button.properties));
     }
     for (const QString& key : keys) {
         result.append(QVariantMap { { "own", false }, { "heading", headings.value(key) }, { "tiles", tiles.value(key) } });
