@@ -161,6 +161,8 @@ private:
     void removeMallets();
     void raiseKeyboard(bool raise) const;
     void raiseKeyboardAnchor(bool raise) const;
+    // the 3D keyboard itself up or down (its entities, mallets or lasers, selection lists); main thread
+    void raise3D(bool raised);
     void applyWantedScale();
     void enableStylus();
     void disableStylus();
@@ -179,7 +181,8 @@ private:
     void startLayerSwitchTimer();
     bool isLayerSwitchTimerFinished() const;
 
-    bool _raised { false };
+    bool _raised { false };   // what the visitor sees: the VR screen's keyboard panel or the 3D keyboard (under the lock)
+    bool _raised3D { false };   // the 3D keyboard itself (main thread)
     // the avatar's sensor-to-world scale as last reported, and the one the keyboard's entities were last resized to
     // (0: not yet); they differ while the keyboard is down
     std::atomic<float> _wantedScale { 1.0f };

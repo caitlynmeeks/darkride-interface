@@ -367,9 +367,14 @@ void Keyboard::setRaised(bool raised) {
         QMetaObject::invokeMethod(this, [this, raised] { setRaised(raised); }, Qt::QueuedConnection);
         return;
     }
-    // the VR screen's keyboard panel first: while the screen is up it takes the raise and the lower, and the 3D
-    // keyboard stays as it is. Keyboard.raised says what the visitor sees either way
+    // the VR screen's keyboard panel first: while the screen is up it takes the raise and the lower, and it's the only
+    // keyboard then: a 3D keyboard raised before the screen came up (a world's page typed into) goes, and a raise still
+    // waiting for the 3D keyboard's build is dropped. Keyboard.raised says what the visitor sees either way
     if (_panelHandler && _panelHandler(raised)) {
+        _raiseWhenReady = false;
+        if (_raised3D) {
+            raise3D(false);
+        }
         withWriteLock([&] { _raised = raised; });
         return;
     }
@@ -382,27 +387,33 @@ void Keyboard::setRaised(bool raised) {
         return;
     }
 
-    bool isRaised;
-    withReadLock([&] { isRaised = _raised; });
-    if (isRaised != raised) {
-        if (raised) {
-            // the size the avatar last reported, before anything shows
-            applyWantedScale();
-        }
-        raiseKeyboardAnchor(raised);
-        raiseKeyboard(raised);
-        raised ? enableStylus() : disableStylus();
-        raised ? enableSelectionLists() : disableSelectionLists();
-        withWriteLock([&] {
-            _raised = raised;
-            _layerIndex = 0;
-            _capsEnabled = false;
-            _typedCharacters.clear();
-            addIncludeItemsToMallets();
-        });
-
-        updateTextDisplay();
+    if (_raised3D != raised) {
+        raise3D(raised);
+    } else {
+        // the panel's raise may have left Keyboard.raised up: the screen has gone since, and the panel with it
+        withWriteLock([&] { _raised = raised; });
     }
+}
+
+void Keyboard::raise3D(bool raised) {
+    if (raised) {
+        // the size the avatar last reported, before anything shows
+        applyWantedScale();
+    }
+    raiseKeyboardAnchor(raised);
+    raiseKeyboard(raised);
+    raised ? enableStylus() : disableStylus();
+    raised ? enableSelectionLists() : disableSelectionLists();
+    _raised3D = raised;
+    withWriteLock([&] {
+        _raised = raised;
+        _layerIndex = 0;
+        _capsEnabled = false;
+        _typedCharacters.clear();
+        addIncludeItemsToMallets();
+    });
+
+    updateTextDisplay();
 }
 
 void Keyboard::addIncludeItemsToMallets() {
@@ -457,7 +468,7 @@ void Keyboard::scaleKeyboard(float sensorToWorldScale) {
     // keyboard is one edit for each of its entities (a hundred keys), so it's only remembered here while the keyboard
     // is down: setRaised applies it when the keyboard comes up.
     _wantedScale = sensorToWorldScale;
-    if (isRaised()) {
+    if (_raised3D) {   // the 3D keyboard itself, not the VR screen's panel
         applyWantedScale();
     }
 }
