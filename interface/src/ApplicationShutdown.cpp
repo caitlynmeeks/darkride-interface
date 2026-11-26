@@ -312,6 +312,10 @@ void Application::cleanupBeforeQuit() {
 }
 
 Application::~Application() {
+    // the quit's checkpoints (with main()'s after the event loop): a quit that hangs is placed by the last of these
+    // lines in the log; one line per step, once per quit, nothing per frame
+    qCDebug(interfaceapp) << "Quit: taking the app down: other avatars and physics first";
+
     // remove avatars from physics engine
     auto avatarManager = DependencyManager::get<AvatarManager>();
     avatarManager->clearOtherAvatars();
@@ -331,6 +335,7 @@ Application::~Application() {
     assert(_shapeManager.getNumShapes() == 0);
 
     // shutdown graphics engine
+    qCDebug(interfaceapp) << "Quit: the graphics engine stops";
     _graphicsEngine.shutdown();
 
     _gameWorkload.shutdown();
@@ -340,9 +345,11 @@ Application::~Application() {
 
     _entityClipboard.shutdown();
 
+    qCDebug(interfaceapp) << "Quit: the world's connection closes";
     _domainSession.shutdown();
     _entityEditSender.terminate();
 
+    qCDebug(interfaceapp) << "Quit: the plug-ins and caches are let go";
     DependencyManager::destroy<PluginManager>();
 
     DependencyManager::destroy<CompositorHelper>(); // must be destroyed before the FramebufferCache
