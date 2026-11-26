@@ -1733,6 +1733,8 @@ void VrScreen::tellKeys() {
         // the typing whatever page is under it: said in our own words, never the world's name (a world names itself, and
         // this line is the app's)
         const QString pageWorld = slot->property("pageWorld").toString();
+        // and a page a world's script opened in the tablet's tab (pageFromWorld, editor-ui): a page in this world
+        const bool pageFromWorld = slot->property("pageFromWorld").toBool();
         const QString pageName = slot->property("pageName").toString();
         const QString pageScript = slot->property("pageScript").toString();
         const QStringList tabs = slot->property("tabs").toStringList();
@@ -1740,6 +1742,8 @@ void VrScreen::tellKeys() {
         worldDialog = !pageWorld.isEmpty();
         if (worldDialog) {
             // no panel's name, no script's: ScreenKeys.qml's "Typing your answer to this world" (mary, 11-26)
+        } else if (pageFromWorld) {
+            // no panel's name, no script's either: "Typing in a page in this world"
         } else if (!pageScript.isEmpty()) {
             scriptPage = true;
             scriptName = pageScript;
@@ -1754,7 +1758,7 @@ void VrScreen::tellKeys() {
             scriptPage = true;
             panelName.clear();
         }
-        if (!worldDialog && !scriptPage && panelName.isEmpty()) {
+        if (!worldDialog && !pageFromWorld && !scriptPage && panelName.isEmpty()) {
             panelName = "this panel";
         }
     } else {
