@@ -1719,15 +1719,30 @@ VrScreen::KeysLine VrScreen::describeKeys(const KeyboardFocus::TypingTarget& tar
     line.multiLine = (hints & Qt::ImhMultiLine) != 0;
 
     if (target.entity.isNull()) {
-        // a field of the app's overlay: ours, unless it's in a dialog a world opened (its world mark, as WorldDialogs
-        // puts on a world's dialog): then the world's words
+        // A field of the app's overlay. In a headset Darkride's own panels are the screen's slots, so an overlay field
+        // is never said as ours: inside a dialog a world opened (the world mark WorldDialogs puts on it, a string) or a
+        // window showing a page a world's script opened (its showsWorldPage(), as Desktop.qml asks), the world's words;
+        // otherwise a script's page (a script's own window in the overlay)
         for (QQuickItem* item = field; item; item = item->parentItem()) {
-            if (!item->property("world").toString().isEmpty()) {
+            const QVariant mark = item->property("world");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const bool isString = mark.typeId() == QMetaType::QString;
+#else
+            const bool isString = mark.userType() == QMetaType::QString;
+#endif
+            if (isString && !mark.toString().isEmpty()) {
                 line.worldDialog = true;
                 return line;
             }
+            if (item->metaObject()->indexOfMethod("showsWorldPage()") >= 0) {
+                QVariant showsWorld;
+                if (QMetaObject::invokeMethod(item, "showsWorldPage", Q_RETURN_ARG(QVariant, showsWorld)) &&
+                    showsWorld.toBool()) {
+                    return line;   // "Typing in a page in this world"
+                }
+            }
         }
-        line.panelName = "this panel";
+        line.scriptPage = true;   // "Typing in a script's page"
         return line;
     }
 
