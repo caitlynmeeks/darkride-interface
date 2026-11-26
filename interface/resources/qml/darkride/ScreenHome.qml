@@ -87,7 +87,7 @@ Item {
                                     height: root.plateSize
                                     radius: 28 * Theme.unit
                                     opacity: tile.desktopOnly ? Theme.dimmed : 1
-                                    color: press.pressed ? Theme.cardPressed : Theme.card
+                                    color: press.pressed ? Theme.cardPressed : press.containsMouse ? Theme.hover : Theme.card
                                     // under the pointer it lights at once: no animation (mary)
                                     border.width: press.containsMouse ? 3 * Theme.unit : 0
                                     border.color: Theme.tint
@@ -123,7 +123,7 @@ Item {
                                         textFormat: Text.PlainText
                                         color: Theme.secondaryText
                                         font.pixelSize: parent.width * 0.4
-                                        font.weight: Font.DemiBold   // (the theme has no strongWeight token yet)
+                                        font.weight: Theme.strongWeight
                                     }
                                 }
                                 Text {

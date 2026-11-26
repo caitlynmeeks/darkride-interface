@@ -20,31 +20,37 @@ QtObject {
     // 1 on the desktop; a surface seen from further away may scale everything up
     property real unit: 1
 
+    // tintFill / tintText: a plate filled with the accent and what is drawn on it (a control that is on); hover: a
+    // plate under the pointer or the laser, not pressed (mary's tokens.css, 11-26)
     // the built-in schemes; a theme file sets any of these keys over its base scheme (PanelTheme::COLOR_KEYS)
     readonly property var schemes: ({
         graphite: {
             name: "Graphite", background: "#1c1c1f", card: "#2a2a2e", cardPressed: "#35353a",
             separator: "#17ffffff", text: "#ececf0", secondaryText: "#a1a1a9", tertiaryText: "#6c6c74",
             tint: "#5aa2ff", on: "#34c759", destructive: "#ff6961", fill: "#3a3a40", segmentThumb: "#5c5c64",
-            sliderTrack: "#46464d"
+            sliderTrack: "#46464d",
+            tintFill: "#2a72d0", tintText: "#ffffff", hover: "#313136"
         },
         midnight: {
             name: "Midnight", background: "#000000", card: "#1c1c1e", cardPressed: "#2c2c2e",
             separator: "#99545458", text: "#ffffff", secondaryText: "#99ebebf5", tertiaryText: "#4debebf5",
             tint: "#0a84ff", on: "#30d158", destructive: "#ff453a", fill: "#3d767680", segmentThumb: "#636366",
-            sliderTrack: "#5c787880"
+            sliderTrack: "#5c787880",
+            tintFill: "#0a6ed6", tintText: "#ffffff", hover: "#242426"
         },
         dusk: {
             name: "Dusk", background: "#1b1828", card: "#272338", cardPressed: "#322d47",
             separator: "#1affffff", text: "#eeeaf7", secondaryText: "#a9a3bf", tertiaryText: "#6e6884",
             tint: "#a78bfa", on: "#9b7bf7", destructive: "#ff6b81", fill: "#3a3550", segmentThumb: "#5b5478",
-            sliderTrack: "#45405c"
+            sliderTrack: "#45405c",
+            tintFill: "#7c5ce0", tintText: "#ffffff", hover: "#2d2840"
         },
         daylight: {
             name: "Daylight", background: "#f2f2f7", card: "#ffffff", cardPressed: "#e5e5ea",
             separator: "#4a3c3c43", text: "#1c1c1e", secondaryText: "#6c6c70", tertiaryText: "#aeaeb2",
             tint: "#007aff", on: "#34c759", destructive: "#ff3b30", fill: "#33787880", segmentThumb: "#ffffff",
-            sliderTrack: "#e5e5ea"
+            sliderTrack: "#e5e5ea",
+            tintFill: "#0062cc", tintText: "#ffffff", hover: "#f2f2f7"
         }
     })
     readonly property var schemeOrder: ["graphite", "midnight", "dusk", "daylight"]
@@ -62,7 +68,32 @@ QtObject {
             merged[key] = skinColors[key] !== undefined ? skinColors[key]
                 : colors[key] !== undefined ? colors[key] : base[key];
         }
+        // a skin or a theme file that sets its own tint and no tintFill: its tint fills the plate too
+        var ownTint = skinColors.tint !== undefined ? skinColors.tint : colors.tint;
+        if (ownTint !== undefined && skinColors.tintFill === undefined && colors.tintFill === undefined) {
+            merged.tintFill = ownTint;
+            // and what is drawn on it is white or near-black, whichever reads better on that tint (mary: a light
+            // accent never gets white on it)
+            if (skinColors.tintText === undefined && colors.tintText === undefined) {
+                merged.tintText = contrastWith("#ffffff", ownTint) >= contrastWith("#1c1c1e", ownTint)
+                    ? "#ffffff" : "#1c1c1e";
+            }
+        }
         return merged;
+    }
+
+    // the contrast ratio of two colours (WCAG's: 1 to 21), their alpha left out
+    function luminance(color) {
+        var c = Qt.lighter(color, 1.0);   // any colour value or name as a colour, with r, g, b from 0 to 1
+        function linear(v) {
+            return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+    }
+    function contrastWith(one, other) {
+        var a = luminance(one);
+        var b = luminance(other);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     }
 
     // a skin's frame for a part: { source, hover, pressed, checked, disabled, slice: [l, t, r, b], padding }, or null
@@ -87,6 +118,9 @@ QtObject {
     readonly property color fill: palette.fill          // fields, segmented tracks
     readonly property color segmentThumb: palette.segmentThumb
     readonly property color sliderTrack: palette.sliderTrack
+    readonly property color tintFill: palette.tintFill
+    readonly property color tintText: palette.tintText
+    readonly property color hover: palette.hover
 
     readonly property real largeTitleSize: 26 * unit
     readonly property real bodySize: 14 * unit
@@ -107,6 +141,7 @@ QtObject {
     readonly property real largeIconSize: 56 * unit     // a large row's picture
     readonly property real rowIconSize: 40 * unit       // a thing's picture in a list's row (CollectionView)
     readonly property real rowIconRadius: 8 * unit
+    readonly property int strongWeight: Font.DemiBold   // 600: a short label that must carry (mary's TOKENS.md)
     readonly property real dimmed: 0.45                 // the opacity of a thing that can't be used now, or is on its way out
 
     // the build tools' label scrub (editor/ui/PropertyEditors.cpp): a few pixels before it starts; Shift coarse, Alt fine

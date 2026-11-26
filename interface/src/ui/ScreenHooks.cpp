@@ -14,6 +14,8 @@
 #include <QtCore/QList>
 #include <QtGui/QInputMethodEvent>
 #include <QtGui/QKeyEvent>
+#include <QtQuick/QQuickItem>
+#include <QtQuick/QQuickWindow>
 
 #include <DependencyManager.h>
 
@@ -22,6 +24,7 @@
 #include "KeyboardFocus.h"
 #include "Keyboard.h"
 #include "Panels.h"
+#include "QmlDock.h"
 
 namespace {
     QList<ScreenSlotHook*> slotHooks;   // main thread: made and deleted with their slots
@@ -64,6 +67,19 @@ void ScreenSlotHook::lowerAll() {
         QObject* slot = hook->parent();
         if (slot && slot->property("keyboardRaised").toBool()) {
             slot->setProperty("keyboardRaised", false);
+            // typing ends there, as Done does on a phone: the text box in this slot gives up its focus, so the next
+            // press on the same box is a focus change again and raises the keyboard (a box that kept its focus hears
+            // nothing new: vr, 11-26). A web page's own box keeps the page's focus: not handled here
+            auto item = qobject_cast<QQuickItem*>(slot);
+            QQuickWindow* window = item ? item->window() : nullptr;
+            QQuickItem* focused = window ? window->activeFocusItem() : nullptr;
+            if (focused && focused != item && item->isAncestorOf(focused)) {
+                QInputMethodQueryEvent query(Qt::ImEnabled);
+                QCoreApplication::sendEvent(focused, &query);
+                if (query.value(Qt::ImEnabled).toBool() && !QmlDock::holdsWebView(focused)) {
+                    focused->setFocus(false);
+                }
+            }
         }
     }
 }

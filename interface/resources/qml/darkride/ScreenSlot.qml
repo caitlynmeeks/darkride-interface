@@ -37,6 +37,17 @@ Rectangle {
     property bool keyboardRaised: false
     property bool passwordField: false
     property bool punctuationMode: false
+    // What the keyboard panel says it types into (vr's VrScreen reads these; Panels sets them as pages move):
+    // pageName: Darkride's own name of the page in front of this slot ("People", "Explore", "Home", "Tablet" for a
+    // script's page; "" with none), never a page's own title. pageScript: the file name of the script whose page is
+    // in front, as Home's heading writes it; "" when it isn't a script's page or the script isn't known.
+    // pageFromWorld: the page in front is one a world's script opened (the tablet's tab only).
+    // pageWorld: not "" while a dialog a world asked for shows over this slot and takes the typing (the app's mark
+    // of that world, for the log; the line never shows it).
+    property bool pageFromWorld: false
+    property string pageName: ""
+    property string pageScript: ""
+    property string pageWorld: ""
     // the screen is hidden in the headset with its slots kept (Panels sets it): nothing here is looked at
     property bool screenHidden: false
     // Home's list is kept up to date only while Home is in view (ui/ScreenHome's watched)
@@ -213,6 +224,9 @@ Rectangle {
     // the surface's pixels per layout pixel: vr sizes the surface from its own degrees-per-pixel number, the panels are
     // laid out in their own pixels (Panels.screenSlotSize), so a page is laid out at its size and drawn this much bigger
     property real pageScale: 1
+    // the room a page leaves under its last row for the keyboard button (panel/Page.qml reads it): the button and
+    // its margin above and below; none where there is no button
+    readonly property real pageEndRoom: hasTabs ? (52 + 2 * 14) * Theme.unit : 0
     function updateScale() {
         var layout = Panels.screenSlotSize(slot);
         var scale = layout.width > 0 ? Math.max(1, width / layout.width) : 1;
@@ -293,9 +307,9 @@ Rectangle {
         width: 72 * Theme.unit
         height: 52 * Theme.unit
         radius: 14 * Theme.unit
-        // (the theme has no tintFill, tintText or hover token yet: the tint with the background's colour on it,
-        // and the pressed card under the laser)
-        color: root.keyboardRaised ? Theme.tint : keyboardArea.containsMouse ? Theme.cardPressed : Theme.fill
+        // mary (11-26): raised = the tintFill plate with a tintText icon; under the laser a tint ring and the plate
+        // stays as it is; pressed = cardPressed
+        color: keyboardArea.pressed ? Theme.cardPressed : root.keyboardRaised ? Theme.tintFill : Theme.fill
         border.width: keyboardArea.containsMouse ? 2 * Theme.unit : 0
         border.color: Theme.tint
         Image {
@@ -304,7 +318,7 @@ Rectangle {
             width: 32 * Theme.unit
             height: 32 * Theme.unit
             sourceSize: Qt.size(128, 128)
-            source: root.home ? root.home.icon("Keyboard", root.keyboardRaised ? Theme.background : Theme.text) : ""
+            source: root.home ? root.home.icon("Keyboard", root.keyboardRaised && !keyboardArea.pressed ? Theme.tintText : Theme.text) : ""
             visible: status === Image.Ready
         }
         Text {
@@ -313,7 +327,7 @@ Rectangle {
             anchors.centerIn: parent
             text: "Keys"
             textFormat: Text.PlainText
-            color: root.keyboardRaised ? Theme.background : Theme.text
+            color: root.keyboardRaised && !keyboardArea.pressed ? Theme.tintText : Theme.text
             font.pixelSize: 18 * Theme.unit
         }
         MouseArea {

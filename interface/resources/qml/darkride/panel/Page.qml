@@ -29,6 +29,18 @@ Rectangle {
     color: Theme.background
 
     // a skin's panel frame behind it all, and its padding around the page (ui/Skins.h)
+    // on the VR screen's middle slot the keyboard button sits over the bottom right corner: that much more room under
+    // the last section, so the last row scrolls clear of it (ScreenSlot.qml's pageEndRoom, in the slot's pixels; the
+    // page is drawn pageScale bigger). Found by walking up from here, so it follows the page in and out of the slot;
+    // 0 anywhere else
+    readonly property real endRoom: {
+        for (var above = page.parent; above; above = above.parent) {
+            if (above.pageEndRoom !== undefined) {
+                return above.pageEndRoom / Math.max(1, above.pageScale);
+            }
+        }
+        return 0;
+    }
     readonly property var skinPadding: Theme.frame("panel") ? Theme.frame("panel").padding : [0, 0, 0, 0]
     SkinFrame {
         part: "panel"
@@ -147,7 +159,7 @@ Rectangle {
             id: holder
             width: scroll.availableWidth
             // room under the last section, so it doesn't sit on the window's edge
-            implicitHeight: column.implicitHeight + Theme.pageMargin * 1.5
+            implicitHeight: column.implicitHeight + Theme.pageMargin * 1.5 + page.endRoom
 
             ColumnLayout {
                 id: column
