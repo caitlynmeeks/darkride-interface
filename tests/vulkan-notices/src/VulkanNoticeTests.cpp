@@ -52,6 +52,34 @@ void VulkanNoticeTests::testStartDialogs() {
     QVERIFY(picture.title != lost.title);
 }
 
+// the three start dialogs whole and the lost GPU's title, word for word as the words file's dialog table has them
+// (team/mary/brand/vulkan/VULKAN-WORDS.md): pinned, so a change of wording is a change of this test too
+void VulkanNoticeTests::testStartDialogWords() {
+    struct Words {
+        Kind kind;
+        const char* title;
+        const char* body;
+    };
+    const Words rows[] = {
+        { Kind::NoVulkanHere, "Vulkan isn't available on this computer",
+          "Darkride is using its usual graphics (OpenGL), and the Vulkan setting is off again." },
+        { Kind::CouldNotStart, "Vulkan couldn't start",
+          "Darkride is using its usual graphics (OpenGL), and the Vulkan setting is off again." },
+        { Kind::HungLastTime, "Vulkan couldn't start last time",
+          "Darkride didn't finish starting with Vulkan. It's using its usual graphics (OpenGL) now, and the Vulkan "
+          "setting is off." },
+    };
+    for (const Words& row : rows) {
+        vulkannotice::Dialog shown;
+        QVERIFY(vulkannotice::startDialogFor(row.kind, shown));
+        QCOMPARE(shown.title, QString(row.title));
+        QCOMPARE(shown.body, QString(row.body));
+        QCOMPARE(shown.button, QString("Continue"));
+    }
+    // the lost GPU's title (its body and button are pinned in testStartDialogs above)
+    QCOMPARE(vulkannotice::gpuLostDialog().title, QString("Graphics stopped working"));
+}
+
 // a late start failure: the launch that goes on says so with Continue; the one that can't go on closes, in the
 // closing dialogs' own words and with nothing added (no microphone, no scripts: it comes before the first picture)
 void VulkanNoticeTests::testLateStartDialogs() {
