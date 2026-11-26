@@ -279,6 +279,27 @@ void VrScreenLayoutTests::testWhenADragScrolls_data() {
     QVERIFY(SCREEN_DRAG_DISTANCE == 40);   // Qt's while the screen is up (V7), the same number
 }
 
+void VrScreenLayoutTests::testStickScrollSpeed_data() {
+    // the stick (-1 pushed up, 1 pulled down) and the page's pixels a second (positive shows what's above)
+    QTest::addColumn<float>("stick");
+    QTest::addColumn<float>("pixelsPerSecond");
+    QTest::newRow("at rest") << 0.0f << 0.0f;
+    QTest::newRow("a resting stick's drift") << 0.15f << 0.0f;
+    QTest::newRow("at the dead zone's edge") << -STICK_DEAD_ZONE << 0.0f;
+    QTest::newRow("pushed all the way up") << -1.0f << STICK_PIXELS_PER_SECOND;
+    QTest::newRow("pulled all the way down") << 1.0f << -STICK_PIXELS_PER_SECOND;
+    // (0.6 - 0.2) / 0.8 = 0.5, to the power 1.5: 0.354
+    QTest::newRow("pushed up a little over half") << -0.6f << 0.35355339f * STICK_PIXELS_PER_SECOND;
+    QTest::newRow("past the end (a stick reads 1.02)") << -1.02f << STICK_PIXELS_PER_SECOND;
+}
+
+void VrScreenLayoutTests::testStickScrollSpeed() {
+    QFETCH(float, stick);
+    QFETCH(float, pixelsPerSecond);
+    QVERIFY2(std::fabs(stickScrollSpeed(stick) - pixelsPerSecond) < 0.5f,
+             qPrintable(QString("%1 px/s, wanted %2").arg(stickScrollSpeed(stick)).arg(pixelsPerSecond)));
+}
+
 void VrScreenLayoutTests::testWhenADragScrolls() {
     QFETCH(float, dx);
     QFETCH(float, dy);

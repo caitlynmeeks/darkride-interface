@@ -37,7 +37,12 @@
 #include <SharedUtil.h>
 #include <SpatiallyNestable.h>
 #include <controllers/Actions.h>
+#include <controllers/StandardControls.h>
 #include <controllers/UserInputMapper.h>
+#include <controllers/impl/Endpoint.h>
+#include <controllers/impl/Mapping.h>
+#include <controllers/impl/Route.h>
+#include <PointerManager.h>
 #include <ui/OffscreenQmlSurface.h>
 
 #include "Application.h"
@@ -140,6 +145,8 @@ bool VrScreen::isOn() {
 VrScreen::VrScreen() {
     _dragTimer.setInterval(DRAG_INTERVAL_MS);
     connect(&_dragTimer, &QTimer::timeout, this, &VrScreen::dragTick);
+    _stickTimer.setInterval(DRAG_INTERVAL_MS);
+    connect(&_stickTimer, &QTimer::timeout, this, &VrScreen::stickTick);
     _warmTimer.setSingleShot(true);
     connect(&_warmTimer, &QTimer::timeout, this, &VrScreen::warmStep);
     // entering and leaving the headset (the warm-up, and hiding as it comes off); a Desktop test warms at its first
@@ -181,6 +188,20 @@ void VrScreen::connectOnce() {
         return;
     }
     _connected = true;
+    // the stick scroll: a device's default mapping comes back AT THE FRONT when it's reloaded (a controller reconnects),
+    // just before this signal, so while pointing the stick's own mapping goes back in front of it (scripting, 11-26);
+    // and the dominant hand changed in Settings: off, and its next hover reads the other stick (V18)
+    connect(DependencyManager::get<UserInputMapper>().data(), &UserInputMapper::hardwareChanged, this, [this] {
+        if (_stickOn) {
+            auto mapper = DependencyManager::get<UserInputMapper>();
+            mapper->disableMapping(_stickMapping);
+            mapper->enableMapping(_stickMapping);
+        }
+    });
+    connect(DependencyManager::get<AvatarManager>()->getMyAvatar().get(), &MyAvatar::dominantHandChanged, this, [this] {
+        _stickHovers.clear();
+        setStickScroll(false);
+    });
     connect(DependencyManager::get<Panels>().data(), &Panels::screenSlotSizeChanged, this, &VrScreen::slotSizeChanged);
     connect(DependencyManager::get<Panels>().data(), &Panels::screenSlotFilled, this, &VrScreen::slotFilled);
     // the pages can't be made before sign-in: once Panels has restored, the ones still missing, staggered
@@ -241,9 +262,16 @@ void VrScreen::showPieces(bool dialogOnly) {
         connect(entities.data(), &EntityScriptingInterface::mouseReleaseOnEntity, this, &VrScreen::mouseReleased),
         // a press's moves, for a scroll by a drag (one comparison unless a press on a page is held)
         connect(entities.data(), &EntityScriptingInterface::mouseMoveOnEntity, this, &VrScreen::mouseMoved),
-        // the bar's capsule brightens while a laser is on it (ScreenGrabBar.qml)
-        connect(entities.data(), &EntityScriptingInterface::hoverEnterEntity, this, [this](const EntityItemID& id) { barHovered(id, true); }),
-        connect(entities.data(), &EntityScriptingInterface::hoverLeaveEntity, this, [this](const EntityItemID& id) { barHovered(id, false); }),
+        // the bar's capsule brightens while a laser is on it (ScreenGrabBar.qml); a panel the dominant hand points at
+        // takes that hand's stick for scrolling
+        connect(entities.data(), &EntityScriptingInterface::hoverEnterEntity, this, [this](const EntityItemID& id, const PointerEvent& event) {
+            barHovered(id, true);
+            stickHover(id, event, true);
+        }),
+        connect(entities.data(), &EntityScriptingInterface::hoverLeaveEntity, this, [this](const EntityItemID& id, const PointerEvent& event) {
+            barHovered(id, false);
+            stickHover(id, event, false);
+        }),
         // the grips: the input mapper says when one changes (nothing polls them)
         connect(DependencyManager::get<UserInputMapper>().data(), &UserInputMapper::inputEvent, this, &VrScreen::gripChanged)
     };
@@ -330,6 +358,8 @@ void VrScreen::hide() {
     }
     endDrag();
     endPress();
+    _stickHovers.clear();
+    setStickScroll(false);
     if (_savedDragDistance >= 0) {
         QGuiApplication::styleHints()->setStartDragDistance(_savedDragDistance);
         _savedDragDistance = -1;
@@ -766,6 +796,11 @@ void VrScreen::deletePiece(Piece piece) {
     if (_pieces[piece].isNull()) {
         return;
     }
+    // a panel pointed at goes (the radio turned off under the laser): its hovers go with it, and no leave will come
+    for (auto it = _stickHovers.begin(); it != _stickHovers.end();) {
+        it = it->second == piece ? _stickHovers.erase(it) : std::next(it);
+    }
+    setStickScroll(_shown && !_stickHovers.isEmpty());
     const QUuid id = _pieces[piece];
     _pieces[piece] = QUuid();
     render::entities::WebEntityRenderer::setAppSurface(id, false);
@@ -900,10 +935,7 @@ void VrScreen::mousePressed(const EntityItemID& id, const PointerEvent& event) {
         if (_pieces[piece].isNull() || id != EntityItemID(_pieces[piece])) {
             continue;
         }
-        auto renderer = qApp->getEntities();
-        auto web = renderer ? std::dynamic_pointer_cast<render::entities::WebEntityRenderer>(renderer->renderableForEntityId(id))
-                            : nullptr;
-        QQuickWindow* window = web ? qobject_cast<QQuickWindow*>(web->getEventHandler()) : nullptr;
+        QQuickWindow* window = pageWindow(piece);
         if (!window) {
             return;
         }
@@ -1027,6 +1059,184 @@ OffscreenQmlSurface* VrScreen::surfaceOf(QQuickWindow* window) const {
         }
     }
     return nullptr;
+}
+
+QQuickWindow* VrScreen::pageWindow(Piece piece) const {
+    auto renderer = qApp->getEntities();
+    if (_pieces[piece].isNull() || !renderer) {
+        return nullptr;
+    }
+    auto web = std::dynamic_pointer_cast<render::entities::WebEntityRenderer>(
+        renderer->renderableForEntityId(EntityItemID(_pieces[piece])));
+    return web ? qobject_cast<QQuickWindow*>(web->getEventHandler()) : nullptr;
+}
+
+namespace {
+const float STICK_LONGEST_TICK_MS = 100.0f;   // a later tick counts as this (a stall doesn't jump the page)
+}
+
+bool VrScreen::dominantRightHand() const {
+    return DependencyManager::get<AvatarManager>()->getMyAvatar()->getDominantHand() != QStringLiteral("left");
+}
+
+void VrScreen::stickHover(const EntityItemID& id, const PointerEvent& event, bool entered) {
+    int piece = -1;
+    for (Piece slot : { Left, Middle, Right }) {
+        if (!_pieces[slot].isNull() && id == EntityItemID(_pieces[slot])) {
+            piece = slot;
+        }
+    }
+    if (piece < 0) {
+        return;
+    }
+    const QPair<uint32_t, int> hover(event.getID(), piece);
+    if (entered) {
+        // a pointer of the dominant hand (its pick's hand, as the pointer was made: nothing a script sets later)
+        auto pointers = DependencyManager::get<PointerManager>();
+        const bool ofDominantHand = dominantRightHand() ? pointers->isRightHand(event.getID()) : pointers->isLeftHand(event.getID());
+        if (!ofDominantHand) {
+            return;
+        }
+        _stickHovers.insert(hover);
+    } else {
+        _stickHovers.remove(hover);
+    }
+    setStickScroll(_shown && !_stickHovers.isEmpty());
+}
+
+int VrScreen::seatState() const {
+    // sat on a seat (a chair's script, MyAvatar.beginSit), riding a vehicle (vehicles.js parents the avatar to it) or
+    // driving one (it turns off the avatar's own walking): any change of these turns the stick scroll off
+    auto avatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
+    return (avatar->isSeated() ? 1 : 0) | (!avatar->getParentID().isNull() ? 2 : 0) |
+        (avatar->isDriveKeyDisabled(MyAvatar::TRANSLATE_Z) ? 4 : 0);
+}
+
+void VrScreen::setStickScroll(bool on) {
+    if (on == _stickOn) {
+        return;   // one enable per on: a second would add the route twice (scripting's MUST 1)
+    }
+    auto mapper = DependencyManager::get<UserInputMapper>();
+    if (!on) {
+        mapper->disableMapping(_stickMapping);
+        _stickOn = false;
+        _stickTimer.stop();
+        _stick->ticking = false;
+        endStickScroll();
+        return;
+    }
+    // The dominant hand's up-and-down stick: RY for the right-handed (their walking is the left stick), LY for the
+    // left-handed (their walking is the right stick, standard.json's LeftHandDominant RY to TranslateZ). The mapping is
+    // enabled last, so its route joins the FRONT of the mapper's standard routes (_standardRoutes: enableMapping) and
+    // reads the stick before standard.json's routes do. It takes it (no peek): in an update where it's on, standard.json's
+    // routes FROM that stick get nothing (Standard.RY's to Actions.Up, standard.json :45-57; LY's, :102-114, for the
+    // left-handed), and every other route reads what it read before. A conditional reading the stick still sees it (they
+    // peek: EndpointConditional.h :20; StandardEndpoint keeps its value, StandardEndpoint.h :38-40), so the walk's
+    // "when !Standard.RY" (:4-6) pauses walking while it's pushed, as before. The walking stick is never read. No vehicle
+    // input rides either stick (physics, 11-26: vehicles.js reads keyboard keys only). A world's own mapping on that stick,
+    // enabled before the pointing began, hears nothing while you point: to it the stick is at rest (security: LOW, and
+    // HMD.tabletShown already says the screen is up)
+    const bool rightHand = dominantRightHand();
+    if (!_stickMapping || _stickRightHand != rightHand) {
+        auto source = mapper->endpointFor(UserInputMapper::makeStandardInput(rightHand ? controller::RY : controller::LY));
+        if (!source) {
+            return;   // no standard controller yet: nothing to read
+        }
+        auto stick = _stick;
+        QPointer<VrScreen> screen(this);
+        auto route = std::make_shared<controller::Route>();
+        route->source = source;
+        // It runs inside the mapper's update, on the main thread, with the mapper's lock held: it stores the value, and
+        // once a push begins, queues the tick's start for after the update (it waits on nothing and takes no lock). The
+        // value is read and used only by the tick, on the main thread, outside the mapper's lock (physics' MUST 2)
+        route->destination = std::make_shared<controller::LambdaEndpoint>([] { return 0.0f; }, [stick, screen](float value) {
+            stick->value = value;
+            if (std::fabs(value) > STICK_DEAD_ZONE && screen && !stick->ticking.exchange(true)) {
+                QMetaObject::invokeMethod(screen.data(), [screen] {
+                    if (screen) {
+                        screen->startStickTick();
+                    }
+                }, Qt::QueuedConnection);
+            }
+        });
+        // made here, not by newMapping(): in no by-name list, so no script can switch it, and no world's going removes it
+        _stickMapping = std::make_shared<controller::Mapping>("darkride.vrScreen.stickScroll");
+        _stickMapping->routes.push_back(route);
+        _stickRightHand = rightHand;
+    }
+    _stick->value = 0.0f;
+    _stick->ticking = false;
+    _stickSeat = seatState();
+    mapper->enableMapping(_stickMapping);
+    _stickOn = true;
+}
+
+void VrScreen::startStickTick() {
+    if (!_stickOn) {
+        _stick->ticking = false;
+        return;
+    }
+    _stickRemainder = 0.0f;
+    _stickClock.start();
+    _stickTimer.start();
+    stickTick();
+}
+
+void VrScreen::stickTick() {
+    // The backstop, at each tick while the stick is pushed: off on any end a leave didn't tell (physics' line: a mapping
+    // left on would take a rider's stick). At rest it reads a stick at rest, which nothing else would have heard either;
+    // the first push after such an end is taken for one update, then the stick is free again (the headset row). Nothing
+    // here takes the mapper's lock but the disable, once
+    auto pointers = DependencyManager::get<PointerManager>();
+    for (auto it = _stickHovers.begin(); it != _stickHovers.end();) {
+        const bool gone = _pieces[it->second].isNull() || !pointers->isPointerEnabled(it->first);
+        it = gone ? _stickHovers.erase(it) : std::next(it);
+    }
+    if (!_shown || _stickHovers.isEmpty() || dominantRightHand() != _stickRightHand || seatState() != _stickSeat) {
+        _stickHovers.clear();
+        setStickScroll(false);
+        return;
+    }
+    const float tickMs = std::fmin((float)_stickClock.restart(), STICK_LONGEST_TICK_MS);
+    const float speed = stickScrollSpeed(_stick->value);
+    if (speed == 0.0f) {
+        // back at rest: the tick stops until the next push
+        endStickScroll();
+        _stickTimer.stop();
+        _stick->ticking = false;
+        return;
+    }
+    // the panel under the dominant hand's laser now, at the laser's spot
+    glm::vec2 spot;
+    const int piece = pointedSpot(_stickRightHand, spot);
+    QQuickWindow* window = piece >= 0 && piece != Bar ? pageWindow((Piece)piece) : nullptr;
+    if (!window) {
+        endStickScroll();
+        return;
+    }
+    if (_stickWindow && _stickWindow != window) {
+        endStickScroll();   // on to another panel: that one's scroll begins afresh
+    }
+    _stickRemainder += speed * tickMs / 1000.0f;
+    const int pixels = (int)_stickRemainder;
+    _stickRemainder -= (float)pixels;
+    _stickAt = QPointF((spot.x + 0.5f) * window->width(), (0.5f - spot.y) * window->height());
+    if (!_stickWindow) {
+        _stickWindow = window;
+        sendScroll(window, _stickAt, 0, Qt::ScrollBegin);
+    }
+    if (pixels != 0) {
+        sendScroll(window, _stickAt, pixels, Qt::ScrollUpdate);
+    }
+}
+
+void VrScreen::endStickScroll() {
+    QQuickWindow* window = qobject_cast<QQuickWindow*>(_stickWindow.data());
+    if (window) {
+        sendScroll(window, _stickAt, 0, Qt::ScrollEnd);
+    }
+    _stickWindow = nullptr;
+    _stickRemainder = 0.0f;
 }
 
 QObject* VrScreen::pressHolder(QQuickWindow* window) const {

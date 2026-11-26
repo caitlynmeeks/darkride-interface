@@ -260,6 +260,21 @@ inline bool isScrollDrag(float dx, float dy, float dragDistance = (float)SCREEN_
     return std::fabs(dy) > dragDistance && std::fabs(dy) >= 2.0f * std::fabs(dx);
 }
 
+// The stick scroll's speed (V8): the page's pixels a second for a stick from -1 (pushed up) to 1. A little play in the
+// middle (the route reads the stick raw: standard.json's dead zones are on its own routes), then faster the further it
+// goes. Positive shows what's above, as a wheel turned away from you does
+const float STICK_DEAD_ZONE = 0.2f;
+const float STICK_PIXELS_PER_SECOND = 1400.0f;
+
+inline float stickScrollSpeed(float stick) {
+    const float tilt = std::fmin(std::fabs(stick), 1.0f);
+    if (tilt <= STICK_DEAD_ZONE) {
+        return 0.0f;
+    }
+    const float speed = std::pow((tilt - STICK_DEAD_ZONE) / (1.0f - STICK_DEAD_ZONE), 1.5f) * STICK_PIXELS_PER_SECOND;
+    return stick < 0.0f ? speed : -speed;
+}
+
 inline bool movedSinceSent(float yaw, float pitch, float distance, float sentYaw, float sentPitch, float sentDistance) {
     return std::fabs(yawDifference(yaw, sentYaw)) >= RESEND_DEGREES || std::fabs(pitch - sentPitch) >= RESEND_DEGREES ||
         std::fabs(distance - sentDistance) >= RESEND_METRES;

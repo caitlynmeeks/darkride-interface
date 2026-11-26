@@ -18,12 +18,15 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <memory>
 
 #include <QtCore/QHash>
 #include <QtCore/QList>
 #include <QtCore/QObject>
 #include <QtCore/QPointF>
 #include <QtCore/QPointer>
+#include <QtCore/QSet>
 #include <QtCore/QSharedPointer>
 #include <QtCore/QSize>
 #include <QtCore/QElapsedTimer>
@@ -33,6 +36,7 @@
 #include <DependencyManager.h>
 #include <PointerEvent.h>
 #include <EntityItemID.h>
+#include <controllers/Forward.h>
 #include <controllers/Pose.h>
 
 #include "VrScreenLayout.h"
@@ -127,6 +131,17 @@ private:
     // mouse's)
     QObject* pressHolder(QQuickWindow* window) const;
     OffscreenQmlSurface* surfaceOf(QQuickWindow* window) const;
+    QQuickWindow* pageWindow(Piece piece) const;
+    // The stick scroll (V8, V18): the dominant hand's up-and-down stick scrolls the panel that hand points at. A mapping
+    // of VrScreen's own takes that stick only while one of that hand's pointers is on a panel (hover enter and leave),
+    // and an 11 ms tick scrolls only then; standard.json is untouched and the walking stick is never taken
+    void stickHover(const EntityItemID& id, const PointerEvent& event, bool entered);
+    void setStickScroll(bool on);
+    void startStickTick();
+    void stickTick();
+    int seatState() const;
+    void endStickScroll();
+    bool dominantRightHand() const;
     // the grip: a hand's grip squeezed while its laser is on the screen moves it, as the bar does
     void gripChanged(int input, float value);
     int pointedPiece(bool rightHand) const;
@@ -212,6 +227,27 @@ private:
     QHash<const QObject*, QPointer<QObject>> _pressHolders;
     // Qt's drag distance before the screen came up (V7), put back at the hide; -1 while it's Qt's own
     int _savedDragDistance { -1 };
+
+    // the stick scroll (V8): the dominant hand's pointers on a panel, as (pointer, piece); the mapping (made here, so in
+    // no by-name list a script could switch), whether it's on and which hand's stick it reads; the stick's value as its
+    // endpoint stores it (inside the mapper's run, so it only stores); the scroll under way
+    QSet<QPair<uint32_t, int>> _stickHovers;
+    controller::MappingPointer _stickMapping;
+    bool _stickOn { false };
+    bool _stickRightHand { true };
+    int _stickSeat { 0 };   // the avatar's seat (seatState) when it came on: a change turns it off (physics)
+    // shared with the mapping's endpoint, which runs inside the input mapper's update (the main thread, with the
+    // mapper's lock held): it only stores the value, and asks for the tick once when the stick leaves its dead zone
+    struct StickShared {
+        std::atomic<float> value { 0.0f };
+        std::atomic<bool> ticking { false };
+    };
+    std::shared_ptr<StickShared> _stick { std::make_shared<StickShared>() };
+    QTimer _stickTimer;   // only while the stick is pushed past its dead zone
+    QElapsedTimer _stickClock;
+    float _stickRemainder { 0.0f };
+    QPointer<QObject> _stickWindow;   // a QQuickWindow, while a scroll is under way
+    QPointF _stickAt;
 
     // the grips, Standard.LeftGrip and RightGrip, heard only while the screen is shown: held, by hand
     int _gripInputs[2] { -1, -1 };
