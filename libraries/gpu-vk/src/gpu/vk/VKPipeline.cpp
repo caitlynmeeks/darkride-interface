@@ -354,9 +354,11 @@ void VKPipelineCache::stateContentCheck() {
 // never frees a place, so asking again could not change the answer; a world's script making many refused formats
 // does not make each of their draws walk and lock the table). A format never asked holds 0 in both halves, and its
 // generation starts at 1, so it is never taken for a refused one.
-// The generation is 32 bits. A wrong match would need a multiple of 2^32 setter calls on ONE Format object between
-// two asks; no caller changes a format in place repeatedly, and a script's only path (graphics::Mesh::evalVertexFormat)
-// makes a new Format object for every change. If a caller that does is ever added, the generation becomes 64 bits.
+// The generation is the low 31 bits of the format's word (its top bit is the format's origin, Stream.h, and is the
+// same in every value read here, so the compare is unchanged). It goes round after 2^31 - 1 changes: a wrong match
+// would need a multiple of 2^31 - 1 setter calls on ONE Format object between two asks; no caller changes a format in
+// place repeatedly, and a script's only path (graphics::Mesh::evalVertexFormat) makes a new Format object for every
+// change. If a caller that does is ever added, the generation becomes 64 bits.
 uint32_t VKPipelineCache::formatContentId(const Stream::Format& format) {
     ++formatLookupsThisFrame;
     const uint32_t generation = format.contentGeneration();
