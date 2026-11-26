@@ -70,8 +70,14 @@ public:
     void hide();
     bool isShown() const { return _shown; }
 
-    /// one of the slots' surfaces, by the window object itself (Panels refuses a host in any other)
+    /// one of the slots' surfaces, or the keyboard panel's while it's up, by the window object itself (Panels refuses a
+    /// host in any other)
     bool ownsWindow(QQuickWindow* window) const;
+    /// The screen's own keyboard (ScreenKeys.qml) up or down, for Keyboard::setPanelHandler (main thread): false while
+    /// the screen isn't up, or is up for a world's dialog alone (the 3D keyboard does it then). It comes up under the
+    /// screen at its first raise in a show and keeps its place until the screen hides; the visitor's grip moves it alone.
+    /// Its surface is made at the first raise (none before) and kept paused while it's down, as the slots' are
+    bool showKeys(bool raised);
 
     // The pieces' QML surfaces, for the app's acquire and release operators (ApplicationStartup.cpp). Making a surface
     // and its first draw block the main thread about 5 + 20-35 ms each, 130-190 ms for a show (results/20261101-1511-joint,
@@ -86,7 +92,7 @@ public:
     bool keepSurface(const QSharedPointer<OffscreenQmlSurface>& surface);
 
 private:
-    enum Piece { Left = 0, Middle, Right, Bar, PIECE_COUNT };
+    enum Piece { Left = 0, Middle, Right, Bar, Keys, PIECE_COUNT };
 
     // what a piece's Web entity is made with
     struct PieceSpec {
@@ -114,9 +120,12 @@ private:
     void makeOtherPieces(const vrscreen::Arrangement& places);
     vrscreen::Arrangement arrangement() const;
     vrscreen::Pose placedPiece(const vrscreen::Arrangement& arrangement, Piece piece) const;
+    // the keyboard's piece before it's placed around the head: its size, at its own distance
+    vrscreen::Pose keysArranged() const;
     void makePiece(Piece piece, const vrscreen::Arrangement& arrangement);
     void deletePiece(Piece piece);
-    void movePieces();
+    // the pieces sent where they are: the screen's (Left to Bar), the keyboard's, or both
+    void movePieces(bool screen = true, bool keys = true);
     void updateHead();
     void faceHead();
     void slotSizeChanged(const QString& slot);
@@ -154,9 +163,11 @@ private:
     int pointedSpot(bool rightHand, glm::vec2& spot) const;
     bool nearGrabbable(bool rightHand) const;
     glm::vec3 headNow() const;
-    float handPush(const controller::Pose& hand) const;
+    // how far the hand is out from the head, along the moved piece's direction (yaw, pitch)
+    float handPush(const controller::Pose& hand, float yaw, float pitch) const;
     void beginDrag();
-    void startDrag(bool rightHand, bool byGrip);
+    // keys: the keyboard alone (its own grip), not the screen
+    void startDrag(bool rightHand, bool byGrip, bool keys);
     void dragTick();
     void endDrag();
     void tellState();
@@ -181,6 +192,14 @@ private:
     float _yaw { 0.0f };
     float _pitch { vrscreen::DEFAULT_PITCH_DEGREES };
     float _distance { vrscreen::DEFAULT_DISTANCE };
+    // the keyboard's own place, around its own head (the screen's when it first comes up in a show, then yours wherever
+    // its grip lets go, as the screen's does): under the screen and nearer at its first raise in a show (where a lap
+    // keyboard is), then where the visitor's grip puts it, until the screen hides. Moving the screen doesn't move it
+    bool _keysPlaced { false };
+    glm::vec3 _keysHead { 0.0f };
+    float _keysYaw { 0.0f };
+    float _keysPitch { vrscreen::DEFAULT_PITCH_DEGREES };
+    float _keysDistance { vrscreen::MIN_DISTANCE };
 
     // the surface pool: every surface of the screen's (handed out or kept), and the kept ones by address
     bool _keeping { false };   // in the headset, or a Desktop test
@@ -206,6 +225,7 @@ private:
     bool _dragging { false };
     bool _dragByGrip { false };   // the grip's release ends it, not the trigger's (and the other way round)
     bool _dragRightHand { true };
+    bool _dragKeys { false };     // the keyboard alone: the start, wanted and sent places below are its own
     float _dragStartHandYaw { 0.0f };
     float _dragStartHandPitch { 0.0f };
     float _dragStartHandPush { 0.0f };
@@ -217,7 +237,7 @@ private:
     float _dragWantedPitch { 0.0f };
     float _dragWantedDistance { vrscreen::DEFAULT_DISTANCE };
     QElapsedTimer _dragClock;
-    // where the pieces were last sent (movePieces): a tick sends them again only once the screen has moved from there
+    // where the moved pieces were last sent: a tick sends them again only once they've moved from there
     float _sentYaw { 0.0f };
     float _sentPitch { vrscreen::DEFAULT_PITCH_DEGREES };
     float _sentDistance { vrscreen::DEFAULT_DISTANCE };

@@ -61,6 +61,12 @@ const QString SLOT_LEFT_URL = "qrc:///qml/darkride/ScreenSlotLeft.qml";
 const QString SLOT_MIDDLE_URL = "qrc:///qml/darkride/ScreenSlotMiddle.qml";
 const QString SLOT_RIGHT_URL = "qrc:///qml/darkride/ScreenSlotRight.qml";
 const QString GRAB_BAR_URL = "qrc:///qml/darkride/ScreenGrabBar.qml";
+// the screen's own keyboard: one page, its keys and the suggestion strip above them
+const QString KEYS_URL = "qrc:///qml/darkride/ScreenKeys.qml";
+const glm::vec2 KEYS_PIXELS { 680.0f, 300.0f };
+// where the keyboard first comes up in a show: this much below the screen's middle, at the nearest the screen can be
+// (where a lap keyboard is; windowslab's draft, as Caity tried it 11-25)
+const float KEYS_BELOW_DEGREES = 20.0f;
 const glm::vec2 GRAB_BAR_PIXELS { 240.0f, 35.0f };
 const char* SLOT_RIGHT = "right";
 const float PIECE_THICKNESS = 0.01f;
@@ -204,6 +210,11 @@ void VrScreen::connectOnce() {
         return;
     }
     _connected = true;
+    // the keyboard: while the screen is up, its own panel takes every raise and lower (Keyboard asks on the main thread)
+    DependencyManager::get<Keyboard>()->setPanelHandler([](bool raised) {
+        auto screen = DependencyManager::get<VrScreen>();
+        return screen && screen->showKeys(raised);
+    });
     // the stick scroll: a device's default mapping comes back AT THE FRONT when it's reloaded (a controller reconnects),
     // just before this signal, so while pointing the stick's own mapping goes back in front of it (scripting, 11-26);
     // and the dominant hand changed in Settings: off, and its next hover reads the other stick (V18)
@@ -435,6 +446,10 @@ void VrScreen::hide() {
         deletePiece((Piece)piece);
     }
     _changing = false;
+    // the keyboard went with the other pieces (its surface is kept, paused); the next show's first raise places it
+    // afresh. The Keyboard is told before it's lowered, which the panel no longer takes (the screen isn't up)
+    _keysPlaced = false;
+    DependencyManager::get<Keyboard>()->setPanelEntity(QUuid());
     DependencyManager::get<Keyboard>()->setRaised(false);
     DependencyManager::get<HMDScriptingInterface>()->setShouldShowTablet(false);
     if (_keeping && (!_toWarm.isEmpty() || _warmLoaded || _warmDrawing || !_warmUnpaused.isEmpty())) {
@@ -461,7 +476,8 @@ bool VrScreen::ownsWindow(QQuickWindow* window) const {
     if (!entities) {
         return false;
     }
-    for (Piece piece : { Left, Middle, Right }) {
+    // the keyboard's too, while it's up: Panels gives its page the app's hook for its keys only in the screen's window
+    for (Piece piece : { Left, Middle, Right, Keys }) {
         if (_pieces[piece].isNull()) {
             continue;
         }
@@ -484,8 +500,19 @@ Arrangement VrScreen::arrangement() const {
 }
 
 Pose VrScreen::placedPiece(const Arrangement& places, Piece piece) const {
+    if (piece == Keys) {
+        return placed(keysArranged(), _keysHead, _keysYaw, _keysPitch);
+    }
     const Pose& arranged = piece == Left ? places.left : piece == Middle ? places.middle : piece == Right ? places.right : places.bar;
     return placed(arranged, _head, _yaw, _pitch);
+}
+
+Pose VrScreen::keysArranged() const {
+    // as big as its pixels would be at the screen's own distance, wherever it's put (nearer, it looks bigger)
+    Pose keys;
+    keys.size = glm::vec2(metresForDegrees(KEYS_PIXELS.x * degreesPerPixel()), metresForDegrees(KEYS_PIXELS.y * degreesPerPixel()));
+    keys.position = glm::vec3(0.0f, 0.0f, -_keysDistance);
+    return keys;
 }
 
 void VrScreen::makePiece(Piece piece, const Arrangement& places) {
@@ -513,8 +540,9 @@ void VrScreen::makePiece(Piece piece, const Arrangement& places) {
     // the screen is the visitor's own, not part of the world: no shadow of it on the floor or a car (and no draw of it in
     // the shadow pass; an entity casts one by default)
     properties.setCanCastShadow(false);
-    // the bar is a capsule on nothing (ScreenGrabBar.qml): drawn blended, its surface's clear is see-through
-    properties.setTransparentBackground(piece == Bar);
+    // the bar is a capsule on nothing (ScreenGrabBar.qml), the keyboard a rounded panel: drawn blended, their surfaces'
+    // clear is see-through
+    properties.setTransparentBackground(piece == Bar || piece == Keys);
     properties.getGrab().setGrabbable(false);
     properties.setIgnorePickIntersection(false);
     properties.setAlpha(1.0f);
@@ -531,13 +559,18 @@ void VrScreen::makePiece(Piece piece, const Arrangement& places) {
 
 VrScreen::PieceSpec VrScreen::pieceSpec(Piece piece, const Arrangement& places) const {
     static const char* NAMES[] = { "left", "middle", "right" };
-    const Pose& arranged = piece == Left ? places.left : piece == Middle ? places.middle : piece == Right ? places.right : places.bar;
+    const Pose arranged = piece == Keys ? keysArranged() : piece == Left ? places.left : piece == Middle ? places.middle :
+        piece == Right ? places.right : places.bar;
     const float scale = DependencyManager::get<AvatarManager>()->getMyAvatar()->getSensorToWorldScale();
     PieceSpec spec;
     glm::vec2 pixels = GRAB_BAR_PIXELS;
     spec.url = GRAB_BAR_URL;
     spec.name = "VR screen grab bar";
-    if (piece != Bar) {
+    if (piece == Keys) {
+        pixels = glm::round(KEYS_PIXELS * textureScale(degreesPerPixel()));
+        spec.url = KEYS_URL;
+        spec.name = "VR screen keyboard";
+    } else if (piece != Bar) {
         pixels = glm::round(toVec2(DependencyManager::get<Panels>()->screenSlotSize(NAMES[piece])) * textureScale(degreesPerPixel()));
         spec.url = piece == Left ? SLOT_LEFT_URL : piece == Middle ? SLOT_MIDDLE_URL : SLOT_RIGHT_URL;
         spec.name = QString("VR screen ") + NAMES[piece];
@@ -570,7 +603,7 @@ QSize VrScreen::surfaceSize(const PieceSpec& spec) {
 }
 
 bool VrScreen::isPieceUrl(const QString& url) {
-    return url == SLOT_LEFT_URL || url == SLOT_MIDDLE_URL || url == SLOT_RIGHT_URL || url == GRAB_BAR_URL;
+    return url == SLOT_LEFT_URL || url == SLOT_MIDDLE_URL || url == SLOT_RIGHT_URL || url == GRAB_BAR_URL || url == KEYS_URL;
 }
 
 QSharedPointer<OffscreenQmlSurface> VrScreen::makeSurface(const QString& url, bool warm) {
@@ -861,17 +894,14 @@ void VrScreen::deletePiece(Piece piece) {
     DependencyManager::get<EntityScriptingInterface>()->deleteEntity(id);
 }
 
-void VrScreen::movePieces() {
+void VrScreen::movePieces(bool screen, bool keys) {
     auto avatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
     const glm::mat4 sensorToWorld = avatar->getSensorToWorldMatrix();
     const glm::quat sensorToWorldRotation = glmExtractRotation(sensorToWorld);
     const Arrangement places = arrangement();
     auto entities = DependencyManager::get<EntityScriptingInterface>();
-    _sentYaw = _yaw;
-    _sentPitch = _pitch;
-    _sentDistance = _distance;
     for (int piece = 0; piece < PIECE_COUNT; ++piece) {
-        if (_pieces[piece].isNull()) {
+        if (_pieces[piece].isNull() || !(piece == Keys ? keys : screen)) {
             continue;
         }
         const Pose pose = placedPiece(places, (Piece)piece);
@@ -1260,10 +1290,10 @@ void VrScreen::stickTick() {
         _stick->ticking = false;
         return;
     }
-    // the panel under the dominant hand's laser now, at the laser's spot
+    // the panel under the dominant hand's laser now, at the laser's spot (never the bar or the keyboard)
     glm::vec2 spot;
     const int piece = pointedSpot(_stickRightHand, spot);
-    QQuickWindow* window = piece >= 0 && piece != Bar ? pageWindow((Piece)piece) : nullptr;
+    QQuickWindow* window = piece == Left || piece == Middle || piece == Right ? pageWindow((Piece)piece) : nullptr;
     if (!window) {
         endStickScroll();
         return;
@@ -1314,13 +1344,13 @@ void VrScreen::gripChanged(int input, float value) {
             return;
         }
         // the hand whose laser is on any panel or the bar, unless the squeeze is picking something up (once a squeeze, a
-        // line for the Quest's logs)
+        // line for the Quest's logs). On the keyboard it moves the keyboard alone
         const int piece = pointedPiece(rightHand);
         const bool pickUp = piece >= 0 && nearGrabbable(rightHand);
         qCDebug(interfaceapp) << "VR screen: the" << (rightHand ? "right" : "left") << "grip," <<
             (piece < 0 ? "its laser off the screen" : pickUp ? "next to something to pick up" : "on the screen");
         if (piece >= 0 && !pickUp) {
-            startDrag(rightHand, true);
+            startDrag(rightHand, true, piece == Keys);
         }
     } else if (_gripHeld[hand] && value < GRIP_OFF_VALUE) {
         _gripHeld[hand] = false;
@@ -1402,9 +1432,9 @@ bool VrScreen::nearGrabbable(bool rightHand) const {
     return found;
 }
 
-float VrScreen::handPush(const controller::Pose& hand) const {
-    // how far the hand is out from the head, toward the screen
-    return glm::dot(hand.getTranslation() - headNow(), directionOf(_yaw, _pitch));
+float VrScreen::handPush(const controller::Pose& hand, float yaw, float pitch) const {
+    // how far the hand is out from the head, toward the moved piece
+    return glm::dot(hand.getTranslation() - headNow(), directionOf(yaw, pitch));
 }
 
 void VrScreen::beginDrag() {
@@ -1421,10 +1451,10 @@ void VrScreen::beginDrag() {
         const glm::vec3 toBar = bar - hand.getTranslation();
         return glm::length(toBar - direction * glm::dot(toBar, direction));
     };
-    startDrag(right.isValid() && (!left.isValid() || missBy(right) <= missBy(left)), false);
+    startDrag(right.isValid() && (!left.isValid() || missBy(right) <= missBy(left)), false, false);
 }
 
-void VrScreen::startDrag(bool rightHand, bool byGrip) {
+void VrScreen::startDrag(bool rightHand, bool byGrip, bool keys) {
     auto avatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
     const controller::Pose hand = avatar->getControllerPoseInSensorFrame(
         rightHand ? controller::Action::RIGHT_HAND : controller::Action::LEFT_HAND);
@@ -1432,25 +1462,31 @@ void VrScreen::startDrag(bool rightHand, bool byGrip) {
         return;
     }
     const glm::vec3 direction = hand.getRotation() * Vectors::UP;
+    // the screen's place, or the keyboard's alone
+    const float yaw = keys ? _keysYaw : _yaw;
+    const float pitch = keys ? _keysPitch : _pitch;
+    const float distance = keys ? _keysDistance : _distance;
     _dragRightHand = rightHand;
     _dragByGrip = byGrip;
+    _dragKeys = keys;
     _dragStartHandYaw = yawOf(direction);
     _dragStartHandPitch = pitchOf(direction);
-    _dragStartHandPush = handPush(hand);
-    _dragStartYaw = _yaw;
-    _dragStartPitch = _pitch;
-    _dragStartDistance = _distance;
-    _dragWantedYaw = _yaw;
-    _dragWantedPitch = _pitch;
-    _dragWantedDistance = _distance;
-    // the pieces are where the screen is (shown, or last moved, there)
-    _sentYaw = _yaw;
-    _sentPitch = _pitch;
-    _sentDistance = _distance;
+    _dragStartHandPush = handPush(hand, yaw, pitch);
+    _dragStartYaw = yaw;
+    _dragStartPitch = pitch;
+    _dragStartDistance = distance;
+    _dragWantedYaw = yaw;
+    _dragWantedPitch = pitch;
+    _dragWantedDistance = distance;
+    // the pieces are where they are (shown, or last moved, there)
+    _sentYaw = yaw;
+    _sentPitch = pitch;
+    _sentDistance = distance;
     _dragging = true;
     _dragClock.start();
     _dragTimer.start();
-    qCDebug(interfaceapp) << "VR screen: moving, by the" << (rightHand ? "right" : "left") << (byGrip ? "grip" : "bar");
+    qCDebug(interfaceapp) << "VR screen: moving" << (keys ? "the keyboard" : "the screen") << "by the" << (rightHand ? "right" : "left")
+                          << (byGrip ? "grip" : "bar");
 }
 
 void VrScreen::dragTick() {
@@ -1464,20 +1500,27 @@ void VrScreen::dragTick() {
     // it follows the hand's laser around the head, and the hand's push away or pull in past a small dead zone, within
     // its bounds, eased
     const glm::vec3 direction = hand.getRotation() * Vectors::UP;
+    float& yaw = _dragKeys ? _keysYaw : _yaw;
+    float& pitch = _dragKeys ? _keysPitch : _pitch;
+    float& distance = _dragKeys ? _keysDistance : _distance;
     _dragWantedYaw = _dragStartYaw + yawDifference(yawOf(direction), _dragStartHandYaw);
     _dragWantedPitch = glm::clamp(_dragStartPitch + pitchOf(direction) - _dragStartHandPitch, MIN_PITCH_DEGREES, MAX_PITCH_DEGREES);
-    const float push = handPush(hand) - _dragStartHandPush;
+    const float push = handPush(hand, yaw, pitch) - _dragStartHandPush;
     const float steadyPush = std::fabs(push) <= DRAG_DEPTH_DEAD_ZONE ? 0.0f : push - std::copysign(DRAG_DEPTH_DEAD_ZONE, push);
     _dragWantedDistance = pushedDistance(_dragStartDistance, steadyPush);
     const float tickMs = std::fmin((float)_dragClock.restart(), DRAG_EASE_LONGEST_TICK_MS);
     const float ease = 1.0f - std::exp(-tickMs / DRAG_EASE_MS);
-    _yaw += ease * yawDifference(_dragWantedYaw, _yaw);
-    _pitch += ease * (_dragWantedPitch - _pitch);
-    _distance += ease * (_dragWantedDistance - _distance);
+    yaw += ease * yawDifference(_dragWantedYaw, yaw);
+    pitch += ease * (_dragWantedPitch - pitch);
+    distance += ease * (_dragWantedDistance - distance);
     // a still hand: nothing to send (each send is an entity edit per piece on the main thread, about 90 a second while
-    // held; the pieces ride the play space as they are, parented to it). Let go, endDrag sends the last place
-    if (movedSinceSent(_yaw, _pitch, _distance, _sentYaw, _sentPitch, _sentDistance)) {
-        movePieces();
+    // held; the pieces ride the play space as they are, parented to it). Let go, endDrag sends the last place. Only the
+    // moved pieces are sent: the screen's four, or the keyboard alone
+    if (movedSinceSent(yaw, pitch, distance, _sentYaw, _sentPitch, _sentDistance)) {
+        _sentYaw = yaw;
+        _sentPitch = pitch;
+        _sentDistance = distance;
+        movePieces(!_dragKeys, _dragKeys);
     }
 }
 
@@ -1488,18 +1531,60 @@ void VrScreen::endDrag() {
     _dragging = false;
     _dragByGrip = false;
     _dragTimer.stop();
+    const bool keys = _dragKeys;
+    _dragKeys = false;
     // let go: where the hand last wanted it (the ease's last few centimetres at most; for Caity's headset look, the other
     // choice is to leave it where it has eased to: drop these three lines)
-    _yaw = _dragWantedYaw;
-    _pitch = _dragWantedPitch;
-    _distance = _dragWantedDistance;
-    // it turns to face you where you are now, and stays
+    (keys ? _keysYaw : _yaw) = _dragWantedYaw;
+    (keys ? _keysPitch : _pitch) = _dragWantedPitch;
+    (keys ? _keysDistance : _distance) = _dragWantedDistance;
+    if (keys) {
+        // the keyboard alone turns to face you where you are now, and stays; the screen doesn't move
+        _keysHead = headNow();
+        movePieces(false, true);
+        qCDebug(interfaceapp) << "VR screen: keyboard put down, yaw" << _keysYaw << "pitch" << _keysPitch << "distance" << _keysDistance;
+        return;
+    }
+    // it turns to face you where you are now, and stays (the keyboard, around its own head, stays where it is)
     updateHead();
-    movePieces();
+    movePieces(true, false);
     tellState();
     qCDebug(interfaceapp) << "VR screen: put down, yaw" << _yaw << "pitch" << _pitch << "distance" << _distance;
 }
 
 void VrScreen::tellState() {
     DependencyManager::get<Panels>()->setScreenState(isParked(_pitch) ? "parked" : "down");
+}
+
+bool VrScreen::showKeys(bool raised) {
+    // up for a world's dialog alone, the 3D keyboard does it, as before the panel (the middle slot is all there is)
+    if (!_shown || _dialogOnly) {
+        return false;
+    }
+    auto keyboard = DependencyManager::get<Keyboard>();
+    if (raised) {
+        if (!_keysPlaced) {
+            // its first raise in this show: under the screen and nearer, facing the same head
+            _keysHead = _head;
+            _keysYaw = _yaw;
+            _keysPitch = glm::clamp(_pitch - KEYS_BELOW_DEGREES, MIN_PITCH_DEGREES, MAX_PITCH_DEGREES);
+            _keysDistance = MIN_DISTANCE;
+            _keysPlaced = true;
+        }
+        if (_pieces[Keys].isNull()) {
+            makePiece(Keys, arrangement());
+            keyboard->setPanelEntity(_pieces[Keys]);
+            qCDebug(interfaceapp) << "VR screen: keyboard up, yaw" << _keysYaw << "pitch" << _keysPitch << "distance" << _keysDistance;
+        }
+    } else if (!_pieces[Keys].isNull()) {
+        if (_dragging && _dragKeys) {
+            endDrag();
+        }
+        keyboard->setPanelEntity(QUuid());
+        _changing = true;
+        deletePiece(Keys);
+        _changing = false;
+        qCDebug(interfaceapp) << "VR screen: keyboard down";
+    }
+    return true;
 }
