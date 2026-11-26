@@ -29,6 +29,14 @@ Rectangle {
     // is "Home" (Panels), which is never drawn as a tab of its own
     property var home: null   // ui/ScreenHome: the grid's list and its presses (Panels hands it to the middle slot)
     readonly property bool homeInFront: hasTabs && tabs.length > 0 && tabs[tabs.length - 1] === "Home"
+    // The keyboard. A text box of a page in this slot that takes or leaves the keyboard sets these on the first item
+    // above it that has keyboardRaised (OffscreenQmlSurface::setKeyboardRaised, the tablet's rule): this slot. The
+    // app hears keyboardRaised (ui/ScreenHooks) and brings the screen's keyboard panel up or down in the headset;
+    // the panel (vr's ScreenKeys.qml) reads the other two: no words are offered for a password, and a number box
+    // starts on the numbers.
+    property bool keyboardRaised: false
+    property bool passwordField: false
+    property bool punctuationMode: false
     // the screen is hidden in the headset with its slots kept (Panels sets it): nothing here is looked at
     property bool screenHidden: false
     // Home's list is kept up to date only while Home is in view (ui/ScreenHome's watched)
@@ -270,6 +278,52 @@ Rectangle {
     onHomeInFrontChanged: {
         if (homeInFront) {
             homePage.wanted = true;
+        }
+    }
+
+    // the keyboard button, bottom right of the middle slot: up or down by hand (mary's E21: 72 x 52, 14 from the
+    // edges, tokens only; raised = the tint plate, which says the keyboard is up)
+    Rectangle {
+        id: keyboardButton
+        Accessible.role: Accessible.Button
+        Accessible.name: root.keyboardRaised ? "Hide keyboard" : "Show keyboard"
+        visible: root.hasTabs
+        z: 7
+        anchors { right: parent.right; bottom: parent.bottom; margins: 14 * Theme.unit }
+        width: 72 * Theme.unit
+        height: 52 * Theme.unit
+        radius: 14 * Theme.unit
+        // (the theme has no tintFill, tintText or hover token yet: the tint with the background's colour on it,
+        // and the pressed card under the laser)
+        color: root.keyboardRaised ? Theme.tint : keyboardArea.containsMouse ? Theme.cardPressed : Theme.fill
+        border.width: keyboardArea.containsMouse ? 2 * Theme.unit : 0
+        border.color: Theme.tint
+        Image {
+            id: keyboardIcon
+            anchors.centerIn: parent
+            width: 32 * Theme.unit
+            height: 32 * Theme.unit
+            sourceSize: Qt.size(128, 128)
+            source: root.home ? root.home.icon("Keyboard", root.keyboardRaised ? Theme.background : Theme.text) : ""
+            visible: status === Image.Ready
+        }
+        Text {
+            // only if the picture fails
+            visible: !keyboardIcon.visible
+            anchors.centerIn: parent
+            text: "Keys"
+            textFormat: Text.PlainText
+            color: root.keyboardRaised ? Theme.background : Theme.text
+            font.pixelSize: 18 * Theme.unit
+        }
+        MouseArea {
+            id: keyboardArea
+            // at least 60 tall for the laser
+            anchors.centerIn: parent
+            width: parent.width
+            height: Math.max(parent.height, 60 * Theme.unit)
+            hoverEnabled: true
+            onClicked: root.keyboardRaised = !root.keyboardRaised
         }
     }
 

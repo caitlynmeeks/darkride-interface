@@ -16,16 +16,42 @@
 #define hifi_ScreenHooks_h
 
 #include <QtCore/QObject>
+#include <QtCore/QString>
 
-/// on the middle slot (ScreenSlot.qml): its close box
+/// on each of the VR screen's slots (ScreenSlot.qml): its keyboard, and the middle's close box
 class ScreenSlotHook : public QObject {
+    Q_OBJECT
+public:
+    explicit ScreenSlotHook(QObject* slot);
+    ~ScreenSlotHook();
+
+    /// every slot's keyboardRaised put to false (the keyboard was put away from its own panel)
+    static void lowerAll();
+
+public slots:
+    /// the close box pressed: the screen put away as the menu button does (Panels::screenCloseWanted, vr's close)
+    void closeWanted();
+    /// the slot's keyboardRaised changed (a text box took or left the keyboard, or the keyboard button was pressed):
+    /// in the headset the keyboard comes up or goes down with it
+    void keyboardRaisedChanged();
+};
+
+/// on the VR screen's keyboard panel (vr's ScreenKeys.qml, in the screen's own window): what its keys ask of the app.
+/// Nothing a script can call: the hook is a child of the panel's own item, made by Panels for that item alone.
+class ScreenKeysHook : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
 
 public slots:
-    /// the close box pressed: the screen put away as the menu button does (Panels::screenCloseWanted, vr's close)
-    void closeWanted();
+    /// text typed (a letter, a phrase, a suggestion, an emoji): committed whole to the text box that has the
+    /// keyboard, as an input method commits it. With no such box, nothing happens
+    void commitText(const QString& text);
+    /// a key that isn't text: Backspace, Delete, Return, the arrows, and Select All, Copy, Cut, Paste with Ctrl. Any
+    /// other key or modifier is dropped, and so is every key while no text box has the keyboard
+    void keyPressed(int key, int modifiers);
+    /// the keyboard's own "put away"
+    void hideWanted();
 };
 
 #endif // hifi_ScreenHooks_h

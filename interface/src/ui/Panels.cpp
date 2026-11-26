@@ -63,6 +63,7 @@ namespace {
     const QString SLOT_LEFT = "left";
     const QString SLOT_MIDDLE = "middle";
     const QString SLOT_RIGHT = "right";
+    const QString SLOT_KEYS = "keys";   // the keyboard panel: not a slot of pages (takeScreenSlot)
     const QString MIDDLE_FIRST = "Explore";   // the middle page made ahead (makeNextScreenPage); Home shows first
     const QString TABLET_TAB = "Tablet";   // the middle's tab for the tablet's content (its label says what it shows)
     // Home in front in the middle slot: the last of the tabs while it shows, never one behind (the house is always
@@ -668,6 +669,22 @@ void Panels::screenSlotReady(const QString& slot, QQuickItem* host) {
 }
 
 void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
+    // the screen's keyboard panel (vr's ScreenKeys.qml): no slot of pages, only a hook of the app's on it for its
+    // keys, and only in the screen's own window (a world's script could show the same QML in a Web entity)
+    if (slot == SLOT_KEYS) {
+        QQuickWindow* window = host ? host->window() : nullptr;
+        if (!window || !screenWindowCheck || !screenWindowCheck(window)) {
+            qCWarning(interfaceapp) << "Panels: a keyboard panel from a window that isn't the screen's, refused";
+            return;
+        }
+        if (!host->findChild<ScreenKeysHook*>(QString(), Qt::FindDirectChildrenOnly)) {
+            auto hook = new ScreenKeysHook(host);
+            connect(host, SIGNAL(commitText(QString)), hook, SLOT(commitText(QString)));
+            connect(host, SIGNAL(keyPressed(int,int)), hook, SLOT(keyPressed(int,int)));
+            connect(host, SIGNAL(hideWanted()), hook, SLOT(hideWanted()));
+        }
+        return;
+    }
     if (slot != SLOT_LEFT && slot != SLOT_MIDDLE && slot != SLOT_RIGHT) {
         return;
     }
@@ -686,10 +703,14 @@ void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
         return;
     }
     _screenSlots[slot] = host;
-    // the middle slot's close box, heard by an object of the app's on the slot itself (nothing a script can call)
-    if (slot == SLOT_MIDDLE && !host->findChild<ScreenSlotHook*>(QString(), Qt::FindDirectChildrenOnly)) {
+    // a slot's keyboard and the middle's close box, heard by an object of the app's on the slot itself (nothing a
+    // script can call). Every slot has one: People's search on the left raises the keyboard too
+    if (!host->findChild<ScreenSlotHook*>(QString(), Qt::FindDirectChildrenOnly)) {
         auto hook = new ScreenSlotHook(host);
         connect(host, SIGNAL(closeWanted()), hook, SLOT(closeWanted()));
+        // its keyboard (a text box of a page in it took the keyboard: OffscreenQmlSurface::setKeyboardRaised; or its
+        // keyboard button): up and down with the slot's word, in the headset
+        connect(host, SIGNAL(keyboardRaisedChanged()), hook, SLOT(keyboardRaisedChanged()));
     }
     if (slot == SLOT_MIDDLE) {
         // Home's list and presses, to the middle slot alone (before a dialog-only screen returns below: Home is there

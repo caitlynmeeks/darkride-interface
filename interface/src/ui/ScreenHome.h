@@ -55,7 +55,8 @@ public:
     QString notice() const { return _notice; }
 
     /// One of Darkride's own line icons (drawn in white) in a colour of the theme, as a picture's address (the
-    /// file's text with the colour put in): "Home" for the house, or a fixed tile's ownIcon. "" for any other name
+    /// file's text with the colour put in): "Home" for the house, "Keyboard" for the slot's keyboard button, or a
+    /// fixed tile's ownIcon. "" for any other name
     /// or a file that isn't there
     Q_INVOKABLE QString icon(const QString& name, const QColor& color) const;
 

@@ -126,8 +126,9 @@ namespace {
     }
 
     const QString HOUSE = "Home";
+    const QString KEYBOARD = "Keyboard";   // the slot's keyboard button
     bool isOwnIcon(const QString& name) {
-        if (name == HOUSE) {
+        if (name == HOUSE || name == KEYBOARD) {
             return true;
         }
         for (const Fixed& fixed : FIXED) {
