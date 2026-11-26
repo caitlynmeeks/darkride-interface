@@ -14,6 +14,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
 #include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtGui/QFileOpenEvent>
@@ -421,4 +422,101 @@ void LossInputCutTests::testTheAppObjectsFiltersBySource() {
     const QByteArray editor = sourceText("interface/src/editor/Editor.cpp");
     QVERIFY(editor.contains("inputCutAfterLoss()"));
     QCOMPARE(editor.count("installEventFilter("), 1);
+}
+
+namespace {
+
+// every line of the files in folder (from the tree's root) that pattern matches, as "file: the line" (trimmed), sorted;
+// comment lines left out. filesRead: how many files were read (0: the folder was not found above the test's folder).
+QStringList linesMatching(const QString& folder, const QRegularExpression& pattern, int& filesRead) {
+    QStringList found;
+    filesRead = 0;
+    QDir root(QCoreApplication::applicationDirPath());
+    bool there = false;
+    for (int up = 0; up < 10 && !there; ++up) {
+        there = root.exists(folder) && root.exists("tests/loss-input-cut/src/LossInputCutTests.cpp");
+        if (!there && !root.cdUp()) {
+            break;
+        }
+    }
+    if (!there) {
+        return found;
+    }
+    const QDir sources(root.filePath(folder));
+    QDirIterator each(sources.path(), { "*.cpp", "*.h", "*.mm", "*.inl" }, QDir::Files, QDirIterator::Subdirectories);
+    while (each.hasNext()) {
+        const QString path = each.next();
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        ++filesRead;
+        const QString name = sources.relativeFilePath(path);
+        for (const QByteArray& whole : file.readAll().split('\n')) {
+            const QString line = QString::fromUtf8(whole.trimmed());
+            if (!line.startsWith("//") && pattern.match(line).hasMatch()) {
+                found << name + ": " + line;
+            }
+        }
+    }
+    found.sort();
+    return found;
+}
+
+}   // namespace
+
+void LossInputCutTests::testTheMicrophoneLatchBySource() {
+    // After a lost picture the microphone stays muted until the app closes (AudioClient::muteForThisRun), however an
+    // unmute is asked: the mute button, Cmd+M, the toggle-mute action, the visitor's own scripts or a controller's
+    // push-to-talk. The client's mute has one writer, setMuted, and it refuses an unmute once the mark is set, so every
+    // one of those ways is closed by the same lines. A world's script can't ask at all (ScriptApiPolicy).
+    const QByteArray choice = sourceText("interface/src/graphics/GraphicsBackendChoice.cpp");
+    const QByteArray client = sourceText("libraries/audio-client/src/AudioClient.cpp");
+    const QByteArray audio = sourceText("interface/src/scripting/Audio.cpp");
+    QVERIFY2(!choice.isEmpty() && !client.isEmpty() && !audio.isEmpty(),
+             "the source tree was not found above the test's folder");
+
+    // the loss's handler sets the mark once, with nothing that can fail first, before either closing dialog is sent
+    const QByteArray handler = bodyOf(choice, "void afterTheUntick(const gpu::ViewLoss& loss) {");
+    QVERIFY(!handler.isEmpty());
+    const int latch = handler.indexOf("audioClient->muteForThisRun();");
+    const int noted = handler.indexOf("notices->noteMicrophoneMutedForThisRun();");
+    const int gpuLost = handler.indexOf("notices->noteGpuLost(");
+    const int pictureLost = handler.indexOf("notices->notePictureLost(");
+    QVERIFY(latch > 0 && noted > latch && gpuLost > noted && pictureLost > noted);
+    QCOMPARE(choice.count("->muteForThisRun("), 1);
+    QCOMPARE(choice.count("\"setMuted\""), 0);   // the old queued mute alone, which any unmute undid, is gone
+
+    // the mark: set at once on the caller's thread, the mute itself asked after it; set in one place, never cleared
+    const QByteArray mark = bodyOf(client, "void AudioClient::muteForThisRun() {");
+    QVERIFY(!mark.isEmpty());
+    const int set = mark.indexOf("if (_mutedForThisRun.exchange(true)) {");
+    const int asked = mark.indexOf("setMuted(true, false);");
+    QVERIFY(set > 0 && asked > set);
+    int filesRead = 0;
+    const QStringList markWrites = linesMatching("libraries/audio-client/src",
+        QRegularExpression(R"(_mutedForThisRun\s*(=[^=]|\.store\(|\.exchange\())"), filesRead);
+    QVERIFY2(filesRead >= 5, "the audio client's sources were not found above the test's folder");
+    QCOMPARE(markWrites, QStringList({ "AudioClient.cpp: if (_mutedForThisRun.exchange(true)) {" }));
+
+    // the client's mute (_muted, private) has ONE writer, and it refuses an unmute before writing
+    QCOMPARE(linesMatching("libraries/audio-client/src", QRegularExpression(R"(\b_muted\s*=[^=])"), filesRead),
+             QStringList({ "AudioClient.cpp: _muted = muted;" }));
+    QCOMPARE(linesMatching("interface/src", QRegularExpression(R"((->|\.)_muted\b)"), filesRead), QStringList());
+    const QByteArray setter = bodyOf(client, "void AudioClient::setMuted(bool muted, bool emitSignal) {");
+    QVERIFY(!setter.isEmpty());
+    const int refusal = setter.indexOf("if (!muted && _mutedForThisRun) {");
+    const int leave = setter.indexOf("return;", refusal);
+    const int write = setter.indexOf("_muted = muted;");
+    QVERIFY(refusal > 0 && leave > refusal && write > leave);
+
+    // after the mark no microphone opens (a device change included), and a recording's sound stays home
+    QVERIFY(bodyOf(client, "bool AudioClient::switchInputToAudioDevice(").contains("(_noAudioInput || _mutedForThisRun ||"));
+    QVERIFY(bodyOf(client, "void AudioClient::sendRecordedAudio(").contains("if (_audioPaused || _mutedForThisRun) {"));
+
+    // push-to-talk's way: pressed = the Audio object's setMuted(false), which reaches the client only through setMuted
+    QVERIFY(bodyOf(audio, "void Audio::handlePushedToTalk(bool enabled) {").contains("setMuted(false);"));
+    for (const char* opening : { "void Audio::setMutedDesktop(bool isMuted) {", "void Audio::setMutedHMD(bool isMuted) {" }) {
+        QVERIFY2(bodyOf(audio, opening).contains("QMetaObject::invokeMethod(client, \"setMuted\","), opening);
+    }
 }
