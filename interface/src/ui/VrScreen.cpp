@@ -85,6 +85,11 @@ const int WARM_SETTLE_TICK_MS = 100;
 const int WARM_SETTLE_TICKS = 5;         // 500 ms
 const float WARM_MOVING_SPEED = 0.3f;    // m/s
 const uint64_t MIN_TOGGLE_INTERVAL_USECS = 300 * USECS_PER_MSEC;
+// the menu button held this long brings up Home (a long press's usual length); a shorter press toggles as it's let go
+const int MENU_HOLD_MS = 500;
+// the buzz that says the hold was taken: the controller scripts' own short tick (controllerDispatcherUtils.js)
+const float MENU_HOLD_PULSE_STRENGTH = 1.0f;
+const float MENU_HOLD_PULSE_MS = 13.0f;
 
 // The app's own QML, made from C++. A Web entity reads this at creation (WebEntityItem.cpp); it's up only for the call
 // that creates the entity, with no events processed inside, so nothing else can be made under it.
@@ -134,6 +139,9 @@ VrScreen::VrScreen() {
     connect(qApp, &Application::activeDisplayPluginChanged, this, &VrScreen::displayChanged);
     // the kept surfaces go before QML stops, as any hidden piece's would (connected before any surface's own quit)
     connect(qApp, &QCoreApplication::aboutToQuit, this, &VrScreen::stopKeeping);
+    _menuHoldTimer.setSingleShot(true);
+    _menuHoldTimer.setInterval(MENU_HOLD_MS);
+    connect(&_menuHoldTimer, &QTimer::timeout, this, &VrScreen::menuHeld);
     Panels::setScreenWindowCheck([](QQuickWindow* window) {
         auto screen = DependencyManager::get<VrScreen>();
         return screen && screen->ownsWindow(window);
@@ -149,6 +157,14 @@ VrScreen::VrScreen() {
                 screen->dialogOnlyDone();
             }
         });
+    // the middle slot's close box (ui/ScreenHooks.h): put away as the menu button does, so a dialog over the middle is
+    // answered Cancel first rather than hidden with the screen, and with the same repeat guard (toggle)
+    Panels::setScreenClose([] {
+        auto screen = DependencyManager::get<VrScreen>();
+        if (screen && screen->isShown()) {
+            screen->toggle();
+        }
+    });
     // HMD.openTablet and closeTablet: apps call them to bring up what they've just opened
     // A dialog-only screen (a world's dialog) isn't the tablet shown: an app's openTablet brings the whole screen then
     connect(DependencyManager::get<HMDScriptingInterface>().data(), &HMDScriptingInterface::showTabletChanged, this, [this](bool show) {
@@ -202,6 +218,44 @@ void VrScreen::toggle() {
     } else {
         show();
     }
+}
+
+void VrScreen::menuButton(bool down) {
+    if (down) {
+        _menuDown = true;
+        _menuHeld = false;
+        _menuHoldTimer.start();
+        return;
+    }
+    if (!_menuDown) {
+        return;   // a release whose press this didn't take (before the headset, or on the arrival screen)
+    }
+    _menuDown = false;
+    _menuHoldTimer.stop();
+    if (!_menuHeld) {
+        toggle();
+    }
+}
+
+void VrScreen::menuHeld() {
+    if (!_menuDown || !isOn()) {
+        return;   // let go, or the headset came off while it was held
+    }
+    _menuHeld = true;   // its release does nothing more
+    // the dialog first, as a press does (Cancel; the screen stays)
+    auto panels = DependencyManager::get<Panels>();
+    if (_shown && panels->cancelScreenDialog()) {
+        return;
+    }
+    // felt in the hand that holds the menu button: the other one from the dominant hand (Y or B, standard.json)
+    auto myAvatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
+    const bool leftHanded = myAvatar && myAvatar->getDominantHand() == myAvatar->DOMINANT_LEFT_HAND;
+    DependencyManager::get<UserInputMapper>()->triggerHapticPulse(MENU_HOLD_PULSE_STRENGTH, MENU_HOLD_PULSE_MS,
+                                                                  leftHanded ? controller::Hand::RIGHT : controller::Hand::LEFT);
+    if (!_shown) {
+        show();   // first: before the screen's first show in a session the middle slot doesn't exist yet
+    }
+    panels->showHome();
 }
 
 void VrScreen::show() {
