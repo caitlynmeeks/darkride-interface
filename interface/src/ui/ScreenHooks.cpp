@@ -44,6 +44,18 @@ namespace {
         return target;
     }
 
+    // whether an item is a web view or part of one. The item with the focus in a web page is the view itself or an
+    // item the view made inside itself (which one is Qt's business and differs by version), so the item and everything
+    // above it are asked
+    bool inWebView(const QQuickItem* item) {
+        for (; item; item = item->parentItem()) {
+            if (item->inherits("QQuickWebEngineView")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool keyAllowed(int key, Qt::KeyboardModifiers modifiers) {
         if (modifiers == Qt::NoModifier) {
             switch (key) {
@@ -83,7 +95,7 @@ void ScreenSlotHook::lowerAll() {
             if (focused && focused != item && item->isAncestorOf(focused)) {
                 QInputMethodQueryEvent query(Qt::ImEnabled);
                 QCoreApplication::sendEvent(focused, &query);
-                if (query.value(Qt::ImEnabled).toBool() && !QmlDock::holdsWebView(focused)) {
+                if (query.value(Qt::ImEnabled).toBool() && !inWebView(focused) && !QmlDock::holdsWebView(focused)) {
                     focused->setFocus(false);
                 }
             }
