@@ -68,6 +68,14 @@ namespace {
     // Home in front in the middle slot: the last of the tabs while it shows, never one behind (the house is always
     // there: ScreenSlot.qml draws it and leaves this name out of the row)
     const QString HOME_TAB = "Home";
+    // Home asked for in the headset before the screen's middle slot is there (vr's hold on the menu button, before the
+    // screen's first show): put in front as the slot arrives, whatever panel was open on the desktop. Main thread.
+    bool homeAsked = false;
+    bool takeHomeAsk() {
+        const bool asked = homeAsked;
+        homeAsked = false;
+        return asked;
+    }
     const int SLOT_HEIGHT = 720;
     const int MIDDLE_WIDTH = 760;   // Explore's cards (the widest panel)
     std::function<bool(QQuickWindow*)> screenWindowCheck;
@@ -584,7 +592,7 @@ void Panels::leaveDialogOnly() {
     }
     host->setProperty("dialogOnly", false);
     const QString front = middleFront();
-    const bool put = putMiddleFront();
+    const bool put = (takeHomeAsk() && putHomeOnScreen()) || putMiddleFront();
     qCDebug(interfaceapp) << "Panels: the screen whole again, in front" << front << put;
 }
 
@@ -688,6 +696,8 @@ void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
         // when the screen is wanted whole). Made with the first middle slot: nothing of Home exists out of the headset
         if (!_home) {
             _home = new ScreenHome(this);
+            auto tablets = DependencyManager::get<TabletScriptingInterface>();
+            _home->setTablet(tablets ? tablets->getTablet(SYSTEM_TABLET) : nullptr);
         }
         host->setProperty("home", QVariant::fromValue<QObject*>(_home));
     }
@@ -717,7 +727,7 @@ void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
         if (page && page->property("on").toBool()) {
             putOnScreen(RADIO);
         }
-    } else {
+    } else if (!(takeHomeAsk() && putHomeOnScreen())) {
         putMiddleFront();
     }
 }
@@ -806,6 +816,7 @@ void Panels::reportScreenShown(bool shown) {
 
 void Panels::releaseScreenSlots() {
     const bool shown = !qApp->isHMDMode();
+    homeAsked = false;
     _screenDialogOnly = false;
     _screenHidden = false;
     if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
@@ -1056,7 +1067,11 @@ void Panels::showHome() {
         return;
     }
     // only on the VR screen, and never before sign-in (as a panel: Panels::change)
-    if (!_restored || _screenSlots.isEmpty()) {
+    if (!_restored) {
+        return;
+    }
+    if (!_screenSlots.contains(SLOT_MIDDLE)) {
+        homeAsked = qApp->isHMDMode();   // kept for the middle slot's arrival (screenSlotReady)
         return;
     }
     if (putHomeOnScreen() && _screenHidden && screenShowInFront) {

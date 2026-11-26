@@ -11,11 +11,16 @@
 #include "ScreenHome.h"
 
 #include <QtCore/QFile>
+#include <QtCore/QAbstractItemModel>
+#include <QtCore/QFileInfo>
 #include <QtCore/QHash>
+#include <QtCore/QSet>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtCore/QUuid>
 
 #include <PathUtils.h>
+#include <ui/TabletScriptingInterface.h>
 
 #include "InterfaceLogging.h"
 #include "Panels.h"
@@ -23,18 +28,25 @@
 namespace {
     const QString PANEL_ID = "panel:";
     const QString DESKTOP_ID = "desktop:";
+    const QString BUTTON_ID = "button:";
     const int NOTICE_MS = 4000;
+    const int PRESS_DELAY_MS = 10;   // as the bar: the button may open a page that takes the pointer
+    const int LABEL_LIMIT = 24;      // a script's words for its button, as a tab's label (Panels::tabletScreenChanged)
+    const int ICON_DATA_LIMIT = 32 * 1024;   // a script's picture given in its address itself: no bigger in the list
 
-    // Darkride's own, in mary's order (team/mary/brand/vr-next/VR-HOME-2.png). A panel that has no place on the screen
-    // in this build (Make and Code on Qt 5) leaves no gap. desktopOnly: shown dimmed, a press says why (found by this
-    // flag, never by a label: a script's own button called "Build" is no concern of it)
+    // Darkride's own, in mary's order (team/mary/brand/vr-next/VR-HOME-2.png). A panel with a place on the screen
+    // opens there; one without (Chat, Snap, My Files) is the app's own button of that name, pressed as on the bar.
+    // One that is neither in this build or right now (Make and Code on Qt 5, a button not added) leaves no gap.
+    // desktopOnly: shown dimmed, a press says why (found by this flag, never by a label: a script's own button
+    // called "Build" is no concern of it)
     struct Fixed {
         QString name;
         bool desktopOnly;
     };
     const QList<Fixed> FIXED {
-        { "Explore", false }, { "People", false }, { "Avatar", false }, { "Radio", false }, { "Make", false },
-        { "Code", false }, { "Settings", false }, { "Build", true },
+        { "Explore", false }, { "People", false }, { "Chat", false }, { "Avatar", false }, { "Radio", false },
+        { "Snap", false }, { "Make", false }, { "Code", false }, { "My Files", false }, { "Settings", false },
+        { "Build", true },
     };
     const QString BUILD_NOTICE = "Build mode works on the desktop for now.";   // mary's words (11-25)
 
@@ -57,6 +69,51 @@ namespace {
                  { "open", open }, { "desktopOnly", desktopOnly } };
     }
 
+    // a script's own picture for its button, as an address Home may show, by the bar's rule (SystemToolbar's
+    // drawIcon): a picture in the address itself, a file on this computer, or one of the app's resources. A web
+    // address is never fetched for a button ("": the tile shows the label's first letter)
+    QString scriptIcon(const QString& source) {
+        if (source.isEmpty()) {
+            return QString();
+        }
+        if (source.startsWith("data:")) {
+            return source.startsWith("data:image/") && source.size() <= ICON_DATA_LIMIT ? source : QString();
+        }
+        const QUrl url(source);
+        if (url.isLocalFile() || url.scheme() == "qrc") {
+            return url.toString();
+        }
+        if (url.scheme().length() > 1) {
+            return QString();
+        }
+        if (QFileInfo(source).isRelative()) {
+            return PathUtils::resourcesUrl(source).toString();
+        }
+        return QUrl::fromLocalFile(source).toString();
+    }
+
+    // a tile for a button of one of the visitor's scripts: its own words (cut as a tab's label) and its own picture
+    QVariantMap scriptTile(const QString& id, const QVariantMap& properties) {
+        return { { "id", id }, { "label", properties.value("text").toString().simplified().left(LABEL_LIMIT) },
+                 { "icon", scriptIcon(properties.value("icon").toString()) }, { "ownIcon", QString() },
+                 { "open", properties.value("isActive").toBool() }, { "desktopOnly", false } };
+    }
+
+    QList<TabletButtonProxy*> buttonsOf(TabletProxy* tablet) {
+        QList<TabletButtonProxy*> result;
+        QAbstractItemModel* model = tablet ? tablet->getButtons() : nullptr;
+        for (int row = 0; model && row < model->rowCount(); row++) {
+            if (auto proxy = model->data(model->index(row, 0), Qt::UserRole).value<TabletButtonProxy*>()) {
+                result.append(proxy);
+            }
+        }
+        return result;
+    }
+
+    QString buttonId(TabletButtonProxy* button) {
+        return BUTTON_ID + button->getUuid().toString();
+    }
+
     const QString HOUSE = "Home";
     bool isOwnIcon(const QString& name) {
         if (name == HOUSE) {
@@ -72,27 +129,103 @@ namespace {
 }
 
 ScreenHome::ScreenHome(Panels* panels) : QObject(panels), _panels(panels) {
-    // only a panel that has a tile changes the list (its open mark): Chat or the console opening doesn't
+    // only a panel that has a tile changes the list (its open mark): the console opening doesn't
     connect(panels, &Panels::openChanged, this, [this](const QString& name) {
         for (const Fixed& fixed : FIXED) {
             if (!fixed.desktopOnly && fixed.name == name && _panels->hasScreenSlot(name)) {
-                emit groupsChanged();
+                queueRefresh();
                 return;
             }
         }
     });
+    _groups = build();
 }
 
-QVariantList ScreenHome::groups() const {
+void ScreenHome::setTablet(TabletProxy* tablet) {
+    if (tablet == _tablet) {
+        return;
+    }
+    _tablet = tablet;
+    if (tablet) {
+        // a button added or removed (the list's only change signal: TabletButtonListModel resets)
+        connect(tablet->getButtons(), &QAbstractItemModel::modelReset, this, [this]() {
+            watchButtons();
+            queueRefresh();
+        });
+    }
+    watchButtons();
+    queueRefresh();
+}
+
+void ScreenHome::watchButtons() {
+    for (TabletButtonProxy* button : buttonsOf(_tablet)) {
+        connect(button, &TabletButtonProxy::propertiesChanged, this, &ScreenHome::queueRefresh, Qt::UniqueConnection);
+    }
+}
+
+void ScreenHome::queueRefresh() {
+    if (_refreshQueued) {
+        return;
+    }
+    _refreshQueued = true;
+    QTimer::singleShot(0, this, [this]() {
+        _refreshQueued = false;
+        // a button changes for many reasons the list doesn't show (its hover picture, its sort place): the page is
+        // told only when what it draws differs
+        QVariantList now = build();
+        if (now != _groups) {
+            _groups = now;
+            emit groupsChanged();
+        }
+    });
+}
+
+QVariantList ScreenHome::build() const {
+    const QList<TabletButtonProxy*> buttons = buttonsOf(_tablet);
+
+    // Darkride's own first, in fixed places
     QVariantList own;
     for (const Fixed& fixed : FIXED) {
         if (fixed.desktopOnly) {
             own.append(tile(DESKTOP_ID + fixed.name, fixed.name, false, true));
         } else if (_panels->hasScreenSlot(fixed.name)) {
             own.append(tile(PANEL_ID + fixed.name, fixed.name, _panels->isOpen(fixed.name), false));
+        } else {
+            // the app's own button of that name; a visitor's script's button of the same name is not it
+            for (TabletButtonProxy* button : buttons) {
+                if (button->origin() == TabletButtonOrigin::APP) {
+                    const QVariantMap properties = button->getProperties();
+                    if (properties.value("text").toString() == fixed.name) {
+                        own.append(tile(buttonId(button), fixed.name, properties.value("isActive").toBool(), false));
+                        break;
+                    }
+                }
+            }
         }
     }
-    return { QVariantMap { { "heading", QString() }, { "tiles", own } } };
+    QVariantList result { QVariantMap { { "own", true }, { "heading", QString() }, { "tiles", own } } };
+
+    // then one group for each script the visitor runs, in the order the scripts' first buttons stand; the heading is
+    // the app's (TabletButtonOrigin: the script's file name, or its host and file name), never the script's. A button
+    // that is neither the app's nor a visitor's with a script to name is left out (none today)
+    QStringList keys;
+    QHash<QString, QVariantList> tiles;
+    QHash<QString, QString> headings;
+    for (TabletButtonProxy* button : buttons) {
+        const QString key = button->groupKey();
+        if (button->origin() != TabletButtonOrigin::VISITOR || key.isEmpty()) {
+            continue;
+        }
+        if (!tiles.contains(key)) {
+            keys.append(key);
+            headings.insert(key, button->heading());
+        }
+        tiles[key].append(scriptTile(buttonId(button), button->getProperties()));
+    }
+    for (const QString& key : keys) {
+        result.append(QVariantMap { { "own", false }, { "heading", headings.value(key) }, { "tiles", tiles.value(key) } });
+    }
+    return result;
 }
 
 QString ScreenHome::icon(const QString& name, const QColor& color) const {
@@ -128,6 +261,32 @@ void ScreenHome::press(const QString& id) {
         if (!fixed.desktopOnly && id == PANEL_ID + fixed.name && _panels->hasScreenSlot(fixed.name)) {
             qCDebug(interfaceapp) << "Home: opens the panel" << fixed.name;
             _panels->open(fixed.name);   // always open, never toggle: a tile of the panel under Home must not close it
+            return;
+        }
+    }
+    if (!id.startsWith(BUTTON_ID)) {
+        return;
+    }
+    // a button's tile: only one the list shows now (so never one of the app's buttons that has no tile: the
+    // microphone's, the menu's), found again by its own id among the buttons there are now
+    bool shown = false;
+    for (const QVariant& group : _groups) {
+        for (const QVariant& tile : group.toMap().value("tiles").toList()) {
+            shown = shown || tile.toMap().value("id").toString() == id;
+        }
+    }
+    if (!shown) {
+        return;
+    }
+    for (TabletButtonProxy* button : buttonsOf(_tablet)) {
+        if (buttonId(button) == id) {
+            qCDebug(interfaceapp) << "Home: presses a button of" << button->origin();   // never its words or address
+            QPointer<TabletButtonProxy> weak(button);
+            QTimer::singleShot(PRESS_DELAY_MS, this, [weak]() {
+                if (weak) {
+                    emit weak->clicked();
+                }
+            });
             return;
         }
     }

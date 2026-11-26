@@ -3,7 +3,8 @@
 //  interface/resources/qml/darkride
 //
 //  The VR screen's Home (ScreenSlot.qml's middle slot shows it; ui/ScreenHome.h gives the list and takes the presses):
-//  a grid of big tiles, Darkride's own first. One press opens a thing as a tab. Made the first time Home shows.
+//  a grid of big tiles, Darkride's own first, then one group for each script the visitor runs, under a heading the
+//  app writes. One press opens a thing as a tab, or presses a button as the bar does. Made the first time Home shows.
 //  The look is mary's team/mary/brand/vr-next/VR-HOME-2.png: four tiles across the 760-wide middle, sized from
 //  Caity's headset runs (11-25). Colours come from the theme only, so a scheme or a skin restyles it.
 //
@@ -49,16 +50,16 @@ Item {
                     spacing: Theme.gap
                     visible: group.tiles.length > 0
 
-                    // a group that isn't Darkride's own: a line, then whose it is. The name is the app's, plain text
-                    // whatever it holds
+                    // a group that isn't Darkride's own (the list's flag, never an empty heading): a line, then whose
+                    // it is. The name is the app's, plain text whatever it holds
                     Rectangle {
-                        visible: group.heading !== ""
+                        visible: !group.own
                         width: parent.width
                         height: Math.max(1, Theme.unit)
                         color: Theme.separator
                     }
                     Text {
-                        visible: group.heading !== ""
+                        visible: !group.own
                         text: "FROM " + group.heading
                         textFormat: Text.PlainText
                         elide: Text.ElideMiddle
@@ -111,6 +112,16 @@ Item {
                                         asynchronous: true
                                         visible: !modelData.ownIcon || (tinted.status === Image.Error && Theme.card.hslLightness < 0.5)
                                         source: visible ? modelData.icon : ""
+                                    }
+                                    // a script's button with no picture Home may show (none given, or a web
+                                    // address: never fetched for a button): the first letter of its words
+                                    Text {
+                                        anchors.centerIn: parent
+                                        visible: !modelData.ownIcon && modelData.icon === ""
+                                        text: modelData.label.charAt(0).toUpperCase()
+                                        textFormat: Text.PlainText
+                                        color: Theme.secondaryText
+                                        font.pixelSize: parent.width * 0.4
                                     }
                                 }
                                 Text {

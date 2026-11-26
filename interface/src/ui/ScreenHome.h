@@ -3,8 +3,9 @@
 //  interface/src/ui
 //
 //  The VR screen's Home (ScreenHome.qml, in the middle slot): what its grid shows and what a tile's press does.
-//  Darkride's own panels, in fixed places. Handed only to the screen's own middle slot (Panels), never to a script
-//  engine or another surface: no script reads the list or presses a tile. Main thread.
+//  Darkride's own panels and buttons first, in fixed places; then one group for each script the visitor runs that
+//  added buttons, under a heading the app writes (TabletButtonOrigin). Handed only to the screen's own middle slot
+//  (Panels), never to a script engine or another surface: no script reads the list or presses a tile. Main thread.
 //
 //  Copyright 2026 Darkride.
 //
@@ -17,18 +18,22 @@
 
 #include <QtCore/QHash>
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtCore/QString>
 #include <QtCore/QVariant>
 #include <QtGui/QColor>
 
 class Panels;
+class TabletProxy;
 
 class ScreenHome : public QObject {
     Q_OBJECT
-    /// the groups, in order: { heading (plain text, "" for Darkride's own), tiles: [ { id, label, icon, ownIcon, open,
-    /// desktopOnly } ] }; icon: its picture's address ("" for none); ownIcon: the name to ask icon() for when the
-    /// picture is one of Darkride's line icons, which take the theme's colour ("" otherwise); open: the panel is
-    /// open; desktopOnly: it can't be used in the headset yet (shown dimmed)
+    /// the groups, in order: { own (true for Darkride's, the first), heading (plain text, the app's words for the
+    /// script that added a visitor's group's buttons; "" for Darkride's own), tiles: [ { id, label, icon, ownIcon,
+    /// open, desktopOnly } ] }; icon: its picture's address ("" for none); ownIcon: the name to ask icon() for when
+    /// the picture is one of Darkride's line icons, which take the theme's colour ("" otherwise); open: the panel
+    /// is open, or the button is lit as the bar shows it; desktopOnly: it can't be used in the headset yet (shown
+    /// dimmed). Changes only when something in it really changed
     Q_PROPERTY(QVariantList groups READ groups NOTIFY groupsChanged)
     /// a line of words for the visitor after a press that can't do what was asked ("" when there is none); it goes
     /// by itself after a few seconds
@@ -37,7 +42,10 @@ class ScreenHome : public QObject {
 public:
     explicit ScreenHome(Panels* panels);
 
-    QVariantList groups() const;
+    /// the system tablet, whose buttons are the tiles that aren't panels (Chat, Snap, the visitor's scripts' own)
+    void setTablet(TabletProxy* tablet);
+
+    QVariantList groups() const { return _groups; }
     QString notice() const { return _notice; }
 
     /// One of Darkride's own line icons (drawn in white) in a colour of the theme, as a picture's address (the
@@ -45,7 +53,8 @@ public:
     /// or a file that isn't there
     Q_INVOKABLE QString icon(const QString& name, const QColor& color) const;
 
-    /// a tile pressed: only an id that groups() gives now does anything. A panel's tile opens it; it never closes it
+    /// a tile pressed: only an id that groups() gives now does anything. A panel's tile opens it; it never closes it.
+    /// A button's tile presses the button, as the bar does
     Q_INVOKABLE void press(const QString& id);
 
 signals:
@@ -54,7 +63,13 @@ signals:
 
 private:
     void setNotice(const QString& notice);
+    QVariantList build() const;   // the list as it is now
+    void watchButtons();          // each button's changes (its light, its words) ask for a refresh
+    void queueRefresh();          // one refresh for a burst of changes; groupsChanged only when the list differs
     Panels* _panels;
+    QPointer<TabletProxy> _tablet;
+    QVariantList _groups;
+    bool _refreshQueued { false };
     QString _notice;
     mutable QHash<QString, QString> _icons;   // icon()'s answers, by name and colour (a handful: one per scheme used)
     int _noticeTurn { 0 };   // only the newest notice's timer clears it
