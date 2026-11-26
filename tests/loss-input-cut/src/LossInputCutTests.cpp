@@ -502,7 +502,9 @@ void LossInputCutTests::testTheMicrophoneLatchBySource() {
     // the client's mute (_muted, private) has ONE writer, and it refuses an unmute before writing
     QCOMPARE(linesMatching("libraries/audio-client/src", QRegularExpression(R"(\b_muted\s*=[^=])"), filesRead),
              QStringList({ "AudioClient.cpp: _muted = muted;" }));
-    QCOMPARE(linesMatching("interface/src", QRegularExpression(R"((->|\.)_muted\b)"), filesRead), QStringList());
+    const QStringList outsideTouches = linesMatching("interface/src", QRegularExpression(R"((->|\.)_muted\b)"), filesRead);
+    QVERIFY2(filesRead >= 100, "the app's sources were not found above the test's folder");
+    QCOMPARE(outsideTouches, QStringList());
     const QByteArray setter = bodyOf(client, "void AudioClient::setMuted(bool muted, bool emitSignal) {");
     QVERIFY(!setter.isEmpty());
     const int refusal = setter.indexOf("if (!muted && _mutedForThisRun) {");
@@ -510,8 +512,15 @@ void LossInputCutTests::testTheMicrophoneLatchBySource() {
     const int write = setter.indexOf("_muted = muted;");
     QVERIFY(refusal > 0 && leave > refusal && write > leave);
 
-    // after the mark no microphone opens (a device change included), and a recording's sound stays home
-    QVERIFY(bodyOf(client, "bool AudioClient::switchInputToAudioDevice(").contains("(_noAudioInput || _mutedForThisRun ||"));
+    // after the mark no microphone opens (a device change included), and a recording's sound stays home. The client
+    // opens a microphone in one place, inside switchInputToAudioDevice, behind its release rule that names the mark
+    QCOMPARE(linesMatching("libraries/audio-client/src", QRegularExpression(R"(_audioInput\s*=\s*new\b)"), filesRead),
+             QStringList({ "AudioClient.cpp: _audioInput = new hifi::audio::Source(_inputDeviceInfo.getDevice(), _inputFormat, this);" }));
+    const QByteArray opening = bodyOf(client, "bool AudioClient::switchInputToAudioDevice(");
+    const int rule = opening.indexOf("(_noAudioInput || _mutedForThisRun ||");
+    const int guarded = opening.indexOf("&& !releaseMicrophone) {", rule);
+    const int opened = opening.indexOf("_audioInput = new ", guarded);
+    QVERIFY(rule > 0 && guarded > rule && opened > guarded);
     QVERIFY(bodyOf(client, "void AudioClient::sendRecordedAudio(").contains("if (_audioPaused || _mutedForThisRun) {"));
 
     // push-to-talk's way: pressed = the Audio object's setMuted(false), which reaches the client only through setMuted
