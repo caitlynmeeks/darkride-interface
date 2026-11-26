@@ -511,6 +511,7 @@ Page {
                 fill: true
                 Field {
                     id: linkField
+                    clearable: true
                     objectName: "wearLinkField"   // a test fills it
                     Layout.fillWidth: true
                     horizontalAlignment: TextInput.AlignLeft
@@ -998,6 +999,7 @@ Page {
                 fill: true
                 Field {
                     id: displayNameField
+                    clearable: true
                     Layout.fillWidth: true
                     enabled: !nametag.busy
                     placeholderText: nametag.username

@@ -85,6 +85,9 @@ Rectangle {
 
                 MouseArea {
                     anchors.fill: parent
+                    // a press on a segment stays the segment's: a page that scrolls by a drag (the VR screen, where a
+                    // laser wobbles during the trigger pull) never takes it over
+                    preventStealing: true
                     onClicked: segmented.chosen(modelData.value)
                 }
             }
