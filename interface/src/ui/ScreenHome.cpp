@@ -32,6 +32,7 @@ namespace {
     const int NOTICE_MS = 4000;
     const int PRESS_DELAY_MS = 10;   // as the bar: the button may open a page that takes the pointer
     const int LABEL_LIMIT = 24;      // a script's words for its button, as a tab's label (Panels::tabletScreenChanged)
+    const int ICONS_KEPT = 64;       // icon()'s answers kept at most (each a small drawing's text)
     const int ICON_DATA_LIMIT = 32 * 1024;   // a script's picture given in its address itself: no bigger in the list
 
     // Darkride's own, in mary's order (team/mary/brand/vr-next/VR-HOME-2.png). A panel with a place on the screen
@@ -283,6 +284,11 @@ QString ScreenHome::icon(const QString& name, const QColor& color) const {
                 drawing.replace("<svg ", QString("<svg opacity=\"%1\" ").arg(color.alphaF()));
             }
             picture = "data:image/svg+xml;utf8," + QString::fromLatin1(QUrl::toPercentEncoding(drawing));
+        }
+        // the colour is the caller's to choose, so the answers kept are few: all dropped at the limit and made again
+        // as asked for (a theme uses a handful)
+        if (_icons.size() >= ICONS_KEPT) {
+            _icons.clear();
         }
         it = _icons.insert(key, picture);
     }
