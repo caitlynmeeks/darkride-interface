@@ -114,14 +114,16 @@ Item {
                                         source: visible ? modelData.icon : ""
                                     }
                                     // a script's button with no picture Home may show (none given, or a web
-                                    // address: never fetched for a button): the first letter of its words
+                                    // address: never fetched for a button): the first letter or digit of its
+                                    // words, as initials stand in for a picture (mary); none: an empty plate
                                     Text {
                                         anchors.centerIn: parent
                                         visible: !modelData.ownIcon && modelData.icon === ""
-                                        text: modelData.label.charAt(0).toUpperCase()
+                                        text: modelData.letter || ""
                                         textFormat: Text.PlainText
                                         color: Theme.secondaryText
                                         font.pixelSize: parent.width * 0.4
+                                        font.weight: Font.DemiBold   // (the theme has no strongWeight token yet)
                                     }
                                 }
                                 Text {

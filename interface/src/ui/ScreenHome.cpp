@@ -66,7 +66,7 @@ namespace {
     QVariantMap tile(const QString& id, const QString& label, bool open, bool desktopOnly) {
         const QString icon = iconFor(label);
         return { { "id", id }, { "label", label }, { "icon", icon }, { "ownIcon", icon.isEmpty() ? QString() : label },
-                 { "open", open }, { "desktopOnly", desktopOnly } };
+                 { "letter", QString() }, { "open", open }, { "desktopOnly", desktopOnly } };
     }
 
     // a script's own picture for its button, as an address Home may show, by the bar's rule (SystemToolbar's
@@ -92,11 +92,21 @@ namespace {
         return QUrl::fromLocalFile(source).toString();
     }
 
-    // a tile for a button of one of the visitor's scripts: its own words (cut as a tab's label) and its own picture
+    // a tile for a button of one of the visitor's scripts: its own words (cut as a tab's label) and its own picture;
+    // letter: what stands in for a picture Home can't show, the label's first letter or digit, upper case, "" when
+    // it has none (mary, 11-26: as initials in a contacts list; then the plate is empty)
     QVariantMap scriptTile(const QString& id, const QVariantMap& properties) {
-        return { { "id", id }, { "label", properties.value("text").toString().simplified().left(LABEL_LIMIT) },
-                 { "icon", scriptIcon(properties.value("icon").toString()) }, { "ownIcon", QString() },
-                 { "open", properties.value("isActive").toBool() }, { "desktopOnly", false } };
+        const QString label = properties.value("text").toString().simplified().left(LABEL_LIMIT);
+        QString letter;
+        for (const QChar& character : label) {
+            if (character.isLetterOrNumber()) {
+                letter = character.toUpper();
+                break;
+            }
+        }
+        return { { "id", id }, { "label", label }, { "icon", scriptIcon(properties.value("icon").toString()) },
+                 { "ownIcon", QString() }, { "letter", letter }, { "open", properties.value("isActive").toBool() },
+                 { "desktopOnly", false } };
     }
 
     QList<TabletButtonProxy*> buttonsOf(TabletProxy* tablet) {

@@ -31,7 +31,8 @@ class ScreenHome : public QObject {
     /// the groups, in order: { own (true for Darkride's, the first), heading (plain text, the app's words for the
     /// script that added a visitor's group's buttons; "" for Darkride's own), tiles: [ { id, label, icon, ownIcon,
     /// open, desktopOnly } ] }; icon: its picture's address ("" for none); ownIcon: the name to ask icon() for when
-    /// the picture is one of Darkride's line icons, which take the theme's colour ("" otherwise); open: the panel
+    /// the picture is one of Darkride's line icons, which take the theme's colour ("" otherwise); letter: shown on
+    /// a script's tile that has no picture ("" for none); open: the panel
     /// is open, or the button is lit as the bar shows it; desktopOnly: it can't be used in the headset yet (shown
     /// dimmed). Changes only when something in it really changed
     Q_PROPERTY(QVariantList groups READ groups NOTIFY groupsChanged)
