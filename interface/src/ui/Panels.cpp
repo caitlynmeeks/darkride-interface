@@ -37,6 +37,8 @@
 #include "InterfaceLogging.h"
 #include "PanelTheme.h"
 #include "QmlDock.h"
+#include "ScreenHome.h"
+#include "ScreenHooks.h"
 #include "StandAloneJSConsole.h"
 #include "WindowLayout.h"
 #include "chat/ChatWindow.h"
@@ -61,12 +63,24 @@ namespace {
     const QString SLOT_LEFT = "left";
     const QString SLOT_MIDDLE = "middle";
     const QString SLOT_RIGHT = "right";
-    const QString MIDDLE_FIRST = "Explore";   // the middle slot's page when nothing else has been in front
+    const QString MIDDLE_FIRST = "Explore";   // the middle page made ahead (makeNextScreenPage); Home shows first
     const QString TABLET_TAB = "Tablet";   // the middle's tab for the tablet's content (its label says what it shows)
+    // Home in front in the middle slot: the last of the tabs while it shows, never one behind (the house is always
+    // there: ScreenSlot.qml draws it and leaves this name out of the row)
+    const QString HOME_TAB = "Home";
+    // Home asked for in the headset before the screen's middle slot is there (vr's hold on the menu button, before the
+    // screen's first show): put in front as the slot arrives, whatever panel was open on the desktop. Main thread.
+    bool homeAsked = false;
+    bool takeHomeAsk() {
+        const bool asked = homeAsked;
+        homeAsked = false;
+        return asked;
+    }
     const int SLOT_HEIGHT = 720;
     const int MIDDLE_WIDTH = 760;   // Explore's cards (the widest panel)
     std::function<bool(QQuickWindow*)> screenWindowCheck;
     std::function<void(bool)> screenShowInFront;
+    std::function<void()> screenClose;   // vr's: the screen put away as the menu button does
     std::function<void()> screenDialogOnlyDone;
 
     const QString HIERARCHY = "Entities";   // Build mode's Hierarchy panel (Caity, 10-27: "Entities")
@@ -345,6 +359,9 @@ void Panels::restore() {
             };
             screenDialogOnlyDone = [] { qCDebug(interfaceapp) << "Panels: TEST dialogOnlyDone"; };
         }
+        if (!screenClose) {
+            screenClose = [] { qCDebug(interfaceapp) << "Panels: TEST screen close"; };
+        }
     }
     // Build mode's own panels are made as it first comes on: watched from then
     connect(DependencyManager::get<Editor>().data(), &Editor::activeChanged, this, [this] {
@@ -404,6 +421,12 @@ void Panels::change(const QString& name, Change how) {
         }
         return;
     }
+    if (name == HOME_TAB) {
+        if (how != Change::Close) {
+            showHome();
+        }
+        return;
+    }
     // Build mode's own panels, only while it's on
     if (isBuildModeOnly(name) && !DependencyManager::get<Editor>()->isActive()) {
         return;
@@ -433,8 +456,11 @@ void Panels::change(const QString& name, Change how) {
             setOpen(name, false);
             if (name == RADIO) {
                 emit screenSlotSizeChanged(SLOT_RIGHT);
-            } else if (screenSlotFor(name) == SLOT_MIDDLE && !_middleTabs.isEmpty()) {
-                putOnScreen(_middleTabs.last());
+            } else if (screenSlotFor(name) == SLOT_MIDDLE) {
+                // the page behind it comes to the front; with none left, Home (never an empty middle)
+                if (_middleTabs.isEmpty() || !putMiddleFront()) {
+                    putHomeOnScreen();
+                }
             }
             return;
         }
@@ -566,7 +592,7 @@ void Panels::leaveDialogOnly() {
     }
     host->setProperty("dialogOnly", false);
     const QString front = middleFront();
-    const bool put = front == TABLET_TAB ? putTabletOnScreen() : putOnScreen(front);
+    const bool put = (takeHomeAsk() && putHomeOnScreen()) || putMiddleFront();
     qCDebug(interfaceapp) << "Panels: the screen whole again, in front" << front << put;
 }
 
@@ -574,7 +600,7 @@ QString Panels::middleFront() const {
     // the middle's page in front: its last tab, unless that's the tablet's added unseen (a page the tablet loaded while
     // the screen was up, its tab put first: tabletScreenChanged) and never brought forward; then the panel before it
     if (_middleTabs.isEmpty()) {
-        return MIDDLE_FIRST;
+        return HOME_TAB;   // nothing opened yet: Home, the way to everything (Explore is still made ahead)
     }
     if (_middleTabs.last() != TABLET_TAB || _tabletOnScreen) {
         return _middleTabs.last();
@@ -584,14 +610,16 @@ QString Panels::middleFront() const {
             return _middleTabs[i];
         }
     }
-    return MIDDLE_FIRST;
+    return HOME_TAB;
 }
 
 bool Panels::makeNextScreenPage() {
     if (!_restored) {
         return false;   // none is made before sign-in (Panels::change)
     }
-    const QString middle = _middleTabs.isEmpty() || _middleTabs.last() == TABLET_TAB ? MIDDLE_FIRST : _middleTabs.last();
+    // (Home and the tablet's content are no panel's page: the first panel is made ahead for them)
+    const QString middle = _middleTabs.isEmpty() || _middleTabs.last() == TABLET_TAB || _middleTabs.last() == HOME_TAB
+        ? MIDDLE_FIRST : _middleTabs.last();
     for (const QString& name : { PEOPLE, middle }) {
         auto qmlDock = qobject_cast<QmlDock*>(dock(name));
         if (qmlDock && !qmlDock->panel()) {
@@ -614,6 +642,18 @@ bool Panels::cancelScreenDialog() {
     QKeyEvent press(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
     QCoreApplication::sendEvent(waiting.last(), &press);
     return true;
+}
+
+void Panels::setScreenClose(std::function<void()> close) {
+    screenClose = close;
+}
+
+void Panels::screenCloseWanted() {
+    if (screenClose) {
+        screenClose();
+    } else {
+        qCDebug(interfaceapp) << "Panels: the screen's close box pressed with no way to close set";
+    }
 }
 
 void Panels::setScreenWindowCheck(std::function<bool(QQuickWindow*)> check) {
@@ -646,6 +686,22 @@ void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
         return;
     }
     _screenSlots[slot] = host;
+    // the middle slot's close box, heard by an object of the app's on the slot itself (nothing a script can call)
+    if (slot == SLOT_MIDDLE && !host->findChild<ScreenSlotHook*>(QString(), Qt::FindDirectChildrenOnly)) {
+        auto hook = new ScreenSlotHook(host);
+        connect(host, SIGNAL(closeWanted()), hook, SLOT(closeWanted()));
+    }
+    if (slot == SLOT_MIDDLE) {
+        // Home's list and presses, to the middle slot alone (before a dialog-only screen returns below: Home is there
+        // when the screen is wanted whole). Made with the first middle slot: nothing of Home exists out of the headset
+        if (!_home) {
+            _home = new ScreenHome(this);
+            auto tablets = DependencyManager::get<TabletScriptingInterface>();
+            _home->setTablet(tablets ? tablets->getTablet(SYSTEM_TABLET) : nullptr);
+        }
+        host->setProperty("screenHidden", _screenHidden);   // (a slot taken while the screen is hidden: vr's warm-up)
+        host->setProperty("home", QVariant::fromValue<QObject*>(_home));
+    }
     qCDebug(interfaceapp) << "Panels: screen slot ready:" << slot << host->size();
     if (slot == SLOT_MIDDLE && !_screenHidden) {
         // the app's dialogs show over the middle slot, not the HUD (it can be behind you, or hidden on a ride: vr);
@@ -672,10 +728,8 @@ void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
         if (page && page->property("on").toBool()) {
             putOnScreen(RADIO);
         }
-    } else if (middleFront() == TABLET_TAB) {
-        putTabletOnScreen();
-    } else {
-        putOnScreen(middleFront());
+    } else if (!(takeHomeAsk() && putHomeOnScreen())) {
+        putMiddleFront();
     }
 }
 
@@ -697,6 +751,7 @@ bool Panels::putOnScreen(const QString& name) {
                 }
             }
         }
+        _middleTabs.removeAll(HOME_TAB);   // Home was in front: the slot hides it as the tabs change
         _middleTabs.removeAll(name);
         _middleTabs.append(name);
         showMiddleTabs();
@@ -762,6 +817,10 @@ void Panels::reportScreenShown(bool shown) {
 
 void Panels::releaseScreenSlots() {
     const bool shown = !qApp->isHMDMode();
+    homeAsked = false;
+    if (_home) {
+        _home->setWatched(false);   // the slots go: nothing of Home is in view until a middle slot says so again
+    }
     _screenDialogOnly = false;
     _screenHidden = false;
     if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
@@ -779,7 +838,7 @@ void Panels::releaseScreenSlots() {
     }
     // the middle's tabs behind the front one are in their docks already, unseen
     for (const QString& name : _middleTabs) {
-        if (name != TABLET_TAB && !movedBack.contains(name)) {
+        if (name != TABLET_TAB && name != HOME_TAB && !movedBack.contains(name)) {
             movedBack.append(name);
         }
     }
@@ -812,6 +871,7 @@ void Panels::hideScreenSlots() {
     _screenDialogOnly = false;
     if (QQuickItem* middle = _screenSlots.value(SLOT_MIDDLE)) {
         middle->setProperty("dialogOnly", false);
+        middle->setProperty("screenHidden", true);   // Home's list isn't kept up to date out of view
     }
     if (!_screenState.isEmpty()) {
         _screenState.clear();
@@ -833,6 +893,7 @@ void Panels::showKeptSlots() {
         offscreenUi->setDialogHost(middle->findChild<QQuickItem*>("dialogs"));
     }
     middle->setProperty("dialogOnly", _screenDialogOnly);
+    middle->setProperty("screenHidden", false);
 }
 
 void Panels::testHideScreenSlots() {
@@ -977,8 +1038,8 @@ void Panels::tabletWindowShownChanged() {
         takeTabletOffScreen();
         _middleTabs.removeAll(TABLET_TAB);
         showMiddleTabs();
-        if (wasFront && !_middleTabs.isEmpty()) {
-            putOnScreen(_middleTabs.last());
+        if (wasFront && (_middleTabs.isEmpty() || !putMiddleFront())) {
+            putHomeOnScreen();   // nothing behind the tablet's page: Home, never an empty middle
         }
     }
 }
@@ -1006,6 +1067,51 @@ void Panels::tabletScreenChanged(const QVariant& type, const QVariant& url) {
     showMiddleTabs();
 }
 
+void Panels::showHome() {
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, "showHome", Qt::QueuedConnection);
+        return;
+    }
+    // only on the VR screen, and never before sign-in (as a panel: Panels::change)
+    if (!_restored) {
+        return;
+    }
+    if (!_screenSlots.contains(SLOT_MIDDLE)) {
+        homeAsked = qApp->isHMDMode();   // kept for the middle slot's arrival (screenSlotReady)
+        return;
+    }
+    if (putHomeOnScreen() && _screenHidden && screenShowInFront) {
+        screenShowInFront(false);   // in the headset, Home asked for is wanted in view
+    }
+}
+
+bool Panels::putHomeOnScreen() {
+    QQuickItem* host = _screenSlots.value(SLOT_MIDDLE);
+    if (!host || !_home || _screenDialogOnly) {
+        return false;   // (up only for a world's dialog: no page shows beside it)
+    }
+    // the page in front goes behind, as when a panel comes in front of it (putOnScreen); its tab stays
+    if (!_middleTabs.isEmpty() && _middleTabs.last() != HOME_TAB) {
+        if (_middleTabs.last() == TABLET_TAB) {
+            tabletBehind();
+        } else if (auto front = qobject_cast<QmlDock*>(dock(_middleTabs.last()))) {
+            if (front->isAway()) {
+                goBehind(front);
+            }
+        }
+    }
+    _middleTabs.removeAll(HOME_TAB);
+    _middleTabs.append(HOME_TAB);
+    showMiddleTabs();   // the slot shows its Home as the last tab is this one (made the first time: ScreenSlot.qml)
+    qCDebug(interfaceapp) << "Panels: Home in front on the screen";
+    return true;
+}
+
+bool Panels::putMiddleFront() {
+    const QString front = middleFront();
+    return front == HOME_TAB ? putHomeOnScreen() : front == TABLET_TAB ? putTabletOnScreen() : putOnScreen(front);
+}
+
 bool Panels::putTabletOnScreen() {
     QQuickItem* host = _screenSlots.value(SLOT_MIDDLE);
     QQuickItem* content = host ? host->findChild<QQuickItem*>("content") : nullptr;
@@ -1019,6 +1125,7 @@ bool Panels::putTabletOnScreen() {
             }
         }
     }
+    _middleTabs.removeAll(HOME_TAB);
     _middleTabs.removeAll(TABLET_TAB);
     _middleTabs.append(TABLET_TAB);
     showMiddleTabs();

@@ -56,6 +56,11 @@ public:
 
     /// the menu button: up in front of you, or hidden
     void toggle();
+    /// The menu button's press and release (Actions.ContextMenu, ApplicationStartup.cpp), in the headset: let go within
+    /// MENU_HOLD_MS it toggles the screen as before; held that long, a short buzz and the screen comes up on its Home
+    /// (Panels::showHome), shown first if it was hidden; a dialog over the middle is answered Cancel first, as a press
+    /// does. Nothing runs per frame: one single-shot timer per press. Main thread.
+    void menuButton(bool down);
     void show();
     /// Up and in front of you wherever it was (a dialog that needs you). dialogOnly (a world's dialog): if it was hidden,
     /// only the middle slot comes up, never the side panels, until the visitor opens the screen. Main thread.
@@ -155,6 +160,7 @@ private:
     void dragTick();
     void endDrag();
     void tellState();
+    void menuHeld();
 
     bool _connected { false };
     bool _shown { false };
@@ -162,6 +168,10 @@ private:
     bool _changing { false };   // our own deletes, as against someone else's
     bool _wasHeadset { false };
     uint64_t _lastToggle { 0 };
+    // the menu button held: its press seen (a release without one does nothing), and the hold already acted on
+    QTimer _menuHoldTimer;
+    bool _menuDown { false };
+    bool _menuHeld { false };
     std::array<QUuid, PIECE_COUNT> _pieces;
     std::array<QMetaObject::Connection, 7> _entityConnections;
 

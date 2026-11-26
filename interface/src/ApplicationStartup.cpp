@@ -1212,6 +1212,15 @@ void Application::setupInput() {
             return; // nothing else to do
         }
 
+        // the VR screen's menu button takes both edges: a press toggles it as it's let go, a hold brings up its Home
+        // (VrScreen::menuButton). The arrival screen still takes no press.
+        if (action == controller::toInt(controller::Action::CONTEXT_MENU) && VrScreen::isOn()) {
+            if (!state || !isInterstitialMode()) {
+                DependencyManager::get<VrScreen>()->menuButton(state != 0.0f);
+            }
+            return;
+        }
+
         if (state) {
             if (action == controller::toInt(controller::Action::TOGGLE_MUTE)) {
                 auto audioClient = DependencyManager::get<AudioClient>();

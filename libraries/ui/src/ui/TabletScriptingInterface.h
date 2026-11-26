@@ -25,6 +25,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/quaternion.hpp>
 #include "SoundCache.h"
+#include "TabletButtonOrigin.h"
 #include <DependencyManager.h>
 
 class ToolbarProxy;
@@ -171,7 +172,7 @@ public:
 
 protected:
     friend class TabletProxy;
-    TabletButtonProxy* addButton(const QVariant& properties);
+    TabletButtonProxy* addButton(const QVariant& properties, const TabletButtonOrigin& origin);
     void removeButton(TabletButtonProxy* button);
     int computeNewButtonIndex(const QVariantMap& newButtonProperties);
     using List = std::list<QSharedPointer<TabletButtonProxy>>;
@@ -620,10 +621,16 @@ class TabletButtonProxy : public QObject {
     Q_PROPERTY(QUuid uuid READ getUuid)
     Q_PROPERTY(QVariantMap properties READ getProperties NOTIFY propertiesChanged)
 public:
-    TabletButtonProxy(const QVariantMap& properties);
+    TabletButtonProxy(const QVariantMap& properties, const TabletButtonOrigin& origin);
     ~TabletButtonProxy();
 
     QUuid getUuid() const { return _uuid; }
+
+    // Who added the button (TabletButtonOrigin), set at its making and never changed. C++ only (not Q_PROPERTY, not
+    // Q_INVOKABLE): read by the VR screen's Home.
+    const QString& origin() const { return _origin.origin; }
+    const QString& groupKey() const { return _origin.groupKey; }
+    const QString& heading() const { return _origin.heading; }
 
     /**jsdoc
      * Gets the current values of the button's properties. Only properties that have been set during button creation or 
@@ -694,6 +701,7 @@ signals:
 protected:
     QUuid _uuid;
     int _stableOrder;
+    const TabletButtonOrigin _origin;   // set once, in the constructor
 
     // FIXME: There are additional properties.
     QVariantMap _properties;
