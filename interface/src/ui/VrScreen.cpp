@@ -288,7 +288,8 @@ void VrScreen::menuButton(bool down) {
     }
     _menuDown = false;
     _menuHoldTimer.stop();
-    if (!_menuHeld) {
+    // the arrival screen takes no press: one begun just before it shows does nothing when it's let go there
+    if (!_menuHeld && !qApp->isInterstitialMode()) {
         toggle();
     }
 }
@@ -298,6 +299,9 @@ void VrScreen::menuHeld() {
         return;   // let go, or the headset came off while it was held
     }
     _menuHeld = true;   // its release does nothing more
+    if (qApp->isInterstitialMode()) {
+        return;   // a hold begun just before the arrival screen showed: no Home over it
+    }
     // the dialog first, as a press does (Cancel; the screen stays)
     auto panels = DependencyManager::get<Panels>();
     if (_shown && panels->cancelScreenDialog()) {
@@ -1029,6 +1033,10 @@ void VrScreen::displayChanged() {
     if (_wasHeadset && !headset) {
         hide();
         stopKeeping();
+        // a menu button held as the headset came off is forgotten: its release, back in the headset, does nothing
+        _menuDown = false;
+        _menuHeld = false;
+        _menuHoldTimer.stop();
     }
     _wasHeadset = headset;
     if (!_keeping && isOn()) {
