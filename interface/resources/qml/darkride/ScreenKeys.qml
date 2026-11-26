@@ -29,9 +29,11 @@ Rectangle {
 
     // Where the typing goes, set by the app at each raise and after each press while it's up (VrScreen::tellKeys):
     // whether a text box has it at all; Darkride's own panel's name when it's ours; a script's page in one of our panels
-    // (with the script's file name as Darkride writes it, or ""); otherwise a page in this world. And the box's kind:
-    // a password, a number box, a box of several lines
+    // (with the script's file name as Darkride writes it, or ""); a world's dialog over the middle panel (its name never
+    // said: the world chooses it); otherwise a page in this world. And the box's kind: a password, a number box, a box of
+    // several lines
     property bool hasBox: true
+    property bool worldDialog: false
     property string panelName: ""
     property bool scriptPage: false
     property string scriptName: ""
@@ -67,6 +69,7 @@ Rectangle {
     // the line at the strip's left end: where the typing goes, in Darkride's words only (never a page's own title;
     // a script's file name in curly quotes, as Home's "From" headings write it; mary 11-26)
     readonly property string whereLine: password ? "Typing a password" : !hasBox ? "Choose a box to type in" :
+        worldDialog ? "Typing your answer to this world" :
         scriptPage ? (scriptName !== "" ? "Typing in a page from \u201c" + scriptName + "\u201d" : "Typing in a script's page") :
         panelName !== "" ? "Typing in " + panelName : "Typing in a page in this world"
 
@@ -94,12 +97,20 @@ Rectangle {
         return upper && !symbols ? text.toUpperCase() : text;
     }
 
-    // a suggestion taken: what was typed of the word goes, the whole word and a space come
+    // the box may have changed, or its caret moved, since the word began (the app calls it whenever it tells the page
+    // where the typing goes: a raise, a press on a panel, a panel's focus moving)
+    function clearWord() {
+        word = "";
+    }
+
+    // a suggestion taken: the rest of the word and a space are typed. Every suggestion begins with what was typed, as
+    // typed (Words.suggest), so nothing is deleted: if the box changed unseen, the visitor gets a few letters too many,
+    // never their own text gone
     function take(suggestion) {
-        for (var i = 0; i < word.length; i++) {
-            key(Qt.Key_Backspace);
+        if (suggestion.indexOf(word) !== 0) {
+            return;
         }
-        type(suggestion + " ");
+        type(suggestion.substring(word.length) + " ");
         word = "";
         if (shifted && !capsLock) {
             shifted = false;

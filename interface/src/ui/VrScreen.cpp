@@ -644,6 +644,19 @@ QSharedPointer<OffscreenQmlSurface> VrScreen::makeSurface(const QString& url, bo
             _keysLoadTimer.stop();
             tellKeysLater();
         });
+    } else if (Panels::isScreenSlotUrl(url)) {
+        // a slot's page giving the typing to another box with no press (a world's dialog that opens with its field
+        // focused, a password box among them): the slot's keyboardRaised stays true, so nothing else would say so. While
+        // the keyboard is up it's told again (queued and coalesced; a focus change is rare)
+        QObject::connect(surface.data(), &hifi::qml::OffscreenSurface::rootItemCreated, this, [this, surface = surface.data()] {
+            if (QQuickWindow* window = surface->getWindow()) {
+                connect(window, &QQuickWindow::focusObjectChanged, this, [this] {
+                    if (_shown && !_pieces[Keys].isNull()) {
+                        tellKeysLater();
+                    }
+                });
+            }
+        });
     }
     {
         AppMadeEntityScope appMade;
@@ -1707,6 +1720,7 @@ void VrScreen::tellKeys() {
     bool numbers = (hints & (Qt::ImhDigitsOnly | Qt::ImhFormattedNumbersOnly | Qt::ImhDialableCharactersOnly)) != 0;
     const bool multiLine = (hints & Qt::ImhMultiLine) != 0;
     QString panelName;
+    bool worldDialog = false;
     bool scriptPage = false;
     QString scriptName;
     if (slot) {
@@ -1715,15 +1729,22 @@ void VrScreen::tellKeys() {
         // Darkride's own name for the page in front of that slot (never a page's own title): the slot's pageName
         // (editor-ui), else the middle's tab in front; "this panel" if neither says. The tablet's tab holds a script's
         // page: its script's file name as Darkride writes it (the slot's pageScript), or none
-        const QVariant pageName = slot->property("pageName");
-        const QVariant pageScript = slot->property("pageScript");
+        // A world's dialog over the middle (the slot's pageWorld, editor-ui: the newest one's world, '' with none) takes
+        // the typing whatever page is under it: said in our own words, never the world's name (a world names itself, and
+        // this line is the app's)
+        const QString pageWorld = slot->property("pageWorld").toString();
+        const QString pageName = slot->property("pageName").toString();
+        const QString pageScript = slot->property("pageScript").toString();
         const QStringList tabs = slot->property("tabs").toStringList();
         const bool middle = slot->property("slot").toString() == "middle";
-        if (pageScript.isValid() && !pageScript.toString().isEmpty()) {
+        worldDialog = !pageWorld.isEmpty();
+        if (worldDialog) {
+            // no panel's name, no script's: ScreenKeys.qml's "Typing your answer to this world" (mary, 11-26)
+        } else if (!pageScript.isEmpty()) {
             scriptPage = true;
-            scriptName = pageScript.toString();
-        } else if (pageName.isValid()) {
-            panelName = pageName.toString();
+            scriptName = pageScript;
+        } else if (!pageName.isEmpty()) {
+            panelName = pageName;
         } else if (slot->property("homeInFront").toBool()) {
             panelName = "Home";
         } else if (middle && !tabs.isEmpty()) {
@@ -1733,7 +1754,7 @@ void VrScreen::tellKeys() {
             scriptPage = true;
             panelName.clear();
         }
-        if (!scriptPage && panelName.isEmpty()) {
+        if (!worldDialog && !scriptPage && panelName.isEmpty()) {
             panelName = "this panel";
         }
     } else {
@@ -1742,8 +1763,13 @@ void VrScreen::tellKeys() {
     if (_keysResetPending) {
         _keysResetPending = false;
         QMetaObject::invokeMethod(keys, "reset");
+    } else {
+        // told at a raise, a press on a panel or a panel's focus moving: the box, or the caret in it, may have changed,
+        // so the word its suggestions finish starts again (editor-ui's E18 read)
+        QMetaObject::invokeMethod(keys, "clearWord");
     }
     keys->setProperty("hasBox", hasBox);
+    keys->setProperty("worldDialog", worldDialog);
     keys->setProperty("panelName", panelName);
     keys->setProperty("scriptPage", scriptPage);
     keys->setProperty("scriptName", scriptName);
