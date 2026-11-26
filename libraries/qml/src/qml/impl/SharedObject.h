@@ -22,6 +22,12 @@
 #include <memory>
 class SharedSurfaceSource;   // libraries/shared, shared/SharedSurfaceSource.h
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// Windows' panels when the 3D view is drawn with Vulkan (master plan entry 63; ../PanelPictures.h)
+#include <atomic>
+#include <memory>
+class SharedSurfaceSource;   // libraries/shared, shared/SharedSurfaceSource.h
+#endif
 
 class QWindow;
 class QTimer;
@@ -94,6 +100,11 @@ public:
     // virtual. Asked when a panel's surface is made or changed, never per frame.
     std::shared_ptr<SharedSurfaceSource> sharedSurfaceSource() const;
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // The same on Windows, for a run whose panels are drawn with Direct3D 11 (panelsOnDirect3D()): the handler's own
+    // pool, the one whose pictures the 3D view imports; null in every other run. Not virtual.
+    std::shared_ptr<SharedSurfaceSource> sharedSurfaceSource() const;
+#endif
 
 private:
     bool event(QEvent* e) override;
@@ -163,6 +174,13 @@ private:
     // always and this is never read. Written once on the main thread before the render thread starts, and set back
     // to null there when the handler is handed to its thread for deletion.
     std::atomic<MetalRenderHandler*> _metalRenderObject { nullptr };
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // THE LAST MEMBER on Windows, so that no other member's place moves. The render thread's handler when this run's
+    // panels are drawn with Direct3D 11 (panelsOnDirect3D()); null in every other run, where _renderObject above is
+    // the handler as always and this is never read. Written once on the main thread before the render thread starts,
+    // and set back to null there before the handler is deleted.
+    std::atomic<D3D11RenderHandler*> _d3d11RenderObject { nullptr };
 #endif
 };
 

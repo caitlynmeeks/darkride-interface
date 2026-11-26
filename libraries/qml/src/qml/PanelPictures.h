@@ -50,6 +50,31 @@ inline bool panelsOnMetal() {
 }
 
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+
+// WINDOWS' TWIN (master plan entry 63): the run's ONE value when the 3D view is drawn with Vulkan on Windows with
+// Qt 6: Qt Quick draws a panel with Direct3D 11 into shared textures (impl/D3D11Surfaces.h) and the view imports
+// them. The same rules as the Mac's value above: set at most once, by main(), together with
+// QQuickWindow::setGraphicsApi(Direct3D11) and the panels' graphics card (impl::setPanelsAdapter), before the
+// application object exists; never set back; tested by one load and one branch. Declared on Windows + Qt 6 ONLY:
+// every place that tests it is under the same guard, and no other build sees a line of this.
+// THE VALUE IS THE PROGRAM'S OWN. On Windows our libraries are static, so a plug-in library that links this one (the
+// headset plug-ins do) carries a copy of this value that nobody sets: it reads false there. That copy is never
+// asked: the plug-ins make no panel surface, and what they call on the app's (its window, unfocusWindows, a warning
+// box) passes none of the places that test the value. That is the whole reason: their input side loads and runs in
+// a Vulkan run too. A plug-in that came to call a tested place (a panel's size, pause, picture) would need the value
+// handed to it; it must not grow its own. A unit row lists the plug-ins' calls on the app's surfaces by source.
+extern bool panelsOnDirect3DValue;
+
+inline bool panelsOnDirect3D() {
+    return panelsOnDirect3DValue;
+}
+
+// Main thread, from main() only, BEFORE the application object is made; called later it writes one warning and
+// changes nothing.
+void setPanelsOnDirect3D();
+
+#endif
 
 }}  // namespace hifi::qml
 
