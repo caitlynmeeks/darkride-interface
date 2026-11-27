@@ -20,6 +20,7 @@ private slots:
     void cleanupTestCase();
     void init();
     void addPointerMarksAWorldsPointer();
+    void pageMoveButtonsByPointer();
     void worldPointerReachesItsOwnEntity();
     void worldPointerReachesNothingElse_data();
     void worldPointerReachesNothingElse();
