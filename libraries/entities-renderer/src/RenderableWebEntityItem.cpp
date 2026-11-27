@@ -1113,7 +1113,7 @@ void WebEntityRenderer::hoverEnterEntity(const PointerEvent& event) {
 
     withReadLock([&] {
         if (_webSurface) {
-            PointerEvent webEvent = event;
+            PointerEvent webEvent = pointerEventForPage(event);  // as handlePointerEvent: PointerEventForPage.h
             webEvent.setPos2D(event.getPos2D() * (METERS_TO_INCHES * _dpi));
             _webSurface->hoverBeginEvent(webEvent, touchDevice());
         }
@@ -1140,7 +1140,7 @@ void WebEntityRenderer::hoverLeaveEntity(const PointerEvent& event) {
 
     withReadLock([&] {
         if (_webSurface) {
-            PointerEvent webEvent = event;
+            PointerEvent webEvent = pointerEventForPage(event);  // as handlePointerEvent: PointerEventForPage.h
             webEvent.setPos2D(event.getPos2D() * (METERS_TO_INCHES * _dpi));
             _webSurface->hoverEndEvent(webEvent, touchDevice());
         }
