@@ -9,6 +9,7 @@
 //
 
 #include "QuitCheck.h"
+#include "QuitCheckMenus.h"
 
 #include <memory>
 
@@ -165,6 +166,30 @@ void install() {
     if (auto window = qApp->getWindow()) {
         window->setCloseCheck([] { return mayQuit(); });
     }
+#if defined(Q_OS_MACOS)
+    // A quit while a menu is still open or tracking (a script's quit, an outside quit, the app's own close after a lost
+    // picture, a menu opened by an accessibility tool): Qt 6's exit() runs aboutToQuit, then tells its event loops to
+    // end, but the main thread is inside AppKit's menu loop and exec() can't return under it, so the quit never
+    // finished (placed by a sample, 11-26). The menus' tracking ends first, here, before the loops are told.
+    // This slot is connected after the app's own (ApplicationStartup.cpp), so it runs after cleanupBeforeQuit. Ending
+    // the tracking triggers no menu item, so no menu action runs after the cleanup; the menus close once this returns,
+    // and their close reaches the app only as aboutToHide, whose slots only set a flag (libraries/ui Menu.cpp, the
+    // Terrain and Vehicle editors' add menus, Make's More menu); none listens to a menu's hovering.
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] {
+        // once: Qt 6's exit() sends aboutToQuit again when it is called inside a shutdown (seen 11-22)
+        static bool walked = false;
+        if (walked) {
+            return;
+        }
+        walked = true;
+        QElapsedTimer walk;
+        walk.start();
+        const int told = mac::endMenuTracking();
+        // the walk's own time, so a slow quit is never put down to it by guess (performance, 11-26)
+        qCDebug(interfaceapp).nospace() << "Quit: menus told to end their tracking: " << told << " in "
+                                        << walk.nsecsElapsed() / 1.0e6 << " ms";
+    });
+#endif
 #if !defined(Q_OS_MACOS) && !defined(QT_NO_SESSIONMANAGER)
     // the session ends (Windows, Linux): the quit that follows doesn't ask; if it doesn't come, it's forgotten. Not on
     // macOS, where Qt asks for it at every quit from outside the app, the Dock's too (the kit's 17:10 run): there the
