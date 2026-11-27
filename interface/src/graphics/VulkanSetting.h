@@ -80,9 +80,14 @@ struct BackendStartNotice {
         StartedAgainAfterFailure,  // Vulkan could not go on during its start, and the app started again on its
                                    // usual graphics. Added after the first five: no earlier value moves. Nothing
                                    // returns it yet.
-        SettingsNotSaved           // the settings could not be saved before Vulkan was tried, so it was not tried:
-                                   // the app is on its usual graphics and the box is as the person left it. LAST on
-                                   // purpose: no earlier value moves.
+        SettingsNotSaved,          // the settings could not be saved before Vulkan was tried, so it was not tried:
+                                   // the app is on its usual graphics and the box is as the person left it. Added
+                                   // after the first six: no earlier value moves.
+        // THE NEXT START AFTER A SILENT END (Windows: the last run with Vulkan was ended with no dialog because
+        // graphics stopped responding; graphics/VulkanSilentEnd.h). Added last: no earlier value moves.
+        SilentEndLastTime,         // once: the box is still on, and this start tries Vulkan again
+        SilentEndAgain,            // the run after it ended the same way: this start has unticked the box
+        SilentEndLastTimeNowOff    // once, and the box is off already (that run's own untick reached the disk)
     };
     Kind kind { Kind::None };
     QStringList details;

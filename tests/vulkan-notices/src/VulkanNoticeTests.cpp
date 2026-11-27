@@ -79,6 +79,28 @@ void VulkanNoticeTests::testLateStartDialogs() {
     QVERIFY(!notSaved.body.contains("setting is off"));
     QVERIFY(!notSaved.body.contains("setting is now off"));
 
+    // the next start after a silent end (mary's VULKAN-WORDS draft 41): one first sentence in all three, then what
+    // the setting is now. "Still on" promises the untick the build has; "again" and "last time, now off" say it is off
+    const QString couldNotSay("Darkride had to close, and it couldn't say so at the time. ");
+    vulkannotice::Dialog once;
+    QVERIFY(vulkannotice::startDialogFor(graphics::BackendStartNotice::Kind::SilentEndLastTime, once));
+    QCOMPARE(once.title, QString("Graphics stopped responding last time"));
+    QCOMPARE(once.body, couldNotSay + QString("The Vulkan setting is still on. If this happens again next time, "
+                                              "Darkride turns it off."));
+    QCOMPARE(once.button, QString("Continue"));
+    QVERIFY(!once.body.contains("setting is off"));
+    vulkannotice::Dialog twice;
+    QVERIFY(vulkannotice::startDialogFor(graphics::BackendStartNotice::Kind::SilentEndAgain, twice));
+    QCOMPARE(twice.title, QString("Graphics stopped responding again"));
+    QCOMPARE(twice.body, couldNotSay + QString("It's using its usual graphics (OpenGL) now, and the Vulkan setting is "
+                                               "off."));
+    QCOMPARE(twice.button, QString("Continue"));
+    vulkannotice::Dialog offAlready;
+    QVERIFY(vulkannotice::startDialogFor(graphics::BackendStartNotice::Kind::SilentEndLastTimeNowOff, offAlready));
+    QCOMPARE(offAlready.title, once.title);
+    QCOMPARE(offAlready.body, twice.body);
+    QCOMPARE(offAlready.button, QString("Continue"));
+
     const vulkannotice::Dialog cannot = vulkannotice::startCannotGoOnDialog();
     QCOMPARE(cannot.title, QString("Vulkan couldn't start"));
     QCOMPARE(cannot.body, vulkannotice::gpuLostDialog().body);

@@ -62,6 +62,16 @@ private slots:
     void testTheNumberEndsWhatHasNotBegunToEnd();          // security's MUST on the app half's draft 2
     void testNoEndByTheNumberOnceTheQuitHasBegun();        // performance's MUST on the app half's draft 1
     void testTheLossReportsCallers();
+    // the marker of a silent end (graphics/VulkanSilentEnd.h): security's M1-M7 on S10 part 1
+    void testTheMarkersLine();                             // M1, M2: the exact line, each field's range
+    void testWhatIsNotAMarkerIsRemovedAndNotCounted();     // M2: too big, other bytes, another version, a link
+    void testASilentEndOnceThenAgain();                    // M7: once = said, Vulkan stays; twice = untick + again
+    void testAnOrdinaryCloseBetweenStartsTheCountAgain();  // M5, M7
+    void testBothMarksGiveTheStartsOwnDialogOnly();        // M5, M7
+    void testASilentEndWithTheCheckboxOffAlready();
+    void testNoMarkerIsTakenWhereNoKeyIsRead();
+    void testTheEndLeavesTheMarkerAndTheNextStartTakesIt(); // M4, and the row that fails without the fix
+    void testTheEndsCallers();                             // M4: the source's order
 };
 
 #endif // hifi_VulkanStartDecisionTests_h

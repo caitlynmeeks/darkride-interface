@@ -61,12 +61,31 @@ Decision graphics::startdecision::decideStart(const Inputs& inputs) {
         if (inputs.markWriterStillRuns(mark)) {
             return decision;   // another launch of this app is in its own start: quiet OpenGL, nothing touched
         }
+        // both found: the start's own dialog only. The marker is taken, so it is gone, and not counted.
+        inputs.takeSilentEnd();
         decision.store = Store::UntickAndClearMark;
         decision.notice = BackendStartNotice::Kind::HungLastTime;
         decision.mark = mark;
         return decision;
     }
-    if (!inputs.tickedForThisVersion()) {
+    // THE MARKER OF A SILENT END, read and removed in this one call, then the checkbox.
+    const silentend::Found silentEnd = inputs.takeSilentEnd();
+    const bool ticked = inputs.tickedForThisVersion();
+    if (silentEnd.found) {
+        decision.silentEnd = silentEnd;
+        if (!ticked) {
+            decision.notice = BackendStartNotice::Kind::SilentEndLastTimeNowOff;
+            return decision;
+        }
+        if (silentEnd.count >= 2) {
+            decision.store = Store::UntickAndClearMark;
+            decision.notice = BackendStartNotice::Kind::SilentEndAgain;
+            return decision;
+        }
+        decision.notice = BackendStartNotice::Kind::SilentEndLastTime;
+        decision.silentEndCountForThisRun = 2;
+    }
+    if (!ticked) {
         return decision;
     }
     decision.path = Path::TryVulkan;

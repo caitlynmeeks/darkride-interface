@@ -47,8 +47,10 @@
 #include <QtWidgets/QWidget>
 
 #include <AudioClient.h>
+#include <BuildInfo.h>
 #include <DependencyManager.h>
 #include <gl/GLWidget.h>
+#include <SettingManager.h>
 #include <VehicleSimulation.h>
 
 #include "Application.h"
@@ -59,6 +61,7 @@
 #include "Menu.h"                   // Menu::cutForLoss (editor-ui's): every menu item off but Quit, at the loss
 #endif
 #include "VulkanSetting.h"
+#include "VulkanSilentEnd.h"
 #include "VulkanStartDecision.h"
 #include "VulkanStartMark.h"
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -416,7 +419,22 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
 // thread; and a thread already asleep when the quit begins returns without a word. A healthy quit keeps its exit
 // code and its last saves. A quit that itself hangs is the quit's own matter (its fail-safe exit), not this number's.
 //
-// That end saves nothing (the untick is the main thread's). Its line is written with fprintf alone: the log
+// That end saves no setting (the untick is the main thread's). WHAT IT LEAVES is the marker of a silent end
+// (graphics/VulkanSilentEnd.h): one small file beside the settings file, by the system's open, write and close, for
+// a start asked by the checkbox (made ready at the view's start; an option's start has none). The next start reads
+// and removes it and says what happened; the run right after one that ends the same way switches Vulkan off
+// (VulkanStartDecision.h, the table). The marker is left BEFORE the line and the exit, and a SECOND thread, made
+// with the first, ends the process LOSS_MARKER_MAY_TAKE_MS later whatever the first is doing: a disk that does not
+// answer (it may be what holds the main thread) costs the marker, never the end. So the end by the number comes
+// between LOSS_END_MUST_BE_UNDER_WAY_MS and that much more after the loss: a kit that bounds it bounds the sum.
+//
+// AND THE QUESTION IS ASKED AGAIN AFTER THE MARKER (physics' MUST on the marker's draft 1): leaving it can take as
+// long as the disk takes, and in that time the main thread may have come free and begun the end by itself (the
+// let-go, the untick's save, the closing dialog, or a quit). An app whose end is under way is never ended by the
+// number: the first thread then takes its own marker back (the end was not silent; the system's plain remove, the
+// main thread is alive) and returns with no line and no exit.
+//
+// Its line is written with fprintf alone: the log
 // handler's lock may be the very thing the main thread is stuck under, so neither qCritical nor the log's writer is
 // asked. On Windows a windowed process has no stderr unless one was redirected (a kit's, a terminal's): the line is
 // seen only there, and THE EXIT CODE is what a kit reads.
@@ -424,6 +442,8 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
 // WINDOWS + QT 6 ONLY in 1.1.5, the thread and the once-rule alike: viewLost is the Mac's path too, and the Mac's
 // forced-loss legs were proven on the ending it has. Outside this guard viewLost is what it was.
 const int LOSS_END_MUST_BE_UNDER_WAY_MS = 5000;
+// How long leaving the marker may hold the end back: after it the second thread ends the process without one.
+const int LOSS_MARKER_MAY_TAKE_MS = 250;
 
 // ANY THREAD, possibly under the display path's lock: makes one thread, or nothing.
 void startTheWaitForTheEnd() {
@@ -436,9 +456,26 @@ void startTheWaitForTheEnd() {
             if (!lossReports.mustEndAfterTheWait()) {
                 return;
             }
+            const bool markerLeft = graphics::silentend::leave();   // for the next start; false: none was made
+            if (!lossReports.mustEndAfterTheWait()) {
+                // the end began by itself while the marker was being left: not a silent end, and not ours to force
+                if (markerLeft) {
+                    graphics::silentend::takeBack();
+                }
+                return;
+            }
             fprintf(stderr, "%s (the closing had not begun %d ms after the loss; exit code %d)\n",
                     CLOSE_AT_ONCE_LINE_PREFIX, LOSS_END_MUST_BE_UNDER_WAY_MS, graphics::EXIT_CODE_AFTER_LOSS);
             fflush(stderr);
+            std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);
+        }).detach();
+        // THE SECOND THREAD: the same question a little later, and the end with no file call before it. It is
+        // reached only when the first thread did not come back from leaving the marker or from its line.
+        std::thread([] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(LOSS_END_MUST_BE_UNDER_WAY_MS + LOSS_MARKER_MAY_TAKE_MS));
+            if (!lossReports.mustEndAfterTheWait()) {
+                return;
+            }
             std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);
         }).detach();
     } catch (const std::system_error&) {
@@ -601,6 +638,46 @@ bool tickedForThisVersion() {
 
 bool writeMarkStep(graphics::StartStage stage) {
     return graphics::writeStartMark(stage);
+}
+
+// THE MARKER OF A SILENT END (graphics/VulkanSilentEnd.h). Windows with Qt 6 only, as the end that leaves it: on
+// every other system no file is looked for, read or removed, and nothing is made ready.
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// What a silent end of THIS run would write: 1, or 2 in the run right after one (the decision's answer). Main thread.
+int silentEndCountForThisRun = 1;
+
+// Beside the settings file, whichever folder this launch keeps its settings in (a walled test client: its own).
+QString silentEndPath() {
+    auto manager = DependencyManager::get<Setting::Manager>();
+    return manager ? graphics::silentend::pathBeside(manager->fileName()) : QString();
+}
+#endif
+
+// The decision's fourth reader: read AND removed in the one call.
+graphics::silentend::Found takeSilentEndStep() {
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    bool notAMarker = false;
+    const graphics::silentend::Found found = graphics::silentend::take(silentEndPath(), BuildInfo::VERSION.toLatin1(),
+                                                                       QDateTime::currentSecsSinceEpoch(), &notAMarker);
+    if (notAMarker) {
+        qWarning().noquote() << "Graphics choice: a file in the place of the silent-end marker was not one this version "
+                                "counts; it is removed where it can be and nothing follows from it";
+    }
+    return found;
+#else
+    return graphics::silentend::Found();
+#endif
+}
+
+// The found marker as the notice's details: this build's version (the marker counts only when it is the same) and
+// the checked time. Two lines of our own words and numbers.
+QStringList silentEndDetails(const graphics::silentend::Found& silentEnd) {
+    QStringList details;
+    details << QStringLiteral("Version: ") + BuildInfo::VERSION;
+    details << QStringLiteral("Time: ")
+        + QDateTime::fromSecsSinceEpoch(silentEnd.time, QTimeZone::UTC).toString(QStringLiteral("yyyy-MM-dd HH:mm"))
+        + QStringLiteral(" UTC");
+    return details;
 }
 
 // What the probe found, kept for chooseBackend's lines; and whether it ran at all.
@@ -887,6 +964,13 @@ bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {
         return false;   // nothing left behind; the caller empties the record and calls backendCouldNotStart
     }
     viewStarted = true;
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // the marker of a silent end is MADE READY here, once, for a start asked by the checkbox: its path and its
+    // line's fixed part, kept unchanged from now on. No file is touched. Not ready = such an end leaves no word.
+    if (ticked && !graphics::silentend::makeReady(silentEndPath(), BuildInfo::VERSION.toLatin1(), silentEndCountForThisRun)) {
+        qWarning().noquote() << "Graphics backend: Vulkan start: the silent-end marker could not be made ready";
+    }
+#endif
     // the mark says "frame" from here until the watch clears it. A write that fails here is said and the start
     // goes on: the view is up, and the mark of the stage before is what the disk still holds.
     if (ticked && !graphics::writeStartMark(graphics::StartStage::Frame)) {
@@ -1301,10 +1385,22 @@ void graphics::chooseBackend(const QString& asked, void (*beforeProbe)()) {
     inputs.tickedForThisVersion = &tickedForThisVersion;
     inputs.readMark = &graphics::readStartMark;
     inputs.markWriterStillRuns = &graphics::markWriterStillRuns;
+    inputs.takeSilentEnd = &takeSilentEndStep;
     const sd::Decision decision = sd::decideStart(inputs);
     if (decision.optionNotKnown) {
         choiceLine() = QStringLiteral("Graphics backend: OpenGL (the backend asked for is not one this client knows: opengl or vulkan)");
         qInfo().noquote() << choiceLine();
+        return;
+    }
+    if (decision.store == sd::Store::UntickAndClearMark
+        && decision.notice == graphics::BackendStartNotice::Kind::SilentEndAgain) {
+        // two runs in a row were ended with no dialog because graphics stopped responding: the same one saved
+        // write (there is no mark: clearing it changes nothing), then the notice; this launch and the next draw
+        // with OpenGL.
+        untickAndClearMarkSaved();
+        graphics::setBackendStartNotice(decision.notice, silentEndDetails(decision.silentEnd));
+        qWarning().noquote() << "Graphics choice: the last two runs with Vulkan were ended after graphics stopped "
+                                "responding; the Vulkan setting is now off and this start uses OpenGL";
         return;
     }
     if (decision.store == sd::Store::UntickAndClearMark) {
@@ -1316,10 +1412,24 @@ void graphics::chooseBackend(const QString& asked, void (*beforeProbe)()) {
                                        << "); the Vulkan setting is now off and this start uses OpenGL";
         return;
     }
+    if (decision.silentEnd.found) {
+        // the last run with Vulkan was ended with no dialog: said once, here. Nothing is stored. (A start that
+        // then fails on its own account replaces this notice with its own: the newer thing is what is said.)
+        const bool stillOn = decision.notice == graphics::BackendStartNotice::Kind::SilentEndLastTime;
+        graphics::setBackendStartNotice(decision.notice, silentEndDetails(decision.silentEnd));
+        qWarning().noquote() << (stillOn
+            ? "Graphics choice: the last run with Vulkan was ended after graphics stopped responding; the Vulkan "
+              "setting is still on, and one more such end in this run turns it off"
+            : "Graphics choice: the last run with Vulkan was ended after graphics stopped responding; the Vulkan "
+              "setting is off already and this start uses OpenGL");
+    }
     if (decision.path != sd::Path::TryVulkan) {
         return;   // OpenGL, and nothing of Vulkan is touched
     }
     startWho = decision.who;
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    silentEndCountForThisRun = decision.silentEndCountForThisRun;
+#endif
 
     // Is there a Vulkan library, and which GPU would it be. No device is created and no window is touched here;
     // the instance is destroyed again inside the probe. Found, the record is filled (the one place), and the

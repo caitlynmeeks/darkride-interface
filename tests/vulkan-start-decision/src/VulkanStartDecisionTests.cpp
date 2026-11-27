@@ -12,9 +12,17 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
+#include <QtCore/QDateTime>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QTemporaryDir>
+
+#include <cstring>
+
+#include <BuildInfo.h>
 
 #include <graphics/VulkanLossReport.h>
+#include <graphics/VulkanSilentEnd.h>
 #include <graphics/VulkanStartDecision.h>
 
 QTEST_GUILESS_MAIN(VulkanStartDecisionTests)
@@ -55,6 +63,47 @@ bool writerRuns(const StartMark&) {
     return standInWriterRuns;
 }
 
+// The marker of a silent end, as a stand-in "disk": 0 = no file, 1 or 2 = a marker with that count. Taking it
+// removes it, as silentend::take does.
+int standInSilentEndOnDisk = 0;
+int silentEndTakes = 0;
+
+silentend::Found takeSilentEnd() {
+    ++silentEndTakes;
+    silentend::Found found;
+    if (standInSilentEndOnDisk != 0) {
+        found.found = true;
+        found.count = standInSilentEndOnDisk;
+        found.time = 1795000000;
+        standInSilentEndOnDisk = 0;
+    }
+    return found;
+}
+
+// One run by the checkbox, as the rules see it: the start's decision, then how the run ended. A silent end writes
+// the count the decision gave this run, and only a run that tried Vulkan can end so; every other end writes nothing.
+// What the decision stores (the untick) is applied to the stand-in tick.
+Decision oneRun(bool endsSilently) {
+    Inputs inputs;
+    inputs.asked = Asked::Nothing;
+    inputs.launchMakesAView = true;
+    inputs.buildCanRunVulkan = true;
+    inputs.panelsDrawnInVulkan = true;
+    inputs.tickedForThisVersion = &readTick;
+    inputs.readMark = &readMark;
+    inputs.markWriterStillRuns = &writerRuns;
+    inputs.takeSilentEnd = &takeSilentEnd;
+    const Decision decision = decideStart(inputs);
+    if (decision.store == Store::UntickAndClearMark) {
+        standInTicked = false;
+        standInMarkFound = false;
+    }
+    if (endsSilently && decision.path == Path::TryVulkan) {
+        standInSilentEndOnDisk = decision.silentEndCountForThisRun;
+    }
+    return decision;
+}
+
 Inputs inputsFor(Asked asked) {
     Inputs inputs;
     inputs.asked = asked;
@@ -64,6 +113,7 @@ Inputs inputsFor(Asked asked) {
     inputs.tickedForThisVersion = &readTick;
     inputs.readMark = &readMark;
     inputs.markWriterStillRuns = &writerRuns;
+    inputs.takeSilentEnd = &takeSilentEnd;
     return inputs;
 }
 
@@ -140,6 +190,8 @@ void VulkanStartDecisionTests::init() {
     standInMarkFound = false;
     standInWriterRuns = false;
     tickReads = markReads = writerAsks = 0;
+    standInSilentEndOnDisk = 0;
+    silentEndTakes = 0;
     standInWriteWorks = true;
     markOnDisk = false;
     markOnDiskAtTheProbe = false;
@@ -167,7 +219,11 @@ void VulkanStartDecisionTests::testTheWholeTable() {
     const Asked everyAsked[] = { Asked::Nothing, Asked::OpenGL, Asked::Vulkan, Asked::Unknown };
     int walked = 0;
     for (const Asked asked : everyAsked) {
-        for (int bits = 0; bits < 64; ++bits) {
+        for (int bits = 0; bits < 256; ++bits) {
+            // bits 64 and 128: the marker of a silent end on the stand-in disk: none, count 1, count 2 (both bits
+            // = count 2 again, so every bit pattern is a row)
+            const int silentEndBefore = (bits & 128) ? 2 : ((bits & 64) ? 1 : 0);
+            standInSilentEndOnDisk = silentEndBefore;
             standInTicked = bits & 1;
             standInMarkFound = bits & 2;
             standInWriterRuns = bits & 4;
@@ -179,12 +235,16 @@ void VulkanStartDecisionTests::testTheWholeTable() {
             ++walked;
 
             QVERIFY(decision.notice != Kind::StartedAgainAfterFailure);
-            QVERIFY(decision.notice == Kind::None || decision.notice == Kind::HungLastTime);
+            QVERIFY(decision.notice == Kind::None || decision.notice == Kind::HungLastTime
+                    || decision.notice == Kind::SilentEndLastTime || decision.notice == Kind::SilentEndAgain
+                    || decision.notice == Kind::SilentEndLastTimeNowOff);
 
             Path path = Path::OpenGL;
             Who who = Who::Nobody;
             Store store = Store::Nothing;
             Kind notice = Kind::None;
+            int countForThisRun = 1;
+            bool taken = false;   // the marker is read and removed
             if (inputs.launchMakesAView) {
                 if (asked == Asked::Vulkan && inputs.buildCanRunVulkan) {
                     path = Path::TryVulkan;
@@ -194,13 +254,33 @@ void VulkanStartDecisionTests::testTheWholeTable() {
                         if (!standInWriterRuns) {
                             store = Store::UntickAndClearMark;
                             notice = Kind::HungLastTime;
+                            taken = true;   // removed, never counted
                         }
-                    } else if (standInTicked) {
-                        path = Path::TryVulkan;
-                        who = Who::Tick;
+                    } else {
+                        taken = true;
+                        if (silentEndBefore == 0) {
+                            if (standInTicked) {
+                                path = Path::TryVulkan;
+                                who = Who::Tick;
+                            }
+                        } else if (!standInTicked) {
+                            notice = Kind::SilentEndLastTimeNowOff;
+                        } else if (silentEndBefore == 1) {
+                            path = Path::TryVulkan;
+                            who = Who::Tick;
+                            notice = Kind::SilentEndLastTime;
+                            countForThisRun = 2;
+                        } else {
+                            store = Store::UntickAndClearMark;
+                            notice = Kind::SilentEndAgain;
+                        }
                     }
                 }
             }
+            QCOMPARE(standInSilentEndOnDisk, taken ? 0 : silentEndBefore);
+            QCOMPARE(decision.silentEndCountForThisRun, countForThisRun);
+            QCOMPARE(decision.silentEnd.found, notice == Kind::SilentEndLastTime || notice == Kind::SilentEndAgain
+                                               || notice == Kind::SilentEndLastTimeNowOff);
             QCOMPARE(decision.path, path);
             QCOMPARE(decision.who, who);
             QCOMPARE(decision.store, store);
@@ -210,7 +290,7 @@ void VulkanStartDecisionTests::testTheWholeTable() {
             QCOMPARE(decision.notPartOfThisBuild, inputs.launchMakesAView && asked == Asked::Vulkan && !inputs.buildCanRunVulkan);
         }
     }
-    QCOMPARE(walked, 256);
+    QCOMPARE(walked, 1024);
 }
 
 // D4, D11: opengl, vulkan and nonsense by the option read neither key, whatever is stored, and store nothing.
@@ -1283,9 +1363,10 @@ void VulkanStartDecisionTests::testEveryExitOfAStartHandsItsLineToTheLogFirst() 
     if (choice.isEmpty()) {
         QSKIP("the source tree this test was built from is not above the test's folder");
     }
-    // two exits of a start, each with the log handed over first, and ONE more: the loss that never reached the main
-    // thread (testTheLossReportsCallers), which may ask nothing of the log's writer
-    QCOMPARE(choice.count("std::_Exit("), 3);
+    // two exits of a start, each with the log handed over first, and TWO more: the loss that never reached the main
+    // thread, by its first thread and by the second one behind it (testTheLossReportsCallers, testTheEndsCallers),
+    // which may ask nothing of the log's writer
+    QCOMPARE(choice.count("std::_Exit("), 4);
     QCOMPARE(choice.count("syncLogBeforeExit();\n    std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);"), 2);
     const QByteArray sync = bodyOf(choice, "void syncLogBeforeExit() {");
     QVERIFY(sync.contains("qApp->getLogger()->sync();"));
@@ -1514,8 +1595,438 @@ void VulkanStartDecisionTests::testTheLossReportsCallers() {
                                "untick", "exitAfterLoss" }) {
         QVERIFY2(!waiting.contains(never), never);
     }
-    QCOMPARE(choice.count("std::thread("), 1);
+    QCOMPARE(choice.count("std::thread("), 2);   // the wait, and the second thread behind it (testTheEndsCallers)
     // everything of it is Windows + Qt 6 only: each use sits right under that guard's line or inside the two bodies
     // above (read by eye at review; counted here so a new use is noticed)
-    QCOMPARE(choice.count("lossReports."), 5);
+    QCOMPARE(choice.count("lossReports."), 7);   // the sixth: the first thread's question again after the marker;
+                                                 // the seventh: the second thread's (testTheEndsCallers)
+}
+
+// ---- the marker of a silent end (graphics/VulkanSilentEnd.h) ----
+
+namespace {
+
+const QByteArray MARKER_VERSION = "1.1.5-test";
+const qint64 MARKER_NOW = 1795900000;   // a fixed "now" for the line's rules
+
+QByteArray lineOf(const QByteArray& version, qint64 time, const QByteArray& count) {
+    return version + '|' + QByteArray::number(time) + '|' + count + '\n';
+}
+
+void writeFile(const QString& path, const QByteArray& bytes) {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write(bytes), (qint64)bytes.size());
+}
+
+}   // namespace
+
+// M1 + M2: one exact line, three fields, each inside its range, and nothing else in the file
+void VulkanStartDecisionTests::testTheMarkersLine() {
+    const silentend::Found once = silentend::parse(lineOf(MARKER_VERSION, MARKER_NOW - 60, "1"), MARKER_VERSION, MARKER_NOW);
+    QVERIFY(once.found);
+    QCOMPARE(once.count, 1);
+    QCOMPARE(once.time, MARKER_NOW - 60);
+    const silentend::Found twice = silentend::parse(lineOf(MARKER_VERSION, MARKER_NOW - 60, "2"), MARKER_VERSION, MARKER_NOW);
+    QVERIFY(twice.found);
+    QCOMPARE(twice.count, 2);
+    // the clock may be a little ahead, and no more
+    QVERIFY(silentend::parse(lineOf(MARKER_VERSION, MARKER_NOW + silentend::CLOCK_SKEW_SECONDS, "1"), MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(lineOf(MARKER_VERSION, MARKER_NOW + silentend::CLOCK_SKEW_SECONDS + 1, "1"), MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(lineOf(MARKER_VERSION, 1599999999, "1"), MARKER_VERSION, MARKER_NOW).found);   // before 2020
+    QVERIFY(!silentend::parse(lineOf(MARKER_VERSION, 0, "1"), MARKER_VERSION, MARKER_NOW).found);
+    // the count is 1 or 2
+    for (const char* count : { "0", "3", "11", "", "-1", " 1", "1 ", "one" }) {
+        QVERIFY2(!silentend::parse(lineOf(MARKER_VERSION, MARKER_NOW, count), MARKER_VERSION, MARKER_NOW).found, count);
+    }
+    // another version, older or newer, is not this version's marker
+    QVERIFY(!silentend::parse(lineOf("1.1.6", MARKER_NOW, "1"), MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(lineOf("1.1.5-tes", MARKER_NOW, "1"), MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(lineOf(MARKER_VERSION, MARKER_NOW, "1"), "", MARKER_NOW).found);
+    QVERIFY(!silentend::parse(lineOf("a b", MARKER_NOW, "1"), "a b", MARKER_NOW).found);   // a reader's version that is not plain
+    // nothing before, between or after
+    const QByteArray good = lineOf(MARKER_VERSION, MARKER_NOW, "1");
+    QVERIFY(!silentend::parse(QByteArray(), MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(good.left(good.size() - 1), MARKER_VERSION, MARKER_NOW).found);        // no line end
+    QVERIFY(!silentend::parse(good + good, MARKER_VERSION, MARKER_NOW).found);                       // two lines
+    QVERIFY(!silentend::parse(good + "x", MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse("\n" + good, MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(MARKER_VERSION + "|" + QByteArray::number(MARKER_NOW) + "|1|https://example.invalid\n", MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(MARKER_VERSION + "|+" + QByteArray::number(MARKER_NOW) + "|1\n", MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(MARKER_VERSION + "|1795900000000000000000|1\n", MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(QByteArray(silentend::MAX_BYTES + 1, 'a'), MARKER_VERSION, MARKER_NOW).found);
+    QVERIFY(!silentend::parse(QByteArray("\xff\xd8\xff\xe0\x00\x10JFIF\x00\n", 12), MARKER_VERSION, MARKER_NOW).found);   // a picture's first bytes
+    // THIS BUILD's own version text is one the marker can carry (a version with a space or another character
+    // outside letters, digits and . _ + - would leave no marker at all: makeReady says so once, at the view's start)
+    const QByteArray thisBuild = BuildInfo::VERSION.toLatin1();
+    QVERIFY2(silentend::parse(lineOf(thisBuild, MARKER_NOW, "1"), thisBuild, MARKER_NOW).found, thisBuild.constData());
+    // THE LONGEST LINE THERE IS fills the writer's buffer exactly and no more (physics, on draft 2): a version of
+    // 40 characters and a time of 12 digits. And the reader takes exactly what the writer makes.
+    QCOMPARE(silentend::LINE_CAPACITY, 56);
+    const QByteArray longest(40, 'v');
+    char buffer[64];
+    memset(buffer, '#', sizeof(buffer));
+    QCOMPARE(silentend::makeLine(buffer, silentend::LINE_CAPACITY, longest.constData(), 999999999999LL, 2), 56);
+    QCOMPARE(QByteArray(buffer, 56), longest + "|999999999999|2\n");
+    QCOMPARE(buffer[56], '#');   // nothing past the line, not even an end mark
+    QVERIFY(silentend::LINE_CAPACITY <= silentend::MAX_BYTES);
+    QCOMPARE(silentend::makeLine(buffer, silentend::LINE_CAPACITY - 1, longest.constData(), 1, 1), 0);   // too small: nothing
+    QCOMPARE(silentend::makeLine(buffer, 64, QByteArray(60, 'w').constData(), 1, 1), 40 + 5);   // a longer version is cut at 40: 40 + "|1|1" + the line end
+    QCOMPARE(silentend::makeLine(buffer, 64, "v", -5, 1), 6);                                   // "v|0|1\n"
+    QCOMPARE(QByteArray(buffer, 6), QByteArray("v|0|1\n"));
+    QCOMPARE(silentend::makeLine(buffer, 64, "v", 1000000000000LL, 2), 6);                      // 13 digits: written as 0
+    QCOMPARE(QByteArray(buffer, 6), QByteArray("v|0|2\n"));
+    const int made = silentend::makeLine(buffer, 64, MARKER_VERSION.constData(), MARKER_NOW - 7, 1);
+    const silentend::Found madeAndRead = silentend::parse(QByteArray(buffer, made), MARKER_VERSION, MARKER_NOW);
+    QVERIFY(madeAndRead.found);
+    QCOMPARE(madeAndRead.count, 1);
+    QCOMPARE(madeAndRead.time, MARKER_NOW - 7);
+    // the name ends in nothing a snapshot is saved as
+    const QByteArray name(silentend::FILE_NAME);
+    for (const char* ending : { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".json", ".js", ".html" }) {
+        QVERIFY2(!name.endsWith(ending), ending);
+    }
+    QVERIFY(!name.contains('/') && !name.contains('\\'));
+}
+
+// M2: whatever lies in the marker's place and is not this version's marker is removed and counts for nothing
+void VulkanStartDecisionTests::testWhatIsNotAMarkerIsRemovedAndNotCounted() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString path = silentend::pathBeside(folder.filePath("Interface.json"));
+    QCOMPARE(QFileInfo(path).absolutePath(), QFileInfo(folder.path()).absoluteFilePath());
+    QCOMPARE(QFileInfo(path).fileName(), QString::fromLatin1(silentend::FILE_NAME));
+    QVERIFY(silentend::pathBeside(QString()).isEmpty());
+
+    // nothing there: nothing found, nothing said, nothing made
+    bool notAMarker = true;
+    QVERIFY(!silentend::take(path, MARKER_VERSION, MARKER_NOW, &notAMarker).found);
+    QVERIFY(!notAMarker);
+    QVERIFY(!QFileInfo::exists(path));
+    QVERIFY(!silentend::take(QString(), MARKER_VERSION, MARKER_NOW, &notAMarker).found);
+
+    const QList<QByteArray> notMarkers = {
+        QByteArray(silentend::MAX_BYTES + 1, '1'),            // one byte too many
+        QByteArray(1024 * 1024, 'x'),                         // a big file: read no further than the limit
+        QByteArray("\xff\xd8\xff\xe0 a picture\n"),          // other bytes
+        lineOf("9.9.9", MARKER_NOW, "1"),                            // a version this build is not
+        lineOf(MARKER_VERSION, MARKER_NOW + 86400, "1"),                    // a time a day ahead
+        lineOf(MARKER_VERSION, MARKER_NOW, "3"),                            // a count that is not 1 or 2
+        QByteArray()                                          // an empty file
+    };
+    for (const QByteArray& bytes : notMarkers) {
+        writeFile(path, bytes);
+        notAMarker = false;
+        const silentend::Found found = silentend::take(path, MARKER_VERSION, MARKER_NOW, &notAMarker);
+        QVERIFY(!found.found);
+        QCOMPARE(found.count, 0);
+        QVERIFY(notAMarker);
+        QVERIFY(!QFileInfo::exists(path));   // removed
+    }
+    // a link in the marker's place is not followed: the link goes, what it points at stays and is not read
+    const QString elsewhere = folder.filePath("elsewhere.txt");
+    writeFile(elsewhere, lineOf(MARKER_VERSION, MARKER_NOW, "2"));
+    if (QFile::link(elsewhere, path) && QFileInfo(path).isSymLink()) {
+        notAMarker = false;
+        QVERIFY(!silentend::take(path, MARKER_VERSION, MARKER_NOW, &notAMarker).found);
+        QVERIFY(notAMarker);
+        QVERIFY(!QFileInfo(path).isSymLink());
+        QVERIFY(QFileInfo::exists(elsewhere));
+    }
+    // control: this version's marker IS found, once, and is gone after
+    writeFile(path, lineOf(MARKER_VERSION, MARKER_NOW - 5, "2"));
+    notAMarker = true;
+    const silentend::Found found = silentend::take(path, MARKER_VERSION, MARKER_NOW, &notAMarker);
+    QVERIFY(found.found);
+    QCOMPARE(found.count, 2);
+    QVERIFY(!notAMarker);
+    QVERIFY(!QFileInfo::exists(path));
+    QVERIFY(!silentend::take(path, MARKER_VERSION, MARKER_NOW).found);   // never counted twice
+}
+
+// M7: once = said, and Vulkan stays; the run right after ends the same way = the untick and "again"
+void VulkanStartDecisionTests::testASilentEndOnceThenAgain() {
+    standInTicked = true;
+    // run 1: a usual start with Vulkan, ended silently
+    const Decision first = oneRun(true);
+    QCOMPARE(first.path, Path::TryVulkan);
+    QCOMPARE(first.notice, Kind::None);
+    QCOMPARE(first.silentEndCountForThisRun, 1);
+    QCOMPARE(standInSilentEndOnDisk, 1);
+    // run 2: told once, Vulkan still tried, the checkbox untouched, nothing stored; it ends silently too
+    const Decision second = oneRun(true);
+    QCOMPARE(second.path, Path::TryVulkan);
+    QCOMPARE(second.who, Who::Tick);
+    QCOMPARE(second.store, Store::Nothing);
+    QCOMPARE(second.notice, Kind::SilentEndLastTime);
+    QCOMPARE(second.silentEnd.count, 1);
+    QCOMPARE(second.silentEndCountForThisRun, 2);
+    QVERIFY(standInTicked);
+    QCOMPARE(standInSilentEndOnDisk, 2);
+    // run 3: Vulkan is switched off in one saved write, and said
+    const Decision third = oneRun(false);
+    QCOMPARE(third.path, Path::OpenGL);
+    QCOMPARE(third.who, Who::Nobody);
+    QCOMPARE(third.store, Store::UntickAndClearMark);
+    QCOMPARE(third.notice, Kind::SilentEndAgain);
+    QCOMPARE(third.silentEnd.count, 2);
+    QVERIFY(!standInTicked);
+    QCOMPARE(standInSilentEndOnDisk, 0);
+    // run 4: silent, on OpenGL
+    const Decision fourth = oneRun(false);
+    QCOMPARE(fourth.path, Path::OpenGL);
+    QCOMPARE(fourth.notice, Kind::None);
+    QCOMPARE(fourth.store, Store::Nothing);
+    // the person ticks the checkbox again: a fresh start, counted from 1
+    standInTicked = true;
+    const Decision fifth = oneRun(true);
+    QCOMPARE(fifth.path, Path::TryVulkan);
+    QCOMPARE(fifth.notice, Kind::None);
+    QCOMPARE(standInSilentEndOnDisk, 1);
+}
+
+// M5 + M7: a run that ends any other way between two silent ends starts the count again
+void VulkanStartDecisionTests::testAnOrdinaryCloseBetweenStartsTheCountAgain() {
+    standInTicked = true;
+    oneRun(true);                               // a silent end
+    const Decision told = oneRun(false);        // told once; this run closes the ordinary way and leaves nothing
+    QCOMPARE(told.notice, Kind::SilentEndLastTime);
+    QCOMPARE(standInSilentEndOnDisk, 0);
+    const Decision quiet = oneRun(true);        // nothing to say; a silent end again
+    QCOMPARE(quiet.notice, Kind::None);
+    QCOMPARE(quiet.path, Path::TryVulkan);
+    QCOMPARE(quiet.silentEndCountForThisRun, 1);
+    QCOMPARE(standInSilentEndOnDisk, 1);        // 1, not 2
+    const Decision again = oneRun(false);
+    QCOMPARE(again.notice, Kind::SilentEndLastTime);   // once more "last time": the checkbox stays on
+    QCOMPARE(again.store, Store::Nothing);
+    QVERIFY(standInTicked);
+}
+
+// M5 + M7: the start's mark and the marker both found = the start's own dialog only, and the marker is gone
+void VulkanStartDecisionTests::testBothMarksGiveTheStartsOwnDialogOnly() {
+    for (const int count : { 1, 2 }) {
+        standInTicked = true;
+        standInMarkFound = true;
+        standInSilentEndOnDisk = count;
+        const Decision decision = oneRun(false);
+        QCOMPARE(decision.path, Path::OpenGL);
+        QCOMPARE(decision.store, Store::UntickAndClearMark);
+        QCOMPARE(decision.notice, Kind::HungLastTime);
+        QVERIFY(!decision.silentEnd.found);
+        QCOMPARE(standInSilentEndOnDisk, 0);   // taken, so it cannot be counted by a later start
+        // the start after it says nothing
+        const Decision next = oneRun(false);
+        QCOMPARE(next.notice, Kind::None);
+        QCOMPARE(next.path, Path::OpenGL);
+    }
+    // a second launch while the first is still in its start: nothing touched, the marker included
+    standInTicked = true;
+    standInMarkFound = true;
+    standInWriterRuns = true;
+    standInSilentEndOnDisk = 1;
+    silentEndTakes = 0;   // the runs above took it; this launch must not
+    const Decision beside = decideStart(inputsFor(Asked::Nothing));
+    QCOMPARE(beside.path, Path::OpenGL);
+    QCOMPARE(beside.notice, Kind::None);
+    QCOMPARE(standInSilentEndOnDisk, 1);
+    QCOMPARE(silentEndTakes, 0);
+}
+
+// the run that ended had saved its untick before it stuck: said once, as off, and nothing stored
+void VulkanStartDecisionTests::testASilentEndWithTheCheckboxOffAlready() {
+    for (const int count : { 1, 2 }) {
+        standInTicked = false;
+        standInSilentEndOnDisk = count;
+        const Decision decision = decideStart(inputsFor(Asked::Nothing));
+        QCOMPARE(decision.path, Path::OpenGL);
+        QCOMPARE(decision.who, Who::Nobody);
+        QCOMPARE(decision.store, Store::Nothing);
+        QCOMPARE(decision.notice, Kind::SilentEndLastTimeNowOff);
+        QCOMPARE(standInSilentEndOnDisk, 0);
+        QCOMPARE(decideStart(inputsFor(Asked::Nothing)).notice, Kind::None);
+    }
+}
+
+// the marker is looked for exactly where the two keys are read, and nowhere else
+void VulkanStartDecisionTests::testNoMarkerIsTakenWhereNoKeyIsRead() {
+    standInTicked = true;
+    for (const Asked asked : { Asked::OpenGL, Asked::Vulkan, Asked::Unknown }) {
+        standInSilentEndOnDisk = 2;
+        const Decision decision = decideStart(inputsFor(asked));
+        QCOMPARE(decision.notice, Kind::None);
+        QCOMPARE(decision.store, Store::Nothing);
+        QCOMPARE(standInSilentEndOnDisk, 2);
+    }
+    Inputs inputs = inputsFor(Asked::Nothing);
+    inputs.launchMakesAView = false;
+    decideStart(inputs);
+    inputs.launchMakesAView = true;
+    inputs.panelsDrawnInVulkan = false;
+    decideStart(inputs);
+    inputs.panelsDrawnInVulkan = true;
+    inputs.buildCanRunVulkan = false;
+    decideStart(inputs);
+    QCOMPARE(silentEndTakes, 0);
+    QCOMPARE(standInSilentEndOnDisk, 2);
+    // control: the usual start takes it, once
+    inputs.buildCanRunVulkan = true;
+    QCOMPARE(decideStart(inputs).notice, Kind::SilentEndAgain);
+    QCOMPARE(silentEndTakes, 1);
+}
+
+// M4, with real files: not made ready = nothing left; made ready = the end's one call leaves exactly the line, and
+// the next start's read finds it, removes it and finds nothing after. (makeReady answers once in a process, so
+// this is the one row that calls it.)
+void VulkanStartDecisionTests::testTheEndLeavesTheMarkerAndTheNextStartTakesIt() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString path = silentend::pathBeside(folder.filePath("Interface.json"));
+    // before anything is made ready, the end leaves nothing (a start by the option; every system but Windows)
+    QVERIFY(!silentend::leave());
+    silentend::takeBack();   // nothing made ready: nothing is removed either
+    QVERIFY(!QFileInfo::exists(path));
+    QVERIFY(QDir(folder.path()).entryList(QDir::Files).isEmpty());
+    // what is refused, with nothing kept
+    QVERIFY(!silentend::makeReady(QString(), MARKER_VERSION, 1));
+    QVERIFY(!silentend::makeReady(path, "not plain", 1));
+    QVERIFY(!silentend::makeReady(path, MARKER_VERSION, 0));
+    QVERIFY(!silentend::makeReady(path, MARKER_VERSION, 3));
+    QVERIFY(!silentend::makeReady(folder.filePath(QString(2000, QLatin1Char('a'))), MARKER_VERSION, 1));
+    QVERIFY(!silentend::leave());
+    QVERIFY(QDir(folder.path()).entryList(QDir::Files).isEmpty());
+    // made ready: no file is touched by that
+    QVERIFY(silentend::makeReady(path, MARKER_VERSION, 2));
+    QVERIFY(!QFileInfo::exists(path));
+    QVERIFY(!silentend::makeReady(folder.filePath("another"), MARKER_VERSION, 1));   // once; the first stands
+    // SOMETHING ALREADY AT THE PATH (security's MUST 1): left exactly as it is, and no marker. A file first.
+    const QByteArray theirs("someone else's bytes, longer than a marker's line would be: none of it may be cut or changed\n");
+    writeFile(path, theirs);
+    QVERIFY(!silentend::leave());
+    {
+        QFile untouched(path);
+        QVERIFY(untouched.open(QIODevice::ReadOnly));
+        QCOMPARE(untouched.readAll(), theirs);
+    }
+    QVERIFY(QFile::remove(path));
+    // a link at the path: never followed; what it points at is not made, cut or written
+    const QString target = folder.filePath("Interface.json");
+    writeFile(target, theirs);
+    if (QFile::link(target, path) && QFileInfo(path).isSymLink()) {
+        QVERIFY(!silentend::leave());
+        QFile untouched(target);
+        QVERIFY(untouched.open(QIODevice::ReadOnly));
+        QCOMPARE(untouched.readAll(), theirs);
+        untouched.close();
+        QVERIFY(QFile::remove(path));
+    }
+    const QString nowhere = folder.filePath("not-there-yet");
+    if (QFile::link(nowhere, path) && QFileInfo(path).isSymLink()) {
+        QVERIFY(!silentend::leave());
+        QVERIFY(!QFileInfo::exists(nowhere));   // a link to nothing: its target is not made
+        QVERIFY(QFile::remove(path));
+    }
+    QVERIFY(QFile::remove(target));
+    // THE END'S CALL
+    const qint64 before = QDateTime::currentSecsSinceEpoch();
+    QVERIFY(silentend::leave());
+    const qint64 after = QDateTime::currentSecsSinceEpoch();
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray bytes = file.readAll();
+    file.close();
+    QVERIFY(bytes.size() <= silentend::MAX_BYTES);
+    const QList<QByteArray> fields = bytes.left(bytes.size() - 1).split('|');
+    QCOMPARE(fields.size(), 3);
+    QCOMPARE(fields[0], MARKER_VERSION);
+    QVERIFY(fields[1].toLongLong() >= before && fields[1].toLongLong() <= after);
+    QCOMPARE(fields[2], QByteArray("2"));
+    QVERIFY(bytes.endsWith('\n'));
+    QCOMPARE(QDir(folder.path()).entryList(QDir::Files), (QStringList { QString::fromLatin1(silentend::FILE_NAME) }));
+    // a second call finds the first one's file and leaves it as it is: never two lines, never a cut one
+    QVERIFY(!silentend::leave());
+    {
+        QFile same(path);
+        QVERIFY(same.open(QIODevice::ReadOnly));
+        QCOMPARE(same.readAll(), bytes);
+    }
+    // TAKEN BACK (the end began by itself while the marker was being left): gone, and it can be left again
+    silentend::takeBack();
+    QVERIFY(!QFileInfo::exists(path));
+    QVERIFY(!silentend::take(path, MARKER_VERSION, QDateTime::currentSecsSinceEpoch()).found);
+    QVERIFY(silentend::leave());
+    // THE NEXT START'S READ
+    bool notAMarker = true;
+    const silentend::Found found = silentend::take(path, MARKER_VERSION, QDateTime::currentSecsSinceEpoch(), &notAMarker);
+    QVERIFY(found.found);
+    QCOMPARE(found.count, 2);
+    QVERIFY(found.time >= before && found.time <= QDateTime::currentSecsSinceEpoch());
+    QVERIFY(!notAMarker);
+    QVERIFY(!QFileInfo::exists(path));
+    QVERIFY(!silentend::take(path, MARKER_VERSION, QDateTime::currentSecsSinceEpoch()).found);
+}
+
+// M4, by the source: the end's thread leaves the marker before its line and its exit and asks nothing else new; a
+// second thread ends the process later with no file call at all; the marker is made ready at the view's start for
+// the checkbox only; and its one reader is the decision's. THE FIRST CHECK FAILS ON THE CODE BEFORE THIS COMMIT:
+// a forced end in the middle of a run left nothing for the next start.
+void VulkanStartDecisionTests::testTheEndsCallers() {
+    const QByteArray choice = sourceText(CHOICE);
+    if (choice.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    const QByteArray waiting = bodyOf(choice, "void startTheWaitForTheEnd() {");
+    QVERIFY(!waiting.isEmpty());
+    const int must = waiting.indexOf("lossReports.mustEndAfterTheWait()");
+    const int left = waiting.indexOf("const bool markerLeft = graphics::silentend::leave();");
+    const int line = waiting.indexOf("fprintf(stderr,");
+    const int end = waiting.indexOf("std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);");
+    QVERIFY(left > 0);
+    QVERIFY(must > 0 && left > must && line > left && end > line);
+    QCOMPARE(waiting.count("graphics::silentend::leave()"), 1);
+    QCOMPARE(choice.count("silentend::leave("), 1);
+    // physics' MUST: the question is asked AGAIN after the marker and before the line and the exit; an end that
+    // began in the meantime gets its marker taken back (only one this thread made) and no line and no exit
+    const int again = waiting.indexOf("lossReports.mustEndAfterTheWait()", left);
+    QVERIFY(again > left && again < line);
+    const QByteArray began = waiting.mid(again, line - again);
+    const int ifLeft = began.indexOf("if (markerLeft) {");
+    const int back = began.indexOf("graphics::silentend::takeBack();");
+    const int gone = began.indexOf("return;");
+    QVERIFY(ifLeft > 0 && back > ifLeft && gone > back);
+    QVERIFY(!began.contains("_Exit") && !began.contains("fprintf"));
+    QCOMPARE(choice.count("silentend::takeBack("), 1);
+    // the second thread: made after the first, inside the same try; a longer sleep, the same question, the exit,
+    // and between them no file, no line, nothing that can wait
+    QCOMPARE(waiting.count("lossReports.mustEndAfterTheWait()"), 3);
+    const int second = waiting.indexOf("std::thread(", waiting.indexOf("std::thread(") + 1);
+    QVERIFY(second > end);
+    QVERIFY(second < waiting.indexOf("} catch (const std::system_error&) {"));
+    const QByteArray secondBody = waiting.mid(second, waiting.indexOf("}).detach();", second) - second);
+    QVERIFY(secondBody.contains("LOSS_END_MUST_BE_UNDER_WAY_MS + LOSS_MARKER_MAY_TAKE_MS"));
+    QVERIFY(secondBody.indexOf("lossReports.mustEndAfterTheWait()") > 0);
+    QVERIFY(secondBody.indexOf("std::_Exit(graphics::EXIT_CODE_AFTER_LOSS);") > secondBody.indexOf("lossReports.mustEndAfterTheWait()"));
+    for (const char* never : { "silentend", "fprintf", "fflush", "fopen", "CreateFile" }) {
+        QVERIFY2(!secondBody.contains(never), never);
+    }
+    QVERIFY(choice.contains("const int LOSS_MARKER_MAY_TAKE_MS = 250;"));
+    // made ready once, at the view's start, for a start asked by the checkbox, after the view has started
+    const QByteArray view = bodyOf(choice, "bool startVulkanView(QWindow* viewWindow, gpu::ViewWindowHooks& hooks) {");
+    const int started = view.indexOf("viewStarted = true;");
+    const int ready = view.indexOf("if (ticked && !graphics::silentend::makeReady(");
+    QVERIFY(started > 0 && ready > started);
+    QCOMPARE(choice.count("silentend::makeReady("), 1);
+    // read and removed in one place, handed to the decision and called by nothing else
+    QCOMPARE(choice.count("silentend::take("), 1);
+    QVERIFY(bodyOf(choice, "graphics::silentend::Found takeSilentEndStep() {").contains("graphics::silentend::take("));
+    QCOMPARE(choice.count("takeSilentEndStep"), 2);
+    QVERIFY(choice.contains("inputs.takeSilentEnd = &takeSilentEndStep;"));
+    // no other file of the app names the marker's functions (a second reader would count it twice; a second
+    // writer could leave one for a run that did not end so). Its own header declares them inside the namespace
+    // and never writes the qualified name, so it is not in the list.
+    const QStringList namers = sourceFilesNaming("silentend::");
+    QCOMPARE(namers, (QStringList { "interface/src/graphics/GraphicsBackendChoice.cpp",
+                                    "interface/src/graphics/VulkanSilentEnd.cpp",
+                                    "interface/src/graphics/VulkanStartDecision.cpp",
+                                    "interface/src/graphics/VulkanStartDecision.h" }));
 }

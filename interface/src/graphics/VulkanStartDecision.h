@@ -26,6 +26,7 @@
 #include <QtCore/QString>
 
 #include "VulkanSetting.h"
+#include "VulkanSilentEnd.h"
 #include "VulkanStartMark.h"
 
 namespace graphics {
@@ -59,7 +60,7 @@ enum class Store {
     UntickAndClearMark
 };
 
-// Facts of this launch and this build, and the three readers. The readers are handed in so a test can count the
+// Facts of this launch and this build, and the four readers. The readers are handed in so a test can count the
 // calls: a start that must not read a key calls none of them. Every pointer must be set.
 struct Inputs {
     Asked asked { Asked::Nothing };
@@ -69,6 +70,9 @@ struct Inputs {
     bool (*tickedForThisVersion)() { nullptr };
     StartMark (*readMark)() { nullptr };
     bool (*markWriterStillRuns)(const StartMark&) { nullptr };
+    // The marker of a silent end, READ AND REMOVED in the one call (silentend::take): asked once at most in a
+    // decision. Where no such marker is ever left (every system but Windows) it answers "none" and touches nothing.
+    silentend::Found (*takeSilentEnd)() { nullptr };
 };
 
 struct Decision {
@@ -77,6 +81,8 @@ struct Decision {
     Store store { Store::Nothing };
     BackendStartNotice::Kind notice { BackendStartNotice::Kind::None };
     StartMark mark;                    // the mark that was found, for the notice's details (HungLastTime only)
+    silentend::Found silentEnd;        // the marker that was found and counted, for the three SilentEnd notices
+    int silentEndCountForThisRun { 1 };   // what a silent end of THIS run writes: 2 only in the run right after one
     bool optionNotKnown { false };     // one log line: the backend asked for is not one this client knows
     bool notPartOfThisBuild { false }; // one log line: Vulkan asked by the option of a build that cannot run it
 };
@@ -88,8 +94,20 @@ struct Decision {
 //  - no option, and this platform's panels are not drawn in Vulkan, or the build cannot run it: OpenGL; no key read.
 //  - no option, a mark found:
 //      its writer still runs (a second launch on the same settings): OpenGL for this launch, nothing stored or said;
-//      else: OpenGL, the checkbox unticked and the mark cleared in one saved write, the notice HungLastTime.
-//  - no option, no mark: the checkbox off: OpenGL, nothing stored. On: try Vulkan, for the Tick.
+//      else: OpenGL, the checkbox unticked and the mark cleared in one saved write, the notice HungLastTime. The
+//      marker of a silent end is taken too (so it is removed) and NOT counted: one failure, the start's own words.
+//  - no option, no mark: the marker of a silent end is taken, then the checkbox read.
+//      no marker: the checkbox off: OpenGL, nothing stored. On: try Vulkan, for the Tick.
+//      a marker, the checkbox off (the run that ended had saved its untick): OpenGL, nothing stored, the notice
+//        SilentEndLastTimeNowOff.
+//      a marker with count 1, the checkbox on: try Vulkan, for the Tick, the notice SilentEndLastTime, and
+//        silentEndCountForThisRun = 2: this is the run "right after".
+//      a marker with count 2, the checkbox on: OpenGL, the checkbox unticked in one saved write (the same store as
+//        for a found mark: clearing a mark that is empty changes nothing), the notice SilentEndAgain.
+//    The count lives in the file and in this run's memory only. Any run that ends another way (an ordinary close,
+//    a crash, a closing dialog) leaves no marker, so the run after it starts from 1 again: "twice in a row" means
+//    two runs one right after the other, and nothing else. It is counted in RUNS, not in time: the run after a
+//    silent end writes 2 whenever it ends so, minutes or hours into it.
 // No input gives the notice StartedAgainAfterFailure.
 Decision decideStart(const Inputs& inputs);
 

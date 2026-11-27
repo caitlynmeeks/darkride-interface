@@ -76,6 +76,26 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
                                       "Check that your disk isn't full, then restart Darkride."),
                        QStringLiteral("Continue") };
             return true;
+        // the next start after a silent end (team/mary/brand/vulkan/VULKAN-WORDS.md, draft 41): one first sentence,
+        // then what the setting is now
+        case Kind::SilentEndLastTime:
+            dialog = { QStringLiteral("Graphics stopped responding last time"),
+                       QStringLiteral("Darkride had to close, and it couldn't say so at the time. The Vulkan setting is "
+                                      "still on. If this happens again next time, Darkride turns it off."),
+                       QStringLiteral("Continue") };
+            return true;
+        case Kind::SilentEndAgain:
+            dialog = { QStringLiteral("Graphics stopped responding again"),
+                       QStringLiteral("Darkride had to close, and it couldn't say so at the time. It's using its usual "
+                                      "graphics (OpenGL) now, and the Vulkan setting is off."),
+                       QStringLiteral("Continue") };
+            return true;
+        case Kind::SilentEndLastTimeNowOff:
+            dialog = { QStringLiteral("Graphics stopped responding last time"),
+                       QStringLiteral("Darkride had to close, and it couldn't say so at the time. It's using its usual "
+                                      "graphics (OpenGL) now, and the Vulkan setting is off."),
+                       QStringLiteral("Continue") };
+            return true;
         case Kind::None:
         case Kind::RunningWithoutPanels:
             break;
