@@ -2480,9 +2480,6 @@ private:
     bool worldMayChange(const QUuid& id, const char* method) const;
     /// The same rule for pointer events and messages into an entity.
     bool worldMaySend(const QUuid& id, const char* method) const;
-    /// The pointer event a send passes on. A move into a Web entity keeps its held buttons only when the app or the
-    /// visitor's own scripts send it; from other senders it arrives as a plain move, with no button held.
-    PointerEvent sentPointerEvent(const QUuid& id, const PointerEvent& event) const;
     /// False (logged) when a world's caller names a parent it may not read.
     bool worldMayParentTo(const QUuid& parentID, const char* method) const;
 

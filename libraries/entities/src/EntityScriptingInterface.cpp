@@ -613,14 +613,16 @@ bool EntityScriptingInterface::worldMaySend(const QUuid& id, const char* method)
     return false;
 }
 
-PointerEvent EntityScriptingInterface::sentPointerEvent(const QUuid& id, const PointerEvent& event) const {
-    // the event's type is the sender's, whichever send carries it: every send that reaches a page checks it
+// The pointer event a send passes on. A move into a Web entity keeps its held buttons only when the app or the
+// visitor's own scripts send it; from other senders it arrives as a plain move, with no button held. The event's type
+// is the sender's, whichever send carries it: every send that reaches a page passes its event through here.
+static PointerEvent sentPointerEvent(const EntityTreePointer& tree, const QUuid& id, const PointerEvent& event) {
     if (!ScriptCaller::isWorld() || event.getType() != PointerEvent::Move ||
-        (event.getButtons() == PointerEvent::NoButtons && event.getButton() == PointerEvent::NoButtons) || !_entityTree) {
+        (event.getButtons() == PointerEvent::NoButtons && event.getButton() == PointerEvent::NoButtons) || !tree) {
         return event;
     }
     EntityItemPointer entity;
-    _entityTree->withReadLock([&] { entity = _entityTree->findEntityByEntityItemID(id); });
+    tree->withReadLock([&] { entity = tree->findEntityByEntityItemID(id); });  // a look-up only, under the lock
     if (!entity || entity->getType() != EntityTypes::Web) {
         return event;
     }
@@ -2186,21 +2188,21 @@ void EntityScriptingInterface::sendMousePressOnEntity(const EntityItemID& id, co
     if (!worldMaySend(id, "sendMousePressOnEntity")) {
         return;
     }
-    emit mousePressOnEntity(id, sentPointerEvent(id, event));
+    emit mousePressOnEntity(id, sentPointerEvent(_entityTree, id, event));
 }
 
 void EntityScriptingInterface::sendMouseMoveOnEntity(const EntityItemID& id, const PointerEvent& event) {
     if (!worldMaySend(id, "sendMouseMoveOnEntity")) {
         return;
     }
-    emit mouseMoveOnEntity(id, sentPointerEvent(id, event));
+    emit mouseMoveOnEntity(id, sentPointerEvent(_entityTree, id, event));
 }
 
 void EntityScriptingInterface::sendMouseReleaseOnEntity(const EntityItemID& id, const PointerEvent& event) {
     if (!worldMaySend(id, "sendMouseReleaseOnEntity")) {
         return;
     }
-    emit mouseReleaseOnEntity(id, sentPointerEvent(id, event));
+    emit mouseReleaseOnEntity(id, sentPointerEvent(_entityTree, id, event));
 }
 
 void EntityScriptingInterface::sendClickDownOnEntity(const EntityItemID& id, const PointerEvent& event) {
@@ -2228,14 +2230,14 @@ void EntityScriptingInterface::sendHoverEnterEntity(const EntityItemID& id, cons
     if (!worldMaySend(id, "sendHoverEnterEntity")) {
         return;
     }
-    emit hoverEnterEntity(id, sentPointerEvent(id, event));
+    emit hoverEnterEntity(id, sentPointerEvent(_entityTree, id, event));
 }
 
 void EntityScriptingInterface::sendHoverOverEntity(const EntityItemID& id, const PointerEvent& event) {
     if (!worldMaySend(id, "sendHoverOverEntity")) {
         return;
     }
-    emit hoverOverEntity(id, sentPointerEvent(id, event));
+    emit hoverOverEntity(id, sentPointerEvent(_entityTree, id, event));
 }
 
 void EntityScriptingInterface::sendHoverLeaveEntity(const EntityItemID& id, const PointerEvent& event) {
