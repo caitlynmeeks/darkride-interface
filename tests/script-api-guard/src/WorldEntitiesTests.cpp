@@ -298,6 +298,76 @@ void WorldEntitiesTests::testWorldEvents() {
     QCOMPARE(pressed, expected);
 }
 
+// A move sent into a Web entity keeps its held buttons only from the app or the visitor's own scripts; from other
+// senders it arrives as a plain move (everything else kept). The event's type decides, not the send that carries it.
+// A press keeps its button, and a move into any other entity is passed on as sent.
+void WorldEntitiesTests::testSentMoveButtons() {
+    auto pageProperties = box("page");
+    pageProperties.setType(EntityTypes::Web);
+    const QUuid page = addToTree(_tree, pageProperties);
+    QVERIFY(!page.isNull());
+
+    QList<PointerEvent> passed;
+    auto keep = [&](const EntityItemID&, const PointerEvent& event) { passed.push_back(event); };
+    const QList<QMetaObject::Connection> connections {
+        connect(_entities.data(), &EntityScriptingInterface::mousePressOnEntity, this, keep),
+        connect(_entities.data(), &EntityScriptingInterface::mouseMoveOnEntity, this, keep),
+        connect(_entities.data(), &EntityScriptingInterface::mouseReleaseOnEntity, this, keep),
+        connect(_entities.data(), &EntityScriptingInterface::hoverEnterEntity, this, keep),
+        connect(_entities.data(), &EntityScriptingInterface::hoverOverEntity, this, keep),
+    };
+    const glm::vec2 at(0.25f, 0.5f);
+    PointerEvent heldMove(PointerEvent::Move, 7, at, glm::vec3(1.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                          glm::vec3(0.0f, 0.0f, -1.0f), PointerEvent::PrimaryButton,
+                          PointerEvent::PrimaryButton | PointerEvent::SecondaryButton, Qt::ShiftModifier);
+    heldMove.setShouldFocus(false);
+    heldMove.setMoveOnHoverLeave(false);
+    const PointerEvent press(PointerEvent::Press, 7, at, glm::vec3(1.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                             glm::vec3(0.0f, 0.0f, -1.0f), PointerEvent::PrimaryButton, PointerEvent::PrimaryButton);
+    {
+        ScriptCaller::WorldScope world(true);
+        _entities->sendMouseMoveOnEntity(EntityItemID(page), heldMove);
+        _entities->sendHoverOverEntity(EntityItemID(page), heldMove);
+        _entities->sendHoverEnterEntity(EntityItemID(page), heldMove);
+        _entities->sendMousePressOnEntity(EntityItemID(page), heldMove);
+        _entities->sendMouseReleaseOnEntity(EntityItemID(page), heldMove);
+        _entities->sendMousePressOnEntity(EntityItemID(page), press);
+        _entities->sendMouseMoveOnEntity(EntityItemID(_domain), heldMove);  // a box, not a Web entity
+    }
+    _entities->sendMouseMoveOnEntity(EntityItemID(page), heldMove);  // the visitor's own script
+    for (const auto& connection : connections) {
+        disconnect(connection);
+    }
+
+    QCOMPARE(passed.size(), 8);
+    for (int i = 0; i < 5; ++i) {
+        const PointerEvent& plain = passed[i];
+        QCOMPARE(int(plain.getButtons()), int(PointerEvent::NoButtons));
+        QCOMPARE(int(plain.getButton()), int(PointerEvent::NoButtons));
+        QCOMPARE(int(plain.getType()), int(PointerEvent::Move));
+        QCOMPARE(plain.getID(), 7u);
+        QVERIFY(plain.getPos2D() == at);
+        QVERIFY(plain.getPos3D() == glm::vec3(1.0f));
+        QVERIFY(plain.getNormal() == glm::vec3(0.0f, 0.0f, 1.0f));
+        QVERIFY(plain.getDirection() == glm::vec3(0.0f, 0.0f, -1.0f));
+        QVERIFY(plain.getKeyboardModifiers() == Qt::KeyboardModifiers(Qt::ShiftModifier));
+        QVERIFY(!plain.shouldFocus());
+        QVERIFY(!plain.sendMoveOnHoverLeave());
+    }
+    QCOMPARE(int(passed[5].getType()), int(PointerEvent::Press));
+    QCOMPARE(int(passed[5].getButton()), int(PointerEvent::PrimaryButton));
+    QCOMPARE(int(passed[5].getButtons()), int(PointerEvent::PrimaryButton));
+    for (int i = 6; i < 8; ++i) {
+        QCOMPARE(int(passed[i].getType()), int(PointerEvent::Move));
+        QCOMPARE(int(passed[i].getButton()), int(PointerEvent::PrimaryButton));
+        QCOMPARE(passed[i].getButtons(), uint32_t(PointerEvent::PrimaryButton | PointerEvent::SecondaryButton));
+        QVERIFY(!passed[i].shouldFocus());
+    }
+
+    _entities->deleteEntity(page);
+    QVERIFY(!find(_tree, page));
+}
+
 void WorldEntitiesTests::testOwnerKeptOnEdit() {
     EntityItemProperties edit;
     edit.setName("edited by the visitor");
