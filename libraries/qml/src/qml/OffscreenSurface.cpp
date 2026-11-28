@@ -127,6 +127,16 @@ std::shared_ptr<SharedSurfaceSource> OffscreenSurface::sharedSurfaceSource() con
     return _sharedObject ? _sharedObject->sharedSurfaceSource() : nullptr;
 }
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// WINDOWS' TWIN of the Mac's function above, the same rules. THE MAIN THREAD ONLY: the panel's shared object checks
+// the thread itself (off the main thread it answers null and warns). It answers null, with no warning, on every run
+// whose panels are drawn with OpenGL, before the panel's render thread exists (before load) and after quit. What is
+// handed out is the panel's own pool (the Direct3D 11 handler's, made with it and never changed), which holds no
+// picture for the caller: the 3D side clears the name on its texture when it lets the surface go.
+std::shared_ptr<SharedSurfaceSource> OffscreenSurface::sharedSurfaceSource() const {
+    return _sharedObject ? _sharedObject->sharedSurfaceSource() : nullptr;
+}
+#endif
 
 void OffscreenSurface::resize(const QSize& newSize_) {
     const uint32_t MAX_OFFSCREEN_DIMENSION = 4096;

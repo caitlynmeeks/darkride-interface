@@ -33,6 +33,9 @@
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <qml/PanelPictures.h>   // the Mac's panels on Vulkan (master plan entry 61)
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <qml/PanelPictures.h>   // Windows' panels on Vulkan (master plan entry 63, N5c)
+#endif
 
 const vec4 CONNECTION_STATUS_BORDER_COLOR{ 1.0f, 0.0f, 0.0f, 0.8f };
 static const float ORTHO_NEAR_CLIP = -1000.0f;
@@ -69,6 +72,26 @@ ApplicationOverlay::ApplicationOverlay()
         }
     }
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // WINDOWS' TWIN of the block above (master plan entry 63, N5c): panels drawn with Direct3D 11 (Vulkan chosen).
+    // The same steps on the same thread at the same moment; on Windows the block above tests the constant false.
+    if (hifi::qml::panelsOnDirect3D()) {
+        _uiTexture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda());
+        _uiTexture->setSource("ApplicationOverlay::renderQmlUi");
+        if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
+            connect(offscreenUi.data(), &hifi::qml::OffscreenSurface::rootItemCreated, this, [this](QQuickItem*) {
+                if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
+                    _uiTexture->setSharedSurfaceSource(offscreenUi->sharedSurfaceSource());
+                }
+            });
+            if (offscreenUi->getRootItem()) {
+                _uiTexture->setSharedSurfaceSource(offscreenUi->sharedSurfaceSource());
+            }
+        } else {
+            qCWarning(interfaceapp) << "The 2D layer's surface does not exist yet; its pictures will not be drawn";
+        }
+    }
+#endif
 }
 
 #if GPU_TEXTURE_SHARED_SURFACE_SOURCE
@@ -77,6 +100,12 @@ void ApplicationOverlay::letUiSurfaceGo() {
         // the pointer the texture held is let go here, on the main thread, as the setter returns
         _uiTexture->setSharedSurfaceSource(nullptr);
     }
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // Windows' twin (entry 63, N5c): the same letting go, main thread, before the 2D layer's surface is destroyed
+    if (hifi::qml::panelsOnDirect3D() && _uiTexture) {
+        _uiTexture->setSharedSurfaceSource(nullptr);
+    }
+#endif
 }
 #endif
 
@@ -145,6 +174,23 @@ void ApplicationOverlay::renderQmlUi(RenderArgs* renderArgs) {
     // surface is looked up: the quad is drawn as below and that is all. With OpenGL chosen: this test (two loads, the
     // global's address then its byte, a compare and a branch), then the lines as always.
     if (hifi::qml::panelsOnMetal()) {
+        auto geometryCache = DependencyManager::get<GeometryCache>();
+        gpu::Batch& batch = *renderArgs->_batch;
+        geometryCache->useSimpleDrawPipeline(batch);
+        batch.setProjectionTransform(mat4());
+        batch.setModelTransform(Transform());
+        batch.resetViewTransform();
+        batch.setResourceTexture(0, _uiTexture);
+        geometryCache->renderUnitQuad(batch, glm::vec4(1), _qmlGeometryId);
+        batch.setResourceTexture(0, nullptr);
+        return;
+    }
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // WINDOWS' TWIN of the block above (master plan entry 63, N5c): panels drawn with Direct3D 11 (Vulkan chosen).
+    // The same seven batch calls, nothing fetched, no lock, no look-up. With OpenGL chosen on Windows: one more load of
+    // a global's byte and one branch, then the lines as always.
+    if (hifi::qml::panelsOnDirect3D()) {
         auto geometryCache = DependencyManager::get<GeometryCache>();
         gpu::Batch& batch = *renderArgs->_batch;
         geometryCache->useSimpleDrawPipeline(batch);

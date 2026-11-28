@@ -25,6 +25,15 @@
 #include <QtCore/QSize>
 #include "WebPanelFailedStart.h"
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// Windows' twin (master plan entry 63, N5c): the same parts, in a run whose panels are drawn with Direct3D 11 for a
+// Vulkan view. No member is added: the ones under the name below are the Mac's.
+#define TIVOLI_WEB_PANEL_FAILED_START 1
+#include <atomic>
+#include <memory>
+#include <QtCore/QSize>
+#include "WebPanelFailedStart.h"
+#endif
 
 class OffscreenQmlSurface;
 class PointerEvent;

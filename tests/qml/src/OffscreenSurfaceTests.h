@@ -23,6 +23,7 @@ private slots:
     void testADragOnTheViewLeavesTheMoveToTheApp();
     void testAnItemHoldingTheMouseKeepsTheMove();
     void testTheNextClickEndsAHoldWhoseReleaseWentMissing();
+    void testEveryPluginLineNamingAPanelSurfaceIsListed();
 };
 
 #endif // hifi_OffscreenSurfaceTests_h

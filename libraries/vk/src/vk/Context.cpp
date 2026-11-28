@@ -10,6 +10,9 @@
 #include "Context.h"
 #include "Loader.h"
 #include "CardChoice.h"
+#if defined(_WIN32)
+#include "WindowsDevice.h"   // the device's answers kept outside the Context type
+#endif
 
 #include <vulkan/vulkan_beta.h>   // the portability subset's structures
 
@@ -185,6 +188,33 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
     return true;
 }
 
+#if defined(_WIN32)
+// What the process's device said at its making (WindowsDevice.h says why these are not members of Context). Set in
+// createDevice once the device is made, cleared in destroy before the device goes. The count is never used twice.
+static std::atomic<uint64_t> windowsDevicesMade { 0 };
+static std::atomic<uint64_t> windowsDeviceSerial { 0 };   // 0 = no device lives
+static std::atomic<bool> windowsExternalMemory { false };
+static std::atomic<bool> windowsLuidValid { false };
+static std::atomic<uint32_t> windowsLuidLow { 0 };
+static std::atomic<int32_t> windowsLuidHigh { 0 };
+
+WindowsDevice windowsDevice() {
+    WindowsDevice now;
+    now.serial = windowsDeviceSerial.load();
+    now.externalMemoryWin32 = windowsExternalMemory.load();
+    now.luidValid = windowsLuidValid.load();
+    now.luidLow = windowsLuidLow.load();
+    now.luidHigh = windowsLuidHigh.load();
+    // The count is read AGAIN: a device ended, or ended and made again, between the loads above could pair one
+    // device's count with another's answers. Then nothing is answered (count 0 = no picture is taken in); the next
+    // call reads the settled values.
+    if (windowsDeviceSerial.load() != now.serial) {
+        return WindowsDevice();
+    }
+    return now;
+}
+
+#endif
 bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
     vkEnumeratePhysicalDevices(instance, &devicesSeen, nullptr);
     std::vector<VkPhysicalDevice> devices(devicesSeen);
@@ -220,6 +250,29 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
     physical = devices[picked];
     family = cardFamily[picked];
     vkGetPhysicalDeviceProperties(physical, &properties);
+#if defined(_WIN32)
+    // the card's id as Windows names a card, read as the start's probe reads it (Loader.cpp): Vulkan 1.1's call, asked
+    // only of a card that says 1.1 or newer. Once, here; no id = no panel's picture is taken in (VKExternalTexture.cpp).
+    // Locals: they are handed to WindowsDevice.h's values below, once the device is made.
+    bool externalMemoryWin32 = false;
+    bool luidValid = false;
+    uint32_t luidLow = 0;
+    int32_t luidHigh = 0;
+    if (properties.apiVersion >= VK_API_VERSION_1_1 && vkGetPhysicalDeviceProperties2) {
+        VkPhysicalDeviceIDProperties id {};
+        id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+        VkPhysicalDeviceProperties2 properties2 {};
+        properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties2.pNext = &id;
+        vkGetPhysicalDeviceProperties2(physical, &properties2);
+        luidValid = id.deviceLUIDValid == VK_TRUE;
+        if (luidValid) {
+            // the eight bytes are Windows' LUID as it lies in memory: the low part, then the high part
+            memcpy(&luidLow, id.deviceLUID, sizeof(luidLow));
+            memcpy(&luidHigh, id.deviceLUID + sizeof(luidLow), sizeof(luidHigh));
+        }
+    }
+#endif
 
     uint32_t extensionCount = 0;
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &extensionCount, nullptr);
@@ -248,9 +301,19 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
             metalObjects = true;
         }
 #endif
+#if defined(_WIN32)
+        if (strcmp(e.extensionName, "VK_KHR_external_memory_win32") == 0) {
+            extensions.push_back("VK_KHR_external_memory_win32");
+            externalMemoryWin32 = true;
+        }
+#endif
     }
 #if defined(__APPLE__)
     logLine("shared surfaces (VK_EXT_metal_objects): %s", metalObjects ? "offered, on" : "not offered");
+#endif
+#if defined(_WIN32)
+    logLine("shared textures (VK_KHR_external_memory_win32): %s; the card's id: %s", externalMemoryWin32 ? "offered, on" : "not offered",
+            luidValid ? "read" : "not given");
 #endif
     logLine("memory budget (VK_EXT_memory_budget): %s", memoryBudget ? "offered, on" : "not offered");
     // Rendering without render pass objects (Vulkan 1.3's, an extension on 1.2): a target is named when drawing to it
@@ -378,6 +441,16 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         error = failed("vmaCreateAllocator", result);
         return false;
     }
+#if defined(_WIN32)
+    // At the function's SUCCESSFUL end only: a making that fails after vkCreateDevice names no device (a caller may
+    // give such a start up without destroy()). This device's answers, then its number LAST: a reader that sees the
+    // new number sees this device's answers.
+    windowsExternalMemory.store(externalMemoryWin32);
+    windowsLuidValid.store(luidValid);
+    windowsLuidLow.store(luidLow);
+    windowsLuidHigh.store(luidHigh);
+    windowsDeviceSerial.store(++windowsDevicesMade);
+#endif
     return true;
 }
 
@@ -561,6 +634,12 @@ void Context::destroy() {
         vkDestroyCommandPool(device, pool, nullptr);
     }
     if (device != VK_NULL_HANDLE) {
+#if defined(_WIN32)
+        // the number first: from here no answer of this device is taken for a living device's
+        windowsDeviceSerial.store(0);
+        windowsExternalMemory.store(false);
+        windowsLuidValid.store(false);
+#endif
         vkDestroyDevice(device, nullptr);
     }
     if (messenger != VK_NULL_HANDLE) {

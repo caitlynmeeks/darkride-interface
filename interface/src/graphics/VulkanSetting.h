@@ -35,9 +35,10 @@ namespace graphics {
 // "THIS PLATFORM'S PANELS AND MENUS ARE DRAWN IN VULKAN": one constant for the build. While it is false a tick
 // could only give a 3D view with no menus over it, so the item is hidden and a start never reads the tick or the
 // start mark. It turns true per platform, in that platform's own commit, when its panels step is in: the Mac with
-// Qt 6 (master plan entry 61, the overlays and Web entities drawn in the Vulkan view). Windows stays false until
-// its own step (entry 63); a Mac build with Qt 5 has no such step and stays false.
-#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// Qt 6 (master plan entry 61, the overlays and Web entities drawn in the Vulkan view), and Windows with Qt 6
+// (entry 63, the same drawn through Direct3D 11's shared textures). A build with Qt 5 has no such step and stays
+// false on both.
+#if (defined(Q_OS_MACOS) || defined(Q_OS_WIN)) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 const bool PANELS_DRAWN_IN_VULKAN = true;
 #else
 const bool PANELS_DRAWN_IN_VULKAN = false;
@@ -86,9 +87,14 @@ struct BackendStartNotice {
         StartedAgainAfterFailure,  // Vulkan could not go on during its start, and the app started again on its
                                    // usual graphics. Added after the first five: no earlier value moves. Nothing
                                    // returns it yet.
-        SettingsNotSaved           // the settings could not be saved before Vulkan was tried, so it was not tried:
-                                   // the app is on its usual graphics and the box is as the person left it. LAST on
-                                   // purpose: no earlier value moves.
+        SettingsNotSaved,          // the settings could not be saved before Vulkan was tried, so it was not tried:
+                                   // the app is on its usual graphics and the box is as the person left it. Added
+                                   // after the first six: no earlier value moves.
+        // THE NEXT START AFTER A SILENT END (Windows: the last run with Vulkan was ended with no dialog because
+        // graphics stopped responding; graphics/VulkanSilentEnd.h). Added last: no earlier value moves.
+        SilentEndLastTime,         // once: the box is still on, and this start tries Vulkan again
+        SilentEndAgain,            // the run after it ended the same way: this start has unticked the box
+        SilentEndLastTimeNowOff    // once, and the box is off already (that run's own untick reached the disk)
     };
     Kind kind { Kind::None };
     QStringList details;
@@ -128,6 +134,12 @@ public:
     // start's watch (graphics/GraphicsBackendChoice.cpp), and only by planAfterPanelFailure's answer.
     void noteStartCannotGoOn(const QStringList& details);
 
+    // A panel stopped answering during a run and the app has to close, with the Vulkan setting LEFT AS IT IS (the
+    // one closing kind that does not turn it off): sends panelStoppedResponding. A closing kind like the others: AT
+    // MOST ONE of the four, ONCE, in a run. The details are plain lines the app's own code makes, never a world's
+    // text. Main thread.
+    void notePanelStoppedResponding(const QStringList& details);
+
     // A panel (a Web entity's in the world, or a docked one) could not start with Vulkan and shows its card: sends
     // panelCouldNotStart ONCE in a session, however many panels fail and whoever calls (the once is kept here), and
     // never after a closing signal. It carries the KIND of the first one that failed (the corner's line names it: "a
@@ -144,6 +156,7 @@ public:
     bool gpuLostHasReceiver() const;
     bool pictureLostHasReceiver() const;
     bool startCannotGoOnHasReceiver() const;
+    bool panelStoppedRespondingHasReceiver() const;
 
     // A FACT FOR THE CLOSING DIALOG'S MICROPHONE LINE: true once the app's loss path has asked the audio client to
     // silence the microphone for the rest of this run and that request was accepted. Set by that path only, BEFORE
@@ -158,6 +171,7 @@ signals:
     void gpuLost(const QStringList& details);
     void pictureLost(const QStringList& details);
     void startCannotGoOn(const QStringList& details);
+    void panelStoppedResponding(const QStringList& details);
     void panelCouldNotStart(graphics::VulkanNotices::PanelKind kind);
 
 private:

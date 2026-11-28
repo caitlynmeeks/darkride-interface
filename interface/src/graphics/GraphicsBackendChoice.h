@@ -26,6 +26,8 @@
 #ifndef hifi_GraphicsBackendChoice_h
 #define hifi_GraphicsBackendChoice_h
 
+#include <cstdint>
+
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
@@ -48,6 +50,24 @@ void chooseBackend(const QString& asked, void (*beforeProbe)() = nullptr);
 // written by the quit's own settings save) only by the rules' quit().
 void startWatchWorldPresented(bool presented);
 void startWatchQuit();
+
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// Windows (master plan entry 63). The place of the 3D view's graphics card in Windows' list of cards
+// (IDXGIFactory1::EnumAdapters1 counted from 0) and the card's id, for main's one start block. False unless this
+// launch chose Vulkan AND the probe found the panels drawable on that card; then the place is 0 or more. Main thread.
+bool panelsCard(int& listPlace, uint32_t& luidLow, int32_t& luidHigh);
+
+// Windows (entry 63, N5c). VULKAN IS GIVEN UP BEFORE THE VIEW: for main's one start block ONLY, when the view's card
+// could not be named for the panels. START-ONLY: main thread, before the application object, so before any Qt
+// object, panel, view or frame; called later (an application object exists) or with the panels already switched
+// (hifi::qml::panelsOnDirect3D()) it writes one critical line and changes nothing. What it does is the "goes on
+// with OpenGL" path of a view that could not start cleanly, by that path's own function and its one saved write
+// (no settings handle of its own): the card given to Qt is put back, a start asked by the checkbox is unticked and
+// its mark cleared, the CouldNotStart notice is kept for the app; then the record is emptied and the one
+// "Graphics backend: ...: OpenGL" line is written. `why`: a fixed text of ours for that line, never a card's or a
+// driver's words. Nothing if this launch did not choose Vulkan.
+void vulkanGivenUpBeforeTheView(const char* why);
+#endif
 
 // The one line every start-up log carries: "Graphics backend: OpenGL", or what a Vulkan probe found.
 QString backendChoiceLine();

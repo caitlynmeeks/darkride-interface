@@ -47,6 +47,16 @@
 #include "../PanelPictures.h"
 #include "MetalSurfaces.h"
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// WINDOWS' PANELS WHEN THE 3D VIEW IS DRAWN WITH VULKAN (master plan entry 63): the twin of the above, in blocks of
+// its own beside the Mac's (the Mac's lines are not changed by a byte). In such a run (panelsOnDirect3D(),
+// ../PanelPictures.h: one plain bool set once in main()) a panel is drawn by Qt Quick with Direct3D 11, by a
+// D3D11RenderHandler (D3D11Surfaces.h) in place of the RenderEventHandler. Every place below that differs tests
+// panelsOnDirect3D() FIRST; the handler's atomic pointer is loaded only inside that branch. With OpenGL chosen on
+// Windows each block is one load and one branch; the Mac and Qt 5 compile none of these lines.
+#include "../PanelPictures.h"
+#include "D3D11Surfaces.h"
+#endif
 
 // Time between receiving a request to render the offscreen UI actually triggering
 // the render.  Could possibly be increased depending on the framerate we expect to
@@ -93,10 +103,22 @@ SharedObject::SharedObject() {
     // not in a run whose panels are drawn with Metal: main() named Metal already, and this would name OpenGL over it
     if (!panelsOnMetal())
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // not in a run whose panels are drawn with Direct3D 11: main() named Direct3D 11 already, and this would name
+    // OpenGL over it
+    if (!panelsOnDirect3D())
+#endif
     std::call_once(graphicsApiOnce, [] { QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL); });
 #endif
     QQuickWindow::setDefaultAlphaBuffer(true);
     _quickWindow = new QQuickWindow(_renderControl);
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // Panels on Direct3D 11: Qt is told WHICH graphics card before the panel's renderer starts: the 3D view's card,
+    // named once at start beside the run's value. Qt makes the device itself later, on the panel's own thread.
+    if (panelsOnDirect3D() && !D3D11RenderHandler::prepareWindow(_quickWindow)) {
+        qCWarning(qmlLogging) << "A panel's window could not be told its graphics card: no card was named";
+    }
+#endif
     _quickWindow->setFormat(getDefaultOpenGLSurfaceFormat());
     _quickWindow->setColor(QColor(255, 255, 255, 0));
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
@@ -142,6 +164,15 @@ SharedObject::~SharedObject() {
     if (panelsOnMetal()) {
         MetalRenderHandler* metal = _metalRenderObject.exchange(nullptr);
         delete metal;
+    }
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // The Direct3D 11 handler (never both): the pointer is set to null FIRST, then the handler is deleted, both here
+    // on the main thread, the only thread that reads the pointer for its pool (sharedSurfaceSource). Its render
+    // thread has ended (destroy() above waited for it).
+    if (panelsOnDirect3D()) {
+        D3D11RenderHandler* direct3d = _d3d11RenderObject.exchange(nullptr);
+        delete direct3d;
     }
 #endif
 
@@ -219,6 +250,12 @@ void SharedObject::setRootItem(QQuickItem* rootItem) {
         _metalRenderObject.store(new MetalRenderHandler(this, _renderThread));
     } else
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (panelsOnDirect3D()) {
+        // made here, on the main thread, before any event reaches the render thread; _renderObject stays null
+        _d3d11RenderObject.store(new D3D11RenderHandler(this, _renderThread));
+    } else
+#endif
     _renderObject = new RenderEventHandler(this, _renderThread);
     QCoreApplication::postEvent(this, new OffscreenEvent(OffscreenEvent::Initialize));
 
@@ -255,6 +292,13 @@ void SharedObject::destroy() {
         if (panelsOnMetal()) {
             if (MetalRenderHandler* metal = _metalRenderObject.load()) {
                 QCoreApplication::postEvent(metal, new OffscreenEvent(OffscreenEvent::Quit), Qt::HighEventPriority);
+            }
+        } else
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        if (panelsOnDirect3D()) {
+            if (D3D11RenderHandler* direct3d = _d3d11RenderObject.load()) {
+                QCoreApplication::postEvent(direct3d, new OffscreenEvent(OffscreenEvent::Quit), Qt::HighEventPriority);
             }
         } else
 #endif
@@ -431,6 +475,14 @@ void SharedObject::setSize(const QSize& size) {
         }
     }
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // a panel that could not start at a size tries once more at the next: its tick compares this count (no lock)
+    if (panelsOnDirect3D()) {
+        if (D3D11RenderHandler* direct3d = _d3d11RenderObject.load()) {
+            direct3d->sizeChanged();
+        }
+    }
+#endif
 
     qCDebug(qmlLogging) << "Offscreen UI resizing to " << size.width() << "x" << size.height();
     _quickWindow->setGeometry(QRect(QPoint(), size));
@@ -512,6 +564,12 @@ bool SharedObject::fetchTexture(TextureAndFence& textureAndFence) {
         return false;
     }
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // no OpenGL texture exists to hand out: the 3D side takes the panel's pictures from sharedSurfaceSource()
+    if (panelsOnDirect3D()) {
+        return false;
+    }
+#endif
     QMutexLocker locker(&_mutex);
     if (!_latestTextureAndFence.first) {
         return false;
@@ -544,6 +602,29 @@ std::shared_ptr<SharedSurfaceSource> SharedObject::sharedSurfaceSource() const {
     return metal ? metal->source() : nullptr;
 }
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// THE MAIN THREAD ONLY, checked here: the handler is made (setRootItem), its pointer set to null and it is deleted
+// (the destructor) on the main thread and nowhere else, so on this thread the pointer loaded below cannot be of a
+// deleted handler. Off the main thread the answer is null and one warning. The pool's pointer inside the handler is
+// set in its constructor and never assigned again, so the copy made here races no write. After quit: null.
+std::shared_ptr<SharedSurfaceSource> SharedObject::sharedSurfaceSource() const {
+    if (!panelsOnDirect3D()) {
+        return nullptr;
+    }
+    if (!qApp) {
+        return nullptr;   // the application object is gone (the app's last steps): no thread to compare, no warning
+    }
+    if (QThread::currentThread() != qApp->thread()) {
+        qCWarning(qmlLogging) << "A panel's shared pictures were asked for off the main thread; not given";
+        return nullptr;
+    }
+    if (_quit) {
+        return nullptr;
+    }
+    const D3D11RenderHandler* direct3d = _d3d11RenderObject.load();
+    return direct3d ? direct3d->source() : nullptr;
+}
+#endif
 
 void SharedObject::addToDeletionList(QObject* object) {
     _deletionList.append(QPointer<QObject>(object));
@@ -573,6 +654,11 @@ void SharedObject::onInitialize() {
         QCoreApplication::postEvent(_metalRenderObject.load(), new OffscreenEvent(OffscreenEvent::Initialize));
     } else
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (panelsOnDirect3D()) {
+        QCoreApplication::postEvent(_d3d11RenderObject.load(), new OffscreenEvent(OffscreenEvent::Initialize));
+    } else
+#endif
     QCoreApplication::postEvent(_renderObject, new OffscreenEvent(OffscreenEvent::Initialize));
 
     requestRender();
@@ -600,12 +686,29 @@ void SharedObject::onRender() {
         }
     }
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // one frame in flight: the tick starts no other until the panel's thread has ended this one
+    if (panelsOnDirect3D()) {
+        if (D3D11RenderHandler* direct3d = _d3d11RenderObject.load()) {
+            direct3d->frameStarted();
+        }
+    }
+#endif
     if (_syncRequested) {
         _renderControl->polishItems();
         QMutexLocker lock(&_mutex);
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         if (panelsOnMetal()) {
             QCoreApplication::postEvent(_metalRenderObject.load(), new OffscreenEvent(OffscreenEvent::RenderSync));
+        } else
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        if (panelsOnDirect3D()) {
+            // The handler cannot be null here: this function runs only for a Render event that onTimer posted, and
+            // onTimer returns when there is no handler; the pointer is set once (setRootItem, before the timer
+            // starts) and cleared only in the destructor. A null receiver would leave the wait below with nobody to
+            // end it. The handler wakes the main thread on every way through its frame (D3D11Surfaces.cpp).
+            QCoreApplication::postEvent(_d3d11RenderObject.load(), new OffscreenEvent(OffscreenEvent::RenderSync));
         } else
 #endif
         QCoreApplication::postEvent(_renderObject, new OffscreenEvent(OffscreenEvent::RenderSync));
@@ -616,6 +719,11 @@ void SharedObject::onRender() {
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         if (panelsOnMetal()) {
             QCoreApplication::postEvent(_metalRenderObject.load(), new OffscreenEvent(OffscreenEvent::Render));
+        } else
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        if (panelsOnDirect3D()) {
+            QCoreApplication::postEvent(_d3d11RenderObject.load(), new OffscreenEvent(OffscreenEvent::Render));
         } else
 #endif
         QCoreApplication::postEvent(_renderObject, new OffscreenEvent(OffscreenEvent::Render));
@@ -638,6 +746,23 @@ void SharedObject::onTimer() {
             requestRenderSync();
         }
         if (!_renderRequested || !metal->canStartFrame()) {
+            return;
+        }
+    }
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // Panels on Direct3D 11: a tick only reads (atomics, no lock). A sync that is owed (a frame given up, or new
+    // surfaces just made) is asked again; a frame starts only when a shared surface is free, no finished picture
+    // waits to be taken, no new surfaces are being made, and the panel has not failed to start or been held.
+    if (panelsOnDirect3D()) {
+        D3D11RenderHandler* direct3d = _d3d11RenderObject.load();
+        if (!direct3d) {
+            return;
+        }
+        if (direct3d->takeRetrySync()) {
+            requestRenderSync();
+        }
+        if (!_renderRequested || !direct3d->canStartFrame()) {
             return;
         }
     }
@@ -697,6 +822,15 @@ void SharedObject::pause() {
     if (panelsOnMetal()) {
         if (MetalRenderHandler* metal = _metalRenderObject.load()) {
             metal->paused();
+        }
+    }
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // a finished picture nobody took is not kept across a pause (the panel may come back as another page's): one
+    // posted event, dropped on the panel's own thread
+    if (panelsOnDirect3D()) {
+        if (D3D11RenderHandler* direct3d = _d3d11RenderObject.load()) {
+            direct3d->paused();
         }
     }
 #endif

@@ -83,6 +83,9 @@
 #include <RenderableTextEntityItem.h>
 #include <RenderableWebEntityItem.h>
 #include <qml/PanelPictures.h>   // panelsOnMetal(): the Mac's panels on Vulkan (entry 61); an inline false elsewhere
+#if (defined(Q_OS_MACOS) || defined(Q_OS_WIN)) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <qml/PanelsSharedWithView.h>   // one question for the Mac's and Windows' start rules (entry 63, N5c)
+#endif
 #include <StencilMaskPass.h>
 #include "AudioClient.h"
 #include "avatar/AvatarManager.h"
@@ -1694,10 +1697,10 @@ void Application::installOperators() {
         graphics::vulkanNotices()->notePanelCouldNotStart(graphics::VulkanNotices::PanelKind::WebEntity);
     });
     // How a Web entity's panel has started, only in a run whose panels are drawn with Metal (Vulkan chosen; set by
-    // main() before the application object): the renderer hands in the producer it keeps, and the answer is the
-    // producer's own (atomics, any thread). With OpenGL chosen the function is never set and a Web entity's renderer
-    // makes none of its failed-start parts.
-    if (hifi::qml::panelsOnMetal()) {
+    // main() before the application object), or with Direct3D 11 on Windows (N5c): the renderer hands in the
+    // producer it keeps, and the answer is the producer's own (atomics, any thread). With OpenGL chosen the function
+    // is never set and a Web entity's renderer makes none of its failed-start parts.
+    if (hifi::qml::panelsSharedWithView()) {
         render::entities::WebEntityRenderer::setPanelStartOperator([](const SharedSurfaceSource& source) {
             render::entities::WebEntityRenderer::PanelStart report;
             int failedWidth = 0;
@@ -1934,8 +1937,9 @@ static QOpenGLContext* makeChromiumShareContext() {
 }
 
 // The web views' switches, read with an OpenGL context current (initializeGL: the view's; initializeViewWithoutOpenGL:
-// the QML share context). panelsDrawnWithOpenGL: what this launch's panels and pages are drawn with; both callers
-// say true today (the panels are OpenGL under either view).
+// the QML share context). panelsDrawnWithOpenGL: what this launch's panels and pages are drawn with: true from
+// initializeGL; from initializeViewWithoutOpenGL false on Windows when the panels are drawn with Direct3D 11 (N5c:
+// the same commit that first lets that value be true), true everywhere else.
 static void setWebViewSwitches(bool panelsDrawnWithOpenGL) {
     QStringList chromiumFlags;
     // HACK: re-expose mic and camera to prevent crash on domain-change in chromium's media::FakeAudioInputStream::ReadAudioFromSource()
@@ -2112,9 +2116,21 @@ bool Application::initializeViewWithoutOpenGL() {
         // the view imports their pictures and the overlays are drawn (ui/ApplicationOverlay.cpp's Metal branch,
         // VulkanDisplayPlugin::getHUDOperator). Everywhere else such a view cannot read the UI's picture until
         // its platform's own step: nothing is drawn there, counted and said once (ui/ApplicationOverlay.h).
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        // WINDOWS' PANELS STEP (master plan entry 63, the skip's lift; the twin of the Mac's statement below, which
+        // is not changed by a byte): where this run's panels are drawn with Direct3D 11 into shared textures
+        // (hifi::qml::panelsOnDirect3D(), set by main() before the application object) the view imports their
+        // pictures and the 2D layer is drawn (ui/ApplicationOverlay.cpp's Windows twin,
+        // VulkanDisplayPlugin::getHUDOperator), so the skip is not set. One load and one branch, once, at the
+        // start. Every other Windows run keeps the skip, as before.
+        if (!hifi::qml::panelsOnDirect3D()) {
+            _applicationOverlay.setViewCannotReadUiPicture();
+        }
+#else
         if (!hifi::qml::panelsOnMetal()) {
             _applicationOverlay.setViewCannotReadUiPicture();
         }
+#endif
     }
 
     auto globalShareContext = qt_gl_global_share_context();
@@ -2138,7 +2154,14 @@ bool Application::initializeViewWithoutOpenGL() {
         }
         // what initializeGL reads with the view's context current, read with this one
         gl::ContextInfo::get(true);
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        // Windows (entry 63, N5c): under a Vulkan view the panels and pages are Direct3D 11's, so the web views are
+        // NOT started with the OpenGL panels' software rule (WebViewSwitches.h). This line and main's first
+        // setPanelsOnDirect3D() are one commit: no tip has Direct3D 11 panels with the web views started for OpenGL.
+        setWebViewSwitches(!hifi::qml::panelsOnDirect3D());
+#else
         setWebViewSwitches(true);   // the panels are OpenGL under this view too (the QML share context above)
+#endif
         OffscreenQmlSurface::setSharedContext(_qmlShareContext->getContext());
         _qmlShareContext->doneCurrent();
     }

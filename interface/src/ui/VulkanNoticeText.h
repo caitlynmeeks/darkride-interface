@@ -65,6 +65,11 @@ Dialog gpuLostDialog();
 // The view's picture could not be made again after a window or display change: the app has to close, the same way.
 Dialog pictureLostDialog();
 
+// A panel stopped responding during a session: the app has to close, and this is the ONE closing dialog whose
+// setting is NOT turned off (nothing showed that the card cannot run Vulkan), so its body says the next start uses
+// Vulkan again and how to turn it off. Shown as the two losses' dialogs are (the microphone, the unsaved scripts).
+Dialog panelStoppedDialog();
+
 // A start with Vulkan failed late (the window was up already) and Darkride started again by itself, or the person
 // opened it again: this launch runs on OpenGL and goes on. The start notice's kind StartedAgainAfterFailure
 // (startDialogFor).
@@ -95,7 +100,8 @@ QString detailsText(const QStringList& details);
 
 // Listens to a run's notices and decides what is shown: the plain-shader line once a session, whatever the signal
 // does (a world can cause that signal; it gets the fixed sentence and nothing of its own), and ONE closing dialog
-// in a run: the lost GPU's or the lost picture's, whichever comes first (the app is closing after either). The
+// in a run: the lost GPU's, the lost picture's or the stopped panel's, whichever comes first (the app is closing
+// after any of them). The
 // showing itself is the caller's (two functions), so the rule is tested without a window.
 class Listener : public QObject {
 public:

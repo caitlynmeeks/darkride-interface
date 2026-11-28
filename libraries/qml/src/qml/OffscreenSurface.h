@@ -27,6 +27,12 @@
 #include <memory>
 class SharedSurfaceSource;   // libraries/shared, shared/SharedSurfaceSource.h
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+// Windows' panels when the 3D view is drawn with Vulkan (master plan entry 63; PanelPictures.h): the Mac's block
+// above, its twin
+#include <memory>
+class SharedSurfaceSource;   // libraries/shared, shared/SharedSurfaceSource.h
+#endif
 
 class QWindow;
 class QOpenGLContext;
@@ -96,6 +102,14 @@ public:
     // texture when the surface is made, changed or let go; never asked per frame. Null when the panels are drawn
     // with OpenGL (every run but a Vulkan one), before the panel's render thread exists and after quit. Not virtual,
     // and no member here: the answer is the panel's shared object's own.
+    std::shared_ptr<SharedSurfaceSource> sharedSurfaceSource() const;
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // WINDOWS' TWIN of the Mac's getter above, with the same rules. THE MAIN THREAD ONLY. The producer of this
+    // panel's shared pictures (its Direct3D 11 textures), for the 3D side to name on the panel's texture when the
+    // surface is made, changed or let go; never asked per frame. Null when the panels are drawn with OpenGL (every
+    // run but a Vulkan one), before the panel's render thread exists and after quit. Not virtual, and no member
+    // here: the answer is the panel's shared object's own.
     std::shared_ptr<SharedSurfaceSource> sharedSurfaceSource() const;
 #endif
 

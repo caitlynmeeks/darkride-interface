@@ -17,6 +17,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QProcess>
+#include <QtCore/QProcessEnvironment>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QUrl>
 #include <QtCore/QTextStream>
@@ -117,7 +118,16 @@ void FileUtils::locateFile(const QString& filePath) {
         args << "/select,";
     }
     args += QDir::toNativeSeparators(fileInfo.absoluteFilePath().toUtf8());
-    success = QProcess::startDetached("explorer", args);
+    // Explorer is the person's own tool, not a part of Darkride: it is started without the one variable a Vulkan
+    // start writes for Qt (QT_D3D_ADAPTER_INDEX, the 3D view's graphics card for Qt's own drawing), so nothing
+    // started from Explorer later copies it. Everything else of the environment goes as it always did.
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.remove(QStringLiteral("QT_D3D_ADAPTER_INDEX"));
+    QProcess explorer;
+    explorer.setProgram("explorer");
+    explorer.setArguments(args);
+    explorer.setProcessEnvironment(environment);
+    success = explorer.startDetached();
 
 #endif
 

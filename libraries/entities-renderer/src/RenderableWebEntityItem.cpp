@@ -36,6 +36,12 @@
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <qml/PanelPictures.h>   // the Mac's panels on Vulkan (master plan entry 61)
 #endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <memory>
+#include <qml/impl/D3D11Surfaces.h>      // markAsWorldsPage only (master plan entry 63)
+#include <qml/PanelPictures.h>           // Windows' panels on Vulkan (entry 63, N5c): panelsOnDirect3D()
+#include <shared/SharedSurfaceSource.h>
+#endif
 #include <ui/TabletScriptingInterface.h>
 #include <EntityScriptingInterface.h>
 #include <shared/LocalFileAccessGate.h>
@@ -54,6 +60,28 @@
 using namespace render;
 using namespace render::entities;
 
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+namespace {
+// A Web entity's surface that the app did not make itself shows A WORLD'S PAGE: its panel is told so the first time
+// its source exists (Windows, the Vulkan view, panels drawn with Direct3D 11). The source is HELD here for the whole
+// call, so the address given on is a live pool's. Main thread. EVERY NEW PLACE that shows a world-named page calls
+// this too.
+// THE MARK IS ONE WAY: it is never unsaid, also when the surface goes back to the spare panels and is taken again.
+// The named limit of that: an app-made HTML page on a reused spare may end alone where a fresh one would close the
+// app with the dialog. (A mark that could be cleared would let a world choose which of the two happens.)
+void markIfAWorldsPage(const QSharedPointer<OffscreenQmlSurface>& surface, bool appOwned) {
+    if (appOwned || !surface) {
+        return;
+    }
+    const std::shared_ptr<SharedSurfaceSource> source = surface->sharedSurfaceSource();
+    if (!source) {
+        return;   // no root item yet (the second call place comes when there is one), or the panels are OpenGL's
+    }
+    ::hifi::qml::impl::markAsWorldsPage(source.get());
+}
+}
+
+#endif
 const QString WebEntityRenderer::QML = "Web3DSurface.qml";
 const char* WebEntityRenderer::URL_PROPERTY = "url";
 
@@ -819,6 +847,15 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
             return false;
         }
 
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        // WINDOWS' OWN STATEMENT (entry 63, N5c), whole and braced; the Mac's lines are under the #else, unedited.
+        // Panels drawn with Direct3D 11 (Vulkan chosen): no picture is fetched here; the backend takes the page's
+        // pictures from the source named on _texture (namePanelSource). With OpenGL chosen: one load of a global's
+        // byte and one branch, then the fetch as always.
+        if (!::hifi::qml::panelsOnDirect3D()) {
+            newTextureAvailable = _webSurface->fetchTexture(newTextureAndFence);
+        }
+#else
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
         // Panels drawn with Metal (Vulkan chosen): no picture is fetched here. The backend takes the page's pictures
         // from the source named on _texture (namePanelSource). With OpenGL chosen: this test (two loads,
@@ -827,6 +864,7 @@ void WebEntityRenderer::doRender(RenderArgs* args) {
         if (!::hifi::qml::panelsOnMetal())
 #endif
         newTextureAvailable = _webSurface->fetchTexture(newTextureAndFence);
+#endif
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
         // only between a page's build and the main thread taking its answer: has the surface an answer yet
         if (_failedStart && _awaitsStartReport.load() && !_startReportWakeSent.load()) {
@@ -958,6 +996,25 @@ void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const Q
     _fadeStartTime = usecTimestampNow();
     _webSurface->resume();
 
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // A world's page is marked as soon as its surface has a source: now if the surface came back from the spare
+    // panels with its root item, else when the root item is made (the surface says so on the main thread, after its
+    // producer exists). The connection carries `this` and the bool only and goes with the surface's other
+    // connections. A second mark of the same pool stores true again. In a run whose panels are not shared with the
+    // Vulkan view the surface has no source and the helper returns at its null check. This block is its own, outside
+    // the naming below, and needs nothing that a later commit opens for Windows.
+    // LOCKS: the update's call of buildWebSurface runs under this renderer's WRITE lock (the withWriteLock block of
+    // doRenderUpdateSynchronousTyped); the constructor's call holds none. Neither the helper's two calls nor the
+    // connection's lambda takes the renderer's lock or calls into the page: the getter is null tests and one load,
+    // the mark is one store under the pools' own small mutex. No layout, no input method, no wait on the panel's
+    // thread. KEEP IT SO: nothing that can come back for this renderer's lock belongs in this block.
+    if (_webSurface) {
+        markIfAWorldsPage(_webSurface, appOwned);
+        _connections.push_back(QObject::connect(_webSurface.data(), &::hifi::qml::OffscreenSurface::rootItemCreated, this,
+                                                [this, appOwned](QQuickItem*) { markIfAWorldsPage(_webSurface, appOwned); }));
+    }
+
+#endif
     _connections.push_back(QObject::connect(this, &WebEntityRenderer::scriptEventReceived, _webSurface.data(), &OffscreenQmlSurface::emitScriptEvent));
     _connections.push_back(QObject::connect(this, &WebEntityRenderer::sendToQmlReceived, _webSurface.data(), &OffscreenQmlSurface::sendToQml));
 
@@ -990,6 +1047,18 @@ void WebEntityRenderer::buildWebSurface(const EntityItemPointer& entity, const Q
                                                     [this](QQuickItem*) { namePanelSource(); }));
         }
     }
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // WINDOWS' TWIN of the block above (entry 63, N5c), the same steps under the same reliance (buildWebSurface runs
+    // only while this renderer holds no surface): the Direct3D 11 pictures' source is named now, or when the root
+    // item is made.
+    if (::hifi::qml::panelsOnDirect3D() && _webSurface) {
+        namePanelSource();
+        if (!_panelSource) {
+            _connections.push_back(QObject::connect(_webSurface.data(), &::hifi::qml::OffscreenSurface::rootItemCreated, this,
+                                                    [this](QQuickItem*) { namePanelSource(); }));
+        }
+    }
+#endif
     // a web page's surface: the draw watches for its answer (started or failed) from now on
     if (_failedStart && _contentType == ContentType::HtmlContent) {
         _olderFailedAnswers = 0;

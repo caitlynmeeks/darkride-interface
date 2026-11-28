@@ -51,12 +51,28 @@ private slots:
     void testTheQuitAfterTheWatchEnded();                  // D23, D24b, D25 through quit()
     // the callers, read from the source (skipped when the source tree is not above the test's folder)
     void testTheCallersReadFinishedFramesOnly();           // qa: lastFinishedFrame(), never the round count
+    void testTheSwitchIsSetOnlyAfterTheCardIsNamed();      // entry 63, N5c: physics' A28 (2), security's four points
     void testTheCallersClearTheMarkOnlyWhereTheRulesSay(); // security: an option start's five seconds leave a mark
     void testNoHandleOnTheTickOrTheMarkOutlivesItsCall();  // security: a kept handle stores its copy again
     void testNothingAfterTheGateWaitsUnticksOrCloses();    // performance T3, physics (c)
     void testEveryExitOfAStartHandsItsLineToTheLogFirst();
     void testTheQuitIsTheRulesQuit();
     void testTheLossExitCodeReachesTheWindowsEnd();         // rendering 11-28: a close after a loss exits 44 on Windows too
+    // the report of a loss (graphics/VulkanLossReport.h)
+    void testALossIsReportedOnce();
+    void testTheNumberEndsWhatHasNotBegunToEnd();          // security's MUST on the app half's draft 2
+    void testNoEndByTheNumberOnceTheQuitHasBegun();        // performance's MUST on the app half's draft 1
+    void testTheLossReportsCallers();
+    // the marker of a silent end (graphics/VulkanSilentEnd.h): security's M1-M7 on S10 part 1
+    void testTheMarkersLine();                             // M1, M2: the exact line, each field's range
+    void testWhatIsNotAMarkerIsRemovedAndNotCounted();     // M2: too big, other bytes, another version, a link
+    void testASilentEndOnceThenAgain();                    // M7: once = said, Vulkan stays; twice = untick + again
+    void testAnOrdinaryCloseBetweenStartsTheCountAgain();  // M5, M7
+    void testBothMarksGiveTheStartsOwnDialogOnly();        // M5, M7
+    void testASilentEndWithTheCheckboxOffAlready();
+    void testNoMarkerIsTakenWhereNoKeyIsRead();
+    void testTheEndLeavesTheMarkerAndTheNextStartTakesIt(); // M4, and the row that fails without the fix
+    void testTheEndsCallers();                             // M4: the source's order
 };
 
 #endif // hifi_VulkanStartDecisionTests_h

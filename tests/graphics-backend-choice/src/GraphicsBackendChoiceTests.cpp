@@ -10,6 +10,9 @@
 #include "GraphicsBackendChoiceTests.h"
 
 #include <graphics/GraphicsBackendChoice.h>
+#include <graphics/QtCardVariable.h>
+
+#include <QtCore/QProcessEnvironment>
 
 QTEST_GUILESS_MAIN(GraphicsBackendChoiceTests)
 
@@ -121,4 +124,91 @@ void GraphicsBackendChoiceTests::testTheStartUpNotes() {
     graphics::clearVulkanEnvironment();
     QCOMPARE(qgetenv("VK_DARKRIDE_TEST_NAME"), QByteArray("kept"));
     qunsetenv("VK_DARKRIDE_TEST_NAME");
+}
+
+// Windows' start gives Qt the 3D view's card through one environment variable (graphics/QtCardVariable.h). What the
+// launch had for it, nothing or a text, is what stands after the put-back; "no place" writes nothing; a second pin
+// keeps the first save. The rows read the process's own environment, which is what a child process is handed.
+namespace {
+QString handedToAChild(bool& there) {
+    const QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    const QString name = QString::fromLatin1(graphics::qtcard::VARIABLE);
+    there = environment.contains(name);
+    return environment.value(name);
+}
+}
+
+void GraphicsBackendChoiceTests::testTheCardGivenToQtIsPutBack_data() {
+    QTest::addColumn<bool>("launchHadIt");
+    QTest::addColumn<QByteArray>("launchText");
+    QTest::newRow("the launch had no variable") << false << QByteArray();
+    QTest::newRow("the launch had a card of its own") << true << QByteArray("7");
+    QTest::newRow("the launch had an empty text") << true << QByteArray("");
+    QTest::newRow("the launch had a text that is no number") << true << QByteArray("not a card");
+}
+
+void GraphicsBackendChoiceTests::testTheCardGivenToQtIsPutBack() {
+    QFETCH(bool, launchHadIt);
+    QFETCH(QByteArray, launchText);
+    using namespace graphics::qtcard;
+    const bool hadBefore = qEnvironmentVariableIsSet(VARIABLE);
+    const QByteArray textBefore = qgetenv(VARIABLE);
+    if (launchHadIt) {
+        qputenv(VARIABLE, launchText);
+    } else {
+        qunsetenv(VARIABLE);
+    }
+    // What the launch REALLY has is what the platform kept: on Windows a write of an empty text removes the variable
+    // (qputenv's own documentation), so there the "empty text" row is a launch that had none. The rows below hold
+    // the code to what was there, whichever it is.
+    launchHadIt = qEnvironmentVariableIsSet(VARIABLE);
+    launchText = qgetenv(VARIABLE);
+#if defined(Q_OS_WIN)
+    if (QByteArray(QTest::currentDataTag()) == "the launch had an empty text") {
+        QVERIFY(!launchHadIt);
+    }
+#endif
+    bool there = false;
+
+    // no place: refused, nothing saved, nothing written
+    QVERIFY(!pin(-1));
+    QVERIFY(!pinned());
+    QCOMPARE(qEnvironmentVariableIsSet(VARIABLE), launchHadIt);
+    QCOMPARE(qgetenv(VARIABLE), launchText);
+    // a put-back with no pin standing changes nothing
+    putBack();
+    QCOMPARE(qEnvironmentVariableIsSet(VARIABLE), launchHadIt);
+    QCOMPARE(qgetenv(VARIABLE), launchText);
+
+    // the pin: a child is handed the place
+    QVERIFY(pin(1));
+    QVERIFY(pinned());
+    QCOMPARE(qgetenv(VARIABLE), QByteArray("1"));
+    QCOMPARE(handedToAChild(there), QStringLiteral("1"));
+    QVERIFY(there);
+    // a second pin writes its place and keeps the FIRST save
+    QVERIFY(pin(0));
+    QCOMPARE(qgetenv(VARIABLE), QByteArray("0"));
+    // a refused place while a pin stands leaves the pin as it is
+    QVERIFY(!pin(-1));
+    QVERIFY(pinned());
+    QCOMPARE(qgetenv(VARIABLE), QByteArray("0"));
+
+    // the put-back: what the launch had, and that is what a child is handed
+    putBack();
+    QVERIFY(!pinned());
+    QCOMPARE(qEnvironmentVariableIsSet(VARIABLE), launchHadIt);
+    QCOMPARE(qgetenv(VARIABLE), launchText);
+    QCOMPARE(handedToAChild(there), QString::fromLatin1(launchText));
+    QCOMPARE(there, launchHadIt);
+    // a second put-back changes nothing
+    putBack();
+    QCOMPARE(qEnvironmentVariableIsSet(VARIABLE), launchHadIt);
+    QCOMPARE(qgetenv(VARIABLE), launchText);
+
+    if (hadBefore) {
+        qputenv(VARIABLE, textBefore);
+    } else {
+        qunsetenv(VARIABLE);
+    }
 }

@@ -47,6 +47,16 @@ struct ProbeResult {
     // is drawn with Vulkan (Context.h). Read from the picked card's own extension list; no device is made. Elsewhere,
     // and with no GPU picked, it stays true: nothing there depends on it.
     bool panelsExtension { true };
+#if defined(_WIN32)
+    // Windows only (master plan entry 63): the picked GPU's id as Windows names a graphics card
+    // (VkPhysicalDeviceIDProperties' deviceLUID: the low part, unsigned, then the high part, signed), read from the
+    // picked card with vkGetPhysicalDeviceProperties2; no device is made. Not valid = the panels cannot be drawn
+    // (their card is named by this id and by nothing else). On Windows panelsExtension above means: the picked GPU
+    // offers VK_KHR_external_memory_win32 (the shared Direct3D textures are taken in through it) AND this id is valid.
+    bool luidValid { false };
+    uint32_t luidLow { 0 };
+    int32_t luidHigh { 0 };
+#endif
 };
 
 // Loads the library, makes an instance, reads the GPUs and the layers' names, destroys the instance.

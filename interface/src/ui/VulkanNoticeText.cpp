@@ -72,6 +72,26 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
                        QStringLiteral("Check that your disk isn't full, then restart Darkride."),
                        QStringLiteral("Continue") };
             return true;
+        // the next start after a silent end (team/mary/brand/vulkan/VULKAN-WORDS.md): what happened, then what
+        // Darkride will do or has done about Vulkan
+        case Kind::SilentEndLastTime:
+            dialog = { QStringLiteral("Darkride closed unexpectedly"),
+                       QStringLiteral("The graphics stopped responding. If it happens again, Darkride will turn Vulkan "
+                                      "off."),
+                       QStringLiteral("Continue") };
+            return true;
+        case Kind::SilentEndAgain:
+            dialog = { QStringLiteral("Darkride closed unexpectedly again"),
+                       QStringLiteral("The graphics stopped responding, so Darkride turned Vulkan off."),
+                       QStringLiteral("Continue") };
+            return true;
+        case Kind::SilentEndLastTimeNowOff:
+            // found off at this start: by that run's own saved untick or by the person's own, which the marker
+            // cannot tell apart, so the sentence claims neither
+            dialog = { QStringLiteral("Darkride closed unexpectedly"),
+                       QStringLiteral("The graphics stopped responding. Vulkan is off now."),
+                       QStringLiteral("Continue") };
+            return true;
         case Kind::None:
         case Kind::RunningWithoutPanels:
             break;
@@ -101,6 +121,14 @@ Dialog startCannotGoOnDialog() {
 Dialog pictureLostDialog() {
     return { QStringLiteral("Vulkan couldn't redraw the window"),
              closingBody(),
+             QStringLiteral("Close Darkride") };
+}
+
+// the one closing dialog that leaves the setting on: its own sentences, never closingBody()'s. It names the menu
+// (Developer > Render), not the item's label
+Dialog panelStoppedDialog() {
+    return { QStringLiteral("A panel stopped responding"),
+             QStringLiteral("Darkride needs to close. If this happens again, turn off Vulkan in Developer > Render."),
              QStringLiteral("Close Darkride") };
 }
 
@@ -188,6 +216,13 @@ void Listener::listenTo(graphics::VulkanNotices* notices) {
         if (!_closingShown) {
             _closingShown = true;
             _showClosing(pictureLostDialog(), detailsText(details));
+        }
+    });
+    // a panel that stopped responding closes the app as the two losses do: the same way of showing
+    connect(notices, &graphics::VulkanNotices::panelStoppedResponding, this, [this](const QStringList& details) {
+        if (!_closingShown) {
+            _closingShown = true;
+            _showClosing(panelStoppedDialog(), detailsText(details));
         }
     });
     // a start that cannot go on is a closing dialog too, shown as it is: one in a run with the two losses

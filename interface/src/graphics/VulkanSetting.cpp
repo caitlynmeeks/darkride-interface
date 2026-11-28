@@ -193,6 +193,14 @@ void graphics::VulkanNotices::noteStartCannotGoOn(const QStringList& details) {
     emit startCannotGoOn(details);
 }
 
+void graphics::VulkanNotices::notePanelStoppedResponding(const QStringList& details) {
+    if (_lossSent) {
+        return;
+    }
+    _lossSent = true;
+    emit panelStoppedResponding(details);
+}
+
 void graphics::VulkanNotices::notePanelCouldNotStart(PanelKind kind) {
     if (_lossSent || _panelCouldNotStartSent) {
         return;
@@ -215,6 +223,10 @@ bool graphics::VulkanNotices::pictureLostHasReceiver() const {
 
 bool graphics::VulkanNotices::startCannotGoOnHasReceiver() const {
     return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::startCannotGoOn));
+}
+
+bool graphics::VulkanNotices::panelStoppedRespondingHasReceiver() const {
+    return isSignalConnected(QMetaMethod::fromSignal(&VulkanNotices::panelStoppedResponding));
 }
 
 graphics::VulkanNotices* graphics::vulkanNotices() {
