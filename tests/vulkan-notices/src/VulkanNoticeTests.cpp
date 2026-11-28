@@ -460,11 +460,11 @@ void VulkanNoticeTests::testUnsavedScriptsLine() {
     const vulkannotice::Dialog told = vulkannotice::withUnsavedScripts(lost, { shownname::quoted("a\nb") });
     QCOMPARE(told.title, lost.title);
     QCOMPARE(told.button, lost.button);
-    QVERIFY(told.body.startsWith(lost.body + "\n\nYour changes to "));   // last, never first; a paragraph of its own
+    QVERIFY(told.body.startsWith(lost.body + "\n\nUnsaved changes to "));   // last, never first; a paragraph of its own
     QCOMPARE(told.body.count('\n'), 2);   // the paragraph break and nothing a name brought
     // after the microphone's sentence it goes on in the same paragraph: one break in the body
     const vulkannotice::Dialog both = vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(lost, true),
                                                                        { shownname::quoted("seat.js") });
-    QVERIFY(both.body.contains("Your microphone is muted. Your changes to "));
+    QVERIFY(both.body.contains("Your microphone is muted. Unsaved changes to "));
     QCOMPARE(both.body.count('\n'), 2);
 }
