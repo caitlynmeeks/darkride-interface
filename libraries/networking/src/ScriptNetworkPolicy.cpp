@@ -30,6 +30,10 @@
 #include "NetworkLogging.h"
 #include "NodeList.h"
 
+#if defined(Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK(6, 4, 0)
+#include <windows.h>
+#endif
+
 namespace {
 
 const QStringList WEB_SCHEMES { "http", "https", "ws", "wss" };
@@ -414,9 +418,6 @@ static QString canonicalPath(const QString& path) {
 }
 
 #ifdef Q_OS_WIN
-#if QT_VERSION < QT_VERSION_CHECK(6, 4, 0)
-#error "ScriptNetworkPolicy.cpp needs Qt 6.4 or later on Windows (QFileInfo::isJunction)"
-#endif
 // Whether a part of the path below the folder is a link of any kind. The app's scripts folder holds none on Windows
 // (the build and the installer copy it), so a path through one doesn't count as the app's own.
 static bool linkBelowFolder(const QString& folder, const QString& path) {
@@ -425,10 +426,18 @@ static bool linkBelowFolder(const QString& folder, const QString& path) {
     for (const QString& part : parts) {
         walked += QLatin1Char('/');
         walked += part;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 4, 0)
         const QFileInfo info(walked);
         if (info.isJunction() || info.isSymLink()) {
             return true;
         }
+#else
+        // no QFileInfo::isJunction before Qt 6.4: any reparse point counts
+        const DWORD attributes = GetFileAttributesW(QDir::toNativeSeparators(walked).toStdWString().c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            return true;
+        }
+#endif
     }
     return false;
 }
