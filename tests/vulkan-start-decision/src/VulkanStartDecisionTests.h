@@ -56,6 +56,7 @@ private slots:
     void testNothingAfterTheGateWaitsUnticksOrCloses();    // performance T3, physics (c)
     void testEveryExitOfAStartHandsItsLineToTheLogFirst();
     void testTheQuitIsTheRulesQuit();
+    void testTheLossExitCodeReachesTheWindowsEnd();         // rendering 11-28: a close after a loss exits 44 on Windows too
 };
 
 #endif // hifi_VulkanStartDecisionTests_h

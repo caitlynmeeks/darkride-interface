@@ -89,6 +89,10 @@ using namespace std;
 QSharedPointer<OffscreenUi> getOffscreenUI();      // Application.cpp's
 extern QTimer locationUpdateTimer;                 // ApplicationStartup.cpp's; the constructor starts it
 
+// the app's property main() sets to the event loop's exit code before the app is destroyed; the Windows end in
+// ~Application exits with it (extern: main.cpp declares it too)
+extern const char EXIT_CODE_PROPERTY[] = "darkrideExitCode";
+
 // Quitting takes a moment (scripts stop, the domain is told, settings are saved), and the window stops drawing
 // at once, which looks like a hang: a notice says Darkride is closing, until the process ends
 static void showClosingNotice(QWidget* window) {
@@ -294,8 +298,11 @@ void Application::cleanupBeforeQuit() {
 // on Windows the process ends there: the settings already saved (Setting::saveBeforeQtTeardown, just before, on every
 // platform), the running marker removed (as main's scope would), the log written out. main() already ends release builds
 // with _exit, only after that teardown. Compiled everywhere so every build checks it; called on Windows only.
-[[maybe_unused]] static void endBeforeQtTeardown(FileLogger* logger) {
-    qCDebug(interfaceapp) << "Quit: settings saved and the process ended before Qt's late teardown (Windows)";
+// exitCode: the code the event loop was asked to end with (main() hands it over; 44 after a lost picture), so the
+// process ends with it here as main's _exit would have.
+[[maybe_unused]] static void endBeforeQtTeardown(FileLogger* logger, int exitCode) {
+    qCDebug(interfaceapp) << "Quit: settings saved and the process ended before Qt's late teardown (Windows), exit code"
+                          << exitCode;
     RunningMarker(RUNNING_MARKER_FILENAME).deleteRunningMarkerFile();
     if (logger) {
         logger->sync();
@@ -305,9 +312,9 @@ void Application::cleanupBeforeQuit() {
     // deleteLater'd QML engine among them, and that crashed 10 of 10 quits in Qt6Quick (windowz 11-09, c866fd686f).
     // TerminateProcess runs no DLL detach and no event (as Chromium ends its own processes); the settings and the log
     // are on disk by now. It doesn't return.
-    TerminateProcess(GetCurrentProcess(), 0);
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(exitCode));
 #else
-    std::_Exit(0);   // not called off Windows (see ~Application): here only so the function never returns anywhere
+    std::_Exit(exitCode);   // not called off Windows (see ~Application): here only so the function never returns anywhere
 #endif
 }
 
@@ -404,7 +411,8 @@ Application::~Application() {
     qCDebug(interfaceapp) << "Quit: settings saved at the end of the app's own shutdown";
 
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    endBeforeQtTeardown(_logger);   // still logging to the file here
+    // still logging to the file here; the exit code main() set on the app after the event loop (0 if none was set)
+    endBeforeQtTeardown(_logger, property(EXIT_CODE_PROPERTY).toInt());
 #endif
 
     // Can't log to file past this point, FileLogger about to be deleted

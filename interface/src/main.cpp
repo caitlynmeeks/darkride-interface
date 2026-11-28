@@ -58,6 +58,8 @@
 #include "MacAutoFill.h"
 #endif
 
+extern const char EXIT_CODE_PROPERTY[];   // ApplicationShutdown.cpp's; set on the app after the event loop ends
+
 namespace {
 // Qt's TLS set-up, warmed on a pool thread from the top of main(); on Windows joined before the Application is built
 struct TlsWarmup {
@@ -371,6 +373,9 @@ int main(int argc, const char* argv[]) {
         qCDebug(interfaceapp, "Created QT Application.");
         StartupProfiler::logReport();
         exitCode = app.exec();
+        // the code the loop was asked to end with (44 after a lost picture: graphics::exitAfterLoss) goes with the app
+        // into ~Application, which ends the process itself on Windows (ApplicationShutdown.cpp)
+        app.setProperty(EXIT_CODE_PROPERTY, exitCode);
         // a quit's checkpoint (with ~Application's): a quit that hangs is placed by the last of these lines in the log
         qCDebug(interfaceapp, "Quit: the event loop has ended (its last deferred deletes delivered); the app is taken down next");
         singleInstance.close();
