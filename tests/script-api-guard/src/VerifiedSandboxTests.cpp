@@ -92,7 +92,7 @@ public:
 // JavaScript guest), a host the engine does not know, or none (no module is run)
 class EntitiesEngineCalledByModule : public EntitiesEngine {
 public:
-    using WasmScriptEngine::Caller;
+    using Caller = WasmScriptEngine::Caller;  // an alias: MSVC refuses a using-declaration here (C2248)
     Caller caller { Caller::None };
     QUrl module;
     void calledBy(Caller by, const QUrl& moduleUrl = QUrl()) { caller = by; module = moduleUrl; }
