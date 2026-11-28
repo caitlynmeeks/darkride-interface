@@ -26,7 +26,7 @@ QStringList linesOf(const QString& asked) {
     qInstallMessageHandler(before);
     return lines;
 }
-const QString REFUSAL = QStringLiteral("Vulkan isn't part of this build, so Darkride is using its usual graphics (OpenGL).");
+const QString REFUSAL = QStringLiteral("Vulkan isn't part of this build, so Darkride is using OpenGL.");
 }
 
 // The order of the slots matters: the start-up line is one value for the process, and the first two leave it alone.

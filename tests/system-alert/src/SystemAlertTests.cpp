@@ -24,8 +24,7 @@ namespace {
 
 // sentences of the length and punctuation the app passes (an apostrophe, brackets, a comma)
 const QString TITLE = QStringLiteral("Vulkan couldn't start");
-const QString BODY = QStringLiteral("Darkride needs to close. The Vulkan setting is now off, so when you open it again "
-                                    "it uses its usual graphics (OpenGL).");
+const QString BODY = QStringLiteral("Darkride turned Vulkan off and needs to close.");
 const QString BUTTON = QStringLiteral("Close Darkride");
 const int WAIT = 120;
 
