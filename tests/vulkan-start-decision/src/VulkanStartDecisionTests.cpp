@@ -1008,7 +1008,11 @@ QByteArray sourceText(const QString& path) {
         }
     }
     QFile file(root.filePath(path));
-    return (there && file.open(QIODevice::ReadOnly)) ? file.readAll() : QByteArray();
+    QByteArray text = (there && file.open(QIODevice::ReadOnly)) ? file.readAll() : QByteArray();
+    // the rows below search for text with "\n" in it: a Windows checkout may hold these files with CRLF line ends
+    // (*.cpp and *.h are 'text' in .gitattributes), so the ends are made LF here, on every system
+    text.replace("\r\n", "\n");
+    return text;
 }
 
 // from `opening` to the first line that is a lone closing brace: a function's whole text
@@ -1733,6 +1737,9 @@ void VulkanStartDecisionTests::testWhatIsNotAMarkerIsRemovedAndNotCounted() {
         QVERIFY(!QFileInfo(path).isSymLink());
         QVERIFY(QFileInfo::exists(elsewhere));
     }
+    // NOT SHOWN ON WINDOWS: there QFile::link writes a shortcut FILE at the path (not a symbolic link, so the block
+    // above is skipped); it is an ordinary file, as the rows above already are. Whatever it left goes before the control.
+    QFile::remove(path);
     // control: this version's marker IS found, once, and is gone after
     writeFile(path, lineOf(MARKER_VERSION, MARKER_NOW - 5, "2"));
     notAMarker = true;
@@ -1912,7 +1919,13 @@ void VulkanStartDecisionTests::testTheEndLeavesTheMarkerAndTheNextStartTakesIt()
     // a link at the path: never followed; what it points at is not made, cut or written
     const QString target = folder.filePath("Interface.json");
     writeFile(target, theirs);
-    if (QFile::link(target, path) && QFileInfo(path).isSymLink()) {
+    // WHATEVER QFile::link MADE AT THE PATH IS REFUSED AND THEN REMOVED BY THIS ROW. On Windows it is a shortcut FILE
+    // (QFileInfo::isSymLink() is false for a name without '.lnk'), so there these two blocks show 'a file at the path
+    // is left as it is' once more, and the row's own leftover never reaches THE END'S CALL below (the laptop's first
+    // run, 11-28: the leftover shortcut made leave() refuse there, rightly).
+    // NOT SHOWN ON WINDOWS BY THIS ROW (the gap, security's SHOULD): a real reparse point at the path (a symbolic
+    // link or a junction), which is what the end's 'never followed' open is for there; that needs its own Windows row.
+    if (QFile::link(target, path)) {
         QVERIFY(!silentend::leave());
         QFile untouched(target);
         QVERIFY(untouched.open(QIODevice::ReadOnly));
@@ -1920,12 +1933,14 @@ void VulkanStartDecisionTests::testTheEndLeavesTheMarkerAndTheNextStartTakesIt()
         untouched.close();
         QVERIFY(QFile::remove(path));
     }
+    QVERIFY(!QFileInfo::exists(path) && !QFileInfo(path).isSymLink());
     const QString nowhere = folder.filePath("not-there-yet");
-    if (QFile::link(nowhere, path) && QFileInfo(path).isSymLink()) {
+    if (QFile::link(nowhere, path)) {
         QVERIFY(!silentend::leave());
         QVERIFY(!QFileInfo::exists(nowhere));   // a link to nothing: its target is not made
         QVERIFY(QFile::remove(path));
     }
+    QVERIFY(!QFileInfo::exists(path) && !QFileInfo(path).isSymLink());
     QVERIFY(QFile::remove(target));
     // THE END'S CALL
     const qint64 before = QDateTime::currentSecsSinceEpoch();
