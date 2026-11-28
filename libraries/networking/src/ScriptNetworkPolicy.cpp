@@ -414,6 +414,9 @@ static QString canonicalPath(const QString& path) {
 }
 
 #ifdef Q_OS_WIN
+#if QT_VERSION < QT_VERSION_CHECK(6, 4, 0)
+#error "ScriptNetworkPolicy.cpp needs Qt 6.4 or later on Windows (QFileInfo::isJunction)"
+#endif
 // Whether a part of the path below the folder is a link of any kind. The app's scripts folder holds none on Windows
 // (the build and the installer copy it), so a path through one doesn't count as the app's own.
 static bool linkBelowFolder(const QString& folder, const QString& path) {
@@ -423,12 +426,7 @@ static bool linkBelowFolder(const QString& folder, const QString& path) {
         walked += QLatin1Char('/');
         walked += part;
         const QFileInfo info(walked);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 4, 0)
-        if (info.isJunction()) {
-            return true;
-        }
-#endif
-        if (info.isSymLink()) {
+        if (info.isJunction() || info.isSymLink()) {
             return true;
         }
     }
