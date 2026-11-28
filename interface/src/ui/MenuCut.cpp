@@ -13,7 +13,11 @@
 #include <QtCore/QEvent>
 #include <QtCore/QObject>
 #include <QtCore/QSet>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QtGui/QAction>
+#else
+#include <QtWidgets/QAction>   // Qt 5 keeps QAction in QtWidgets
+#endif
 #include <QtGui/QActionEvent>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMenuBar>
