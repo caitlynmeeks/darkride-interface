@@ -38,18 +38,22 @@ namespace {
     // Darkride's own, in mary's order (team/mary/brand/vr-next/VR-HOME-2.png). A panel with a place on the screen
     // opens there; one without (Chat, Snap, My Files) is the app's own button of that name, pressed as on the bar.
     // One that is neither in this build or right now (Make and Code on Qt 5, a button not added) leaves no gap.
-    // desktopOnly: shown dimmed, a press says why (found by this flag, never by a label: a script's own button
-    // called "Build" is no concern of it)
+    // desktopOnly: shown dimmed, a press says why in its notice (found by this flag, never by a label: a script's own
+    // button called "Build" is no concern of it). Chat and My Files open as docks of the computer's window, which a
+    // headset doesn't show, so in the headset they are desktop-only too
+    const QString BUILD_NOTICE = "Build mode works on the desktop for now.";   // mary's words (11-25)
+    const QString CHAT_NOTICE = "Chat works on the desktop for now.";
+    const QString FILES_NOTICE = "My Files works on the desktop for now.";
     struct Fixed {
         QString name;
         bool desktopOnly;
+        QString notice;   // a desktop-only tile's sentence
     };
     const QList<Fixed> FIXED {
-        { "Explore", false }, { "People", false }, { "Chat", false }, { "Avatar", false }, { "Radio", false },
-        { "Snap", false }, { "Make", false }, { "Code", false }, { "My Files", false }, { "Settings", false },
-        { "Build", true },
+        { "Explore", false, {} }, { "People", false, {} }, { "Chat", true, CHAT_NOTICE }, { "Avatar", false, {} },
+        { "Radio", false, {} }, { "Snap", false, {} }, { "Make", false, {} }, { "Code", false, {} },
+        { "My Files", true, FILES_NOTICE }, { "Settings", false, {} }, { "Build", true, BUILD_NOTICE },
     };
-    const QString BUILD_NOTICE = "Build mode works on the desktop for now.";   // mary's words (11-25)
 
     // the bar's line icon for a name ("My Files": icons/bar/my-files.svg), "" where there is none
     // (looked for once a name for the run: the list is read again whenever a panel opens or closes. Main thread)
@@ -300,7 +304,7 @@ void ScreenHome::press(const QString& id) {
     for (const Fixed& fixed : FIXED) {
         if (fixed.desktopOnly && id == DESKTOP_ID + fixed.name) {
             qCDebug(interfaceapp) << "Home: a desktop-only tile pressed:" << fixed.name;
-            setNotice(BUILD_NOTICE);
+            setNotice(fixed.notice);
             return;
         }
         if (!fixed.desktopOnly && id == PANEL_ID + fixed.name && _panels->hasScreenSlot(fixed.name)) {
