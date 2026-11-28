@@ -53,9 +53,11 @@ using ScreenKeysLine::Slot;
 
 namespace {
 
+// a source file's text with its line ends as "\n": a Windows checkout has CRLF (.gitattributes' '*.cpp text'), and the
+// rows search for "\n" (security, 11-28: the laptop's run failed testTheHookAsksTheBoxBeforeItReplaces on it)
 QString repoFile(const char* fromSourceFolder) {
     QFile file(QString(DARKRIDE_SOURCE_DIR) + "/" + fromSourceFolder);
-    return file.open(QFile::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    return file.open(QFile::ReadOnly) ? QString::fromUtf8(file.readAll()).replace("\r\n", "\n") : QString();
 }
 
 Line overlayLine(QQuickItem* field, int hints = 0) {
