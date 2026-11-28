@@ -39,6 +39,24 @@ namespace {
 // (the app was brought forward another way: the Dock, the task bar, the keyboard).
 const qint64 ACTIVATING_CLICK_MSECS = 300;
 
+// The press's point in the view. Qt 5.15 (the Windows check's Qt) names it localPos().
+QPointF viewPoint(const QMouseEvent* mouse) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return mouse->position();
+#else
+    return mouse->localPos();
+#endif
+}
+
+// A point of the view on the screen. Qt 5.15's QWidget maps whole points only.
+QPointF screenPoint(const QWidget* view, const QPointF& at) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return view->mapToGlobal(at);
+#else
+    return QPointF(view->mapToGlobal(at.toPoint()));
+#endif
+}
+
 class Watcher : public QObject {
 public:
     Watcher(QWidget* view) : QObject(view), _view(view) {
@@ -68,7 +86,7 @@ protected:
                 const bool activating = _armed && _becameActive.isValid() && _becameActive.elapsed() <= ACTIVATING_CLICK_MSECS;
                 _armed = false;   // the first press after coming to the front decides, whichever button
                 _again = Qt::NoButton;
-                if (activating && mouse->button() == Qt::LeftButton && !overAppPanel(mouse->position())) {
+                if (activating && mouse->button() == Qt::LeftButton && !overAppPanel(viewPoint(mouse))) {
                     _held = Qt::LeftButton;
                     if (_view && !_view->hasFocus()) {
                         _view->setFocus(Qt::MouseFocusReason);   // the keyboard is the view's, as after any click on it
@@ -109,8 +127,14 @@ protected:
                 auto mouse = static_cast<QMouseEvent*>(event);
                 if (_again != Qt::NoButton && mouse->button() == _again) {
                     _again = Qt::NoButton;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
                     QMouseEvent press(QEvent::MouseButtonPress, mouse->position(), mouse->scenePosition(), mouse->globalPosition(),
                         mouse->button(), mouse->buttons(), mouse->modifiers(), mouse->pointingDevice());
+#else
+                    // Qt 5.15's events carry no device; the source keeps a made-up press marked as one
+                    QMouseEvent press(QEvent::MouseButtonPress, mouse->localPos(), mouse->windowPos(), mouse->screenPos(),
+                        mouse->button(), mouse->buttons(), mouse->modifiers(), mouse->source());
+#endif
                     _passing = true;
                     QCoreApplication::sendEvent(watched, &press);
                     _passing = false;
@@ -118,7 +142,7 @@ protected:
                 }
                 // a double press over a window drawn in the view (a panel, a popup, a page) stays with that window:
                 // it gets the event as it would next, and whether or not it takes it, the press goes no further
-                if (desktopSays("isPointOnWindow", mouse->position(), true)) {
+                if (desktopSays("isPointOnWindow", viewPoint(mouse), true)) {
                     auto offscreenUi = DependencyManager::get<OffscreenUi>();
                     if (offscreenUi && !_selfTesting) {
                         offscreenUi->eventFilter(watched, event);
@@ -219,7 +243,7 @@ void selfTest(Watcher* watcher, QWidget* view, int mode) {
     QPointF at(2, 2);
     auto send = [&](QEvent::Type type, Qt::MouseButton button) {
         const bool down = type != QEvent::MouseButtonRelease;
-        QMouseEvent event(type, at, view->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : button,
+        QMouseEvent event(type, at, screenPoint(view, at), type == QEvent::MouseMove ? Qt::NoButton : button,
             down ? Qt::MouseButtons(button) : Qt::MouseButtons(Qt::NoButton), Qt::NoModifier);
         QCoreApplication::sendEvent(view, &event);
     };
@@ -324,7 +348,7 @@ void selfTest(Watcher* watcher, QWidget* view, int mode) {
         auto device = qApp->getKeyboardMouseDevice();
         if (device) {
             const QPointF inside = at;
-            QMouseEvent press(QEvent::MouseButtonPress, at, view->mapToGlobal(at), Qt::RightButton, Qt::RightButton,
+            QMouseEvent press(QEvent::MouseButtonPress, at, screenPoint(view, at), Qt::RightButton, Qt::RightButton,
                 Qt::NoModifier);
             device->mousePressEvent(&press);
             const int before = watcher->_forgotten;
