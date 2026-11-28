@@ -1400,6 +1400,27 @@ void VulkanStartDecisionTests::testTheQuitIsTheRulesQuit() {
     QCOMPARE(choice.count("quitClearsMark"), 0);
 }
 
+// rendering 11-28 (pm's ruling (a)): on Windows with Qt 6 the quit ends inside ~Application (endBeforeQtTeardown's
+// TerminateProcess), before main()'s _exit, so the code the event loop was asked to end with (44 after a loss) is
+// handed there: main() sets it on the app right after exec(), the destructor reads it, and the end exits with it.
+// Single-line patterns only, so a Windows checkout's CRLF line ends read the same.
+void VulkanStartDecisionTests::testTheLossExitCodeReachesTheWindowsEnd() {
+    const QByteArray shutdown = sourceText("interface/src/ApplicationShutdown.cpp");
+    const QByteArray mainText = sourceText("interface/src/main.cpp");
+    if (shutdown.isEmpty() || mainText.isEmpty()) {
+        QSKIP("the source tree this test was built from is not above the test's folder");
+    }
+    QCOMPARE(shutdown.count("TerminateProcess(GetCurrentProcess(), 0)"), 0);
+    QCOMPARE(shutdown.count("std::_Exit(0)"), 0);
+    QCOMPARE(shutdown.count("TerminateProcess(GetCurrentProcess(), static_cast<UINT>(exitCode));"), 1);
+    QCOMPARE(shutdown.count("endBeforeQtTeardown(_logger, property(EXIT_CODE_PROPERTY).toInt());"), 1);
+    QCOMPARE(mainText.count("app.setProperty(EXIT_CODE_PROPERTY, exitCode);"), 1);
+    const int loopEnded = mainText.indexOf("exitCode = app.exec();");
+    const int handed = mainText.indexOf("app.setProperty(EXIT_CODE_PROPERTY, exitCode);");
+    const int normalExit = mainText.indexOf("\"Normal exit.\"");
+    QVERIFY(loopEnded > 0 && handed > loopEnded && normalExit > handed);
+}
+
 // ---- the report of a loss ----
 
 void VulkanStartDecisionTests::testALossIsReportedOnce() {

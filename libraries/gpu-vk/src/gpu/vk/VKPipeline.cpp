@@ -104,6 +104,15 @@ StateContentTable& processStates() {
     return *table;
 }
 
+// the process's ONE table of format contents (never destroyed, as the states')
+FormatContentTable& processFormats() {
+    static FormatContentTable* const table = new FormatContentTable(VKPipelineCache::MAX_FORMAT_CONTENTS,
+        VKPipelineCache::MAX_FORMAT_CONTENTS_FROM_MESHES, VKPipelineCache::MAX_FORMAT_CONTENT_WORDS);
+    return *table;
+}
+// formats refused because the meshes' share was used, over the process's life (all caches): the builder's two lines
+std::atomic<uint32_t> formatsRefusedFromMeshesEver { 0 };
+
 }   // namespace
 
 // Drawing thread only: how often a format's content number and a pipeline's state number are asked in a frame
@@ -208,6 +217,46 @@ uint32_t StateContentTable::known() const {
     return (uint32_t)_values.size();
 }
 
+uint32_t FormatContentTable::numberOf(const uint64_t* words, uint32_t count, Stream::Format::Origin origin, Answer& answer) {
+    if (count > _wordsCeiling) {
+        answer = Answer::TooLong;
+        return 0;
+    }
+    const std::string content((const char*)words, count * sizeof(uint64_t));   // the origin is not in it
+    std::lock_guard<std::mutex> guard(_mutex);
+    const auto found = _numbers.find(content);
+    if (found != _numbers.end()) {
+        answer = Answer::Found;
+        return found->second;
+    }
+    if (_numbers.size() >= _ceiling) {
+        answer = Answer::Full;
+        return 0;
+    }
+    const bool fromMeshes = origin == Stream::Format::Origin::MeshAttributes;
+    if (fromMeshes && _fromMeshes >= _fromMeshesCeiling) {
+        answer = Answer::FromMeshesFull;
+        return 0;
+    }
+    const uint32_t number = (uint32_t)_numbers.size() + 1;
+    _numbers.emplace(content, number);
+    if (fromMeshes) {
+        ++_fromMeshes;
+    }
+    answer = Answer::Numbered;
+    return number;
+}
+
+uint32_t FormatContentTable::known() const {
+    std::lock_guard<std::mutex> guard(_mutex);
+    return (uint32_t)_numbers.size();
+}
+
+uint32_t FormatContentTable::knownFromMeshes() const {
+    std::lock_guard<std::mutex> guard(_mutex);
+    return _fromMeshes;
+}
+
 // WHERE THE TABLE IS ASKED (performance's note on entry 57): only below, in the branch a Pipeline object enters on
 // its FIRST set in the process and after a change in place of its state: one map find over at most
 // MAX_STATE_CONTENTS contents (about 10 compares of 37 words each) under a mutex nothing holds for longer than
@@ -296,96 +345,82 @@ void VKPipelineCache::stateContentCheck() {
                     keptIsContent ? "yes" : "NO", processStates().known());
 }
 
-// The process's one table of contents and their numbers (1, 2, ...): asked only when a format's own kept number is
-// not its content's (a new or changed format), once for each such format. The same content gets the same number in
-// every cache. BOUNDED (security, 11-21: a script reaches it through the Graphics mesh calls, each new attribute
-// layout a new content): at most MAX_FORMAT_CONTENTS entries, each at most MAX_CONTENT_WORDS words long. A content
-// met when the table is full, or a longer one, gets NO number (0): its draws are left out and counted; a number is
-// never reused and never given to two contents. (2^32 is out of reach: the ceiling is 4,096.)
-static std::atomic<uint32_t> formatContentsKnown { 0 };
-static const uint32_t MAX_CONTENT_WORDS = 2 * 64;   // two words an attribute: 64 attributes (the engine's formats have under 16)
-static uint32_t formatNumberSlow(const uint64_t* words, uint32_t count) {
-    static std::mutex tableMutex;
-    static std::map<std::string, uint32_t> table;
-    if (count > MAX_CONTENT_WORDS) {
-        return 0;
-    }
-    const std::string content((const char*)words, count * sizeof(uint64_t));
-    std::lock_guard<std::mutex> guard(tableMutex);
-    const auto found = table.find(content);
-    if (found != table.end()) {
-        return found->second;
-    }
-    if (table.size() >= VKPipelineCache::MAX_FORMAT_CONTENTS) {
-        return 0;
-    }
-    const uint32_t id = (uint32_t)table.size() + 1;
-    table[content] = id;
-    formatContentsKnown.store(id);
-    return id;
-}
-
 // A format's content as a number. THE FORMAT KEEPS IT: the ask reads the format's generation and its numbered word
 // (Stream.h); equal generations = the number is the content's, and nothing is walked. Otherwise (a format never
-// asked, or changed since) the attributes are walked ONCE, the process's table gives the number, and the word is
-// written with the generation read BEFORE the walk, so a change during the walk makes the next ask walk again. A
-// change in place therefore changes the next draw's key.
-// The generation is 32 bits. A wrong match would need a multiple of 2^32 setter calls on ONE Format object between
-// two asks; no caller changes a format in place repeatedly, and a script's only path (graphics::Mesh::evalVertexFormat)
-// makes a new Format object for every change. If a caller that does is ever added, the generation becomes 64 bits.
+// asked, or changed since) the attributes are walked ONCE, the process's table (FormatContentTable) gives the number,
+// and the word is written with the generation read BEFORE the walk, so a change during the walk makes the next ask
+// walk again. A change in place therefore changes the next draw's key. A REFUSAL IS KEPT TOO (security's S5): the
+// word then holds the generation with the number 0, and the format answers 0 at once until it changes (the table
+// never frees a place, so asking again could not change the answer; a world's script making many refused formats
+// does not make each of their draws walk and lock the table). A format never asked holds 0 in both halves, and its
+// generation starts at 1, so it is never taken for a refused one.
+// The generation is the low 31 bits of the format's word (its top bit is the format's origin, Stream.h, and is the
+// same in every value read here, so the compare is unchanged). It goes round after 2^31 - 1 changes: a wrong match
+// would need a multiple of 2^31 - 1 setter calls on ONE Format object between two asks; no caller changes a format in
+// place repeatedly, and a script's only path (graphics::Mesh::evalVertexFormat) makes a new Format object for every
+// change. If a caller that does is ever added, the generation becomes 64 bits.
 uint32_t VKPipelineCache::formatContentId(const Stream::Format& format) {
     ++formatLookupsThisFrame;
     const uint32_t generation = format.contentGeneration();
     const uint64_t numbered = format.contentNumbered();
     uint32_t id = (uint32_t)numbered;
     if (id == 0 || (uint32_t)(numbered >> 32) != generation) {
+        if ((uint32_t)(numbered >> 32) == generation) {
+            return 0;   // refused at this generation: not walked, not asked again
+        }
         id = numberFormat(format, generation);
     }
     return id;
 }
 
-// The walk: everything make() reads of a format, each field at a fixed width, two words an attribute
-// (Stream::Format::getKey is not used: its offset has no fixed width, so two contents could in principle spell the
-// same key), and the channels its attributes use. Rare: once for each format object and once more for each change.
-uint32_t VKPipelineCache::numberFormat(const Stream::Format& format, uint32_t generation) {
-    static const uint32_t MAX_WORDS = 32;         // two words an attribute: 16 attributes fit on the stack
-    uint64_t words[MAX_WORDS];
-    std::vector<uint64_t> more;                   // only for a format with more than 16 attributes (none is known)
-    uint32_t count = 0;
-    uint32_t channels = 0;
+// The walk: everything make() reads of a format, each field at a fixed width, two words an attribute, and the channels
+// its attributes use. Rare: once for each format object and once more for each change. The origin is not read.
+void VKPipelineCache::walkFormat(const Stream::Format& format, FormatContent& content) {
+    content.count = 0;
+    content.channels = 0;
     for (const auto& attribute : format.getAttributes()) {
-        const uint64_t first = (uint64_t)(uint8_t)attribute.first | ((uint64_t)(uint8_t)attribute.second._channel << 8)
-            | ((uint64_t)attribute.second._element.getRaw() << 16) | ((uint64_t)(uint32_t)attribute.second._frequency << 32);
-        const uint64_t second = (uint64_t)attribute.second._offset;
-        if (count + 2 <= MAX_WORDS) {
-            words[count] = first;
-            words[count + 1] = second;
-        } else if (count + 2 <= MAX_CONTENT_WORDS) {
-            if (more.empty()) {
-                more.assign(words, words + count);
-            }
-            more.push_back(first);
-            more.push_back(second);
+        if (content.count + 2 <= MAX_FORMAT_CONTENT_WORDS) {
+            content.words[content.count] = (uint64_t)(uint8_t)attribute.first
+                | ((uint64_t)(uint8_t)attribute.second._channel << 8) | ((uint64_t)attribute.second._element.getRaw() << 16)
+                | ((uint64_t)(uint32_t)attribute.second._frequency << 32);
+            content.words[content.count + 1] = (uint64_t)attribute.second._offset;
         }
-        count += 2;   // past MAX_CONTENT_WORDS only counted: the table then gives no number
+        content.count += 2;   // past MAX_FORMAT_CONTENT_WORDS only counted: the table then gives no number
         if (attribute.second._channel < FORMAT_CHANNEL_BITS) {
-            channels |= 1u << attribute.second._channel;
+            content.channels |= 1u << attribute.second._channel;
         }
     }
-    const uint32_t id = formatNumberSlow(more.empty() ? words : more.data(), count);
+}
+
+uint32_t VKPipelineCache::numberFormat(const Stream::Format& format, uint32_t generation) {
+    FormatContent content;
+    walkFormat(format, content);
+    FormatContentTable::Answer answer = FormatContentTable::Answer::Numbered;
+    const uint32_t id = processFormats().numberOf(content.words, content.count, format.origin(), answer);
     ++formatWalks;
     if (id == 0) {
-        // no number: nothing is written into the format (its next ask walks again and may find room never: counted)
-        if (++_counts.formatsPastTable <= LINES_A_KIND) {
+        // no number: the refusal is kept in the format (formatContentId), and counted
+        format.setContentNumbered(generation, 0);
+        if (answer == FormatContentTable::Answer::FromMeshesFull) {
+            // the builder's line, ONCE in the process's life (no world name, no address); the count comes at the end
+            if (formatsRefusedFromMeshesEver.fetch_add(1) == 0) {
+                vkutil::logLine("vertex formats: meshes made or changed by scripts have used the %u different vertex layouts "
+                                "a run allows; a script mesh with a layout not seen before is not drawn with Vulkan until "
+                                "Darkride restarts (OpenGL draws it). Models, avatars and the world's own objects are not "
+                                "affected. How many were left out is said when the Vulkan view ends",
+                                MAX_FORMAT_CONTENTS_FROM_MESHES);
+            }
+        } else if (++_counts.formatsPastTable <= LINES_A_KIND) {
             vkutil::logLine("vertex format given no content number: the table of %u contents is full, or the format has more "
-                            "than %u attributes (%u here): its draws are left out", MAX_FORMAT_CONTENTS, MAX_CONTENT_WORDS / 2, count / 2);
+                            "than %u attributes (%u here): its draws are left out", MAX_FORMAT_CONTENTS,
+                            MAX_FORMAT_CONTENT_WORDS / 2, content.count / 2);
         }
         return 0;
     }
     if (id >= _formatChannels.size()) {
         _formatChannels.resize(id + 1, 0);
     }
-    _formatChannels[id] = channels | FORMAT_CHANNELS_HELD;
+    _formatChannels[id] = content.channels | FORMAT_CHANNELS_HELD;
     format.setContentNumbered(generation, id);
     return id;
 }
@@ -879,7 +914,7 @@ void VKPipelineCache::sayKept() const {
 VKPipelineCache::Counts VKPipelineCache::counts() const {
     Counts counts = _counts;
     counts.formatWalks = formatWalks;
-    counts.formatContentsKnown = formatContentsKnown.load();
+    counts.formatContentsKnown = processFormats().known();
     counts.stateContentsKnown = processStates().known();
     counts.stateTableAsks = stateTableAsks;
     counts.stateTableAsksMostAFrame = stateTableAsksMostAFrame;
@@ -894,11 +929,20 @@ VKPipelineCache::Counts VKPipelineCache::counts() const {
 }
 
 VKPipelineCache::~VKPipelineCache() {
+    bool lastCache = false;
     {
         // no number is written down for this cache from here on
         std::lock_guard<std::mutex> guard(cachesMutex());
         std::vector<VKPipelineCache*>& caches = livingCaches();
         caches.erase(std::remove(caches.begin(), caches.end(), this), caches.end());
+        lastCache = caches.empty();
+    }
+    // the builder's second line (S5), only when the meshes' share was used: how many script formats were left out
+    const uint32_t refusedFromMeshes = formatsRefusedFromMeshesEver.load();
+    if (lastCache && refusedFromMeshes != 0) {
+        vkutil::logLine("vertex formats: %u script mesh format(s) were not drawn with Vulkan in this run: the %u different "
+                        "vertex layouts a run allows for meshes made or changed by scripts were used", refusedFromMeshes,
+                        MAX_FORMAT_CONTENTS_FROM_MESHES);
     }
     if (deviceIsLost()) {
         return;   // a device seen lost is asked nothing, not even a destroy: what waits goes with the process

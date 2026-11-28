@@ -77,7 +77,7 @@ namespace {
     }
 
     // the system's question goes to the field that answers for the view, and what it composed is delivered to it
-    void deliverTo(QQuickItem* field, QEvent* event, const std::function<QRectF(const QRectF&)>& map) {
+    void deliverToField(QQuickItem* field, QEvent* event, const std::function<QRectF(const QRectF&)>& map) {
         QCoreApplication::sendEvent(field, event);
         if (event->type() == QEvent::InputMethodQuery) {
             mapRectangles(static_cast<QInputMethodQueryEvent*>(event), map);
@@ -110,26 +110,80 @@ void KeyboardFocus::installInputMethodFilter(QObject* view) {
 // the focused entity's page, not while a sign-in page is shown, as for the keys (Application::event). On the main
 // thread, where the system sends them.
 bool KeyboardFocus::deliverInputMethodEvent(QEvent* event) {
+    return deliverTo(typingTarget(), event);
+}
+
+bool KeyboardFocus::TypingTarget::operator==(const TypingTarget& other) const {
+    return field.data() == other.field.data() && entity == other.entity;
+}
+
+KeyboardFocus::TypingTarget KeyboardFocus::typingTarget() const {
+    TypingTarget target;
     auto offscreenUi = DependencyManager::get<OffscreenUi>();
     if (offscreenUi && !offscreenUi->isPaused()) {
         QQuickWindow* overlay = offscreenUi->getWindow();
         QQuickItem* field = overlay ? overlay->activeFocusItem() : nullptr;
         if (takesText(field)) {
-            // on a desktop the overlay's coordinates are the view's (the mouse comes in unmapped, mapToVirtualScreen)
-            deliverTo(field, event, [field](const QRectF& rect) { return field->mapRectToScene(rect); });
-            return true;   // so never to a page as well
+            target.field = field;   // so never a page's as well
+            target.window = overlay;
+            return target;
         }
     }
 
-    if (_focused.get() == UNKNOWN_ENTITY_ID || LoginDialog::isShown()) {
-        return false;
+    const QUuid focused = _focused.get();
+    if (focused == UNKNOWN_ENTITY_ID || LoginDialog::isShown()) {
+        return target;
     }
-    auto page = qobject_cast<QQuickWindow*>(qApp->getEntities()->getEventHandler(_focused.get()));
+    auto page = qobject_cast<QQuickWindow*>(qApp->getEntities()->getEventHandler(focused));
     QQuickItem* field = page ? page->activeFocusItem() : nullptr;
-    if (!takesText(field)) {
+    if (takesText(field)) {
+        target.field = field;
+        target.window = page;
+        target.entity = focused;
+    }
+    return target;
+}
+
+bool KeyboardFocus::deliverTo(const TypingTarget& target, QEvent* event) {
+    QQuickItem* field = target.field.data();
+    QQuickWindow* window = target.window.data();
+    if (!field || !window) {
         return false;
     }
-    deliverTo(field, event, [&](const QRectF& rect) { return pageToView(field->mapRectToScene(rect), page); });
+    const bool isKey = event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease;
+    if (target.entity.isNull()) {
+        // the overlay's field: only while the overlay still takes anything
+        auto offscreenUi = DependencyManager::get<OffscreenUi>();
+        if (!offscreenUi || offscreenUi->isPaused() || offscreenUi->getWindow() != window) {
+            return false;
+        }
+        if (isKey) {
+            event->setAccepted(false);
+            QCoreApplication::sendEvent(window, event);
+            return event->isAccepted();
+        }
+        // on a desktop the overlay's coordinates are the view's (the mouse comes in unmapped, mapToVirtualScreen)
+        deliverToField(field, event, [field](const QRectF& rect) { return field->mapRectToScene(rect); });
+        return true;
+    }
+
+    // a page's field: only while its entity's handler is still that window (none behind a failed-start card, where no
+    // input reaches a page; a new one once the surface is made again), and not while a sign-in page is shown
+    if (LoginDialog::isShown() || qApp->getEntities()->getEventHandler(target.entity) != window) {
+        return false;
+    }
+    if (isKey) {
+        event->setAccepted(false);
+        QCoreApplication::sendEvent(window, event);
+        if (!event->isAccepted()) {
+            return false;
+        }
+        if (event->type() == QEvent::KeyPress) {
+            _lastAcceptedKeyPress = usecTimestampNow();   // typing: the page keeps the keyboard (update())
+        }
+        return true;
+    }
+    deliverToField(field, event, [&](const QRectF& rect) { return pageToView(field->mapRectToScene(rect), window); });
     if (event->type() == QEvent::InputMethod) {
         _lastAcceptedKeyPress = usecTimestampNow();   // composing is typing: the page keeps the keyboard (update())
     }

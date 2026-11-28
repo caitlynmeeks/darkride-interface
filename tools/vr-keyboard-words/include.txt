@@ -1,0 +1,19 @@
+# include.txt: Darkride's own words for the VR keyboard's suggestions, beside SCOWL's (mary's list, 11-26).
+# Copyright 2026 Darkride. Distributed under the MIT License (LICENSE-MIT).
+# Plain words, spaces or lines between, written as they are offered ("Latina", "VR"). Three sections:
+#   [first]  offered ahead of every other word once four letters of one are typed (identity words: never buried)
+#   [core]   in the everyday band, ordered with SCOWL's everyday words (shorter first, then A to Z)
+#   [leave-out]  SCOWL's words not offered though not offensive (plurals nobody types), exactly as SCOWL writes them
+
+[first]
+trans transgender nonbinary bisexual pansexual intersex autistic Latino Latina Indigenous
+
+[core]
+queer gay lesbian
+lol haha yeah yay omg brb btw gg np ty thx emoji
+Darkride Darkside avatar avatars headset headsets VR
+
+[leave-out]
+Januaries Februaries Aprils Mays Junes Julies Augusts Septembers Octobers Novembers Decembers
+Easters Halloweens Passovers Christmases Xmases Englishes Scotches Tauruses
+Japaneses Pekingeses Danishes Frenches Swisses Sagittariuses

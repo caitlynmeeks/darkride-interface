@@ -777,7 +777,7 @@ void syncLogBeforeExit() {
         graphics::untickVulkanSettingAndSave();
     }
     static const char* const LINE = "Graphics backend: Vulkan could not start and its graphics device stopped answering; "
-                                    "this launch ends here, and the next one uses the usual graphics (OpenGL)";
+                                    "this launch ends here, and the next one uses OpenGL";
     qCritical().noquote().nospace() << LINE << " (exit code " << graphics::EXIT_CODE_AFTER_LOSS << ")";
     fprintf(stderr, "%s (exit code %d)\n", LINE, graphics::EXIT_CODE_AFTER_LOSS);
     syncLogBeforeExit();
@@ -1364,7 +1364,7 @@ void graphics::chooseBackend(const QString& asked, void (*beforeProbe)()) {
     // Vulkan asked of a build that cannot run it: refused here, the one place the asking is read (the start option
     // and the DARKRIDE_GRAPHICS_BACKEND variable both arrive as "asked"). One fixed sentence, to the terminal and
     // the log, never a dialog; no Vulkan library is looked for.
-    static const char* const REFUSAL = "Vulkan isn't part of this build, so Darkride is using its usual graphics (OpenGL).";
+    static const char* const REFUSAL = "Vulkan isn't part of this build, so Darkride is using OpenGL.";
     fprintf(stderr, "%s\n", REFUSAL);
     choiceLine() = QStringLiteral("Graphics backend: OpenGL (Vulkan asked; not part of this build)");
     qInfo().noquote() << REFUSAL;

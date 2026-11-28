@@ -20,6 +20,7 @@
 #include <DependencyManager.h>
 #include <PickManager.h>
 #include <Pointer.h>
+#include <PointerEventForPage.h>
 #include <PointerManager.h>
 #include <ScriptCaller.h>
 
@@ -156,6 +157,58 @@ void WorldPointerTests::addPointerMarksAWorldsPointer() {
     }
     QVERIFY(worlds->isMadeByWorld());
     QVERIFY(manager()->isWorldPointer(worldsID));
+}
+
+// A page is given a held move as it is from the real mouse or the app's own pointer; from another pointer the move
+// arrives plain (no button held, everything else kept). A press, and a move with nothing held, pass as they are.
+void WorldPointerTests::pageMoveButtonsByPointer() {
+    const unsigned int appsID = manager()->addPointer(std::make_shared<TestPointer>());
+    unsigned int worldsID = 0;
+    {
+        ScriptCaller::WorldScope world(true);
+        worldsID = manager()->addPointer(std::make_shared<TestPointer>());
+    }
+    QVERIFY(worldsID != PointerEvent::INVALID_POINTER_ID && appsID != PointerEvent::INVALID_POINTER_ID);
+
+    const glm::vec2 at(0.25f, 0.5f);
+    const uint32_t held = PointerEvent::PrimaryButton | PointerEvent::SecondaryButton;
+    auto make = [&](PointerEvent::EventType type, unsigned int id, PointerEvent::Button button, uint32_t buttons) {
+        PointerEvent event(type, id, at, glm::vec3(1.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f),
+                           button, buttons, Qt::ShiftModifier);
+        event.setShouldFocus(false);
+        event.setMoveOnHoverLeave(false);
+        return event;
+    };
+
+    const PointerEvent plain = pointerEventForPage(make(PointerEvent::Move, worldsID, PointerEvent::PrimaryButton, held));
+    QCOMPARE(int(plain.getType()), int(PointerEvent::Move));
+    QCOMPARE(plain.getID(), uint32_t(worldsID));
+    QCOMPARE(int(plain.getButton()), int(PointerEvent::NoButtons));
+    QCOMPARE(int(plain.getButtons()), int(PointerEvent::NoButtons));
+    QVERIFY(plain.getPos2D() == at);
+    QVERIFY(plain.getPos3D() == glm::vec3(1.0f));
+    QVERIFY(plain.getNormal() == glm::vec3(0.0f, 0.0f, 1.0f));
+    QVERIFY(plain.getDirection() == glm::vec3(0.0f, 0.0f, -1.0f));
+    QVERIFY(plain.getKeyboardModifiers() == Qt::KeyboardModifiers(Qt::ShiftModifier));
+    QVERIFY(!plain.shouldFocus());
+    QVERIFY(!plain.sendMoveOnHoverLeave());
+
+    for (unsigned int id : { appsID, uint32_t(PointerEvent::INVALID_POINTER_ID) }) {  // the app's pointer, the real mouse
+        const PointerEvent kept = pointerEventForPage(make(PointerEvent::Move, id, PointerEvent::PrimaryButton, held));
+        QCOMPARE(int(kept.getButton()), int(PointerEvent::PrimaryButton));
+        QCOMPARE(kept.getButtons(), held);
+    }
+    const PointerEvent press = pointerEventForPage(make(PointerEvent::Press, worldsID, PointerEvent::PrimaryButton,
+                                                        PointerEvent::PrimaryButton));
+    QCOMPARE(int(press.getButton()), int(PointerEvent::PrimaryButton));
+    QCOMPARE(int(press.getButtons()), int(PointerEvent::PrimaryButton));
+    const PointerEvent hover = pointerEventForPage(make(PointerEvent::Move, worldsID, PointerEvent::NoButtons, 0));
+    QCOMPARE(int(hover.getButtons()), int(PointerEvent::NoButtons));
+    QVERIFY(!hover.shouldFocus());
+
+    manager()->removePointer(appsID);
+    manager()->removePointer(worldsID);
+    QVERIFY(!manager()->isWorldPointer(worldsID));
 }
 
 void WorldPointerTests::worldPointerReachesItsOwnEntity() {

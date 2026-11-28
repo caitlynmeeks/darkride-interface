@@ -241,8 +241,18 @@ void ScriptNetworkPolicyTests::appScripts() {
         QFile file(root + "/" + name);
         QVERIFY(file.open(QIODevice::WriteOnly));
     }
-    QVERIFY(QFile::link(root + "/outside", root + "/app/scripts/link"));
     const QString folder = root + "/app/scripts";
+#ifdef Q_OS_WIN
+    QProcess makeLink;
+    makeLink.start("cmd.exe", { "/c", "mklink", "/J", QDir::toNativeSeparators(folder + "/link"),
+                                QDir::toNativeSeparators(root + "/outside") });
+    QVERIFY(makeLink.waitForFinished(10000));
+    QVERIFY2(makeLink.exitStatus() == QProcess::NormalExit && makeLink.exitCode() == 0,
+             makeLink.readAllStandardError().constData());
+#else
+    QVERIFY(QFile::link(root + "/outside", folder + "/link"));
+#endif
+    QVERIFY(QFileInfo::exists(folder + "/link/z.js"));  // the file is there through the link: the row tests what it says
     PathUtils::defaultScriptsLocation(folder);
     auto file = [](const QString& path) { return QUrl::fromLocalFile(path); };
 
@@ -261,11 +271,15 @@ void ScriptNetworkPolicyTests::appScripts() {
     QVERIFY(!ScriptNetworkPolicy::isAppScript(file(folder + "/..\\..\\outside\\z.js")));
     QVERIFY(!ScriptNetworkPolicy::isAppScript(QUrl("file://" + folder + "/..%5c..%5coutside%5cz.js")));
     QVERIFY(!ScriptNetworkPolicy::isAppScript(file(folder + "/link/z.js")));        // a link out of the folder
+    QVERIFY(!ScriptNetworkPolicy::isAppScript(file(folder + "/link")));
     QVERIFY(!ScriptNetworkPolicy::isAppScript(file(root + "/app/scripts-other/x.js")));   // a folder beside it, same start
     QVERIFY(!ScriptNetworkPolicy::isAppScript(file(root + "/outside/z.js")));
     QVERIFY(!ScriptNetworkPolicy::isAppScript(QUrl("https://example.invalid/scripts/x.js")));
     QVERIFY(!ScriptNetworkPolicy::isAppScript(QUrl("http://127.0.0.1/x.js")));
     QVERIFY(!ScriptNetworkPolicy::isAppScript(QUrl()));
+#ifdef Q_OS_WIN
+    QVERIFY(QDir().rmdir(folder + "/link"));  // the link only; its target stays
+#endif
 }
 
 void ScriptNetworkPolicyTests::testRequestsGoToTheCheckedAddress() {

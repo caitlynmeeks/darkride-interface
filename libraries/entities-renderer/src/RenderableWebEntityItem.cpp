@@ -30,6 +30,7 @@
 #include <GeometryCache.h>
 #include <PathUtils.h>
 #include <PointerEvent.h>
+#include <PointerEventForPage.h>
 #include <gl/GLHelpers.h>
 #include <ui/OffscreenQmlSurface.h>
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -1181,7 +1182,7 @@ void WebEntityRenderer::hoverEnterEntity(const PointerEvent& event) {
 
     withReadLock([&] {
         if (_webSurface) {
-            PointerEvent webEvent = event;
+            PointerEvent webEvent = pointerEventForPage(event);  // as handlePointerEvent: PointerEventForPage.h
             webEvent.setPos2D(event.getPos2D() * (METERS_TO_INCHES * _dpi));
             _webSurface->hoverBeginEvent(webEvent, touchDevice());
         }
@@ -1208,14 +1209,14 @@ void WebEntityRenderer::hoverLeaveEntity(const PointerEvent& event) {
 
     withReadLock([&] {
         if (_webSurface) {
-            PointerEvent webEvent = event;
+            PointerEvent webEvent = pointerEventForPage(event);  // as handlePointerEvent: PointerEventForPage.h
             webEvent.setPos2D(event.getPos2D() * (METERS_TO_INCHES * _dpi));
             _webSurface->hoverEndEvent(webEvent, touchDevice());
         }
     });
 }
 
-void WebEntityRenderer::handlePointerEvent(const PointerEvent& event) {
+void WebEntityRenderer::handlePointerEvent(const PointerEvent& sent) {
 #ifdef TIVOLI_WEB_PANEL_FAILED_START
     // While the card is up no input reaches a page: during a retry the new page is alive behind the card, and a
     // click meant for the card must not land on a page nobody can see.
@@ -1224,7 +1225,8 @@ void WebEntityRenderer::handlePointerEvent(const PointerEvent& event) {
     }
 #endif
     if (_inputMode == WebInputMode::NONE) return;
-    
+
+    const PointerEvent event = pointerEventForPage(sent);  // which held buttons a move may bring: PointerEventForPage.h
     withReadLock([&] {
         if (!_webSurface) return;
 

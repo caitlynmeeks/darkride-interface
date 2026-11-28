@@ -34,8 +34,14 @@ namespace graphics {
 
 // "THIS PLATFORM'S PANELS AND MENUS ARE DRAWN IN VULKAN": one constant for the build. While it is false a tick
 // could only give a 3D view with no menus over it, so the item is hidden and a start never reads the tick or the
-// start mark. It turns true per platform, in that platform's own commit, when its panels step is in.
+// start mark. It turns true per platform, in that platform's own commit, when its panels step is in: the Mac with
+// Qt 6 (master plan entry 61, the overlays and Web entities drawn in the Vulkan view). Windows stays false until
+// its own step (entry 63); a Mac build with Qt 5 has no such step and stays false.
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+const bool PANELS_DRAWN_IN_VULKAN = true;
+#else
 const bool PANELS_DRAWN_IN_VULKAN = false;
+#endif
 
 // Whether this build shows the menu item at all: the build option is on, the platform is one the setting is
 // offered on (macOS and Windows), and PANELS_DRAWN_IN_VULKAN. False = no item.

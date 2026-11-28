@@ -22,7 +22,11 @@ namespace vrscreen {
 
 const float DISTANCE = 1.2f;                     // from the head, a little over arm's length
 const float GAP_DEGREES = 1.5f;                  // between panels
-const float DEFAULT_PITCH_DEGREES = -8.0f;       // a little below the eye line, tilted toward you
+// Where the screen first comes up (Caity, 11-25: "a menu at a restaurant: you can still see your friends at the table"):
+// low and tilted toward you like a menu held at the lap, the tops near the eye line, a little nearer than DISTANCE. The
+// pitch is set at each show (faceHead); the distance only at the first, then it's where you put it (mary, 11-25).
+const float DEFAULT_PITCH_DEGREES = -22.0f;
+const float DEFAULT_DISTANCE = 1.15f;
 const float PARKED_PITCH_DEGREES = 35.0f;        // let go above this, the screen is parked overhead
 const float MIN_PITCH_DEGREES = -60.0f;          // low like a dashboard
 const float MAX_PITCH_DEGREES = 75.0f;
@@ -40,6 +44,9 @@ const float MAX_DISTANCE = 1.5f * DISTANCE;
 // the screen moves this much farther for each metre the hand moves away from the head: a whole arm's reach (about 0.3 m
 // from pulled in to stretched out) covers the range
 const float DEPTH_GAIN = 3.0f;
+
+// the side panels' hinge: rounds of turning to face the head (arrange)
+const int HINGE_ROUNDS = 6;
 
 // A layout pixel's size by angle sets the type's size. The tablet's is 0.058 degrees (0.525 mm a pixel at about 0.515 m).
 const float DEFAULT_DEGREES_PER_PIXEL = 0.058f;
@@ -82,7 +89,9 @@ inline float degreesForMetres(float metres, float distance) {
 // panel's size in metres comes from its pixels at DISTANCE, whatever the distance (the same surface, nearer looks
 // bigger), and the arc closes up around it, so the panels and their gaps stay side by side. The middle panel stays
 // straight ahead whether or not the right one is folded, so nothing moves when the radio turns on or off. The tops line
-// up.
+// up. Each side panel hangs on the middle one's edge like a cupboard door, turned until it faces the head from its own
+// middle (Caity in the headset, 11-25: standing on the arc by its own middle, a narrower panel's inner edge came nearer
+// than the middle's edge, "pulled forward", worst on the narrow radio).
 inline Arrangement arrange(const SlotPixels& pixels, float degreesPerPixel, float distance = DISTANCE) {
     const glm::vec3 UP { 0.0f, 1.0f, 0.0f };
     distance = glm::clamp(distance, MIN_DISTANCE, MAX_DISTANCE);
@@ -100,12 +109,31 @@ inline Arrangement arrange(const SlotPixels& pixels, float degreesPerPixel, floa
     const float middleDegrees = degreesForMetres(size(pixels.middle).x, distance);
     const float top = size(pixels.middle).y * 0.5f;
 
+    // side: +1 the left panel, -1 the right. The hinge is the middle panel's edge; the door's inner edge stays the gap
+    // from it. Its yaw is where its own middle lies seen from the head, which moves a little as the door turns: a few
+    // rounds settle it (each round shrinks the error by about the door's half width over the distance, under a third)
+    const float gapMetres = metresForDegrees(GAP_DEGREES);
+    const float middleHalfWidth = size(pixels.middle).x * 0.5f;
+    auto hinged = [&](const glm::vec2& px, float side, float yawDegrees) {
+        Pose pose;
+        pose.size = size(px);
+        const glm::vec3 hinge(-side * middleHalfWidth, top - pose.size.y * 0.5f, -distance);
+        const glm::vec3 fromHinge(-side * (gapMetres + pose.size.x * 0.5f), 0.0f, 0.0f);
+        for (int round = 0; round < HINGE_ROUNDS; ++round) {
+            const glm::vec3 position = hinge + glm::angleAxis(glm::radians(yawDegrees), UP) * fromHinge;
+            yawDegrees = glm::degrees(std::atan2(-position.x, -position.z));
+        }
+        pose.rotation = glm::angleAxis(glm::radians(yawDegrees), UP);
+        pose.position = hinge + pose.rotation * fromHinge;
+        return pose;
+    };
+
     Arrangement arrangement;
     arrangement.middle = panel(pixels.middle, 0.0f, top);
     const float leftDegrees = degreesForMetres(size(pixels.left).x, distance);
-    arrangement.left = panel(pixels.left, (middleDegrees + leftDegrees) * 0.5f + gapDegrees, top);
+    arrangement.left = hinged(pixels.left, 1.0f, (middleDegrees + leftDegrees) * 0.5f + gapDegrees);
     const float rightDegrees = degreesForMetres(size(pixels.right).x, distance);
-    arrangement.right = panel(pixels.right, -((middleDegrees + rightDegrees) * 0.5f + gapDegrees), top);
+    arrangement.right = hinged(pixels.right, -1.0f, -((middleDegrees + rightDegrees) * 0.5f + gapDegrees));
     arrangement.bar.size = BAR_SIZE;
     arrangement.bar.position = arrangement.middle.position -
         glm::vec3(0.0f, arrangement.middle.size.y * 0.5f + BAR_GAP + BAR_SIZE.y * 0.5f, 0.0f);
@@ -144,11 +172,19 @@ inline float pushedDistance(float startDistance, float push) {
     return glm::clamp(startDistance + DEPTH_GAIN * push, MIN_DISTANCE, MAX_DISTANCE);
 }
 
-// A ray (a hand's laser) on a flat piece, with a margin all round (metres): where the laser meets it, or past it
-inline bool rayHits(const Pose& piece, const glm::vec3& origin, const glm::vec3& direction, float margin = 0.0f) {
+// Where a ray (a hand's laser) meets a flat piece: how far along the ray (in the ray direction's lengths), and the spot,
+// -0.5 to 0.5 across (left to right, seen from its front) and up (bottom to top), past that in the margin
+struct RayHit {
+    float along { 0.0f };
+    glm::vec2 spot { 0.0f };
+    bool inside { false };   // on the piece itself, not only in its margin
+};
+
+// the ray on a flat piece, with a margin all round (metres): where the laser meets it, or past it
+inline bool rayHit(const Pose& piece, const glm::vec3& origin, const glm::vec3& direction, float margin, RayHit& hit) {
     const glm::vec3 normal = piece.rotation * glm::vec3(0.0f, 0.0f, 1.0f);
     const float facing = glm::dot(direction, normal);
-    if (std::fabs(facing) < 1.0e-4f) {
+    if (std::fabs(facing) < 1.0e-4f || piece.size.x <= 0.0f || piece.size.y <= 0.0f) {
         return false;
     }
     const float along = glm::dot(piece.position - origin, normal) / facing;
@@ -156,7 +192,40 @@ inline bool rayHits(const Pose& piece, const glm::vec3& origin, const glm::vec3&
         return false;
     }
     const glm::vec3 local = glm::inverse(piece.rotation) * (origin + direction * along - piece.position);
-    return std::fabs(local.x) <= piece.size.x * 0.5f + margin && std::fabs(local.y) <= piece.size.y * 0.5f + margin;
+    const glm::vec2 half = piece.size * 0.5f;
+    if (std::fabs(local.x) > half.x + margin || std::fabs(local.y) > half.y + margin) {
+        return false;
+    }
+    hit.along = along;
+    hit.spot = glm::vec2(local.x / piece.size.x, local.y / piece.size.y);
+    hit.inside = std::fabs(local.x) <= half.x && std::fabs(local.y) <= half.y;
+    return true;
+}
+
+inline bool rayHits(const Pose& piece, const glm::vec3& origin, const glm::vec3& direction, float margin = 0.0f) {
+    RayHit hit;
+    return rayHit(piece, origin, direction, margin, hit);
+}
+
+// The piece a laser points at, of count pieces (one not there is skipped): a piece it meets on itself before one it
+// meets only in the margin (a laser on the bar's top is on the bar, not in the middle panel's margin above it, as the
+// laser's own pick sees it), then the nearest along the ray (a piece in front of another). -1 when it meets none
+inline int pointedAmong(const Pose* pieces, const bool* there, int count, const glm::vec3& origin, const glm::vec3& direction,
+                        float margin, RayHit& pointed) {
+    int found = -1;
+    for (int piece = 0; piece < count; ++piece) {
+        RayHit hit;
+        if (!there[piece] || !rayHit(pieces[piece], origin, direction, margin, hit)) {
+            continue;
+        }
+        const bool better = found < 0 || (hit.inside && !pointed.inside) ||
+            (hit.inside == pointed.inside && hit.along < pointed.along);
+        if (better) {
+            found = piece;
+            pointed = hit;
+        }
+    }
+    return found;
 }
 
 // the shortest way between two yaws, degrees
@@ -172,6 +241,43 @@ inline float yawDifference(float to, float from) {
 
 inline bool isParked(float pitchDegrees) {
     return pitchDegrees >= PARKED_PITCH_DEGREES;
+}
+
+// A held screen is sent again only once it is this far from where it was last sent (degrees around the head, metres in
+// or out), so a hand held still costs no entity edits, and a moving one never shows a step: 0.02 degrees is half a
+// pixel at a headset's 25 a degree, and 0.5 mm nearer changes a panel's size by under a quarter of a pixel
+const float RESEND_DEGREES = 0.02f;
+const float RESEND_METRES = 0.0005f;
+
+// A press on the screen's pages that moves this far, in the page's pixels, is a drag and no longer a press: one number for
+// Qt's own drag distance while the screen is up (it's 10; a trigger's pull tips the laser further) and for a scroll by a
+// drag (V6, V7)
+const int SCREEN_DRAG_DISTANCE = 40;
+
+// A press's move (page pixels, from where it began) that becomes a scroll: past the drag distance up or down, and mostly
+// up or down, so a slider's sideways drag that wobbles is never one
+inline bool isScrollDrag(float dx, float dy, float dragDistance = (float)SCREEN_DRAG_DISTANCE) {
+    return std::fabs(dy) > dragDistance && std::fabs(dy) >= 2.0f * std::fabs(dx);
+}
+
+// The stick scroll's speed (V8): the page's pixels a second for a stick from -1 (pushed up) to 1. A little play in the
+// middle (the route reads the stick raw: standard.json's dead zones are on its own routes), then faster the further it
+// goes. Positive shows what's above, as a wheel turned away from you does
+const float STICK_DEAD_ZONE = 0.2f;
+const float STICK_PIXELS_PER_SECOND = 1400.0f;
+
+inline float stickScrollSpeed(float stick) {
+    const float tilt = std::fmin(std::fabs(stick), 1.0f);
+    if (tilt <= STICK_DEAD_ZONE) {
+        return 0.0f;
+    }
+    const float speed = std::pow((tilt - STICK_DEAD_ZONE) / (1.0f - STICK_DEAD_ZONE), 1.5f) * STICK_PIXELS_PER_SECOND;
+    return stick < 0.0f ? speed : -speed;
+}
+
+inline bool movedSinceSent(float yaw, float pitch, float distance, float sentYaw, float sentPitch, float sentDistance) {
+    return std::fabs(yawDifference(yaw, sentYaw)) >= RESEND_DEGREES || std::fabs(pitch - sentPitch) >= RESEND_DEGREES ||
+        std::fabs(distance - sentDistance) >= RESEND_METRES;
 }
 
 // Web entity sizes: the surface's pixels are a Web entity's metres x METRES_TO_INCHES x its whole-number dpi. The dpi is

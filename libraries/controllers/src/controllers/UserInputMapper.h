@@ -132,6 +132,13 @@ namespace controller {
 
         EndpointPointer endpointFor(const Input& endpoint) const;
 
+        // Turn a mapping on or off from C++, on the thread that runs update() (the main thread). Plain C++ calls, not
+        // slots and not invokable: scripts switch mappings by name through the Controller API, which checks who asks.
+        // Neither call checks whether the mapping is already on: a second enable adds its routes a second time, so a
+        // caller that switches a mapping often keeps its own on/off flag. A mapping enabled later runs before it.
+        void enableMapping(const MappingPointer& mapping);
+        void disableMapping(const MappingPointer& mapping);
+
     signals:
         void actionEvent(int action, float state);
         void inputEvent(int input, float state);
@@ -161,8 +168,6 @@ namespace controller {
 
         static void applyRoutes(const RouteList& route);
         static bool applyRoute(const RoutePointer& route, bool force = false);
-        void enableMapping(const MappingPointer& mapping);
-        void disableMapping(const MappingPointer& mapping);
         EndpointPointer endpointFor(const QJSValue& endpoint);
         /// From a plain value, as the WebAssembly engine hands one over: an input id, a script callback, or a list of those.
         EndpointPointer endpointFor(const QVariant& endpoint);

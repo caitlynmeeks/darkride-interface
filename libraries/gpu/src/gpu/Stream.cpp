@@ -59,7 +59,15 @@ std::string Stream::Attribute::getKey() const {
 
 void Stream::Format::evaluateCache() {
     // the content changes here and nowhere else (the setters and the frame reader end in this call)
-    _contentGeneration.fetch_add(1, std::memory_order_release);
+    // the generation is the word's low 31 bits; the top bit is the format's origin and stays as it was made. Past
+    // 2^31 - 1 the generation goes on at 1 (0 is the numbered word's 'never numbered')
+    uint32_t was = _contentGeneration.load(std::memory_order_relaxed);
+    uint32_t next = 0;
+    do {
+        next = (was + 1) & ~ORIGIN_BIT;
+        next = (next == 0 ? 1u : next) | (was & ORIGIN_BIT);
+    } while (!_contentGeneration.compare_exchange_weak(was, next, std::memory_order_release,
+                                                       std::memory_order_relaxed));
     _key.clear();
     _channels.clear();
     _elementTotalSize = 0;

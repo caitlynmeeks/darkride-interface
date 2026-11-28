@@ -28,8 +28,9 @@ void VulkanNoticeTests::testStartDialogs() {
         vulkannotice::Dialog dialog;
         QVERIFY(vulkannotice::startDialogFor(kind, dialog));
         QVERIFY(!dialog.title.isEmpty());
-        QVERIFY(dialog.body.contains("usual graphics (OpenGL)"));
-        QVERIFY(dialog.body.contains("the Vulkan setting is off"));
+        QVERIFY(dialog.body.contains("turned Vulkan off"));
+        QVERIFY(dialog.body.contains("OpenGL"));
+        QVERIFY(!dialog.body.contains("usual graphics"));   // Caity 11-28: OpenGL is named, never "the usual graphics"
         QCOMPARE(dialog.button, QString("Continue"));
         QVERIFY(!titles.contains(dialog.title));
         titles.append(dialog.title);
@@ -41,15 +42,41 @@ void VulkanNoticeTests::testStartDialogs() {
 
     const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
     QCOMPARE(lost.button, QString("Close Darkride"));
-    // the setting is off before the dialog shows, and the body says what the next start will be
-    QCOMPARE(lost.body, QString("Darkride needs to close. The Vulkan setting is now off, so when you open it again it uses "
-                                "its usual graphics (OpenGL)."));
+    // the setting is off before the dialog shows, and the body says so in one sentence
+    QCOMPARE(lost.body, QString("Darkride turned Vulkan off and needs to close."));
 
     const vulkannotice::Dialog picture = vulkannotice::pictureLostDialog();
     QCOMPARE(picture.title, QString("Vulkan couldn't redraw the window"));
-    QCOMPARE(picture.body, QString("This happened after the window or display changed. ") + lost.body);
+    QCOMPARE(picture.body, lost.body);   // the same sentence; the title says which
     QCOMPARE(picture.button, lost.button);
     QVERIFY(picture.title != lost.title);
+}
+
+// the three start dialogs whole and the lost GPU's title, word for word as the words file's dialog table has them
+// (team/mary/brand/vulkan/VULKAN-WORDS.md): pinned, so a change of wording is a change of this test too
+void VulkanNoticeTests::testStartDialogWords() {
+    struct Words {
+        Kind kind;
+        const char* title;
+        const char* body;
+    };
+    const Words rows[] = {
+        { Kind::NoVulkanHere, "Vulkan isn't available on this computer",
+          "Darkride turned Vulkan off and reverted to OpenGL." },
+        { Kind::CouldNotStart, "Vulkan couldn't start",
+          "Darkride turned Vulkan off and reverted to OpenGL." },
+        { Kind::HungLastTime, "Vulkan couldn't start last time",
+          "Darkride turned Vulkan off and reverted to OpenGL." },
+    };
+    for (const Words& row : rows) {
+        vulkannotice::Dialog shown;
+        QVERIFY(vulkannotice::startDialogFor(row.kind, shown));
+        QCOMPARE(shown.title, QString(row.title));
+        QCOMPARE(shown.body, QString(row.body));
+        QCOMPARE(shown.button, QString("Continue"));
+    }
+    // the lost GPU's title (its body and button are pinned in testStartDialogs above)
+    QCOMPARE(vulkannotice::gpuLostDialog().title, QString("Graphics stopped working"));
 }
 
 // a late start failure: the launch that goes on says so with Continue; the one that can't go on closes, in the
@@ -57,8 +84,7 @@ void VulkanNoticeTests::testStartDialogs() {
 void VulkanNoticeTests::testLateStartDialogs() {
     const vulkannotice::Dialog again = vulkannotice::startedAgainDialog();
     QCOMPARE(again.title, QString("Vulkan couldn't start"));
-    QCOMPARE(again.body, QString("Darkride started again with its usual graphics (OpenGL), and the Vulkan setting is "
-                                 "off."));
+    QCOMPARE(again.body, QString("Darkride turned Vulkan off and started again with OpenGL."));
     QCOMPARE(again.button, QString("Continue"));
 
     // the start notice's kind gives that dialog
@@ -72,12 +98,11 @@ void VulkanNoticeTests::testLateStartDialogs() {
     // setting is off (it was left as it was), unlike every other start dialog
     vulkannotice::Dialog notSaved;
     QVERIFY(vulkannotice::startDialogFor(graphics::BackendStartNotice::Kind::SettingsNotSaved, notSaved));
-    QCOMPARE(notSaved.title, QString("Vulkan couldn't start"));
-    QCOMPARE(notSaved.body, QString("Darkride couldn't save its settings, so it's using its usual graphics (OpenGL). "
-                                    "Check that your disk isn't full, then restart Darkride."));
+    QCOMPARE(notSaved.title, QString("Darkride couldn't save its settings"));
+    QCOMPARE(notSaved.body, QString("Check that your disk isn't full, then restart Darkride."));
     QCOMPARE(notSaved.button, QString("Continue"));
-    QVERIFY(!notSaved.body.contains("setting is off"));
-    QVERIFY(!notSaved.body.contains("setting is now off"));
+    QVERIFY(!notSaved.body.contains("turned Vulkan off"));
+    QVERIFY(!notSaved.title.contains("Vulkan"));
 
     // the next start after a silent end (mary's VULKAN-WORDS): what happened, then what Darkride will do (once: it
     // promises the untick the build has) or has done ("again"); "already off" claims neither who turned it off
@@ -120,10 +145,8 @@ void VulkanNoticeTests::testClosingDialogSaysTheMicrophone() {
     // the order: the dialog's own sentences, the microphone, the unsaved scripts last
     const vulkannotice::Dialog all = vulkannotice::withUnsavedScripts(
         vulkannotice::withMicrophone(vulkannotice::pictureLostDialog(), false), { "seat.js", "door.js" });
-    QCOMPARE(all.body, QString("This happened after the window or display changed. Darkride needs to close. The Vulkan "
-                               "setting is now off, so when you open it again it uses its usual graphics (OpenGL).\n\nYour "
-                               "microphone is on: people nearby can hear you. Your changes to 2 scripts since you last "
-                               "saved will be lost."));
+    QCOMPARE(all.body, QString("Darkride turned Vulkan off and needs to close.\n\nYour microphone is on: people nearby "
+                               "can hear you. Unsaved changes to 2 scripts will be lost."));
 }
 
 void VulkanNoticeTests::testDetailsAreCappedPlainLines() {
@@ -180,9 +203,9 @@ void VulkanNoticeTests::testPanelWords() {
     QCOMPARE(vulkannotice::panelCardLine(),
              QString("To see it, untick Developer > Render > Use Vulkan (experimental) and restart Darkride."));
     QCOMPARE(vulkannotice::panelCouldNotShowLine(PanelKind::DockedPanel),
-             QString("Vulkan couldn't show a panel. To see it, use the usual graphics (OpenGL)."));
+             QString("Vulkan couldn't show a panel. To see it, turn off Vulkan."));
     QCOMPARE(vulkannotice::panelCouldNotShowLine(PanelKind::WebEntity),
-             QString("Vulkan couldn't show a page. To see it, use the usual graphics (OpenGL)."));
+             QString("Vulkan couldn't show a page. To see it, turn off Vulkan."));
 }
 
 // told again and again (a second panel, a dock after a world's panel): the corner's line once
@@ -565,13 +588,13 @@ void VulkanNoticeTests::testUnsavedScriptsLine() {
     QCOMPARE(vulkannotice::unsavedScriptsLine({}), QString());
     // the names come worded by the Code panel (shownname::quoted or scriptIn)
     QCOMPARE(vulkannotice::unsavedScriptsLine({ shownname::quoted("seat.js") }),
-             QString("Your changes to ") + open + "seat.js" + close + " since you last saved will be lost.");
+             QString("Unsaved changes to ") + open + "seat.js" + close + " will be lost.");
     QCOMPARE(vulkannotice::unsavedScriptsLine({ shownname::scriptIn("Cube", false) }),
-             QString("Your changes to the script in ") + open + "Cube" + close + " since you last saved will be lost.");
+             QString("Unsaved changes to the script in ") + open + "Cube" + close + " will be lost.");
     QCOMPARE(vulkannotice::unsavedScriptsLine({ "seat.js", "door.js", "" }),
-             QString("Your changes to 3 scripts since you last saved will be lost."));
+             QString("Unsaved changes to 3 scripts will be lost."));
     QCOMPARE(vulkannotice::unsavedScriptsLine({ "" }),
-             QString("Your changes to 1 script since you last saved will be lost."));   // a name with nothing to show
+             QString("Unsaved changes to 1 script will be lost."));   // a name with nothing to show
 
     const vulkannotice::Dialog lost = vulkannotice::gpuLostDialog();
     const vulkannotice::Dialog same = vulkannotice::withUnsavedScripts(lost, {});
@@ -579,11 +602,11 @@ void VulkanNoticeTests::testUnsavedScriptsLine() {
     const vulkannotice::Dialog told = vulkannotice::withUnsavedScripts(lost, { shownname::quoted("a\nb") });
     QCOMPARE(told.title, lost.title);
     QCOMPARE(told.button, lost.button);
-    QVERIFY(told.body.startsWith(lost.body + "\n\nYour changes to "));   // last, never first; a paragraph of its own
+    QVERIFY(told.body.startsWith(lost.body + "\n\nUnsaved changes to "));   // last, never first; a paragraph of its own
     QCOMPARE(told.body.count('\n'), 2);   // the paragraph break and nothing a name brought
     // after the microphone's sentence it goes on in the same paragraph: one break in the body
     const vulkannotice::Dialog both = vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(lost, true),
                                                                        { shownname::quoted("seat.js") });
-    QVERIFY(both.body.contains("Your microphone is muted. Your changes to "));
+    QVERIFY(both.body.contains("Your microphone is muted. Unsaved changes to "));
     QCOMPARE(both.body.count('\n'), 2);
 }

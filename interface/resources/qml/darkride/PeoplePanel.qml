@@ -453,6 +453,7 @@ Page {
                 fill: true
                 Field {
                     id: addField
+                    clearable: true
                     Layout.fillWidth: true
                     horizontalAlignment: TextInput.AlignLeft
                     placeholderText: "Their username"

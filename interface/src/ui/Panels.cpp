@@ -8,6 +8,7 @@
 //
 
 #include "Panels.h"
+#include "ScreenPageNames.h"
 
 #include "AiMark.h"
 
@@ -37,6 +38,8 @@
 #include "InterfaceLogging.h"
 #include "PanelTheme.h"
 #include "QmlDock.h"
+#include "ScreenHome.h"
+#include "ScreenHooks.h"
 #include "StandAloneJSConsole.h"
 #include "WindowLayout.h"
 #include "chat/ChatWindow.h"
@@ -61,12 +64,31 @@ namespace {
     const QString SLOT_LEFT = "left";
     const QString SLOT_MIDDLE = "middle";
     const QString SLOT_RIGHT = "right";
-    const QString MIDDLE_FIRST = "Explore";   // the middle slot's page when nothing else has been in front
+    const QString SLOT_KEYS = "keys";   // the keyboard panel: not a slot of pages (takeScreenSlot)
+    const QString MIDDLE_FIRST = "Explore";   // the middle page made ahead (makeNextScreenPage); Home shows first
     const QString TABLET_TAB = "Tablet";   // the middle's tab for the tablet's content (its label says what it shows)
+    // Home in front in the middle slot: the last of the tabs while it shows, never one behind (the house is always
+    // there: ScreenSlot.qml draws it and leaves this name out of the row)
+    const QString HOME_TAB = "Home";
+    // Home asked for in the headset before the screen's middle slot is there (vr's hold on the menu button, before the
+    // screen's first show): put in front as the slot arrives, whatever panel was open on the desktop. Main thread.
+    bool homeAsked = false;
+    bool takeHomeAsk() {
+        const bool asked = homeAsked;
+        homeAsked = false;
+        return asked;
+    }
+    // the Radio comes up on the right with the screen (Caity, 11-26: "auto for now"): offered once each time the
+    // headset goes on, so a Radio the visitor closed stays closed until the headset comes off. Main thread.
+    bool radioOffered = false;
+    // the tablet's page is one a world's script opened: by the screen type the tablet's QML reported with it
+    // (tabletScreenChanged). Main thread.
+    bool tabletPageIsWorlds = false;
     const int SLOT_HEIGHT = 720;
     const int MIDDLE_WIDTH = 760;   // Explore's cards (the widest panel)
     std::function<bool(QQuickWindow*)> screenWindowCheck;
     std::function<void(bool)> screenShowInFront;
+    std::function<void()> screenClose;   // vr's: the screen put away as the menu button does
     std::function<void()> screenDialogOnlyDone;
 
     const QString HIERARCHY = "Entities";   // Build mode's Hierarchy panel (Caity, 10-27: "Entities")
@@ -135,6 +157,43 @@ namespace {
         } else {
             qmlDock->moveBack(false);
         }
+    }
+
+    // a world's dialog showing over the middle slot takes what is typed there, whatever page is under it: the slot's
+    // pageWorld is that world's name (the newest such dialog's; "" with none), so the keyboard panel's "Typing in ..."
+    // line names the world and never the panel beneath (security's rule)
+    void tellPageWorld(QQuickItem* middle) {
+        QQuickItem* layer = middle ? middle->findChild<QQuickItem*>("dialogs") : nullptr;
+        if (!layer) {
+            return;
+        }
+        // (the mark is the app's: WorldDialogs::admit gives it to a dialog made for a world's script)
+        QList<ScreenPageNames::Dialog> dialogs;
+        for (QQuickItem* dialog : layer->childItems()) {
+            dialogs.append({ dialog->isVisible(), dialog->property("world").toString() });
+        }
+        const QString world = ScreenPageNames::dialogsWorld(dialogs);
+        if (middle->property("pageWorld").toString() != world) {
+            middle->setProperty("pageWorld", world);
+        }
+    }
+
+    // queued: the screen's state is still being set by the caller. Only with the screen up and its slots there (else
+    // the Radio would open as a desktop dock, unseen in the headset), and the offer is kept for the next showing.
+    void offerRadio(Panels* panels, std::function<bool()> slotsThere) {
+        if (radioOffered) {
+            return;
+        }
+        QMetaObject::invokeMethod(panels, [panels, slotsThere] {
+            if (radioOffered || !panels->isScreenUp() || !slotsThere()) {
+                return;
+            }
+            radioOffered = true;
+            if (!panels->isOpen(RADIO)) {
+                qCDebug(interfaceapp) << "Panels: the Radio comes up with the screen";
+                panels->open(RADIO);
+            }
+        }, Qt::QueuedConnection);
     }
 }
 
@@ -345,6 +404,9 @@ void Panels::restore() {
             };
             screenDialogOnlyDone = [] { qCDebug(interfaceapp) << "Panels: TEST dialogOnlyDone"; };
         }
+        if (!screenClose) {
+            screenClose = [] { qCDebug(interfaceapp) << "Panels: TEST screen close"; };
+        }
     }
     // Build mode's own panels are made as it first comes on: watched from then
     connect(DependencyManager::get<Editor>().data(), &Editor::activeChanged, this, [this] {
@@ -404,6 +466,12 @@ void Panels::change(const QString& name, Change how) {
         }
         return;
     }
+    if (name == HOME_TAB) {
+        if (how != Change::Close) {
+            showHome();
+        }
+        return;
+    }
     // Build mode's own panels, only while it's on
     if (isBuildModeOnly(name) && !DependencyManager::get<Editor>()->isActive()) {
         return;
@@ -431,10 +499,18 @@ void Panels::change(const QString& name, Change how) {
             _middleTabs.removeAll(name);
             panel->close();
             setOpen(name, false);
+            if (screenSlotFor(name) != SLOT_MIDDLE) {
+                if (QQuickItem* host = _screenSlots.value(screenSlotFor(name))) {
+                    host->setProperty("pageName", QString());
+                }
+            }
             if (name == RADIO) {
                 emit screenSlotSizeChanged(SLOT_RIGHT);
-            } else if (screenSlotFor(name) == SLOT_MIDDLE && !_middleTabs.isEmpty()) {
-                putOnScreen(_middleTabs.last());
+            } else if (screenSlotFor(name) == SLOT_MIDDLE) {
+                // the page behind it comes to the front; with none left, Home (never an empty middle)
+                if (_middleTabs.isEmpty() || !putMiddleFront()) {
+                    putHomeOnScreen();
+                }
             }
             return;
         }
@@ -528,10 +604,12 @@ void Panels::dialogShown(QQuickItem* dialog) {
     }
     connect(dialog, &QObject::destroyed, this, &Panels::screenDialogGone, Qt::QueuedConnection);
     connect(dialog, &QQuickItem::visibleChanged, this, &Panels::screenDialogGone, Qt::QueuedConnection);
+    tellPageWorld(middle);
     screenShowInFront(fromWorld);
 }
 
 void Panels::screenDialogGone() {
+    tellPageWorld(_screenSlots.value(SLOT_MIDDLE));
     if (!_screenDialogOnly) {
         return;
     }
@@ -559,6 +637,7 @@ void Panels::leaveDialogOnly() {
     _screenDialogOnly = false;
     if (!_screenState.isEmpty()) {
         reportScreenShown(true);   // the screen whole now: the tablet shown, for scripts
+        offerRadio(this, [this] { return !_screenSlots.isEmpty(); });
     }
     QQuickItem* host = _screenSlots.value(SLOT_MIDDLE);
     if (!host) {
@@ -566,7 +645,7 @@ void Panels::leaveDialogOnly() {
     }
     host->setProperty("dialogOnly", false);
     const QString front = middleFront();
-    const bool put = front == TABLET_TAB ? putTabletOnScreen() : putOnScreen(front);
+    const bool put = (takeHomeAsk() && putHomeOnScreen()) || putMiddleFront();
     qCDebug(interfaceapp) << "Panels: the screen whole again, in front" << front << put;
 }
 
@@ -574,7 +653,7 @@ QString Panels::middleFront() const {
     // the middle's page in front: its last tab, unless that's the tablet's added unseen (a page the tablet loaded while
     // the screen was up, its tab put first: tabletScreenChanged) and never brought forward; then the panel before it
     if (_middleTabs.isEmpty()) {
-        return MIDDLE_FIRST;
+        return HOME_TAB;   // nothing opened yet: Home, the way to everything (Explore is still made ahead)
     }
     if (_middleTabs.last() != TABLET_TAB || _tabletOnScreen) {
         return _middleTabs.last();
@@ -584,14 +663,16 @@ QString Panels::middleFront() const {
             return _middleTabs[i];
         }
     }
-    return MIDDLE_FIRST;
+    return HOME_TAB;
 }
 
 bool Panels::makeNextScreenPage() {
     if (!_restored) {
         return false;   // none is made before sign-in (Panels::change)
     }
-    const QString middle = _middleTabs.isEmpty() || _middleTabs.last() == TABLET_TAB ? MIDDLE_FIRST : _middleTabs.last();
+    // (Home and the tablet's content are no panel's page: the first panel is made ahead for them)
+    const QString middle = _middleTabs.isEmpty() || _middleTabs.last() == TABLET_TAB || _middleTabs.last() == HOME_TAB
+        ? MIDDLE_FIRST : _middleTabs.last();
     for (const QString& name : { PEOPLE, middle }) {
         auto qmlDock = qobject_cast<QmlDock*>(dock(name));
         if (qmlDock && !qmlDock->panel()) {
@@ -616,6 +697,18 @@ bool Panels::cancelScreenDialog() {
     return true;
 }
 
+void Panels::setScreenClose(std::function<void()> close) {
+    screenClose = close;
+}
+
+void Panels::screenCloseWanted() {
+    if (screenClose) {
+        screenClose();
+    } else {
+        qCDebug(interfaceapp) << "Panels: the screen's close box pressed with no way to close set";
+    }
+}
+
 void Panels::setScreenWindowCheck(std::function<bool(QQuickWindow*)> check) {
     screenWindowCheck = check;
 }
@@ -628,6 +721,23 @@ void Panels::screenSlotReady(const QString& slot, QQuickItem* host) {
 }
 
 void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
+    // the screen's keyboard panel (vr's ScreenKeys.qml): no slot of pages, only a hook of the app's on it for its
+    // keys, and only in the screen's own window (a world's script could show the same QML in a Web entity)
+    if (slot == SLOT_KEYS) {
+        QQuickWindow* window = host ? host->window() : nullptr;
+        if (!window || !screenWindowCheck || !screenWindowCheck(window)) {
+            qCWarning(interfaceapp) << "Panels: a keyboard panel from a window that isn't the screen's, refused";
+            return;
+        }
+        if (!host->findChild<ScreenKeysHook*>(QString(), Qt::FindDirectChildrenOnly)) {
+            auto hook = new ScreenKeysHook(host);
+            connect(host, SIGNAL(commitText(QString)), hook, SLOT(commitText(QString)));
+            connect(host, SIGNAL(replaceWord(QString,int)), hook, SLOT(replaceWord(QString,int)));
+            connect(host, SIGNAL(keyPressed(int,int)), hook, SLOT(keyPressed(int,int)));
+            connect(host, SIGNAL(hideWanted()), hook, SLOT(hideWanted()));
+        }
+        return;
+    }
     if (slot != SLOT_LEFT && slot != SLOT_MIDDLE && slot != SLOT_RIGHT) {
         return;
     }
@@ -646,6 +756,26 @@ void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
         return;
     }
     _screenSlots[slot] = host;
+    // a slot's keyboard and the middle's close box, heard by an object of the app's on the slot itself (nothing a
+    // script can call). Every slot has one: People's search on the left raises the keyboard too
+    if (!host->findChild<ScreenSlotHook*>(QString(), Qt::FindDirectChildrenOnly)) {
+        auto hook = new ScreenSlotHook(host);
+        connect(host, SIGNAL(closeWanted()), hook, SLOT(closeWanted()));
+        // its keyboard (a text box of a page in it took the keyboard: OffscreenQmlSurface::setKeyboardRaised; or its
+        // keyboard button): up and down with the slot's word, in the headset
+        connect(host, SIGNAL(keyboardRaisedChanged()), hook, SLOT(keyboardRaisedChanged()));
+    }
+    if (slot == SLOT_MIDDLE) {
+        // Home's list and presses, to the middle slot alone (before a dialog-only screen returns below: Home is there
+        // when the screen is wanted whole). Made with the first middle slot: nothing of Home exists out of the headset
+        if (!_home) {
+            _home = new ScreenHome(this);
+            auto tablets = DependencyManager::get<TabletScriptingInterface>();
+            _home->setTablet(tablets ? tablets->getTablet(SYSTEM_TABLET) : nullptr);
+        }
+        host->setProperty("screenHidden", _screenHidden);   // (a slot taken while the screen is hidden: vr's warm-up)
+        host->setProperty("home", QVariant::fromValue<QObject*>(_home));
+    }
     qCDebug(interfaceapp) << "Panels: screen slot ready:" << slot << host->size();
     if (slot == SLOT_MIDDLE && !_screenHidden) {
         // the app's dialogs show over the middle slot, not the HUD (it can be behind you, or hidden on a ride: vr);
@@ -672,10 +802,12 @@ void Panels::takeScreenSlot(const QString& slot, QQuickItem* host) {
         if (page && page->property("on").toBool()) {
             putOnScreen(RADIO);
         }
-    } else if (middleFront() == TABLET_TAB) {
-        putTabletOnScreen();
-    } else {
-        putOnScreen(middleFront());
+    } else if (!(takeHomeAsk() && putHomeOnScreen())) {
+        putMiddleFront();
+    }
+    // (at a show the slots come a turn after the screen's state: vr; the Radio's own slot asks nothing)
+    if (slot != SLOT_RIGHT && !_screenDialogOnly) {
+        offerRadio(this, [this] { return !_screenSlots.isEmpty(); });
     }
 }
 
@@ -697,6 +829,7 @@ bool Panels::putOnScreen(const QString& name) {
                 }
             }
         }
+        _middleTabs.removeAll(HOME_TAB);   // Home was in front: the slot hides it as the tabs change
         _middleTabs.removeAll(name);
         _middleTabs.append(name);
         showMiddleTabs();
@@ -710,6 +843,9 @@ bool Panels::putOnScreen(const QString& name) {
         qmlDock->hide();   // an empty dock; the page is on the screen
     }
     setOpen(name, true);
+    if (slot != SLOT_MIDDLE) {
+        host->setProperty("pageName", ScreenPageNames::pageName(name, _docks.keys()));   // (the middle's: showMiddleTabs)
+    }
     if (slot == SLOT_RIGHT) {
         emit screenSlotSizeChanged(SLOT_RIGHT);
     }
@@ -746,6 +882,7 @@ void Panels::setScreenState(const QString& state) {
         // a screen up only for a world's dialog isn't the tablet shown (vr's HMD.showTablet follows the same rule)
         if (!_screenDialogOnly) {
             reportScreenShown(true);
+            offerRadio(this, [this] { return !_screenSlots.isEmpty(); });
         }
         emit screenStateChanged(state);
     }
@@ -762,6 +899,11 @@ void Panels::reportScreenShown(bool shown) {
 
 void Panels::releaseScreenSlots() {
     const bool shown = !qApp->isHMDMode();
+    homeAsked = false;
+    radioOffered = false;
+    if (_home) {
+        _home->setWatched(false);   // the slots go: nothing of Home is in view until a middle slot says so again
+    }
     _screenDialogOnly = false;
     _screenHidden = false;
     if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
@@ -779,7 +921,7 @@ void Panels::releaseScreenSlots() {
     }
     // the middle's tabs behind the front one are in their docks already, unseen
     for (const QString& name : _middleTabs) {
-        if (name != TABLET_TAB && !movedBack.contains(name)) {
+        if (name != TABLET_TAB && name != HOME_TAB && !movedBack.contains(name)) {
             movedBack.append(name);
         }
     }
@@ -812,6 +954,7 @@ void Panels::hideScreenSlots() {
     _screenDialogOnly = false;
     if (QQuickItem* middle = _screenSlots.value(SLOT_MIDDLE)) {
         middle->setProperty("dialogOnly", false);
+        middle->setProperty("screenHidden", true);   // Home's list isn't kept up to date out of view
     }
     if (!_screenState.isEmpty()) {
         _screenState.clear();
@@ -833,6 +976,7 @@ void Panels::showKeptSlots() {
         offscreenUi->setDialogHost(middle->findChild<QQuickItem*>("dialogs"));
     }
     middle->setProperty("dialogOnly", _screenDialogOnly);
+    middle->setProperty("screenHidden", false);
 }
 
 void Panels::testHideScreenSlots() {
@@ -934,6 +1078,14 @@ void Panels::showMiddleTabs() {
     }
     host->setProperty("labels", QVariantMap { { TABLET_TAB, _tabletLabel } });
     host->setProperty("tabs", _middleTabs);
+    // the page in front by Darkride's own name, for the keyboard panel's "Typing in ..." line (vr's VrScreen reads it):
+    // a panel's name, "Home", or "Tablet" (never the page's own title), and whether the tablet's page is a world's.
+    // Which of the visitor's scripts loaded the tablet's page isn't known here yet, so pageScript stays "" ("a
+    // script's page")
+    const QString front = _middleTabs.isEmpty() ? QString() : _middleTabs.last();
+    host->setProperty("pageName", ScreenPageNames::pageName(front, _docks.keys()));
+    host->setProperty("pageFromWorld", ScreenPageNames::pageFromWorld(front, tabletPageIsWorlds));
+    host->setProperty("pageScript", QString());
 }
 
 void Panels::hookTabletWindow() {
@@ -977,8 +1129,8 @@ void Panels::tabletWindowShownChanged() {
         takeTabletOffScreen();
         _middleTabs.removeAll(TABLET_TAB);
         showMiddleTabs();
-        if (wasFront && !_middleTabs.isEmpty()) {
-            putOnScreen(_middleTabs.last());
+        if (wasFront && (_middleTabs.isEmpty() || !putMiddleFront())) {
+            putHomeOnScreen();   // nothing behind the tablet's page: Home, never an empty middle
         }
     }
 }
@@ -989,6 +1141,7 @@ void Panels::tabletScreenChanged(const QVariant& type, const QVariant& url) {
     if (url.toString().isEmpty()) {
         return;
     }
+    tabletPageIsWorlds = ScreenPageNames::tabletPageIsWorlds(type.toString());   // (showMiddleTabs below tells the slot)
     // the tab says what the tablet shows: chat, a world's page by its site, an app by its name
     const QUrl address(url.toString());
     QString label = address.host().startsWith("chat.") ? "Chat" : address.host();
@@ -1006,6 +1159,51 @@ void Panels::tabletScreenChanged(const QVariant& type, const QVariant& url) {
     showMiddleTabs();
 }
 
+void Panels::showHome() {
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, "showHome", Qt::QueuedConnection);
+        return;
+    }
+    // only on the VR screen, and never before sign-in (as a panel: Panels::change)
+    if (!_restored) {
+        return;
+    }
+    if (!_screenSlots.contains(SLOT_MIDDLE)) {
+        homeAsked = qApp->isHMDMode();   // kept for the middle slot's arrival (screenSlotReady)
+        return;
+    }
+    if (putHomeOnScreen() && _screenHidden && screenShowInFront) {
+        screenShowInFront(false);   // in the headset, Home asked for is wanted in view
+    }
+}
+
+bool Panels::putHomeOnScreen() {
+    QQuickItem* host = _screenSlots.value(SLOT_MIDDLE);
+    if (!host || !_home || _screenDialogOnly) {
+        return false;   // (up only for a world's dialog: no page shows beside it)
+    }
+    // the page in front goes behind, as when a panel comes in front of it (putOnScreen); its tab stays
+    if (!_middleTabs.isEmpty() && _middleTabs.last() != HOME_TAB) {
+        if (_middleTabs.last() == TABLET_TAB) {
+            tabletBehind();
+        } else if (auto front = qobject_cast<QmlDock*>(dock(_middleTabs.last()))) {
+            if (front->isAway()) {
+                goBehind(front);
+            }
+        }
+    }
+    _middleTabs.removeAll(HOME_TAB);
+    _middleTabs.append(HOME_TAB);
+    showMiddleTabs();   // the slot shows its Home as the last tab is this one (made the first time: ScreenSlot.qml)
+    qCDebug(interfaceapp) << "Panels: Home in front on the screen";
+    return true;
+}
+
+bool Panels::putMiddleFront() {
+    const QString front = middleFront();
+    return front == HOME_TAB ? putHomeOnScreen() : front == TABLET_TAB ? putTabletOnScreen() : putOnScreen(front);
+}
+
 bool Panels::putTabletOnScreen() {
     QQuickItem* host = _screenSlots.value(SLOT_MIDDLE);
     QQuickItem* content = host ? host->findChild<QQuickItem*>("content") : nullptr;
@@ -1019,6 +1217,7 @@ bool Panels::putTabletOnScreen() {
             }
         }
     }
+    _middleTabs.removeAll(HOME_TAB);
     _middleTabs.removeAll(TABLET_TAB);
     _middleTabs.append(TABLET_TAB);
     showMiddleTabs();

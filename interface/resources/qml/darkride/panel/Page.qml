@@ -15,6 +15,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15 as QQC2
 import QtQuick.Layouts 1.15
+import QtQuick.Window 2.15
 import "."
 
 Rectangle {
@@ -29,6 +30,58 @@ Rectangle {
     color: Theme.background
 
     // a skin's panel frame behind it all, and its padding around the page (ui/Skins.h)
+    // on the VR screen's middle slot the keyboard button sits over the bottom right corner: that much more room under
+    // the last section, so the last row scrolls clear of it (ScreenSlot.qml's pageEndRoom, in the slot's pixels; the
+    // page is drawn pageScale bigger). Found by walking up from here, so it follows the page in and out of the slot;
+    // 0 anywhere else
+    readonly property var screenSlot: {
+        for (var above = page.parent; above; above = above.parent) {
+            if (above.pageEndRoom !== undefined) {
+                return above;
+            }
+        }
+        return null;
+    }
+    readonly property real endRoom: screenSlot ? screenSlot.pageEndRoom / Math.max(1, screenSlot.pageScale) : 0
+    // The VR screen's keyboard panel can hide the bottom of the slot (vr's VrScreen sets the slot's coveredBelow, in
+    // the page's own layout units from the bottom edge, while the keyboard is up; 0 otherwise). While it does, the
+    // page can scroll that much further, and the box being typed in is scrolled above the line; when the keyboard
+    // goes, the page goes back to where it was.
+    readonly property real coveredBelow: screenSlot && screenSlot.coveredBelow !== undefined && visible
+        ? Math.max(0, screenSlot.coveredBelow) : 0
+    readonly property Item typedBox: coveredBelow > 0 ? page.Window.activeFocusItem : null
+    property real scrollBeforeKeys: -1   // where the page was scrolled before the keyboard covered it; -1: not covered
+    onCoveredBelowChanged: Qt.callLater(clearTypedBox)
+    onTypedBoxChanged: Qt.callLater(clearTypedBox)
+    function clearTypedBox() {
+        var flick = scroll.contentItem;
+        if (coveredBelow <= 0) {
+            if (scrollBeforeKeys >= 0) {
+                flick.contentY = Math.max(0, Math.min(scrollBeforeKeys, flick.contentHeight - flick.height));
+                scrollBeforeKeys = -1;
+            }
+            return;
+        }
+        // only a box in this page's scrolled part (the header's stay at the top, clear of the keyboard)
+        var inside = false;
+        for (var item = typedBox; item; item = item.parent) {
+            if (item === holder) {
+                inside = true;
+                break;
+            }
+        }
+        if (!inside) {
+            return;
+        }
+        var bottom = typedBox.mapToItem(scroll, 0, typedBox.height).y + Theme.pageMargin;
+        var line = scroll.height - coveredBelow;
+        if (bottom > line) {
+            if (scrollBeforeKeys < 0) {
+                scrollBeforeKeys = flick.contentY;
+            }
+            flick.contentY = Math.max(0, Math.min(flick.contentY + bottom - line, flick.contentHeight - flick.height));
+        }
+    }
     readonly property var skinPadding: Theme.frame("panel") ? Theme.frame("panel").padding : [0, 0, 0, 0]
     SkinFrame {
         part: "panel"
@@ -147,7 +200,7 @@ Rectangle {
             id: holder
             width: scroll.availableWidth
             // room under the last section, so it doesn't sit on the window's edge
-            implicitHeight: column.implicitHeight + Theme.pageMargin * 1.5
+            implicitHeight: column.implicitHeight + Theme.pageMargin * 1.5 + page.endRoom + page.coveredBelow
 
             ColumnLayout {
                 id: column

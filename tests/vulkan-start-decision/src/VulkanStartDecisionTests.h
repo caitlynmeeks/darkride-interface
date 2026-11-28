@@ -57,6 +57,7 @@ private slots:
     void testNothingAfterTheGateWaitsUnticksOrCloses();    // performance T3, physics (c)
     void testEveryExitOfAStartHandsItsLineToTheLogFirst();
     void testTheQuitIsTheRulesQuit();
+    void testTheLossExitCodeReachesTheWindowsEnd();         // rendering 11-28: a close after a loss exits 44 on Windows too
     // the report of a loss (graphics/VulkanLossReport.h)
     void testALossIsReportedOnce();
     void testTheNumberEndsWhatHasNotBegunToEnd();          // security's MUST on the app half's draft 2

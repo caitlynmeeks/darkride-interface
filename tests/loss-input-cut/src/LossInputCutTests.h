@@ -25,6 +25,8 @@ private slots:
     void testTheHandOffsGuardBySource();
     // the app's source: the filters installed on the application object are the known three, no other
     void testTheAppObjectsFiltersBySource();
+    // the app's source: the microphone stays muted for the rest of the run, however an unmute is asked
+    void testTheMicrophoneLatchBySource();
 };
 
 #endif // hifi_LossInputCutTests_h

@@ -14,6 +14,7 @@
 
 #include <gpu/Pipeline.h>
 #include <render/RenderFetchCullSortTask.h>
+#include <render/ResolutionScale.h>
 #include "AssembleLightingStageTask.h"
 #include "LightingModel.h"
 #include "LightClusters.h"
@@ -156,9 +157,8 @@ class PreparePrimaryFramebufferConfig : public render::Job::Config {
 public:
     float getResolutionScale() const { return resolutionScale; }
     void setResolutionScale(float scale) {
-        const float SCALE_RANGE_MIN = 0.1f;
-        const float SCALE_RANGE_MAX = 5.0f;
-        resolutionScale = std::max(SCALE_RANGE_MIN, std::min(SCALE_RANGE_MAX, scale));
+        // a finite number inside the range, or the scale stays as it is (render/ResolutionScale.h)
+        resolutionScale = render::usableResolutionScale(scale, resolutionScale);
     }
 
 signals:

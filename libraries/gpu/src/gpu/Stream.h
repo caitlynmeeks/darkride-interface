@@ -103,6 +103,25 @@ public:
         };
         typedef std::map< Slot, ChannelInfo > ChannelMap;
 
+        // WHERE THE FORMAT COMES FROM, for the Vulkan backend's table of format contents (gpu-vk VKPipeline.h,
+        // FormatContentTable): written in the engine's code or by the model loader (Origin::Code, the default), or
+        // built at run time from a mesh's own attribute list (Origin::MeshAttributes: graphics::Mesh::evalVertexFormat
+        // is its one maker, and every script that makes or changes a mesh reaches it). Fixed when the format is made.
+        // It is NOT part of the content: two formats with one layout share one number, whichever origin they have.
+        // IT IS NOT A MEMBER OF ITS OWN: it is the top bit of the generation word below (clear = Code, as every
+        // format's word began before there was an origin), set by this constructor and by nothing else, and kept by
+        // the one place that changes the word (evaluateCache). So the class has the size and the default
+        // constructor it had: code that makes a Format without an origin compiles to what it was (a file of the
+        // frozen lists does, HmdDisplayPlugin.cpp).
+        enum class Origin : uint8_t { Code, MeshAttributes };
+        Format() = default;
+        explicit Format(Origin origin)
+            : _contentGeneration(origin == Origin::MeshAttributes ? (ORIGIN_BIT | 1u) : 1u) {}
+        Origin origin() const {
+            const uint32_t word = _contentGeneration.load(std::memory_order_acquire);
+            return (word & ORIGIN_BIT) ? Origin::MeshAttributes : Origin::Code;
+        }
+
         size_t getNumAttributes() const { return _attributes.size(); }
         const AttributeMap& getAttributes() const { return _attributes; }
 
@@ -147,6 +166,8 @@ public:
         ChannelMap _channels;
         uint32 _elementTotalSize { 0 };
         std::string _key;
+        // bit 31: the origin (see Origin above), never changed after the constructor; bits 0-30: the generation
+        static constexpr uint32_t ORIGIN_BIT = 0x80000000u;
         std::atomic<uint32_t> _contentGeneration { 1 };
         mutable std::atomic<uint64_t> _contentNumbered { 0 };
 

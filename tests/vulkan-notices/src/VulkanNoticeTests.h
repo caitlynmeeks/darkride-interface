@@ -17,6 +17,7 @@ class VulkanNoticeTests : public QObject {
     Q_OBJECT
 private slots:
     void testStartDialogs();
+    void testStartDialogWords();
     void testLateStartDialogs();
     void testDetailsAreCappedPlainLines();
     void testShadersLineOnceASession();

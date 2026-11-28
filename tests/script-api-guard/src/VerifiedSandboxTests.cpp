@@ -92,7 +92,7 @@ public:
 // JavaScript guest), a host the engine does not know, or none (no module is run)
 class EntitiesEngineCalledByModule : public EntitiesEngine {
 public:
-    using WasmScriptEngine::Caller;
+    using Caller = WasmScriptEngine::Caller;  // an alias: MSVC refuses a using-declaration here (C2248)
     Caller caller { Caller::None };
     QUrl module;
     void calledBy(Caller by, const QUrl& moduleUrl = QUrl()) { caller = by; module = moduleUrl; }
@@ -1418,11 +1418,26 @@ void VerifiedSandboxTests::testAppScriptsForAWorldFromTheNetwork() {
                  qPrintable(backslashed.value("url").toString()));
     }
     // a link in the folder that points out of it: refused (compared on canonical paths)
-    QVERIFY(QFile::link(_root + "/outside", _root + "/app/scripts/out-link"));
+    const QString outLink = _root + "/app/scripts/out-link";
+#ifdef Q_OS_WIN
+    QProcess makeLink;
+    makeLink.start("cmd.exe", { "/c", "mklink", "/J", QDir::toNativeSeparators(outLink),
+                                QDir::toNativeSeparators(_root + "/outside") });
+    QVERIFY(makeLink.waitForFinished(10000));
+    QVERIFY2(makeLink.exitStatus() == QProcess::NormalExit && makeLink.exitCode() == 0,
+             makeLink.readAllStandardError().constData());
+#else
+    QVERIFY(QFile::link(_root + "/outside", outLink));
+#endif
+    QVERIFY(QFileInfo::exists(outLink + "/other.js"));  // the file is there through the link: the row tests what it says
     QVERIFY(!engine.resolveInclude("/~/out-link/other.js", network, network).contains("url"));
-    QCOMPARE(engine.fetchScript(QUrl::fromLocalFile(_root + "/app/scripts/out-link/other.js").toString(), false, network)
+    QCOMPARE(engine.fetchScript(QUrl::fromLocalFile(outLink + "/other.js").toString(), false, network)
                  .value("status").toString(), QString("Refused"));
-    QFile::remove(_root + "/app/scripts/out-link");
+#ifdef Q_OS_WIN
+    QVERIFY(QDir().rmdir(outLink));  // the link only; its target stays
+#else
+    QFile::remove(outLink);
+#endif
 }
 
 void VerifiedSandboxTests::testWorldMappingDestinations() {

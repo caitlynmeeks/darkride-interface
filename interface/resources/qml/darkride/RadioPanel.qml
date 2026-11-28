@@ -304,6 +304,7 @@ Rectangle {
                 height: Theme.controlHeight
                 Field {
                     id: findField
+                    clearable: true
                     anchors.left: parent.left
                     anchors.right: findButton.left
                     anchors.rightMargin: 6 * Theme.unit
@@ -397,6 +398,7 @@ Rectangle {
             height: Theme.controlHeight
             Field {
                 id: addressField
+                clearable: true
                 anchors.left: parent.left
                 anchors.right: playButton.left
                 anchors.rightMargin: 6 * Theme.unit

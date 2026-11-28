@@ -33,6 +33,7 @@ private slots:
     void testWorldKeyboardFocus();
     void testWorldParents();
     void testWorldEvents();
+    void testSentMoveButtons();
     void testOwnerKeptOnEdit();
     void testWorldAvatarEntities();
     void testWorldClones();

@@ -68,9 +68,14 @@ void VulkanSettingTests::init() {
 }
 
 void VulkanSettingTests::testOfferedOnThisPlatform() {
-#if defined(Q_OS_MAC) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // the Mac with Qt 6: its panels step is in (master plan entry 61), so the item is offered. Pinned BY VALUE.
+    QVERIFY(graphics::PANELS_DRAWN_IN_VULKAN);
+    QVERIFY(graphics::vulkanSettingOffered());
+#elif defined(Q_OS_MAC) || defined(Q_OS_WIN)
     // offered only where the panels and menus are drawn in Vulkan. Pinned BY VALUE until a platform's lift (the
-    // lift's commit changes these two lines and adds the row for the platform not lifted): no item anywhere.
+    // lift's commit changes these two lines and adds the row for the platform lifted): Windows until its step
+    // (entry 63), and the Mac with Qt 5, which has none.
     QVERIFY(!graphics::PANELS_DRAWN_IN_VULKAN);
     QVERIFY(!graphics::vulkanSettingOffered());
 #else

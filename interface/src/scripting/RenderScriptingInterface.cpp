@@ -11,6 +11,7 @@
 #include "LightingModel.h"
 #include "AntialiasingEffect.h"
 #include <Mirrors.h>
+#include <render/ResolutionScale.h>
 #include <gpu/Context.h>
 
 namespace {
@@ -45,7 +46,8 @@ void RenderScriptingInterface::loadSettings() {
         _ambientOcclusionEnabled = (_ambientOcclusionEnabledSetting.get());
         _antialiasingMethod = (_antialiasingMethodSetting.get());
         _msaaSamples = (_msaaSamplesSetting.get());
-        _viewportResolutionScale = (_viewportResolutionScaleSetting.get());
+        // a stored value that is no usable scale is read as 1.0, and written back as 1.0 below
+        _viewportResolutionScale = render::usableResolutionScale(_viewportResolutionScaleSetting.get());
         // forward became the default on 2026-10-16: a settings file from before keeps its own method until this one
         // move; a user who goes back to deferred after it is left there
         if (!_forwardDefaultAppliedSetting.get()) {
@@ -318,8 +320,8 @@ void RenderScriptingInterface::setViewportResolutionScale(float scale) {
 }
 
 void RenderScriptingInterface::forceViewportResolutionScale(float scale) {
-    // just not negative values or zero
-    if (scale <= 0.f) {
+    // only a finite number inside the range (render/ResolutionScale.h); anything else changes nothing
+    if (!render::isUsableResolutionScale(scale)) {
         return;
     }
     _renderSettingLock.withWriteLock([&] {

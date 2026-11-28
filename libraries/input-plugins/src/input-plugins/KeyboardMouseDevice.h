@@ -83,6 +83,10 @@ public:
     void mousePressEvent(QMouseEvent* event);
     void mouseReleaseEvent(QMouseEvent* event);
     void eraseMouseClicked();
+    // Darkride: the mouse buttons this device still holds that aren't in `down` are forgotten (a release that went
+    // elsewhere: to another app, or to the top-level window). Returns the buttons forgotten. Main thread, as the
+    // press and release calls above; called from the view's event filter, never per frame.
+    Qt::MouseButtons forgetMouseButtonsNotIn(Qt::MouseButtons down);
 
     void touchGestureEvent(const QGestureEvent* event);
     void touchBeginEvent(const QTouchEvent* event);

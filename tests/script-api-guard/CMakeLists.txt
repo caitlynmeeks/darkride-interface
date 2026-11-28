@@ -9,6 +9,8 @@ macro (setup_testcase_dependencies)
   include_hifi_library_headers(procedural)
   include_hifi_library_headers(platform)
   include_hifi_library_headers(recording)
+  # PanelsSurfaceTests reads Panels.h and ScriptApiPolicy.cpp from the source tree
+  target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   package_libraries_for_deployment()
 endmacro ()
 
