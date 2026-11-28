@@ -869,6 +869,18 @@ void VKTexture::panelObjectDied() {
 
 namespace {
 
+#if defined(Q_OS_WIN)
+// Windows' own counts (this file's statics; the shared PanelCounts is not widened), in one line: "so far" from
+// reportCounts, and "at the end" once from endPanels. The 3D view's thread.
+void sayWindowsCounts(const char* when) {
+    qInfo().nospace() << "Vulkan panels " << when << " (Windows): refused textures met again " << importsRefusedRemembered
+                      << ", failed tries " << importFailTries << " (ns sum " << importFailNsSum << ", worst " << importFailNsMax
+                      << "), refusals overwritten " << importRefusalsOverwritten << ", generations seen " << importGenerationsSeen
+                      << ", fourth-texture retires " << importFourthTextureRetires << ", older-generation pictures "
+                      << importOlderGenerationPictures << ", kept from an ended device " << importsOfAnEndedDevice;
+}
+#endif
+
 // One line when a count that should stand still has moved, AT MOST ONCE IN TEN SECONDS: a log write on the 3D
 // view's thread, so never more. Takes and give-backs skipped busy are printed in it but do not start it: two threads
 // trying one lock at the display's rate miss now and then in a healthy run.
@@ -876,8 +888,12 @@ void reportCounts() {
     static uint64_t lastSum = 0;
     static std::chrono::steady_clock::time_point lastAt;
     const uint64_t died = deathsFoundBusy.load(std::memory_order_relaxed);
-    const uint64_t notExpected = counts.noRoom + counts.looksSkipped + counts.sourceBusy + counts.importsFailed + counts.ownImagesNotMade
+    uint64_t notExpected = counts.noRoom + counts.looksSkipped + counts.sourceBusy + counts.importsFailed + counts.ownImagesNotMade
         + died;
+#if defined(Q_OS_WIN)
+    // 0 wanted (security, 11-28): an import kept from a device that has ended starts the line too
+    notExpected += importsOfAnEndedDevice;
+#endif
     if (notExpected == lastSum) {
         return;
     }
@@ -893,12 +909,7 @@ void reportCounts() {
                       << counts.ownImagesNotMade << ", texture deaths that waited for the list " << died << "; takes skipped busy "
                       << counts.takesBusy << ", give-backs answered busy " << counts.giveBacksBusy;
 #if defined(Q_OS_WIN)
-    // Windows' own counts (this file's statics; the shared PanelCounts is not widened)
-    qInfo().nospace() << "Vulkan panels so far (Windows): refused textures met again " << importsRefusedRemembered << ", failed tries "
-                      << importFailTries << " (ns sum " << importFailNsSum << ", worst " << importFailNsMax << "), refusals overwritten "
-                      << importRefusalsOverwritten << ", generations seen " << importGenerationsSeen << ", fourth-texture retires "
-                      << importFourthTextureRetires << ", older-generation pictures " << importOlderGenerationPictures
-                      << ", kept from an ended device " << importsOfAnEndedDevice;
+    sayWindowsCounts("so far");
 #endif
 }
 
@@ -1065,6 +1076,10 @@ void VKTexture::endPanels(const vkutil::Context& context) {
                       << counts.giveBacksBusy << "); surfaces taken in " << counts.imports << ", retired " << counts.importsRetired
                       << ", destroyed so far " << counts.importsDestroyed << "; frame " << frameNumber() << ", last finished "
                       << finished << " (when they differ, what was retired here stays in the trash and goes with the device)";
+#if defined(Q_OS_WIN)
+    // once, after the retires above, so a quit's log holds the 0-wanted Windows counts (security, 11-28)
+    sayWindowsCounts("at the end");
+#endif
     destroyLater([] {
         qInfo().nospace() << "Vulkan panels at the end: the trash was emptied: surfaces taken in " << counts.imports << ", retired "
                           << counts.importsRetired << ", destroyed " << counts.importsDestroyed;
