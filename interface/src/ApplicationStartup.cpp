@@ -1216,6 +1216,15 @@ void Application::setupInput() {
             return; // nothing else to do
         }
 
+        // the VR screen's menu button takes both edges: a press toggles it as it's let go, a hold brings up its Home
+        // (VrScreen::menuButton). The arrival screen still takes no press.
+        if (action == controller::toInt(controller::Action::CONTEXT_MENU) && VrScreen::isOn()) {
+            if (!state || !isInterstitialMode()) {
+                DependencyManager::get<VrScreen>()->menuButton(state != 0.0f);
+            }
+            return;
+        }
+
         if (state) {
             if (action == controller::toInt(controller::Action::TOGGLE_MUTE)) {
                 auto audioClient = DependencyManager::get<AudioClient>();
@@ -1413,6 +1422,9 @@ void Application::installOperators() {
     auto keyboardFocusOperator = [this, pointers = pointerManager.data()](const QUuid& id, const PointerEvent& event) {
         if (event.shouldFocus() && !pointers->isWorldPointer(event.getID())) {
             auto keyboard = DependencyManager::get<Keyboard>();
+            if (keyboard->isPanelEntity(id)) {
+                return;   // a press on the VR screen's keyboard panel keeps the typing in the box it types into
+            }
             if (getEntities()->wantsKeyboardFocus(id)) {
                 _keyboardFocus.setFocusedEntity(id);
             } else if (!keyboard->containsID(id)) { // FIXME: this is a hack to make the keyboard work for now, since the keys would otherwise steal focus

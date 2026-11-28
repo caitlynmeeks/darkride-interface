@@ -32,6 +32,7 @@ class QDockWidget;
 class QQuickItem;
 class QQuickWindow;
 class QWidget;
+class ScreenHome;
 
 /**jsdoc
  * The window's panels, by name: Darkride's QML panels and chat. On the desktop each can float, dock beside the 3D view
@@ -95,6 +96,16 @@ public:
     Q_INVOKABLE void showProfile(const QString& username);
 
     /**jsdoc
+     * Shows Home on the VR screen: the grid of every panel and button, in the middle of the screen, the screen brought
+     * into view. Does nothing out of the headset, where the bar is the way to everything.
+     * @function Panels.showHome
+     */
+    Q_INVOKABLE void showHome();
+
+    /// whether a panel has a place on the VR screen (Home's tile for it opens it there)
+    bool hasScreenSlot(const QString& name) const { return !screenSlotFor(name).isEmpty(); }
+
+    /**jsdoc
      * The mark of an AI resident as it is drawn everywhere, from its host's own word for it: "\u2726 AI · tour guide",
      * or "\u2726 AI resident" when there is no word. The app's one rule for it (ui/AiMark.h).
      * @function Panels.aiMark
@@ -146,6 +157,10 @@ public:
     /// then the middle's front panel; the radio's exists while it's on), each about a 50-70 ms block of QML, so the
     /// show itself only moves pages in. False once there's none left to make
     bool makeNextScreenPage();
+    /// vr's way to put the screen away as the menu button does (a dialog over the middle answered Cancel first): the
+    /// middle slot's close box asks for it (ui/ScreenHooks.h). Not callable from scripts.
+    static void setScreenClose(std::function<void()> close);
+    static void screenCloseWanted();
     /// vr's check that a window is one of its slots' surfaces; until it's set, every host is refused
     static void setScreenWindowCheck(std::function<bool(QQuickWindow*)> check);
     /// a slot's layout size in panel pixels; empty while it holds nothing (the right one while the radio is off)
@@ -214,6 +229,8 @@ private:
     void tabletScreenChanged(const QVariant& type, const QVariant& url);
     void showMiddleTabs();   // the middle slot's tabs and their labels, to its host
     bool putTabletOnScreen();
+    bool putHomeOnScreen();   // Home in front in the middle slot (the slot's own page: nothing moves in)
+    bool putMiddleFront();   // the middle's page in front put there: Home, the tablet's content or a panel
     void takeTabletOffScreen();
     void tabletBehind();   // another page in front of the tablet's tab in the middle slot
     void hideTabletWindow(bool hide);
@@ -246,6 +263,7 @@ private:
     bool _screenHidden { false };   // vr hid the screen in the headset: its slots and their pages kept, out of view
     std::atomic<bool> _screenUp { false };   // _screenState set, for scripts' threads (isScreenUp)
     QString _tabletLabel { "Apps" };
+    ScreenHome* _home { nullptr };   // Home's list and presses, handed to the middle slot only
 };
 
 #endif // hifi_Panels_h

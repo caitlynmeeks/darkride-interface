@@ -1,0 +1,8 @@
+# demote.txt: roots whose words the VR keyboard offers only once the typed letters spell the root in full: ordinary
+# words that read badly at their first letters (mary, 11-26). One a line, lower case; "#" starts a comment.
+# Copyright 2026 Darkride. Distributed under the MIT License (LICENSE-MIT).
+sex
+rape
+raping
+rapist
+oriental
