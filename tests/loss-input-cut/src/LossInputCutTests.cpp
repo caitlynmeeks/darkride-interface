@@ -108,7 +108,9 @@ QByteArray sourceText(const QString& path) {
         }
     }
     QFile file(root.filePath(path));
-    return (there && file.open(QIODevice::ReadOnly)) ? file.readAll() : QByteArray();
+    // read with LF line ends on every platform: a Windows checkout can write CRLF (core.autocrlf), and the rows below
+    // search text that holds "\n" (bodyOf's closing brace, a line's end)
+    return (there && file.open(QIODevice::ReadOnly)) ? file.readAll().replace("\r\n", "\n") : QByteArray();
 }
 
 // from `opening` to the first line that is a lone closing brace: a function's whole text
