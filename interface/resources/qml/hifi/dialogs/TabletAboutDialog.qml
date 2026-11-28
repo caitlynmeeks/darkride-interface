@@ -212,5 +212,15 @@ Rectangle {
             size: 11
             color: root.muted
         }
+        // the VR keyboard's suggested words (darkride/words/WordList.js); SCOWL's whole notice ships beside them
+        // in darkride/words/SCOWL-Copyright.txt
+        RobotoRegular {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: "VR keyboard words from SCOWL by Kevin Atkinson, with thanks to Alan Beale"
+            size: 11
+            color: root.muted
+        }
     }
 }
