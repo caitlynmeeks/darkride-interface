@@ -113,7 +113,11 @@ protected:
                         !DependencyManager::get<Editor>()->isActive() &&
                         (!_panelCheck.isValid() || _panelCheck.elapsed() >= PANEL_CHECK_MSECS)) {
                     _panelCheck.start();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
                     _overPanel = overPanel(static_cast<QMouseEvent*>(event)->position());
+#else
+                    _overPanel = overPanel(static_cast<QMouseEvent*>(event)->localPos());   // Qt 5.15's name for it
+#endif
                     update();
                 }
                 break;
