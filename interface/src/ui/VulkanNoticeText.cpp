@@ -23,7 +23,7 @@ QString tickedLine() {
 }
 
 QString untickedLine() {
-    return QStringLiteral("The usual graphics (OpenGL) return the next time you start Darkride.");
+    return QStringLiteral("OpenGL returns the next time you start Darkride.");
 }
 
 QString shadersPlainLine() {
@@ -40,9 +40,9 @@ QString panelCardLine() {
 
 QString panelCouldNotShowLine(PanelKind kind) {
     if (kind == PanelKind::WebEntity) {
-        return QStringLiteral("Vulkan couldn't show a page. To see it, use the usual graphics (OpenGL).");
+        return QStringLiteral("Vulkan couldn't show a page. To see it, turn off Vulkan.");
     }
-    return QStringLiteral("Vulkan couldn't show a panel. To see it, use the usual graphics (OpenGL).");
+    return QStringLiteral("Vulkan couldn't show a panel. To see it, turn off Vulkan.");
 }
 
 bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
@@ -50,20 +50,17 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
     switch (kind) {
         case Kind::NoVulkanHere:
             dialog = { QStringLiteral("Vulkan isn't available on this computer"),
-                       QStringLiteral("Darkride is using its usual graphics (OpenGL), and the Vulkan setting is off "
-                                      "again."),
+                       QStringLiteral("Darkride turned Vulkan off and reverted to OpenGL."),
                        QStringLiteral("Continue") };
             return true;
         case Kind::CouldNotStart:
             dialog = { QStringLiteral("Vulkan couldn't start"),
-                       QStringLiteral("Darkride is using its usual graphics (OpenGL), and the Vulkan setting is off "
-                                      "again."),
+                       QStringLiteral("Darkride turned Vulkan off and reverted to OpenGL."),
                        QStringLiteral("Continue") };
             return true;
         case Kind::HungLastTime:
             dialog = { QStringLiteral("Vulkan couldn't start last time"),
-                       QStringLiteral("Darkride didn't finish starting with Vulkan. It's using its usual graphics "
-                                      "(OpenGL) now, and the Vulkan setting is off."),
+                       QStringLiteral("Darkride turned Vulkan off and reverted to OpenGL."),
                        QStringLiteral("Continue") };
             return true;
         case Kind::StartedAgainAfterFailure:
@@ -71,9 +68,8 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
             return true;
         case Kind::SettingsNotSaved:
             // the box is NOT said to be off: nothing of Vulkan's failed and the setting was left as it was
-            dialog = { QStringLiteral("Vulkan couldn't start"),
-                       QStringLiteral("Darkride couldn't save its settings, so it's using its usual graphics (OpenGL). "
-                                      "Check that your disk isn't full, then restart Darkride."),
+            dialog = { QStringLiteral("Darkride couldn't save its settings"),
+                       QStringLiteral("Check that your disk isn't full, then restart Darkride."),
                        QStringLiteral("Continue") };
             return true;
         case Kind::None:
@@ -85,8 +81,7 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
 
 // the closing dialogs' shared sentences: the setting is already off when one shows
 static QString closingBody() {
-    return QStringLiteral("Darkride needs to close. The Vulkan setting is now off, so when you open it again it uses its "
-                          "usual graphics (OpenGL).");
+    return QStringLiteral("Darkride turned Vulkan off and needs to close.");
 }
 
 Dialog gpuLostDialog() {
@@ -95,7 +90,7 @@ Dialog gpuLostDialog() {
 
 Dialog startedAgainDialog() {
     return { QStringLiteral("Vulkan couldn't start"),
-             QStringLiteral("Darkride started again with its usual graphics (OpenGL), and the Vulkan setting is off."),
+             QStringLiteral("Darkride turned Vulkan off and started again with OpenGL."),
              QStringLiteral("Continue") };
 }
 
@@ -105,7 +100,7 @@ Dialog startCannotGoOnDialog() {
 
 Dialog pictureLostDialog() {
     return { QStringLiteral("Vulkan couldn't redraw the window"),
-             QStringLiteral("This happened after the window or display changed. ") + closingBody(),
+             closingBody(),
              QStringLiteral("Close Darkride") };
 }
 
@@ -130,7 +125,7 @@ QString unsavedScriptsLine(const QStringList& names) {
     }
     // one script as the Code panel words it (its name already one plain short line in quotes); several counted
     const QString name = names.size() == 1 ? names.first() : QString();
-    return QStringLiteral("Your changes to %1 since you last saved will be lost.")
+    return QStringLiteral("Unsaved changes to %1 will be lost.")
         .arg(!name.isEmpty() ? name : names.size() == 1 ? QStringLiteral("1 script")
                                                          : QStringLiteral("%1 scripts").arg(names.size()));
 }
