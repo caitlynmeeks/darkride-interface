@@ -413,6 +413,29 @@ static QString canonicalPath(const QString& path) {
     return canonical.isEmpty() ? QDir::cleanPath(path) : canonical;
 }
 
+#ifdef Q_OS_WIN
+// Whether a part of the path below the folder is a link of any kind. The app's scripts folder holds none on Windows
+// (the build and the installer copy it), so a path through one doesn't count as the app's own.
+static bool linkBelowFolder(const QString& folder, const QString& path) {
+    QString walked = folder;
+    const QStringList parts = path.mid(folder.size() + 1).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    for (const QString& part : parts) {
+        walked += QLatin1Char('/');
+        walked += part;
+        const QFileInfo info(walked);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 4, 0)
+        if (info.isJunction()) {
+            return true;
+        }
+#endif
+        if (info.isSymLink()) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 bool ScriptNetworkPolicy::isAppScript(const QUrl& scriptUrl) {
     if (scriptUrl.scheme().toLower() == "qrc") {
         return true;
@@ -435,8 +458,18 @@ bool ScriptNetworkPolicy::isAppScript(const QUrl& scriptUrl) {
     if (folder.isEmpty() || folder == "/") {
         return false;
     }
-    return path.compare(folder, PathUtils::getFSCaseSensitivity()) == 0 ||
-           path.startsWith(folder + "/", PathUtils::getFSCaseSensitivity());
+    if (path.compare(folder, PathUtils::getFSCaseSensitivity()) == 0) {
+        return true;
+    }
+    if (!path.startsWith(folder + "/", PathUtils::getFSCaseSensitivity())) {
+        return false;
+    }
+#ifdef Q_OS_WIN
+    if (linkBelowFolder(folder, path)) {
+        return false;
+    }
+#endif
+    return true;
 }
 
 bool ScriptNetworkPolicy::applies(const QUrl& origin, Place place) {
