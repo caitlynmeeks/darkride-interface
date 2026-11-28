@@ -76,24 +76,24 @@ bool startDialogFor(graphics::BackendStartNotice::Kind kind, Dialog& dialog) {
                                       "Check that your disk isn't full, then restart Darkride."),
                        QStringLiteral("Continue") };
             return true;
-        // the next start after a silent end (team/mary/brand/vulkan/VULKAN-WORDS.md, draft 41): one first sentence,
-        // then what the setting is now
+        // the next start after a silent end (team/mary/brand/vulkan/VULKAN-WORDS.md): what happened, then what
+        // Darkride will do or has done about Vulkan
         case Kind::SilentEndLastTime:
-            dialog = { QStringLiteral("Graphics stopped responding last time"),
-                       QStringLiteral("Darkride had to close, and it couldn't say so at the time. The Vulkan setting is "
-                                      "still on. If this happens again next time, Darkride turns it off."),
+            dialog = { QStringLiteral("Darkride closed unexpectedly"),
+                       QStringLiteral("The graphics stopped responding. If it happens again, Darkride will turn Vulkan "
+                                      "off."),
                        QStringLiteral("Continue") };
             return true;
         case Kind::SilentEndAgain:
-            dialog = { QStringLiteral("Graphics stopped responding again"),
-                       QStringLiteral("Darkride had to close, and it couldn't say so at the time. It's using its usual "
-                                      "graphics (OpenGL) now, and the Vulkan setting is off."),
+            dialog = { QStringLiteral("Darkride closed unexpectedly again"),
+                       QStringLiteral("The graphics stopped responding, so Darkride turned Vulkan off."),
                        QStringLiteral("Continue") };
             return true;
         case Kind::SilentEndLastTimeNowOff:
-            dialog = { QStringLiteral("Graphics stopped responding last time"),
-                       QStringLiteral("Darkride had to close, and it couldn't say so at the time. It's using its usual "
-                                      "graphics (OpenGL) now, and the Vulkan setting is off."),
+            // found off at this start: by that run's own saved untick or by the person's own, which the marker
+            // cannot tell apart, so the sentence claims neither
+            dialog = { QStringLiteral("Darkride closed unexpectedly"),
+                       QStringLiteral("The graphics stopped responding. Vulkan is off now."),
                        QStringLiteral("Continue") };
             return true;
         case Kind::None:
@@ -129,12 +129,11 @@ Dialog pictureLostDialog() {
              QStringLiteral("Close Darkride") };
 }
 
-// the one closing dialog that leaves the setting on: its own sentences, never closingBody()'s. The menu item is
-// named by its own label, so the two cannot drift apart
+// the one closing dialog that leaves the setting on: its own sentences, never closingBody()'s. It names the menu
+// (Developer > Render), not the item's label
 Dialog panelStoppedDialog() {
     return { QStringLiteral("A panel stopped responding"),
-             QStringLiteral("Darkride needs to close. The Vulkan setting is still on, so when you open it again it uses "
-                            "Vulkan. If this happens again, untick Developer > Render > %1.").arg(menuLabel()),
+             QStringLiteral("Darkride needs to close. If this happens again, turn off Vulkan in Developer > Render."),
              QStringLiteral("Close Darkride") };
 }
 

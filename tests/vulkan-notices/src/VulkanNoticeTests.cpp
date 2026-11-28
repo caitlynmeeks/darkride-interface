@@ -79,26 +79,25 @@ void VulkanNoticeTests::testLateStartDialogs() {
     QVERIFY(!notSaved.body.contains("setting is off"));
     QVERIFY(!notSaved.body.contains("setting is now off"));
 
-    // the next start after a silent end (mary's VULKAN-WORDS draft 41): one first sentence in all three, then what
-    // the setting is now. "Still on" promises the untick the build has; "again" and "last time, now off" say it is off
-    const QString couldNotSay("Darkride had to close, and it couldn't say so at the time. ");
+    // the next start after a silent end (mary's VULKAN-WORDS): what happened, then what Darkride will do (once: it
+    // promises the untick the build has) or has done ("again"); "already off" claims neither who turned it off
     vulkannotice::Dialog once;
     QVERIFY(vulkannotice::startDialogFor(graphics::BackendStartNotice::Kind::SilentEndLastTime, once));
-    QCOMPARE(once.title, QString("Graphics stopped responding last time"));
-    QCOMPARE(once.body, couldNotSay + QString("The Vulkan setting is still on. If this happens again next time, "
-                                              "Darkride turns it off."));
+    QCOMPARE(once.title, QString("Darkride closed unexpectedly"));
+    QCOMPARE(once.body, QString("The graphics stopped responding. If it happens again, Darkride will turn Vulkan off."));
     QCOMPARE(once.button, QString("Continue"));
-    QVERIFY(!once.body.contains("setting is off"));
+    QVERIFY(!once.body.contains("turned Vulkan off"));
     vulkannotice::Dialog twice;
     QVERIFY(vulkannotice::startDialogFor(graphics::BackendStartNotice::Kind::SilentEndAgain, twice));
-    QCOMPARE(twice.title, QString("Graphics stopped responding again"));
-    QCOMPARE(twice.body, couldNotSay + QString("It's using its usual graphics (OpenGL) now, and the Vulkan setting is "
-                                               "off."));
+    QCOMPARE(twice.title, QString("Darkride closed unexpectedly again"));
+    QCOMPARE(twice.body, QString("The graphics stopped responding, so Darkride turned Vulkan off."));
     QCOMPARE(twice.button, QString("Continue"));
     vulkannotice::Dialog offAlready;
     QVERIFY(vulkannotice::startDialogFor(graphics::BackendStartNotice::Kind::SilentEndLastTimeNowOff, offAlready));
     QCOMPARE(offAlready.title, once.title);
-    QCOMPARE(offAlready.body, twice.body);
+    // off already: by that run's saved untick or by the person's own; the sentence claims neither
+    QCOMPARE(offAlready.body, QString("The graphics stopped responding. Vulkan is off now."));
+    QVERIFY(!offAlready.body.contains("Darkride turned"));
     QCOMPARE(offAlready.button, QString("Continue"));
 
     const vulkannotice::Dialog cannot = vulkannotice::startCannotGoOnDialog();
@@ -355,25 +354,25 @@ void VulkanNoticeTests::testGpuLostOnce() {
 void VulkanNoticeTests::testPanelStoppedWords() {
     const vulkannotice::Dialog stopped = vulkannotice::panelStoppedDialog();
     QCOMPARE(stopped.title, QString("A panel stopped responding"));
-    QCOMPARE(stopped.body, QString("Darkride needs to close. The Vulkan setting is still on, so when you open it again "
-                                   "it uses Vulkan. If this happens again, untick Developer > Render > Use Vulkan "
-                                   "(experimental)."));
+    QCOMPARE(stopped.body, QString("Darkride needs to close. If this happens again, turn off Vulkan in Developer > "
+                                   "Render."));
     QCOMPARE(stopped.button, QString("Close Darkride"));
-    // the menu item it names is the item's own label
-    QVERIFY(stopped.body.contains("> " + vulkannotice::menuLabel() + "."));
-    // the ONE closing dialog whose setting stays on: it never says the setting is off or names the usual graphics,
-    // and every other closing dialog does say it is off (so the rows above would notice a swap)
-    QVERIFY(!stopped.body.contains("off"));
+    // the ONE closing dialog whose setting stays on: it shares no sentence with the others (their body says the
+    // setting was turned off, in whatever words VulkanNoticeText.cpp has for it) and never names OpenGL
+    const QString othersBody = vulkannotice::gpuLostDialog().body;
+    QVERIFY(othersBody.contains("off"));
+    QVERIFY(stopped.body != othersBody && !stopped.body.contains(othersBody) && !othersBody.contains(stopped.body));
+    QVERIFY(!stopped.body.contains("Darkride turned"));
+    QVERIFY(!stopped.body.contains("setting is now off"));
     QVERIFY(!stopped.body.contains("OpenGL"));
-    QVERIFY(vulkannotice::gpuLostDialog().body.contains("setting is now off"));
-    QVERIFY(vulkannotice::pictureLostDialog().body.contains("setting is now off"));
-    QVERIFY(vulkannotice::startCannotGoOnDialog().body.contains("setting is now off"));
+    QVERIFY(vulkannotice::pictureLostDialog().body.contains(othersBody));
+    QVERIFY(vulkannotice::startCannotGoOnDialog().body.contains(othersBody));
     QVERIFY(!stopped.body.contains("\n"));   // one paragraph of its own; the second is the additions'
     // as it is shown: the microphone's sentence, then the unsaved scripts, in a second paragraph
     const vulkannotice::Dialog shown = vulkannotice::withUnsavedScripts(vulkannotice::withMicrophone(stopped, true),
                                                                         { "seat.js", "door.js" });
-    QCOMPARE(shown.body, stopped.body + "\n\nYour microphone is muted. Your changes to 2 scripts since you last saved "
-                                        "will be lost.");
+    QCOMPARE(shown.body, stopped.body + "\n\nYour microphone is muted. "
+                             + vulkannotice::unsavedScriptsLine({ "seat.js", "door.js" }));
     QCOMPARE(shown.title, stopped.title);
     QCOMPARE(shown.button, stopped.button);
 }

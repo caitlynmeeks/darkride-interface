@@ -337,9 +337,9 @@ void afterTheUntick(const gpu::ViewLoss& loss) {
     const char* whyNoDialog = "nothing is there to show the closing dialog";
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     if (thisLossKeepsTheTick) {
-        // A CLOSING DIALOG OF ITS OWN. The two other closing dialogs say "The Vulkan setting is now off", which
-        // would be untrue for this loss. Its notice is panelStoppedResponding ("A panel stopped responding ... The
-        // Vulkan setting is still on": team/mary/brand/vulkan/VULKAN-WORDS.md). Only that
+        // A CLOSING DIALOG OF ITS OWN. The two other closing dialogs say that the Vulkan setting was turned off,
+        // which would be untrue for this loss. Its notice is panelStoppedResponding ("A panel stopped responding":
+        // team/mary/brand/vulkan/VULKAN-WORDS.md; it does not say so). Only that
         // notice's receiver counts here: with none, this loss closes at once with its own fixed line.
         dialogHasReceiver = notices->panelStoppedRespondingHasReceiver();
         whyNoDialog = "a panel stopped answering; the Vulkan setting is left as it was";
