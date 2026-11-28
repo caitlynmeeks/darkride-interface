@@ -30,6 +30,10 @@
 #include "NetworkLogging.h"
 #include "NodeList.h"
 
+#if defined(Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK(6, 4, 0)
+#include <windows.h>
+#endif
+
 namespace {
 
 const QStringList WEB_SCHEMES { "http", "https", "ws", "wss" };
@@ -413,6 +417,32 @@ static QString canonicalPath(const QString& path) {
     return canonical.isEmpty() ? QDir::cleanPath(path) : canonical;
 }
 
+#ifdef Q_OS_WIN
+// Whether a part of the path below the folder is a link of any kind. The app's scripts folder holds none on Windows
+// (the build and the installer copy it), so a path through one doesn't count as the app's own.
+static bool linkBelowFolder(const QString& folder, const QString& path) {
+    QString walked = folder;
+    const QStringList parts = path.mid(folder.size() + 1).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    for (const QString& part : parts) {
+        walked += QLatin1Char('/');
+        walked += part;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 4, 0)
+        const QFileInfo info(walked);
+        if (info.isJunction() || info.isSymLink()) {
+            return true;
+        }
+#else
+        // no QFileInfo::isJunction before Qt 6.4: any reparse point counts
+        const DWORD attributes = GetFileAttributesW(QDir::toNativeSeparators(walked).toStdWString().c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            return true;
+        }
+#endif
+    }
+    return false;
+}
+#endif
+
 bool ScriptNetworkPolicy::isAppScript(const QUrl& scriptUrl) {
     if (scriptUrl.scheme().toLower() == "qrc") {
         return true;
@@ -435,8 +465,18 @@ bool ScriptNetworkPolicy::isAppScript(const QUrl& scriptUrl) {
     if (folder.isEmpty() || folder == "/") {
         return false;
     }
-    return path.compare(folder, PathUtils::getFSCaseSensitivity()) == 0 ||
-           path.startsWith(folder + "/", PathUtils::getFSCaseSensitivity());
+    if (path.compare(folder, PathUtils::getFSCaseSensitivity()) == 0) {
+        return true;
+    }
+    if (!path.startsWith(folder + "/", PathUtils::getFSCaseSensitivity())) {
+        return false;
+    }
+#ifdef Q_OS_WIN
+    if (linkBelowFolder(folder, path)) {
+        return false;
+    }
+#endif
+    return true;
 }
 
 bool ScriptNetworkPolicy::applies(const QUrl& origin, Place place) {
