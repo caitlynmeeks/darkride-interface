@@ -32,6 +32,7 @@
 #include <NetworkingConstants.h>
 #include <PathUtils.h>
 #include <shaders/Shaders.h>
+#include <graphics/ShaderConstants.h>
 
 #include "ShaderConstants.h"
 #include "Logging.h"
@@ -46,6 +47,8 @@ static const QString URL_KEY = "shaderUrl";
 static const QString VERSION_KEY = "version";
 static const QString UNIFORMS_KEY = "uniforms";
 static const QString CHANNELS_KEY = "channels";
+static const QString CULL_FACE_MODE_KEY = "cullFaceMode";
+static const QString CULL_FACE_MODE_UNDERLYING = "underlying";
 
 // Shader replace strings
 static const std::string PROCEDURAL_BLOCK = "//PROCEDURAL_BLOCK";
@@ -53,7 +56,8 @@ static const std::string PROCEDURAL_VERSION = "//PROCEDURAL_VERSION";
 
 bool operator==(const ProceduralData& a, const ProceduralData& b) {
     return ((a.version == b.version) && (a.fragmentShaderUrl == b.fragmentShaderUrl) &&
-            (a.vertexShaderUrl == b.vertexShaderUrl) && (a.uniforms == b.uniforms) && (a.channels == b.channels));
+            (a.vertexShaderUrl == b.vertexShaderUrl) && (a.uniforms == b.uniforms) && (a.channels == b.channels) &&
+            (a.cullFaceMode == b.cullFaceMode) && (a.cullFaceModeUnderlying == b.cullFaceModeUnderlying));
 }
 
 QJsonValue ProceduralData::getProceduralData(const QString& proceduralJson) {
@@ -118,6 +122,15 @@ void ProceduralData::parse(const QJsonObject& proceduralData) {
 
     uniforms = proceduralData[UNIFORMS_KEY].toObject();
     channels = proceduralData[CHANNELS_KEY].toArray();
+
+    {
+        QString mode = proceduralData[CULL_FACE_MODE_KEY].toString();
+        cullFaceModeUnderlying = mode == CULL_FACE_MODE_UNDERLYING;
+        graphics::MaterialKey::CullFaceMode named;
+        if (!cullFaceModeUnderlying && graphics::MaterialKey::getCullFaceModeFromName(mode.toStdString(), named)) {
+            cullFaceMode = named;
+        }
+    }
 }
 
 std::function<void(gpu::StatePointer)> Procedural::opaqueStencil = [](gpu::StatePointer state) {};
@@ -151,6 +164,10 @@ void Procedural::setProceduralData(const ProceduralData& proceduralData) {
         _data.version = proceduralData.version;
         shaderChanged();
     }
+
+    // a pipeline per cull face mode (prepare's drawKey): another just picks another
+    _data.cullFaceMode = proceduralData.cullFaceMode;
+    _data.cullFaceModeUnderlying = proceduralData.cullFaceModeUnderlying;
 
     if (proceduralData.uniforms != _data.uniforms) {
         // If the uniform keys changed, we need to recreate the whole shader to handle the reflection
@@ -279,8 +296,14 @@ bool Procedural::isReady() const {
     return true;
 }
 
+ProceduralProgramKey Procedural::getDrawKey(const ProceduralProgramKey& key) const {
+    ProceduralProgramKey drawKey = key;
+    drawKey.setCullFaceMode(_data.cullFaceModeUnderlying ? key.getCullFaceMode() : _data.cullFaceMode);
+    return drawKey;
+}
+
 bool Procedural::compilationFailed(const ProceduralProgramKey& key) const {
-    auto pipeline = _proceduralPipelines.find(key);
+    auto pipeline = _proceduralPipelines.find(getDrawKey(key));
     return pipeline != _proceduralPipelines.end() && pipeline->second && pipeline->second->getProgram() &&
            pipeline->second->getProgram()->compilationHasFailed();
 }
@@ -560,11 +583,12 @@ gpu::PipelinePointer Procedural::pipelineAhead(const ProceduralProgramKey& key, 
     if (!ownTextToo && !builtText()) {
         return nullptr;
     }
-    const auto found = _proceduralPipelines.find(key);
+    const ProceduralProgramKey drawKey = getDrawKey(key);
+    const auto found = _proceduralPipelines.find(drawKey);
     if (found != _proceduralPipelines.end()) {
         return found->second;
     }
-    return makePipeline(key, true);
+    return makePipeline(drawKey, true);
 }
 
 // With _mutex held: the clock the material's time inputs count from starts (again) now.
@@ -631,7 +655,12 @@ gpu::PipelinePointer Procedural::makePipeline(const ProceduralProgramKey& key, b
     // no copy of the template's source held per material.
     const bool plainForOwnText = !gpu::backendChoice().buildsTextShaders && !builtPicked;
 
-    const gpu::StatePointer& state = key.isTransparent() ? _transparentState : _opaqueState;
+    // key is the draw key (getDrawKey): the faces it draws are in it
+    gpu::StatePointer state = key.isTransparent() ? _transparentState : _opaqueState;
+    if (key.getCullFaceMode() != graphics::MaterialKey::CULL_NONE) {
+        state = std::make_shared<gpu::State>(state->getValues());
+        state->setCullMode((gpu::State::CullMode)key.getCullFaceMode());
+    }
     gpu::PipelinePointer madePipeline;
     if (plainForOwnText) {
         // made already by another material: taken as it is, before any source is copied
@@ -688,6 +717,13 @@ gpu::PipelinePointer Procedural::makePipeline(const ProceduralProgramKey& key, b
                     reflection->textures["iChannel" + std::to_string(i)] = procedural::slot::texture::Channel0 + i;
                 }
                 reflection->uniformBuffers["standardInputsBuffer"] = procedural::slot::buffer::Inputs;
+                // the material beneath (simple_procedural.slf's getUnderlying* functions)
+                reflection->uniformBuffers["underlyingMaterialBuffer"] = graphics::slot::buffer::Material;
+                reflection->textures["underlyingAlbedoMap"] = graphics::slot::texture::MaterialAlbedo;
+                reflection->textures["underlyingNormalMap"] = graphics::slot::texture::MaterialNormal;
+                reflection->textures["underlyingRoughnessMap"] = procedural::slot::texture::UnderlyingRoughness;
+                reflection->textures["underlyingMetallicMap"] = procedural::slot::texture::UnderlyingMetallic;
+                reflection->textures["underlyingOcclusionMap"] = procedural::slot::texture::UnderlyingOcclusion;
             }
         }
 
@@ -786,8 +822,10 @@ void Procedural::prepare(gpu::Batch& batch,
                          const glm::vec3& size,
                          const glm::quat& orientation,
                          const uint64_t& created,
-                         const ProceduralProgramKey key) {
+                         const ProceduralProgramKey key,
+                         const gpu::BufferPointer& inputsBuffer) {
     std::lock_guard<std::mutex> lock(_mutex);
+    _currentInputsBuffer = inputsBuffer ? inputsBuffer : _standardInputsBuffer;
     _entityDimensions = size;
     _entityPosition = position;
     _entityOrientation = glm::mat3_cast(orientation);
@@ -810,18 +848,19 @@ void Procedural::prepare(gpu::Batch& batch,
 
     dropPipelinesIfStale();
 
-    auto pipeline = _proceduralPipelines.find(key);
+    const ProceduralProgramKey drawKey = getDrawKey(key);
+    auto pipeline = _proceduralPipelines.find(drawKey);
     bool recompiledShader = false;
     if (pipeline == _proceduralPipelines.end()) {
-        makePipeline(key, false);
+        makePipeline(drawKey, false);
         recompiledShader = true;
     } else if (!_madeAheadNotDrawn.empty()) {
         // the first draw with a pipeline made ahead: from here on exactly as if it had been made at this draw (the
         // clock starts, the uniforms are set up); the list is empty for every material but in that one frame
-        const auto ahead = std::find(_madeAheadNotDrawn.begin(), _madeAheadNotDrawn.end(), key);
+        const auto ahead = std::find(_madeAheadNotDrawn.begin(), _madeAheadNotDrawn.end(), drawKey);
         if (ahead != _madeAheadNotDrawn.end()) {
             _madeAheadNotDrawn.erase(ahead);
-            const auto plain = std::find(_plainMadeAheadNotDrawn.begin(), _plainMadeAheadNotDrawn.end(), key);
+            const auto plain = std::find(_plainMadeAheadNotDrawn.begin(), _plainMadeAheadNotDrawn.end(), drawKey);
             if (plain != _plainMadeAheadNotDrawn.end()) {
                 // the plain template standing in for this material's own text is on screen from this draw on
                 _plainMadeAheadNotDrawn.erase(plain);
@@ -839,14 +878,15 @@ void Procedural::prepare(gpu::Batch& batch,
         }
     }
 
-    batch.setPipeline(recompiledShader ? _proceduralPipelines[key] : pipeline->second);
+    batch.setPipeline(recompiledShader ? _proceduralPipelines[drawKey] : pipeline->second);
 
-    bool recreateUniforms = _shaderDirty || _uniformsDirty || recompiledShader || _prevKey != key;
+    // by the draw key: an underlying cull mode it does not use leaves its uniforms as they are from part to part
+    bool recreateUniforms = _shaderDirty || _uniformsDirty || recompiledShader || _prevKey != drawKey;
     if (recreateUniforms) {
         setupUniforms();
     }
 
-    _prevKey = key;
+    _prevKey = drawKey;
     _shaderDirty = _uniformsDirty = false;
 
     for (auto lambda : _uniforms) {
@@ -975,9 +1015,13 @@ void Procedural::setupUniforms() {
             }
         }
 
-        _standardInputsBuffer->setSubData(0, _standardInputs);
-        batch.setUniformBuffer(procedural::slot::buffer::Inputs, _standardInputsBuffer, 0, sizeof(StandardInputs));
+        _currentInputsBuffer->setSubData(0, _standardInputs);
+        batch.setUniformBuffer(procedural::slot::buffer::Inputs, _currentInputsBuffer, 0, sizeof(StandardInputs));
     });
+}
+
+gpu::BufferPointer Procedural::makeInputsBuffer() {
+    return std::make_shared<gpu::Buffer>(sizeof(StandardInputs), nullptr);
 }
 
 glm::vec4 Procedural::getColor(const glm::vec4& entityColor) const {
