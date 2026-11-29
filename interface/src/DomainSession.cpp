@@ -49,6 +49,7 @@
 #include "LocationBookmarks.h"
 #include "LODManager.h"
 #include "ui/Stats.h"
+#include "ui/CrashStart.h"
 #include "ui/Keyboard.h"
 
 using namespace std;
@@ -1048,6 +1049,7 @@ void DomainSession::endWorldLoading() {
 QVariantMap DomainSession::getWorldLoadingState() {
     QVariantMap state;
     state["active"] = _worldLoading.active;
+    state["noWorld"] = crashstart::startsWithNoWorld();   // this start joined no world on purpose: nothing to wait for
     if (_worldLoading.active) {
         auto progress = _octreeProcessor.safeLandingProgress();
         quint64 now = usecTimestampNow();
@@ -1265,6 +1267,7 @@ void DomainSession::goToStartingLocation() {
     qCDebug(interfaceapp) << "HMD:" << hasHMD << ", Hand Controllers: " << hasHandControllers << ", Using HMD: " << isUsingHMDAndHandControllers;
 
     QString addressLookupString;
+    bool startsFromLink = false;    // a clicked link, not a typed --url (the crash-safe start tells them apart)
 
     // when --url in command line, teleport to location
     // (as main() parsed it: --url, or the link of a link start)
@@ -1275,6 +1278,7 @@ void DomainSession::goToStartingLocation() {
             Setting::Handle<QVariant>("startUpApp").set(url.path());
         } else {
             addressLookupString = url.toString();
+            startsFromLink = startOptions.urlFromLink;
         }
     } else if (!_startupLink.isEmpty()) {
         // the link Darkride was opened with: there, as --url would, the entry on a first run included
@@ -1282,6 +1286,7 @@ void DomainSession::goToStartingLocation() {
         if (isWorldAddressScheme(QUrl(link).scheme())) {
             addressLookupString = link;
             _overrideEntry = true;
+            startsFromLink = true;
         } else {
             // a file opened with the app (dropped on its icon): opened as a drop is, once the app is up
             acceptLater(link);
@@ -1300,7 +1305,28 @@ void DomainSession::goToStartingLocation() {
        qApp->firstRun().set(false);
     } else {
         QString goingTo = "";
-        if (addressLookupString.isEmpty()) {
+        // after Darkride closed unexpectedly, not straight back to where it was: Home, or no world and Explore, with a
+        // dialog that offers the way back (ui/CrashStart.h). A typed --url starts as usual
+        const crashstart::Start safe = crashstart::startingPlace(startsFromLink ? addressLookupString : QString());
+        if (safe.explore) {
+            qCDebug(interfaceapp) << "Not first run... going to" << qPrintable(safe.why);
+            // hooked as at every start, so a world picked in Explore still gets its time-out; the start's own time-out
+            // stops at once: no world is asked for, and its failure window would cover Explore. (A private slot:
+            // called through the meta-object, so ConnectionMonitor.h, which reaches every file that includes
+            // Application.h, stays as it is)
+            _connectionMonitor.init();
+            if (!QMetaObject::invokeMethod(&_connectionMonitor, "stopTimer", Qt::DirectConnection)) {
+                qCWarning(interfaceapp) << "crash start: the start's time-out couldn't be stopped";
+            }
+            return;
+        }
+        if (!safe.goTo.isEmpty()) {
+            addressLookupString = safe.goTo;
+            goingTo = safe.why;     // never the address
+            if (!safe.fallback.isEmpty()) {
+                _connectionMonitor.setStartUpFallback(safe.fallback);
+            }
+        } else if (addressLookupString.isEmpty()) {
             if (Menu::getInstance()->isOptionChecked(MenuOption::HomeLocation)) {
                 auto locationBookmarks = DependencyManager::get<LocationBookmarks>();
                 addressLookupString = locationBookmarks->addressForBookmark(LocationBookmarks::HOME_BOOKMARK);
