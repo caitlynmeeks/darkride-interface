@@ -4,7 +4,8 @@
 //
 //  The crash-safe start's decision, with no app in it (so it is tested alone: tests/crash-start). After Darkride
 //  closed unexpectedly, the next start doesn't go straight back to where it was: it opens Home, or Explore with no
-//  world when Home itself is the risk, and says so in one dialog with a button to go where the start would have gone.
+//  world when Home itself is the risk or Darkride closed twice in a row, and says so in one dialog with a button to go
+//  where the start would have gone.
 //  A first run (nothing saved to go back to) and a typed --url (a launcher's or a kit's; a web page can't type one)
 //  start as usual. A clicked link is not a typed --url (ClientOptions::urlFromLink).
 //
@@ -44,6 +45,7 @@ struct Inputs {
     // before the menus' saved ticks are loaded)
     QString lastPlace;            // the saved last place
     QString home;                 // the Home bookmark; empty when none is saved
+    int inARow { 0 };             // starts in a row that found the last run closed unexpectedly, this one included
 };
 
 struct Decision {
@@ -94,8 +96,13 @@ inline Decision decide(const Inputs& in) {
         return out;
     }
     const bool hasHome = !in.home.trimmed().isEmpty();
+    // From the second unexpected close in a row, no world at all (security): a world that ends a visit within seconds is
+    // never saved as the last place (that is saved 5 s after a world connects), and Home or the last place may name one
+    // world in two forms (a place name, a host and port), so Home, or the last place, may be the very world that closes
+    // Darkride, start after start. The way back still offers what the start would have opened.
+    const bool again = in.inARow >= 2;
     // Home is no safe place when the last run closed there (security: Home can be a world too)
-    const bool homeIsRisky = !hasHome || sameWorld(in.home, in.lastPlace);
+    const bool homeIsRisky = !hasHome || again || sameWorld(in.home, in.lastPlace);
 
     if (in.link) {
         out.kept = in.linkAddress;
@@ -110,7 +117,7 @@ inline Decision decide(const Inputs& in) {
     }
 
     // the remembered start: Home (when chosen and saved), else the last place (also a "Start in: Home" with no Home)
-    if (hasHome && sameWorld(in.home, in.lastPlace)) {
+    if (hasHome && (again || sameWorld(in.home, in.lastPlace))) {
         out.form = Form::HomeToExplore;
         out.explore = true;
         out.kept = in.home;

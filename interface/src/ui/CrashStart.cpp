@@ -179,6 +179,7 @@ void prepare() {
                        .get().toString();
     in.home = DependencyManager::get<LocationBookmarks>()->addressForBookmark(LocationBookmarks::HOME_BOOKMARK);
     countInARow();
+    in.inARow = state.inARow;
     state.decision = decide(in);
     if (in.crashed) {
         qCDebug(interfaceapp) << "crash start:" << formName(state.decision.form) <<

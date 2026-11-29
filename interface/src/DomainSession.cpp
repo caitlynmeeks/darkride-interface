@@ -1337,7 +1337,9 @@ void DomainSession::goToStartingLocation() {
             // a saved world (not a link) that doesn't answer falls back to the entry world (no home saved: the last)
             _connectionMonitor.setStartUpFallback(addressLookupString.isEmpty() ? "last" : "home");
         }
-        qCDebug(interfaceapp) << "Not first run... going to" << qPrintable(!goingTo.isEmpty() ? goingTo : addressLookupString);
+        // never the address itself: a typed one or a link's can name a private world
+        qCDebug(interfaceapp) << "Not first run... going to" <<
+            qPrintable(!goingTo.isEmpty() ? goingTo : startsFromLink ? QString("a link") : QString("a typed address"));
         DependencyManager::get<AddressManager>()->loadSettings(addressLookupString);
     }
     

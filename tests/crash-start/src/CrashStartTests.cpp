@@ -35,6 +35,7 @@ const QString APP_SCHEME = "hifiapp";   // URL_SCHEME_HIFIAPP
 Inputs crashed() {
     Inputs in;
     in.crashed = true;
+    in.inARow = 1;
     in.lastPlace = LAST_PLACE;
     in.home = HOME;
     return in;
@@ -109,6 +110,24 @@ void CrashStartTests::testDecision_data() {
     in.linkAddress = "darkride://elsewhere";
     QTest::newRow("link, closed AT Home -> Explore, Open Link")
         << in << Form::LinkToExplore << true << "" << "darkride://elsewhere";
+
+    // security's rows: from the second unexpected close in a row, no world at all (a world that closes Darkride within
+    // seconds is never saved as the last place, so Home or the last place may be it, start after start)
+    in = crashed();
+    in.inARow = 2;
+    QTest::newRow("second in a row, Home elsewhere -> Explore, Open Home") << in << Form::HomeToExplore << true << "" << HOME;
+    in.home = "";
+    QTest::newRow("second in a row, no Home -> Explore, Open Last Place")
+        << in << Form::LastPlaceToExplore << true << "" << LAST_PLACE;
+    in = crashed();
+    in.inARow = 2;
+    in.link = true;
+    in.linkAddress = "darkride://elsewhere";
+    QTest::newRow("second in a row, link, a safe Home -> Explore, Open Link")
+        << in << Form::LinkToExplore << true << "" << "darkride://elsewhere";
+    in = crashed();
+    in.inARow = 1;
+    QTest::newRow("first in a row: Home as before") << in << Form::LastPlaceToHome << false << HOME << LAST_PLACE;
 
     in = crashed();
     in.lastPlace = "file:///tmp/a.json";
