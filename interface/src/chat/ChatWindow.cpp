@@ -228,10 +228,21 @@ static bool everyoneOnDarkride(const QJsonObject& room) {
         return false;
     }
     auto service = DependencyManager::get<ChatService>();
-    for (const QJsonValue& value : service ? service->spaces() : QJsonArray()) {
+    if (!service) {
+        return false;
+    }
+    // Darkride's own space on our own server: "#darkride:" + the server in this account's id, the full alias (a
+    // space of that name on another server isn't ours; security, 11-29)
+    QString userId = service->userId();
+    int colon = userId.indexOf(':');
+    if (colon < 0) {
+        return false;
+    }
+    QString ours = "#darkride:" + userId.mid(colon + 1);
+    for (const QJsonValue& value : service->spaces()) {
         QJsonObject entry = value.toObject();
         if (entry.value("id").toString() == space) {
-            return entry.value("alias").toString().startsWith("#darkride:");
+            return entry.value("alias").toString() == ours;
         }
     }
     return false;
