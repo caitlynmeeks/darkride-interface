@@ -22,6 +22,20 @@ function isOneOf(list, value) {
     return typeof value === "string" && list.indexOf(value) !== -1;
 }
 
+// the engine's list of names as a plain array of strings: a list from C++ (a QStringList) may reach a script as an
+// array-like object rather than a JavaScript Array, so it is read by its length; a string or anything else is no list
+function namesOf(values) {
+    var names = [];
+    if (values !== null && typeof values === "object" && typeof values.length === "number") {
+        for (var i = 0; i < values.length; i++) {
+            if (typeof values[i] === "string") {
+                names.push(values[i]);
+            }
+        }
+    }
+    return names;
+}
+
 // message: what the panel sent. gazeStyles: the avatar's gaze style names (MyAvatar.getGazeStyles()). Returns the
 // message as emote.js acts on it, a new object holding only the checked fields, or null
 function check(message, gazeStyles) {
@@ -34,7 +48,7 @@ function check(message, gazeStyles) {
         case "click":
             return isOneOf(EMOTES, message.data) ? { type: "click", data: message.data } : null;
         case "gaze":
-            if (message.data === AUTO_GAZE || isOneOf(Array.isArray(gazeStyles) ? gazeStyles : [], message.data)) {
+            if (message.data === AUTO_GAZE || isOneOf(namesOf(gazeStyles), message.data)) {
                 return { type: "gaze", data: message.data };
             }
             return null;
