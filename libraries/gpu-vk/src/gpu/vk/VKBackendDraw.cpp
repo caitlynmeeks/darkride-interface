@@ -360,6 +360,11 @@ bool VKBackend::do_setResourceBuffer(const Batch& batch, size_t paramOffset) {
     return true;
 }
 
+// Textures made at their bind rather than at a draw (below), counted for the log: a line at 1, 2, 4, 8, ... of them,
+// numbers only (performance's row for #376: made at a bind against made at all, the diagnostics' 'made'). Recording
+// thread only.
+static uint32_t madeAtBind = 0;
+
 bool VKBackend::do_setResourceTexture(const Batch& batch, size_t paramOffset) {
     const uint32_t slot = batch._params[paramOffset + 1]._uint;
     if (!_commands || slot >= MAX_TEXTURE_SLOTS) {
@@ -369,6 +374,30 @@ bool VKBackend::do_setResourceTexture(const Batch& batch, size_t paramOffset) {
     if (_resource.textures[slot] != texture) {
         _resource.textures[slot] = texture;
         _sets.dirty[1] = true;
+        // BINDING A STORED TEXTURE MAKES IT, as on OpenGL: a texture with stored texels (a file's) that has no
+        // object yet, or whose object wants another look (its texels had not arrived, or a larger mip may have:
+        // wantsSync), goes through the draw's own make (VKTexture::sync) here, so a texture that is bound and not
+        // drawn is made too. A terrain binds its layers' textures with no draw so that the backend makes them, then
+        // copies each into its layer arrays once its residency stamp says it is on the GPU (#376: with Vulkan they
+        // were never made, and every textured terrain showed its layers' plain colours). The draw's bind then finds
+        // it made and asks nothing more (:723), and stays the backstop for a texture left bound across frames. Only
+        // when the slot's texture changes, cheapest test first (performance, 11-29): a rebind of the same texture,
+        // and panels', targets' and render buffers' textures, cost one compare. The make's copy goes in the frame's
+        // set-up buffer (VKTexture::syncStored), as from a draw.
+        if (texture && (texture->getUsageType() == TextureUsageType::RESOURCE
+                        || texture->getUsageType() == TextureUsageType::STRICT_RESOURCE)) {
+            VKTexture* image = Backend::getGPUObject<VKTexture>(*texture);
+            if (!image || image->wantsSync(frameNumber())) {
+                const bool hadImage = image && image->hasImage();
+                VKTexture* made = VKTexture::sync(*_context, *texture);
+                if (!hadImage && made && made->hasImage()) {
+                    ++madeAtBind;
+                    if ((madeAtBind & (madeAtBind - 1)) == 0) {
+                        qDebug() << "VK backend: stored textures made at their bind:" << madeAtBind;
+                    }
+                }
+            }
+        }
     }
     return true;
 }

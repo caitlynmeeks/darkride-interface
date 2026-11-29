@@ -681,6 +681,12 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
         _storedStats.newest = fileNameOnly(texture.source()) + " from mip " + std::to_string(first)
             + " of " + std::to_string(allMips);
     }
+    // How much of the texture is on the GPU now: its most detailed mip, with a new residency stamp, as the OpenGL
+    // backends set it when they transfer (gpu/Texture.h). Whatever copies the texture elsewhere waits for that stamp:
+    // a terrain draws a layer's map into its arrays only once the map's source has one, and again whenever it
+    // changes (RenderableTerrainEntityItem.cpp, drawMapsDue). Without it every textured terrain showed its layers'
+    // plain colours with Vulkan on (#376). Each make sets it, the first and each one again from a larger mip.
+    texture.setResidentMip(first);
     Backend::setGPUObject(texture, made);
     return made;
 }

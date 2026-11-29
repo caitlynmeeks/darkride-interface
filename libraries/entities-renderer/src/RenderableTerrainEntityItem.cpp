@@ -32,6 +32,7 @@
 #include <PathUtils.h>
 #include <ResourceManager.h>
 #include <ResourceRequest.h>
+#include <SharedUtil.h>
 #include <SimulationFlags.h>
 #include <StencilMaskPass.h>
 #include <ViewFrustum.h>
@@ -915,9 +916,15 @@ TerrainLayerSet::~TerrainLayerSet() {
     registry().erase(this);
 }
 
+// The frames drawAllMapsDue has run (render thread only): a set looks at its GROWING sources (on the GPU, but not yet
+// every stored mip) once every GROW_LOOK_FRAMES of them. Kept here, not in the class: the header reaches frozen files.
+static uint32_t mapFrames = 0;
+static const uint32_t GROW_LOOK_FRAMES = 30;
+
 void TerrainLayerSet::drawAllMapsDue(RenderArgs* args) {
     // the lock is held through the draws: a set destroyed on the main thread meanwhile waits for them
     std::lock_guard<std::mutex> lock(registryMutex());
+    ++mapFrames;
     for (TerrainLayerSet* set : registry()) {
         set->drawMapsDue(args);
     }
@@ -1052,6 +1059,7 @@ void TerrainLayerSet::drawMapsDue(RenderArgs* args) {
     };
     std::vector<Due> due;
     std::vector<gpu::TexturePointer> toMake;   // sources the backend has yet to make, bound so that it does
+    int stampRedraws = 0;                      // TIVOLI_TERRAIN_DEBUG's count: slices drawn again for more of a source
     {
         std::lock_guard<std::mutex> lock(_mapsMutex);
         // the colour array grows to the largest colour texture, within its bounds; its slices are then drawn again
@@ -1086,9 +1094,26 @@ void TerrainLayerSet::drawMapsDue(RenderArgs* args) {
             }
             return false;
         };
+        // A GROWING source: on the GPU (a stamp) but from a smaller mip than its stored ones (getResidentMip above
+        // minAvailableMipLevel). The Vulkan backend makes such a texture again from the larger mip only when it is
+        // bound or drawn, and nothing else binds a layer's texture, so it is bound again, once every GROW_LOOK_FRAMES
+        // frames, until all of it is there; its stamp then changes and its slice is drawn again (below). Bounded by
+        // the texture's mips. On OpenGL, which brings its mips in by itself, only a bind now and then while it loads.
+        const bool lookAtGrowing = mapFrames % GROW_LOOK_FRAMES == 0;
+        auto growing = [](const gpu::TexturePointer& source) {
+            return source && source->getUsageType() == gpu::TextureUsageType::RESOURCE && source->getResidencyStamp() != 0
+                && source->getResidentMip() > source->minAvailableMipLevel();
+        };
         auto check = [&](Map map, Slices& slices, int slot, const Sources& sources) {
             Slice& slice = slices[slot];
             const Stamps stamps = stampsOf(sources);
+            if (lookAtGrowing) {
+                for (const auto& source : sources) {
+                    if (growing(source)) {
+                        toMake.push_back(source);
+                    }
+                }
+            }
             if (!slice.drawn || slice.sources != sources || slice.stamps != stamps) {
                 if (waiting(sources)) {
                     for (const auto& source : sources) {
@@ -1097,6 +1122,9 @@ void TerrainLayerSet::drawMapsDue(RenderArgs* args) {
                         }
                     }
                     return;
+                }
+                if (terrainDebug && slice.drawn && slice.sources == sources) {
+                    ++stampRedraws;
                 }
                 slice.drawn = true;
                 slice.sources = sources;
@@ -1167,6 +1195,21 @@ void TerrainLayerSet::drawMapsDue(RenderArgs* args) {
             batch.generateTextureMips(_masks);
         }
     });
+    // TIVOLI_TERRAIN_DEBUG (read once, above): ONE line a frame that drew a slice or bound a source to be made, said
+    // after the batch is appended, so a timed frame carries one log write (performance's rows for #376, 11-29).
+    // Numbers only: no texture's name or address.
+    if (terrainDebug) {
+        int counts[3] = { 0, 0, 0 };
+        for (const Due& d : due) {
+            ++counts[(int)d.map];
+        }
+        qCDebug(entitiesrenderer) << "Terrain layer maps:" << (int)due.size() << "slices drawn (colour" << counts[(int)Map::Albedo]
+                                  << "normal" << counts[(int)Map::Normal] << "mask" << counts[(int)Map::Mask] << "), of them"
+                                  << stampRedraws << "for more of a source on the GPU; arrays given mips: colour"
+                                  << (counts[(int)Map::Albedo] > 0) << "normal" << (counts[(int)Map::Normal] > 0) << "mask"
+                                  << (counts[(int)Map::Mask] > 0) << "; colour slices" << _albedoSize << "; sources bound to be made"
+                                  << (int)toMake.size() << "; at" << (qint64)(usecTimestampNow() / 1000) << "ms";
+    }
 }
 
 void TerrainLayerSet::setWorldToTerrain(const glm::mat4& worldToTerrain) {
