@@ -172,8 +172,10 @@ private:
         }
         _connections << connect(controller, &ControllerScriptingInterface::keyPressEvent, this, [this](const KeyEvent& event) {
             feed([&event](KeysOnScreenRow& row, qint64 now) {
-                row.keyPress(event.key, event.text, modifiersOf(event.isShifted, event.isControl, event.isMeta, event.isAlt),
-                             event.isAutoRepeat, now);
+                // the keypad's flag too: Alt held with keypad digits is a Windows Alt code, which types
+                Qt::KeyboardModifiers modifiers = modifiersOf(event.isShifted, event.isControl, event.isMeta, event.isAlt);
+                modifiers.setFlag(Qt::KeypadModifier, event.isKeypad);
+                row.keyPress(event.key, event.text, modifiers, event.isAutoRepeat, now);
             });
         });
         _connections << connect(controller, &ControllerScriptingInterface::keyReleaseEvent, this, [this](const KeyEvent& event) {
