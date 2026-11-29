@@ -111,8 +111,8 @@ void CrashStartTests::testDecision_data() {
     QTest::newRow("link, closed AT Home -> Explore, Open Link")
         << in << Form::LinkToExplore << true << "" << "darkride://elsewhere";
 
-    // security's rows: from the second unexpected close in a row, no world at all (a world that closes Darkride within
-    // seconds is never saved as the last place, so Home or the last place may be it, start after start)
+    // security's rows: from the second unexpected close in a row, no world at all (a place where Darkride closes within
+    // seconds is never saved as the last place, so Home or the last place may be where it closes, start after start)
     in = crashed();
     in.inARow = 2;
     QTest::newRow("second in a row, Home elsewhere -> Explore, Open Home") << in << Form::HomeToExplore << true << "" << HOME;

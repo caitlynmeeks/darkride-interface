@@ -96,10 +96,10 @@ inline Decision decide(const Inputs& in) {
         return out;
     }
     const bool hasHome = !in.home.trimmed().isEmpty();
-    // From the second unexpected close in a row, no world at all (security): a world that ends a visit within seconds is
-    // never saved as the last place (that is saved 5 s after a world connects), and Home or the last place may name one
-    // world in two forms (a place name, a host and port), so Home, or the last place, may be the very world that closes
-    // Darkride, start after start. The way back still offers what the start would have opened.
+    // From the second unexpected close in a row, no world at all: a place where Darkride closes within seconds is never
+    // saved as the last place (that is saved 5 s after a world connects), and Home or the last place may name one place
+    // in two forms (a place name, a host and port), so either may be where it closes, start after start. The way back
+    // still offers what the start would have opened.
     const bool again = in.inARow >= 2;
     // Home is no safe place when the last run closed there (security: Home can be a world too)
     const bool homeIsRisky = !hasHome || again || sameWorld(in.home, in.lastPlace);
