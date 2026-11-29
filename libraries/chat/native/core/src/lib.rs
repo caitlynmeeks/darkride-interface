@@ -83,6 +83,7 @@ use matrix_sdk::{
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
+                join_rules::JoinRule,
                 message::{MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation},
             },
             space::child::SpaceChildEventContent,
@@ -660,6 +661,8 @@ async fn started(state: &Arc<State>, client: Client) -> Result<()> {
                     "id": item.room_id(),
                     "name": item.cached_display_name().map(|n| n.to_string()).unwrap_or_default(),
                     "avatar": item.avatar_url(),
+                    // Darkride's own space is the one whose address is #darkride (the app says "everyone on Darkride" there)
+                    "alias": item.canonical_alias(),
                 }));
             }
             let mut out = Vec::with_capacity(list.len());
@@ -748,6 +751,8 @@ async fn room_json(room: &Room, space: Option<&OwnedRoomId>) -> Value {
         "dm": dm,
         "dm_user": dm_user,
         "encrypted": room.encryption_state().is_encrypted(),
+        // a channel only those asked in may see (Darkride's Staff or Moderators ones): its box doesn't say "everyone"
+        "invite_only": matches!(room.join_rule(), Some(JoinRule::Invite)),
         "invited": room.state() == RoomState::Invited,
         "unread": room.num_unread_messages(),
         "notifications": room.unread_notification_counts().notification_count,

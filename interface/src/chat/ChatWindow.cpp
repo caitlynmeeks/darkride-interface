@@ -189,7 +189,7 @@ static QImage friendsIcon(int size, qreal pixelRatio) {
     return image;
 }
 
-// Local Chat's picture: a globe
+// Local Chat's picture: a map pin, here, the people around you (mary, 11-29: a globe reads as everyone, General's reach)
 static QImage worldIcon(int size, qreal pixelRatio) {
     QImage image(QSize(size, size) * pixelRatio, QImage::Format_ARGB32_Premultiplied);
     image.setDevicePixelRatio(pixelRatio);
@@ -199,13 +199,42 @@ static QImage worldIcon(int size, qreal pixelRatio) {
     painter.setPen(Qt::NoPen);
     painter.setBrush(COLOUR_SURFACE);
     painter.drawEllipse(QRectF(0, 0, size, size));
-    painter.setPen(QPen(COLOUR_TEXT, std::max(1.0, size / 18.0)));
+    // mary's drawing on a 24 grid (LOCAL-CHAT-C.md), scaled into the circle's middle
+    const qreal unit = size * 0.6 / 24.0;
+    const QPointF origin(size * 0.2, size * 0.2);
+    auto at = [&](qreal x, qreal y) { return origin + QPointF(x * unit, y * unit); };
+    QPainterPath pin;
+    pin.moveTo(at(12, 21.2));
+    pin.cubicTo(at(12, 21.2), at(5.4, 15), at(5.4, 10));
+    pin.arcTo(QRectF(at(5.4, 3.4), at(18.6, 16.6)), 180, -180);
+    pin.cubicTo(at(18.6, 15), at(12, 21.2), at(12, 21.2));
+    pin.closeSubpath();
+    QPen pen(COLOUR_TEXT, std::max(1.0, size / 18.0));
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);
-    QRectF globe(size * 0.24, size * 0.24, size * 0.52, size * 0.52);
-    painter.drawEllipse(globe);
-    painter.drawEllipse(globe.adjusted(size * 0.14, 0, -size * 0.14, 0));
-    painter.drawLine(QPointF(globe.left(), globe.center().y()), QPointF(globe.right(), globe.center().y()));
+    painter.drawPath(pin);
+    painter.drawEllipse(at(12, 10), 2.4 * unit, 2.4 * unit);
     return image;
+}
+
+// One of Darkride's own channels that everyone may see: its box says its reach ("Message everyone on Darkride in
+// #general") so General never looks like the people around you (mary, 11-29). Not for a channel only some may see
+// (invite only: Staff or Moderators), nor for a channel of anyone else's space.
+static bool everyoneOnDarkride(const QJsonObject& room) {
+    QString space = room.value("space").toString();
+    if (space.isEmpty() || room.value("dm").toBool() || room.value("invite_only").toBool()) {
+        return false;
+    }
+    auto service = DependencyManager::get<ChatService>();
+    for (const QJsonValue& value : service ? service->spaces() : QJsonArray()) {
+        QJsonObject entry = value.toObject();
+        if (entry.value("id").toString() == space) {
+            return entry.value("alias").toString().startsWith("#darkride:");
+        }
+    }
+    return false;
 }
 
 static QImage avatarImage(const QString& seed, const QString& name, int size, qreal pixelRatio) {
@@ -1053,6 +1082,17 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
         }
     });
     connect(world, &WorldChat::peopleChanged, this, &ChatWindow::updateRoomTopic);
+    // Local Chat's row shows the same line ("Port Amarelle · 6 here"): only that row's text, no list rebuild
+    auto refreshWorldRow = [this] {
+        for (int i = 0; i < _roomList->count(); i++) {
+            if (_roomList->item(i)->data(RoomIdRole).toString() == WORLD_ROOM) {
+                _roomList->item(i)->setData(RoomSubtitleRole, WorldChat::instance()->hereLine());
+                break;
+            }
+        }
+    };
+    connect(world, &WorldChat::peopleChanged, this, refreshWorldRow);
+    connect(world, &WorldChat::arrivedChanged, this, refreshWorldRow);
     // Local Chat's box comes alive on arrival, and waits again while the next world loads
     connect(world, &WorldChat::arrivedChanged, this, [this] {
         if (_room == WORLD_ROOM && !_friendsShown && _pages->currentIndex() == 2) {
@@ -1254,6 +1294,8 @@ void ChatWindow::addWorldRow(QListWidgetItem*& current) {
     item->setData(RoomAvatarRole, worldIcon(28, devicePixelRatioF()));
     item->setData(RoomUnreadRole, WorldChat::instance()->unread());
     item->setToolTip("What the people here type, and what AI residents and bots say");
+    // the world and how many are here, as the header says it (mary, 11-29)
+    item->setData(RoomSubtitleRole, WorldChat::instance()->hereLine());
     if (_room == WORLD_ROOM && !_friendsShown) {
         current = item;
     }
@@ -1349,7 +1391,8 @@ void ChatWindow::showRoomPage() {
     bool waiting = world && !WorldChat::instance()->arrived();
     _composer->setEnabled(!waiting);
     _composer->setPlaceholderText(waiting ? QString("You can chat once you've arrived")
-                                  : world ? QString("Message everyone in this world")
+                                  : world ? QString("Say something to the people here")
+                                  : everyoneOnDarkride(room) ? "Message everyone on Darkride in #" + name
                                           : "Message " + mark + name);
     if (_pages->currentIndex() != 2) {
         _pages->setCurrentIndex(2);

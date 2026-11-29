@@ -66,7 +66,7 @@ public:
     // messages (a channel's other new messages only make its name bright); 0 when chat isn't ready. For a badge on a
     // closed chat (the bar's Chat button)
     int getUnreadCount() const { return _unreadCount; }
-    // the joined spaces (Darkride's): [{id, name, avatar?}]
+    // the joined spaces (Darkride's): [{id, name, avatar?, alias?}]
     QJsonArray spaces() const { return _spaces; }
     // who you are in chat: the display name and the picture's mxc address, once the server has said
     QString profileName() const { return _profileName; }
