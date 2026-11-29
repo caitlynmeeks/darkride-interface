@@ -32,6 +32,9 @@ public:
 
     bool hasUrl { false };                 // --url <address>: where to go on start; handed to a running client when there is one.
                                            //   Also a link as the first bare word (the system's link handler line: Darkride -- "<link>")
+    bool urlFromLink { false };            // the address came as the link handler's bare word (Darkride -- "<link>"), not --url
+                                           //   (directly after hasUrl, in its padding: no member after it moves; frozen
+                                           //   Display.cpp reads clientLabel)
     QString url;
     int ignoredStartWords { 0 };           // bare words on the start line that nothing used (not the link, not an option's
                                            //   second word): a launcher's mistake shows as a count in the log, never as text
