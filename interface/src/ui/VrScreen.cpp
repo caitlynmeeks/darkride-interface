@@ -1256,12 +1256,16 @@ void VrScreen::stickHover(const EntityItemID& id, const PointerEvent& event, boo
     setStickScroll(_shown && !_stickHovers.isEmpty());
 }
 
-int VrScreen::seatState() const {
-    // sat on a seat (a chair's script, MyAvatar.beginSit), riding a vehicle (vehicles.js parents the avatar to it) or
-    // driving one (it turns off the avatar's own walking): any change of these turns the stick scroll off
+RiderSeat VrScreen::seatState() const {
+    // sat on a seat (a chair's script, MyAvatar.beginSit), parented to something (a vehicle's seat: vehicles.js; standing
+    // aboard a car or a deck: the avatar's reference frame parents it to the frame it stands in) or driving (it turns off
+    // the avatar's own walking): any change of these, a change of parent included, turns the stick scroll off
     auto avatar = DependencyManager::get<AvatarManager>()->getMyAvatar();
-    return (avatar->isSeated() ? 1 : 0) | (!avatar->getParentID().isNull() ? 2 : 0) |
-        (avatar->isDriveKeyDisabled(MyAvatar::TRANSLATE_Z) ? 4 : 0);
+    RiderSeat seat;
+    seat.seated = avatar->isSeated();
+    seat.walkingOff = avatar->isDriveKeyDisabled(MyAvatar::TRANSLATE_Z);
+    seat.parent = avatar->getParentID();
+    return seat;
 }
 
 void VrScreen::setStickScroll(bool on) {

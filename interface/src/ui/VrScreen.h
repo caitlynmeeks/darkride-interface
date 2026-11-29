@@ -161,7 +161,7 @@ private:
     void setStickScroll(bool on);
     void startStickTick();
     void stickTick();
-    int seatState() const;
+    vrscreen::RiderSeat seatState() const;
     void endStickScroll();
     bool dominantRightHand() const;
     // the grip: a hand's grip squeezed while its laser is on the screen moves it, as the bar does
@@ -293,7 +293,7 @@ private:
     controller::MappingPointer _stickMapping;
     bool _stickOn { false };
     bool _stickRightHand { true };
-    int _stickSeat { 0 };   // the avatar's seat (seatState) when it came on: a change turns it off (physics)
+    vrscreen::RiderSeat _stickSeat;   // the avatar's seat (seatState) when it came on: a change turns it off (physics)
     // shared with the mapping's endpoint, which runs inside the input mapper's update (the main thread, with the
     // mapper's lock held): it only stores the value, and asks for the tick once when the stick leaves its dead zone
     struct StickShared {

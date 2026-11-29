@@ -4,6 +4,7 @@
 //
 //  Where the VR screen's pieces go: an arc of flat panels around the head, each facing it, and a grab bar under the
 //  middle one. Arithmetic only, in the headset's play space (metres, the sensor frame), so it can be tested without one.
+//  Also the stick scroll's rule for a change of seat (RiderSeat), plain values, tested the same way.
 //
 //  Copyright 2026 Darkride.
 //
@@ -14,6 +15,8 @@
 #pragma once
 
 #include <cmath>
+
+#include <QtCore/QUuid>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -274,6 +277,20 @@ inline float stickScrollSpeed(float stick) {
     const float speed = std::pow((tilt - STICK_DEAD_ZONE) / (1.0f - STICK_DEAD_ZONE), 1.5f) * STICK_PIXELS_PER_SECOND;
     return stick < 0.0f ? speed : -speed;
 }
+
+// Where the avatar sits or stands, as far as the stick scroll cares: the scroll keeps the one it came on with and turns
+// itself off at any difference (physics' rule: "any change of seat turns it off"). The parent's id, not only whether
+// there is one, so stepping from one parented frame straight into another (car to car, a deck into a car aboard it)
+// is a change too (#368)
+struct RiderSeat {
+    bool seated { false };      // MyAvatar.beginSit (a chair's script)
+    bool walkingOff { false };  // the avatar's own walking turned off (driving)
+    QUuid parent;               // the car, deck or seat the avatar is parented to; null on foot
+    bool operator==(const RiderSeat& other) const {
+        return seated == other.seated && walkingOff == other.walkingOff && parent == other.parent;
+    }
+    bool operator!=(const RiderSeat& other) const { return !(*this == other); }
+};
 
 inline bool movedSinceSent(float yaw, float pitch, float distance, float sentYaw, float sentPitch, float sentDistance) {
     return std::fabs(yawDifference(yaw, sentYaw)) >= RESEND_DEGREES || std::fabs(pitch - sentPitch) >= RESEND_DEGREES ||

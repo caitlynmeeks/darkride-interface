@@ -306,3 +306,54 @@ void VrScreenLayoutTests::testWhenADragScrolls() {
     QFETCH(bool, scrolls);
     QCOMPARE(isScrollDrag(dx, dy), scrolls);
 }
+
+void VrScreenLayoutTests::testRiderSeatChange_data() {
+    // the seat the stick scroll came on with (a), the seat at a later tick (b), and whether the scroll turns off (#368;
+    // physics' rule: any change of seat turns it off, a change of parent included)
+    QTest::addColumn<bool>("seatedA");
+    QTest::addColumn<bool>("walkingOffA");
+    QTest::addColumn<QUuid>("parentA");
+    QTest::addColumn<bool>("seatedB");
+    QTest::addColumn<bool>("walkingOffB");
+    QTest::addColumn<QUuid>("parentB");
+    QTest::addColumn<bool>("changed");
+    const QUuid foot;
+    const QUuid carA("{0a6c3c1e-0000-4000-8000-00000000000a}");
+    const QUuid carB("{0a6c3c1e-0000-4000-8000-00000000000b}");
+    const QUuid deck("{0a6c3c1e-0000-4000-8000-0000000000dc}");
+    const QUuid kart("{0a6c3c1e-0000-4000-8000-0000000000ca}");
+    QTest::newRow("on foot, nothing changed") << false << false << foot << false << false << foot << false;
+    QTest::newRow("the same car, the same seat") << true << false << carA << true << false << carA << false;
+    QTest::newRow("boarding (on foot to a car)") << false << false << foot << false << false << carA << true;
+    QTest::newRow("getting off (a car to on foot)") << false << false << carA << false << false << foot << true;
+    QTest::newRow("a ship's deck into a car aboard it (#368)") << false << false << deck << false << false << carA << true;
+    QTest::newRow("one monorail car into the next (#368)") << false << false << carA << false << false << carB << true;
+    QTest::newRow("sitting down on the same deck") << false << false << deck << true << false << deck << true;
+    QTest::newRow("driving starts") << true << false << kart << true << true << kart << true;
+    QTest::newRow("car A, then on foot (step 1 of 2)") << false << false << carA << false << false << foot << true;
+    QTest::newRow("on foot, then car A again (step 2 of 2)") << false << false << foot << false << false << carA << true;
+    QTest::newRow("seated on a kart on a deck, then standing on the deck") << true << false << kart << false << false << deck << true;
+    // not seen, and accepted (physics): a leave and a return inside one 11 ms tick reads as the same seat
+    QTest::newRow("off car A and back on inside one tick") << false << false << carA << false << false << carA << false;
+}
+
+void VrScreenLayoutTests::testRiderSeatChange() {
+    QFETCH(bool, seatedA);
+    QFETCH(bool, walkingOffA);
+    QFETCH(QUuid, parentA);
+    QFETCH(bool, seatedB);
+    QFETCH(bool, walkingOffB);
+    QFETCH(QUuid, parentB);
+    QFETCH(bool, changed);
+    RiderSeat a;
+    a.seated = seatedA;
+    a.walkingOff = walkingOffA;
+    a.parent = parentA;
+    RiderSeat b;
+    b.seated = seatedB;
+    b.walkingOff = walkingOffB;
+    b.parent = parentB;
+    QCOMPARE(a != b, changed);
+    QCOMPARE(a == b, !changed);
+    QCOMPARE(b != a, changed);   // the same answer whichever side the scroll's own seat is on
+}
