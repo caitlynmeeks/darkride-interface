@@ -68,6 +68,7 @@
 #include "ui/Popup.h"
 #include "ui/WindowLayout.h"
 #include "ui/StandAloneJSConsole.h"
+#include "ui/KeysOnScreen.h"
 #include "ui/VulkanMenuItem.h"
 #include "InterfaceLogging.h"
 #include "LocationBookmarks.h"
@@ -431,6 +432,10 @@ Menu::Menu() {
                 [layoutsMenu] { layoutsMenu->menuAction()->setEnabled(true); });
         viewMenu->addAction(layoutsMenu->menuAction());
     }
+
+    // View > Show Keys on Screen: the keys and clicks you press, at the bottom of the window, for whoever watches. A
+    // plain action, NOT in the table of named options, so no script can tick, trigger or read it (ui/KeysOnScreen.h)
+    keysonscreen::addItem(viewMenu->newAction());
 
     // Build menu ----------------------------------
     MenuWrapper* buildMenu = addMenu("Build");
