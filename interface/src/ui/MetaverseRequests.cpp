@@ -15,6 +15,7 @@
 #include <QtCore/QJsonValue>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QThread>
+#include <QtCore/QUrl>
 #include <QtQml/QJSValue>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
@@ -25,6 +26,14 @@
 
 #include "InterfaceLogging.h"
 #include "RightsLine.h"
+
+namespace {
+    // what a log line may say about a request: the route's fixed start ("/api/v1/friends"), never the rest, which can
+    // name another person or a world (/api/v1/friends/<username>, /api/v1/friends/requests/<id>)
+    QString routeStart(const QUrl& url) {
+        return url.path().section('/', 0, 3);
+    }
+}
 
 MetaverseRequests::MetaverseRequests(QJSEngine* engine, QObject* parent) : QObject(parent), _engine(engine) {
 }
@@ -97,9 +106,9 @@ void MetaverseRequests::send(const QString& method, const QString& path, const Q
                 accountManager->reportRefusedAccessToken(reply, "panel");
             } else {
                 // every panel's engine runs on the account manager's (main) thread today; a move would quietly stop
-                // panels from ending a revoked sign-in, so it says so (the route and status only)
+                // panels from ending a revoked sign-in, so it says so (the route's fixed start and the status only)
                 qCWarning(interfaceapp) << "A panel's metaverse request was refused off the account manager's thread;"
-                    << "not reported:" << reply->url().path() << status;
+                    << "not reported:" << routeStart(reply->url()) << status;
             }
         }
         const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
@@ -108,7 +117,8 @@ void MetaverseRequests::send(const QString& method, const QString& path, const Q
         if (reply->error() == QNetworkReply::NoError && status >= 200 && status < 300) {
             answer(QJSValue(QJSValue::NullValue), status, data);
         } else {
-            qCDebug(interfaceapp) << "Metaverse request failed:" << reply->url().path() << status << reply->errorString();
+            // the error's code, not its text: Qt's text for an HTTP error carries the whole address
+            qCDebug(interfaceapp) << "Metaverse request failed:" << routeStart(reply->url()) << status << reply->error();
             answer(QJSValue(status > 0 ? QString("the metaverse answered %1").arg(status) : reply->errorString()), status, data);
         }
         reply->deleteLater();
