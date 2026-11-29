@@ -13,6 +13,7 @@
 #define hifi_InboundAudioStream_h
 
 #include <atomic>
+#include <climits>
 
 #include <Node.h>
 #include <NodeData.h>
@@ -99,6 +100,20 @@ public:
 
     int getConsecutiveNotMixedCount() const { return _consecutiveNotMixedCount; }
     int getStarveCount() const { return _starveCount; }
+
+    // since the stream began (the 10 s log line gives them per 10 s): frames concealed at underruns, late packets played
+    // after their 10 ms was concealed (each concealed frame became 10 ms of delay), frames of standing delay dropped
+    // (the once-a-second level check), frames cut from a flood (over the target + 10), outages (each ended in a refill)
+    int getConcealedFrames() const { return _concealedFrames; }
+    int getLatePacketsPlayed() const { return _latePacketsPlayed; }
+    int getStandingFramesDropped() const { return _standingFramesDropped; }
+    int getFloodFramesDropped() const { return _floodFramesDropped; }
+    int getOutages() const { return _outages; }
+    // for the kit, side by side: runs of 2 or more packets lost in a row (the sequence numbers), and runs of 2 or more
+    // frames concealed in a row in what plays (both ways of concealing). More of the second than the first means
+    // concealment made runs the loss pattern didn't (qa's question on 1c, 11-16)
+    int getLostRuns() const { return _lostRuns; }
+    int getConcealedRuns() const { return _concealedRuns; }
     int getSilentFramesDropped() const { return _silentFramesDropped; }
     int getOverflowCount() const { return _ringBuffer.getOverflowCount(); }
 
@@ -123,11 +138,32 @@ public slots:
     void perSecondCallbackForUpdatingStats();
 
 private:
-    void packetReceivedUpdateTimingStats();
+    /// packetsLostBefore: packets the sequence numbers show missing just before this one. Their 10 ms each is taken out
+    /// of the time since the last arrival, so a lost packet doesn't read as network jitter and grow the buffer for good.
+    void packetReceivedUpdateTimingStats(int packetsLostBefore);
 
-    /// the most the dynamic target may grow to: what the ring buffer holds, less the frames it may sit over the target
-    /// before old ones are dropped, so a stream at this target can always fill up to it and leave its starve
+    /// at a packet's arrival, when it was awaited through underruns a longer buffer would have prevented (it came late,
+    /// not after lost ones): the wait goes in the starve history, once, and three in a window grow the buffer
+    void starvedUntilArrival(quint64 waitedUsecs);
+
+    /// the most the dynamic target may grow to: 200 ms, less if the ring buffer is small (what it holds less the frames
+    /// it may sit over the target before old ones are dropped), so a stream at it can always fill up and leave its
+    /// starve; a longer wait is an outage
     int maxDesiredJitterBufferFrames() const;
+
+    /// a pop found the buffer empty while playing: counted, and decided at the next arrival (_starvesAwaitingArrival)
+    void countUnderrun();
+
+    /// frames just concealed (either thread): counts a run of 2 or more in a row once (_concealedRuns); a real frame
+    /// written ends the run
+    void countConcealedInARow(int concealed);
+
+    /// every 10 s, from perSecondCallbackForUpdatingStats: one log line of the concealment counts, if any changed
+    void logCountsEveryTenSeconds();
+
+    /// after each pop, on the popping thread: notes the buffer's lowest level, and once a second (counted in samples
+    /// popped) drops the whole frames that stayed above the target (at least 1 frame) all that second: delay never needed
+    void dropStandingDelay(int samplesPopped);
 
     void popSamplesNoCheck(int samples);
     void framesAvailableChanged();
@@ -147,7 +183,8 @@ protected:
     /// default implementation assumes packet contains raw audio samples after stream properties
     virtual int parseAudioData(PacketType type, const QByteArray& packetAfterStreamProperties);
 
-    /// produces audio data for lost network packets.
+    /// produces audio data for lost network packets; returns how many packets it concealed (fewer than asked when a
+    /// packet is being decoded at the same moment).
     virtual int lostAudioData(int numPackets);
 
     /// writes silent frames to the buffer that may be dropped to reduce latency caused by the buffer
@@ -173,6 +210,36 @@ protected:
 
     bool _isStarved { true };
     bool _hasStarted { false };
+
+    // frames concealed at underruns (popSamples, the audio thread) and played ahead of the packets; arrivals (parseData,
+    // the network thread) pay them off: packets they show lost first (not concealed a second time); past those, the
+    // arriving packet came late and is played, and the frames concealed ahead of it are the delay it added
+    std::atomic<int> _framesConcealedAhead { 0 };
+    // underruns since the last packet arrived; parseData decides whether they grow the buffer
+    std::atomic<int> _starvesAwaitingArrival { 0 };
+    // an outage (10 frames concealed in a row, nothing arriving) began; the next arrival ends it
+    std::atomic<bool> _inOutage { false };
+    // the network thread's own: when the last outage ended (usecs, 0 before the first), for its tail (OUTAGE_TAIL_USECS)
+    quint64 _outageEndedAt { 0 };
+    // frames concealed since the last real frame was written (both threads), for _concealedRuns
+    std::atomic<int> _concealedInARow { 0 };
+
+    // the popping thread's own: samples popped in the current second and the buffer's lowest level after a pop in it
+    // (in samples), for the standing-delay check
+    int _samplesPoppedInSecond { 0 };
+    int _lowestSamplesInSecond { INT_MAX };
+
+    std::atomic<int> _concealedFrames { 0 };
+    std::atomic<int> _latePacketsPlayed { 0 };
+    std::atomic<int> _standingFramesDropped { 0 };
+    std::atomic<int> _floodFramesDropped { 0 };
+    std::atomic<int> _outages { 0 };
+    std::atomic<int> _lostRuns { 0 };
+    std::atomic<int> _concealedRuns { 0 };
+    int _secondsSinceCountsLog { 0 };
+    static const int COUNTS_LOGGED = 7;
+    int _countsAtLastLog[COUNTS_LOGGED] { 0, 0, 0, 0, 0, 0, 0 };
+    bool _countsAnnounced { false };   // the stream's first packet says, once, that the counts are kept
 
     // stats
 

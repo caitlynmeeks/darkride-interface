@@ -43,6 +43,7 @@ int MixedProcessedAudioStream::writeDroppableSilentFrames(int silentFrames) {
 int MixedProcessedAudioStream::lostAudioData(int numPackets) {
     QByteArray decodedBuffer;
     QByteArray outputBuffer;
+    int concealed = 0;
 
     while (numPackets--) {
         MutexTryLocker lock(_decoderMutex);
@@ -51,7 +52,7 @@ int MixedProcessedAudioStream::lostAudioData(int numPackets) {
             // and will likely be on the ring buffer shortly,
             // so don't bother generating more data
             qCInfo(audiostream, "Packet currently being unpacked or lost frame already being generated.  Not generating lost frame.");
-            return 0;
+            return concealed;
         }
         if (_decoder) {
             _decoder->lostFrame(decodedBuffer);
@@ -66,8 +67,9 @@ int MixedProcessedAudioStream::lostAudioData(int numPackets) {
 
         _ringBuffer.writeData(outputBuffer.data(), outputBuffer.size());
         qCDebug(audiostream, "Wrote %d samples to buffer (%d available)", outputBuffer.size() / (int)sizeof(int16_t), getSamplesAvailable());
+        concealed++;
     }
-    return 0;
+    return concealed;
 }
 
 int MixedProcessedAudioStream::parseAudioData(PacketType type, const QByteArray& packetAfterStreamProperties) {

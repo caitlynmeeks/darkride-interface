@@ -208,9 +208,20 @@ void AudioStreamPauseTests::pauseLongerThanTheBufferStillPlays() {
     }
 }
 
+// the pauses a microphone switch held the thread for (#81, Windows, a Bluetooth headset): the first open after a
+// longer mute, and a reopen within a few seconds of the release (R4, 11-15: 56 ms, the headset still in its call
+// mode). The short one is the case the jitter buffer would take as network jitter: under its 200 ms limit, three in
+// the 50 s starve window would grow the target
+void AudioStreamPauseTests::localPauseIsNotJitter_data() {
+    QTest::addColumn<int>("pauseFrames");
+    QTest::newRow("open 1.06 s") << PAUSE_FRAMES;
+    QTest::newRow("reopen 60 ms") << 6;
+}
+
 // a pause the client says it causes (expectLocalPause, before a microphone switch): the target doesn't grow, the
 // gap isn't measured, the backlog that queued up is cut back to the target, and the stream plays at once
 void AudioStreamPauseTests::localPauseIsNotJitter() {
+    QFETCH(int, pauseFrames);
     ClientThread client;
     client.steps(1500);
     // the steady link's gaps are 10 ms and a few microseconds: 1 or 2 frames
@@ -220,7 +231,7 @@ void AudioStreamPauseTests::localPauseIsNotJitter() {
 
     for (int pause = 1; pause <= 3; pause++) {
         client.stream.expectLocalPause();
-        client.holdUp(PAUSE_FRAMES);
+        client.holdUp(pauseFrames);
         client.catchUp();
         QVERIFY(client.stream.getDesiredJitterBufferFrames() <= desiredBefore);
         // the second's packets that queued up are cut back (the voice doesn't run a second behind)

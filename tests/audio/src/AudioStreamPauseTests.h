@@ -16,6 +16,7 @@ class AudioStreamPauseTests : public QObject {
     Q_OBJECT
 private slots:
     void pauseLongerThanTheBufferStillPlays();
+    void localPauseIsNotJitter_data();
     void localPauseIsNotJitter();
     void cleanup();
 };

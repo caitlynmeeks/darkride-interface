@@ -12,6 +12,9 @@
 #include "InboundAudioStream.h"
 #include "TryLocker.h"
 
+#include <algorithm>
+#include <iterator>
+
 #include <glm/glm.hpp>
 
 #include <NLPacket.h>
@@ -40,6 +43,35 @@ static const int UNPLAYED_MS_WINDOW_SECS = 5;
 // Setting this to 0 will try to get the jitter buffer to be exactly _desiredJitterBufferFrames when dropping frames,
 // which could lead to a starve soon after.
 static const int DESIRED_JITTER_BUFFER_FRAMES_PADDING = 1;
+
+// The dynamic jitter buffer's target never grows past 200 ms, nor past what the ring buffer holds: past that a
+// conversation breaks down anyway. A longer wait for a packet is an outage, not jitter: it is concealed (a codec fades
+// it out) and doesn't grow the target or count in the gap windows, so no lasting delay follows it.
+static const int MAX_DESIRED_JITTER_BUFFER_FRAMES = 20;
+
+// An underrun conceals the missing frame and the stream keeps playing (as WebRTC's jitter buffer does). Only this many
+// frames concealed in a row with nothing arriving (100 ms, by when a codec's concealment has faded to near silence) is
+// an outage, which stops to refill the buffer to its target, as every underrun used to.
+static const int OUTAGE_FRAMES = 10;
+
+// A late packet is played, never discarded: the 10 ms concealed ahead of it becomes 10 ms of delay (the margin a pause
+// to refill used to give). Delay the stream turns out not to need is dropped once a second: the frames that stayed
+// above the target through a whole second of pops (the buffer's lowest level after a pop, measured in samples, dropped
+// in whole frames). The target is sized for the level just after an arrival (a gap of G ms needs G / 10 frames then),
+// and the lowest level after a pop sits about a frame under that, so the target itself is kept, not the target + 1
+// (which held about two frames more than the target asks: LOSS-PLAN 1d, 11-16). Never under this many frames: at a
+// target of 0 the check would empty the buffer at the worst moment of each second, and the next packet a hair late
+// would be concealed and added back, a cut and a concealment a second for nothing (performance's read of 1c, 11-14).
+static const int STANDING_DELAY_MIN_FRAMES = 1;
+
+// The second after an outage ends belongs to the outage: after a stall the held packets come paced and then in a burst
+// that no buffer size predicts, so the underruns then don't grow the target (an outage itself doesn't: see
+// MAX_DESIRED_JITTER_BUFFER_FRAMES). Before this, one such underrun with two others in 50 s raised the target from 0 to
+// 2 for good after a 2 s stall, and with it the delay kept (LOSS-PLAN 1d, 11-16).
+static const quint64 OUTAGE_TAIL_USECS = USECS_PER_SECOND;
+
+// the network sends 100 frames a second: a second of pops, counted in the stream's own frames
+static const int FRAMES_PER_SECOND = 100;
 
 // this controls the length of the window for stats used in the stats packet (not the stats used in
 // _desiredJitterBufferFrames calculation)
@@ -74,6 +106,13 @@ void InboundAudioStream::reset() {
     _lastPopOutput = AudioRingBuffer::ConstIterator();
     _isStarved = true;
     _hasStarted = false;
+    _framesConcealedAhead = 0;
+    _starvesAwaitingArrival = 0;
+    _inOutage = false;
+    _outageEndedAt = 0;
+    _concealedInARow = 0;
+    _samplesPoppedInSecond = 0;
+    _lowestSamplesInSecond = INT_MAX;
     resetStats();
     // FIXME: calling cleanupCodec() seems to be the cause of the buzzsaw -- we get an assert
     // after this is called in AudioClient.  Ponder and fix...
@@ -97,6 +136,15 @@ void InboundAudioStream::resetStats() {
     _currentJitterBufferFrames = 0;
     _timeGapStatsForStatsPacket.reset();
     _unplayedMs.reset();
+    _concealedFrames = 0;
+    _latePacketsPlayed = 0;
+    _standingFramesDropped = 0;
+    _floodFramesDropped = 0;
+    _outages = 0;
+    _lostRuns = 0;
+    _concealedRuns = 0;
+    _secondsSinceCountsLog = 0;
+    std::fill(std::begin(_countsAtLastLog), std::end(_countsAtLastLog), 0);
 }
 
 void InboundAudioStream::clearBuffer() {
@@ -117,6 +165,27 @@ void InboundAudioStream::perSecondCallbackForUpdatingStats() {
     _timeGapStatsForDesiredReduction.currentIntervalComplete();
     _timeGapStatsForStatsPacket.currentIntervalComplete();
     _unplayedMs.currentIntervalComplete();
+    logCountsEveryTenSeconds();
+}
+
+void InboundAudioStream::logCountsEveryTenSeconds() {
+    const int SECONDS_PER_LOG = 10;
+    if (++_secondsSinceCountsLog < SECONDS_PER_LOG) {
+        return;
+    }
+    _secondsSinceCountsLog = 0;
+    const int counts[COUNTS_LOGGED] = { _concealedFrames, _latePacketsPlayed, _standingFramesDropped,
+                                        _floodFramesDropped, _outages, _lostRuns, _concealedRuns };
+    if (std::equal(std::begin(counts), std::end(counts), std::begin(_countsAtLastLog))) {
+        return;   // quiet while nothing happens (the audio mixer has a stream for every speaker)
+    }
+    // in its own category, off unless switched on (AudioLogging.h): the measuring kit reads this line
+    qCDebug(audiojitter, "Jitter buffer, last 10 s: concealed %d frames, played %d late packets, dropped %d standing "
+            "frames, cut %d flood frames, %d outages; target %d frames, %d buffered; runs of 2+: %d lost, %d concealed",
+            counts[0] - _countsAtLastLog[0], counts[1] - _countsAtLastLog[1], counts[2] - _countsAtLastLog[2],
+            counts[3] - _countsAtLastLog[3], counts[4] - _countsAtLastLog[4], _desiredJitterBufferFrames,
+            _ringBuffer.framesAvailable(), counts[5] - _countsAtLastLog[5], counts[6] - _countsAtLastLog[6]);
+    std::copy(std::begin(counts), std::end(counts), std::begin(_countsAtLastLog));
 }
 
 int InboundAudioStream::parseData(ReceivedMessage& message) {
@@ -127,7 +196,56 @@ int InboundAudioStream::parseData(ReceivedMessage& message) {
         _incomingSequenceNumberStats.sequenceNumberReceived(sequence, message.getSourceID());
     QString codecInPacket = message.readString();
 
-    packetReceivedUpdateTimingStats();
+    if (!_countsAnnounced) {
+        // once a stream, so a clean run's missing 10 s lines read as nothing concealed, not as nothing logged
+        _countsAnnounced = true;
+        qCDebug(audiojitter, "Jitter buffer counts on: a line every 10 s when concealment, late packets, drops or "
+                "outages change");
+    }
+
+    const bool inOrder = arrivalInfo._status == SequenceNumberStats::OnTime
+        || arrivalInfo._status == SequenceNumberStats::Early;
+    int packetsLostBefore = arrivalInfo._status == SequenceNumberStats::Early ? arrivalInfo._seqDiffFromExpected : 0;
+    const quint64 previousArrival = _lastPacketReceivedTime;
+    const quint64 now = usecTimestampNow();
+
+    // the underruns while this packet was awaited (they start over with every arrival), and the frames concealed ahead
+    // of the packets. The underruns grow the buffer only if this packet was late: when every frame concealed turns out
+    // to be for a lost packet, a longer buffer would not have brought it, and the loss is concealed either way (2% loss
+    // used to grow it for good).
+    const int starves = _starvesAwaitingArrival.exchange(0);
+    // An arrival ends an outage, and the second after it is the outage's tail: underruns then don't grow the target
+    // (OUTAGE_TAIL_USECS). The arrival that ends one is not in its tail: its own wait counts as 1c counted it (one under
+    // 200 ms is jitter a bigger buffer bridges; three 150 ms hiccups in 50 s still grow the target)
+    const bool outageEnds = _inOutage.exchange(false);
+    const bool inOutageTail = !outageEnds && _outageEndedAt != 0 && now - _outageEndedAt < OUTAGE_TAIL_USECS;
+    if (outageEnds) {
+        _outageEndedAt = now;
+    }
+    if (packetsLostBefore >= 2) {
+        _lostRuns++;   // the loss pattern's runs, beside the runs concealed in what plays (_concealedRuns)
+    }
+    const int concealedAhead = inOrder ? _framesConcealedAhead.load() : 0;
+    bool starvesExplainedByLoss = packetsLostBefore > 0 && concealedAhead <= packetsLostBefore;
+    if (starves > 0 && !starvesExplainedByLoss && previousArrival != 0 && !inOutageTail) {
+        quint64 waited = now - previousArrival;
+        quint64 lostUsecs = (quint64)packetsLostBefore * AudioConstants::NETWORK_FRAME_USECS;
+        starvedUntilArrival(waited > lostUsecs ? waited - lostUsecs : 0);
+    }
+
+    // Lost packets the underruns already concealed (and played) are not concealed again: each second frame was 10 ms
+    // of delay that stayed. Past them, a frame still concealed ahead was this packet's own 10 ms: it came late. It is
+    // played all the same (as WebRTC's jitter buffer does), and the frames concealed ahead of it become the delay it
+    // added; delay that turns out not to be needed goes at the once-a-second level check (dropStandingDelay).
+    const int lostConcealedAlready = std::min(packetsLostBefore, concealedAhead);
+    if (inOrder) {
+        _framesConcealedAhead -= concealedAhead;
+        if (concealedAhead > lostConcealedAlready) {
+            _latePacketsPlayed++;
+        }
+    }
+
+    packetReceivedUpdateTimingStats(packetsLostBefore);
 
     int networkFrames;
 
@@ -137,21 +255,21 @@ int InboundAudioStream::parseData(ReceivedMessage& message) {
 
     message.seek(prePropertyPosition + propertyBytes);
 
-    // handle this packet based on its arrival status.
+    // handle this packet based on its arrival status
     switch (arrivalInfo._status) {
         case SequenceNumberStats::Unreasonable: {
-            lostAudioData(1);
+            countConcealedInARow(lostAudioData(1));
             break;
         }
         case SequenceNumberStats::Early: {
             // Packet is early. Treat the packets as if all the packets between the last
-            // OnTime packet and this packet were lost. If we're using a codec this will 
+            // OnTime packet and this packet were lost. If we're using a codec this will
             // also result in allowing the codec to interpolate lost data. Then
             // fall through to the "on time" logic to actually handle this packet
-            // (no more than the buffer keeps: frames past that would be dropped below, after decoding each one)
-            int packetsDropped = std::min(arrivalInfo._seqDiffFromExpected,
+            // (no more than the buffer keeps: frames past that would be dropped below, after decoding each one).
+            int packetsDropped = std::min(packetsLostBefore - lostConcealedAlready,
                                           _desiredJitterBufferFrames + MAX_FRAMES_OVER_DESIRED);
-            lostAudioData(packetsDropped);
+            countConcealedInARow(lostAudioData(packetsDropped));
 
             // fall through to OnTime case
         }
@@ -163,6 +281,7 @@ int InboundAudioStream::parseData(ReceivedMessage& message) {
                 // If we recieved a SilentAudioFrame from our sender, we might want to drop
                 // some of the samples in order to catch up to our desired jitter buffer size.
                 writeDroppableSilentFrames(networkFrames);
+                _concealedInARow = 0;
 
             } else {
                 // note: PCM and no codec are identical
@@ -172,6 +291,7 @@ int InboundAudioStream::parseData(ReceivedMessage& message) {
                     auto afterProperties = message.readWithoutCopy(message.getBytesLeftToRead());
                     parseAudioData(message.getType(), afterProperties);
                     _mismatchedAudioCodecCount = 0;
+                    _concealedInARow = 0;
 
                 } else {
                     _mismatchedAudioCodecCount++;
@@ -180,11 +300,12 @@ int InboundAudioStream::parseData(ReceivedMessage& message) {
                         // If there are PCM packets in-flight after the codec is changed, use them.
                         auto afterProperties = message.readWithoutCopy(message.getBytesLeftToRead());
                         _ringBuffer.writeData(afterProperties.data(), afterProperties.size());
+                        _concealedInARow = 0;
                     } else {
                         // Since the data in the stream is using a codec that we aren't prepared for,
                         // we need to let the codec know that we don't have data for it, this will
                         // allow the codec to interpolate missing data and produce a fade to silence.
-                        lostAudioData(1);
+                        countConcealedInARow(lostAudioData(1));
                     }
 
                     if (_mismatchedAudioCodecCount > MAX_MISMATCHED_AUDIO_CODEC_COUNT) {
@@ -214,8 +335,9 @@ int InboundAudioStream::parseData(ReceivedMessage& message) {
     if (_isStarved && framesAvailable >= _desiredJitterBufferFrames) {
         _isStarved = false;
     }
-    // if the ringbuffer exceeds the desired size by more than the threshold specified,
-    // drop the oldest frames so the ringbuffer is down to the desired size.
+    // if the ringbuffer exceeds the desired size by more than the threshold specified, drop the oldest frames so the
+    // ringbuffer is down to the desired size (a backlog arriving at once after a stall: what stays under the threshold
+    // goes at the next once-a-second level check, dropStandingDelay)
     if (framesAvailable > _desiredJitterBufferFrames + MAX_FRAMES_OVER_DESIRED) {
         int framesToDrop = framesAvailable - (_desiredJitterBufferFrames + DESIRED_JITTER_BUFFER_FRAMES_PADDING);
         _ringBuffer.shiftReadPosition(framesToDrop * _ringBuffer.getNumFrameSamples());
@@ -224,9 +346,7 @@ int InboundAudioStream::parseData(ReceivedMessage& message) {
         _currentJitterBufferFrames = 0;
 
         _oldFramesDropped += framesToDrop;
-
-        qCInfo(audiostream, "Dropped %d frames", framesToDrop);
-        qCInfo(audiostream, "Reset current jitter frames");
+        _floodFramesDropped += framesToDrop;   // a backlog trips this at nearly every arrival: counted, in the 10 s line
     }
 
     framesAvailableChanged();
@@ -266,11 +386,14 @@ bool InboundAudioStream::changeFrameSize(int numFrameSamples) {
     _ringBuffer.resizeForFrameSize(numFrameSamples);
     _lastPopOutput = AudioRingBuffer::ConstIterator();
     _lastPopSucceeded = false;
+    _samplesPoppedInSecond = 0;   // the level check's second starts over in the new frame size
+    _lowestSamplesInSecond = INT_MAX;
     return true;
 }
 
 int InboundAudioStream::lostAudioData(int numPackets) {
     QByteArray decodedBuffer;
+    int concealed = 0;
 
     while (numPackets--) {
         MutexTryLocker lock(_decoderMutex);
@@ -279,7 +402,7 @@ int InboundAudioStream::lostAudioData(int numPackets) {
             // and will likely be on the ring buffer shortly,
             // so don't bother generating more data
             qCInfo(audiostream, "Packet currently being unpacked or lost frame already being generated.  Not generating lost frame.");
-            return 0;
+            return concealed;
         }
         if (_decoder) {
             _decoder->lostFrame(decodedBuffer);
@@ -288,8 +411,9 @@ int InboundAudioStream::lostAudioData(int numPackets) {
             memset(decodedBuffer.data(), 0, decodedBuffer.size());
         }
         _ringBuffer.writeData(decodedBuffer.data(), decodedBuffer.size());
+        concealed++;
     }
-    return 0;
+    return concealed;
 }
 
 int InboundAudioStream::parseAudioData(PacketType type, const QByteArray& packetAfterStreamProperties) {
@@ -371,7 +495,7 @@ int InboundAudioStream::popSamples(int maxSamples, bool allOrNothing) {
     int samplesPopped = 0;
     int samplesAvailable = _ringBuffer.samplesAvailable();
     if (_isStarved) {
-        // we're still refilling; don't pop
+        // we're still refilling (at the start, or after an outage); don't pop
         _consecutiveNotMixedCount++;
         _lastPopSucceeded = false;
     } else {
@@ -385,19 +509,37 @@ int InboundAudioStream::popSamples(int maxSamples, bool allOrNothing) {
             popSamplesNoCheck(samplesAvailable);
             samplesPopped = samplesAvailable;
         } else {
-            // we can't pop any samples, set this stream to starved for jitter 
-            // buffer calculations.
-            setToStarved();
-            _consecutiveNotMixedCount++;
-
-            // use PLC to generate extrapolated audio data, to reduce clicking
+            // we can't pop any samples: an underrun
+            int framesNeeded = 1;
             if (allOrNothing) {
                 int samplesNeeded = maxSamples - samplesAvailable;
-                int packetsNeeded = (samplesNeeded + _ringBuffer.getNumFrameSamples() - 1) / _ringBuffer.getNumFrameSamples();
-                lostAudioData(packetsNeeded);
-            } else {
-                lostAudioData(1);
+                framesNeeded = (samplesNeeded + _ringBuffer.getNumFrameSamples() - 1) / _ringBuffer.getNumFrameSamples();
             }
+            if (_framesConcealedAhead.load() + framesNeeded > OUTAGE_FRAMES) {
+                // an outage: nothing has come through 100 ms of concealment, which has faded to near silence by now.
+                // Stop and refill to the target (with a target of 0 there is nothing to wait for: each pop finds
+                // nothing). Counted once; the count of pops not mixed runs on, so the audio mixer's repeat of the last
+                // frame fades out.
+                if (!_inOutage.exchange(true)) {
+                    countUnderrun();
+                    _outages++;
+                }
+                _isStarved = (_ringBuffer.framesAvailable() < _desiredJitterBufferFrames);
+                _consecutiveNotMixedCount++;
+                _lastPopSucceeded = false;
+                return 0;
+            }
+            countUnderrun();
+            _consecutiveNotMixedCount++;
+
+            // use PLC to generate extrapolated audio data, to reduce clicking, and keep playing: the stream no longer
+            // stops to refill at every underrun, which turned each loss the buffer couldn't cover into a pause
+            int concealed = lostAudioData(framesNeeded);
+            // played in place of packets not here yet: arrivals pay them off (a packet they show lost isn't concealed
+            // again; a packet whose own 10 ms they played came late)
+            _framesConcealedAhead += concealed;
+            _concealedFrames += concealed;
+            countConcealedInARow(concealed);
             samplesAvailable = _ringBuffer.samplesAvailable();
 
             if (samplesAvailable > 0) {
@@ -412,6 +554,9 @@ int InboundAudioStream::popSamples(int maxSamples, bool allOrNothing) {
                 _lastPopSucceeded = false;
             }
         }
+    }
+    if (samplesPopped > 0) {
+        dropStandingDelay(samplesPopped);
     }
     return samplesPopped;
 }
@@ -434,6 +579,30 @@ void InboundAudioStream::popSamplesNoCheck(int samples) {
     _lastPopSucceeded = true;
 }
 
+void InboundAudioStream::dropStandingDelay(int samplesPopped) {
+    // the second is counted in samples popped, on this (the popping) thread: no clock read in the sound card's callback,
+    // and the read position is this thread's to move
+    const int frameSamples = _ringBuffer.getNumFrameSamples();
+    _lowestSamplesInSecond = std::min(_lowestSamplesInSecond, _ringBuffer.samplesAvailable());
+    _samplesPoppedInSecond += samplesPopped;
+    if (_samplesPoppedInSecond < FRAMES_PER_SECOND * frameSamples) {
+        return;
+    }
+    const int lowestFrames = _lowestSamplesInSecond / frameSamples;
+    _samplesPoppedInSecond = 0;
+    _lowestSamplesInSecond = INT_MAX;
+
+    // frames that stayed buffered over the target through every pop of the last second were never needed: oldest first,
+    // so what plays next is 10 ms a frame sooner (no copy and no decode: the read position moves)
+    const int framesToKeep = std::max(_desiredJitterBufferFrames, STANDING_DELAY_MIN_FRAMES);
+    const int framesToDrop = std::min(lowestFrames, _ringBuffer.framesAvailable()) - framesToKeep;
+    if (framesToDrop > 0) {
+        _ringBuffer.shiftReadPosition(framesToDrop * frameSamples);
+        _standingFramesDropped += framesToDrop;
+        framesAvailableChanged();
+    }
+}
+
 void InboundAudioStream::framesAvailableChanged() {
     _framesAvailableStat.updateWithSample(_ringBuffer.framesAvailable());
 
@@ -445,20 +614,59 @@ void InboundAudioStream::framesAvailableChanged() {
     }
 }
 
-void InboundAudioStream::setToStarved() {
+void InboundAudioStream::countConcealedInARow(int concealed) {
+    // a run of 2 or more frames concealed with no real frame between, counted once as it reaches 2. Concealment is
+    // written on two threads (an underrun on the popping one, a loss at the next arrival on the network one), so near a
+    // run's edge the count can be a frame off from the order they play in: a measure for the kit, not for decisions
+    if (concealed <= 0) {
+        return;
+    }
+    const int before = _concealedInARow.fetch_add(concealed);
+    if (before < 2 && before + concealed >= 2) {
+        _concealedRuns++;
+    }
+}
+
+void InboundAudioStream::countUnderrun() {
     _consecutiveNotMixedCount = 0;
     _starveCount++;
+    // whether this starve grows the buffer is decided when the next packet arrives (starvedUntilArrival, from
+    // parseData): a starve over a packet that turns out lost is concealed either way, and no wait would have brought it
+    _starvesAwaitingArrival++;
+}
+
+void InboundAudioStream::setToStarved() {
+    countUnderrun();
     // if we have more than the desired frames when setToStarved() is called, then we'll immediately
     // be considered refilled. in that case, there's no need to set _isStarved to true.
     _isStarved = (_ringBuffer.framesAvailable() < _desiredJitterBufferFrames);
+}
 
-    // a starve while this computer itself held up the packets (expectLocalPause) says nothing about the network: it is
-    // counted, but stays out of the history and doesn't grow the target
+int InboundAudioStream::maxDesiredJitterBufferFrames() const {
+    // 200 ms, and never past what the buffer can fill up to less MAX_FRAMES_OVER_DESIRED, so a stream at this target
+    // can always fill up to it and leave its starve, and the drop of old frames (over the target by more than that)
+    // still happens in a full buffer (#81: a 1 s gap once set 106 frames on a 100-frame buffer: ~10 s of silence)
+    return std::max(1, std::min(MAX_DESIRED_JITTER_BUFFER_FRAMES,
+                                _ringBuffer.getFrameCapacity() - MAX_FRAMES_OVER_DESIRED - 1));
+}
+
+void InboundAudioStream::starvedUntilArrival(quint64 waitedUsecs) {
+    // a wait this computer caused itself (expectLocalPause, a microphone switch) says nothing about the network: the
+    // underruns were counted, but it stays out of the history and doesn't grow the target. Only read here: the flag is
+    // cleared by packetReceivedUpdateTimingStats, which parseData calls after this
     if (_localPauseExpected.load(std::memory_order_acquire)) {
         return;
     }
 
-    // record the time of this starve in the starve history
+    // a wait longer than the buffer may grow to is an outage, not jitter: it was concealed, no buffer would have
+    // bridged it, and growing for it would only add delay afterwards
+    const quint64 maxDesiredUsecs = (quint64)maxDesiredJitterBufferFrames() * AudioConstants::NETWORK_FRAME_USECS;
+    if (waitedUsecs > maxDesiredUsecs) {
+        return;
+    }
+
+    // record the time of this wait in the starve history, once however many underruns it held: three waits in the
+    // window grow the target, not one stall that ran dry for three ticks (a one-off hiccup adds no lasting delay)
     quint64 now = usecTimestampNow();
     _starveHistory.insert(now);
 
@@ -480,21 +688,19 @@ void InboundAudioStream::setToStarved() {
         // this starve put us over the starve threshold. update _desiredJitterBufferFrames to
         // value determined by window A.
         if (starvesInWindow >= WINDOW_STARVE_THRESHOLD) {
-            int calculatedJitterBufferFrames;
-            // we don't know when the next packet will arrive, so it's possible the gap between the last packet and the
-            // next packet will exceed the max time gap in the window.  If the time since the last packet has already exceeded
-            // the window max gap, then we should use that value to calculate desired frames.
-            int framesSinceLastPacket = ceilf((float)(now - _lastPacketReceivedTime)
-                                              / (float)AudioConstants::NETWORK_FRAME_USECS);
-            // never past what the buffer can fill up to: a target over that is never reached, and the stream stayed
-            // starved and silent until the 10 s reduction window let go of the gap (a 1 s gap set 106 frames on a
-            // 100-frame buffer: #81's ~10 s of silence, #75's 20 s after two stalls)
-            calculatedJitterBufferFrames = std::min(std::max(_calculatedJitterBufferFrames, framesSinceLastPacket),
-                                                    maxDesiredJitterBufferFrames());
+            // the wait for this packet may have exceeded the max time gap in the window (it is not in the window yet):
+            // if it did, use it to calculate desired frames
+            const quint64 frameUsecs = AudioConstants::NETWORK_FRAME_USECS;
+            const int framesWaited = (int)((waitedUsecs + frameUsecs - 1) / frameUsecs);
+            int calculatedJitterBufferFrames = std::min(std::max(_calculatedJitterBufferFrames, framesWaited),
+                                                        maxDesiredJitterBufferFrames());
             // make sure _desiredJitterBufferFrames does not become lower here
             if (calculatedJitterBufferFrames >= _desiredJitterBufferFrames) {
                 _desiredJitterBufferFrames = calculatedJitterBufferFrames;
                 qCInfo(audiostream, "Set desired jitter frames to %d (starved)", _desiredJitterBufferFrames);
+                // the next reduction waits for a window that holds this wait (it joins the window when this second is
+                // over): the first packet after a stall used to grow the target and shrink it back at once
+                _timeGapStatsForDesiredReduction.clearNewStatsAvailableFlag();
             }
         }
     }
@@ -512,12 +718,6 @@ void InboundAudioStream::setDynamicJitterBufferEnabled(bool enable) {
     _dynamicJitterBufferEnabled = enable;
 }
 
-int InboundAudioStream::maxDesiredJitterBufferFrames() const {
-    // one under the capacity less MAX_FRAMES_OVER_DESIRED, so the drop of old frames (over the target by more than
-    // that) can still happen in a full buffer: a 100-frame buffer's target stops at 89
-    return std::max(1, _ringBuffer.getFrameCapacity() - MAX_FRAMES_OVER_DESIRED - 1);
-}
-
 void InboundAudioStream::setStaticJitterBufferFrames(int staticJitterBufferFrames) {
     _staticJitterBufferFrames = staticJitterBufferFrames;
     if (!_dynamicJitterBufferEnabled) {
@@ -525,8 +725,8 @@ void InboundAudioStream::setStaticJitterBufferFrames(int staticJitterBufferFrame
     }
 }
 
-void InboundAudioStream::packetReceivedUpdateTimingStats() {
-    
+void InboundAudioStream::packetReceivedUpdateTimingStats(int packetsLostBefore) {
+
     // update our timegap stats and desired jitter buffer frames if necessary
     // discard the first few packets we receive since they usually have gaps that aren't represensative of normal jitter
     const quint32 NUM_INITIAL_PACKETS_DISCARD = 1000; // 10s
@@ -545,9 +745,17 @@ void InboundAudioStream::packetReceivedUpdateTimingStats() {
         quint64 gap = now - _lastPacketReceivedTime;
         _timeGapStatsForStatsPacket.update(gap);
 
-        // update all stats used for desired frames calculations under dynamic jitter buffer mode
-        _timeGapStatsForDesiredCalcOnTooManyStarves.update(gap);
-        _timeGapStatsForDesiredReduction.update(gap);
+        // the jitter buffer sizes itself from the gaps, less the time of packets lost in between: those are concealed
+        // when this one arrives, and waiting longer would never bring them (2% loss used to hold it 3 frames up)
+        const quint64 lostUsecs = (quint64)std::max(0, packetsLostBefore) * AudioConstants::NETWORK_FRAME_USECS;
+        const quint64 jitterGap = gap > lostUsecs ? gap - lostUsecs : 0;
+
+        // update all stats used for desired frames calculations under dynamic jitter buffer mode (not with an outage:
+        // a gap longer than the buffer may grow to, see starvedUntilArrival)
+        if (jitterGap <= (quint64)maxDesiredJitterBufferFrames() * AudioConstants::NETWORK_FRAME_USECS) {
+            _timeGapStatsForDesiredCalcOnTooManyStarves.update(jitterGap);
+            _timeGapStatsForDesiredReduction.update(jitterGap);
+        }
 
         if (_timeGapStatsForDesiredCalcOnTooManyStarves.getNewStatsAvailableFlag()) {
             _calculatedJitterBufferFrames = ceilf((float)_timeGapStatsForDesiredCalcOnTooManyStarves.getWindowMax()
