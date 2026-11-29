@@ -32,6 +32,7 @@
 #include <PathUtils.h>
 #include <ResourceManager.h>
 #include <ResourceRequest.h>
+#include <SharedUtil.h>
 #include <SimulationFlags.h>
 #include <StencilMaskPass.h>
 #include <ViewFrustum.h>
@@ -1058,6 +1059,7 @@ void TerrainLayerSet::drawMapsDue(RenderArgs* args) {
     };
     std::vector<Due> due;
     std::vector<gpu::TexturePointer> toMake;   // sources the backend has yet to make, bound so that it does
+    int stampRedraws = 0;                      // TIVOLI_TERRAIN_DEBUG's count: slices drawn again for more of a source
     {
         std::lock_guard<std::mutex> lock(_mapsMutex);
         // the colour array grows to the largest colour texture, within its bounds; its slices are then drawn again
@@ -1120,6 +1122,9 @@ void TerrainLayerSet::drawMapsDue(RenderArgs* args) {
                         }
                     }
                     return;
+                }
+                if (terrainDebug && slice.drawn && slice.sources == sources) {
+                    ++stampRedraws;
                 }
                 slice.drawn = true;
                 slice.sources = sources;
@@ -1190,6 +1195,21 @@ void TerrainLayerSet::drawMapsDue(RenderArgs* args) {
             batch.generateTextureMips(_masks);
         }
     });
+    // TIVOLI_TERRAIN_DEBUG (read once, above): ONE line a frame that drew a slice or bound a source to be made, said
+    // after the batch is appended, so a timed frame carries one log write (performance's rows for #376, 11-29).
+    // Numbers only: no texture's name or address.
+    if (terrainDebug) {
+        int counts[3] = { 0, 0, 0 };
+        for (const Due& d : due) {
+            ++counts[(int)d.map];
+        }
+        qCDebug(entitiesrenderer) << "Terrain layer maps:" << (int)due.size() << "slices drawn (colour" << counts[(int)Map::Albedo]
+                                  << "normal" << counts[(int)Map::Normal] << "mask" << counts[(int)Map::Mask] << "), of them"
+                                  << stampRedraws << "for more of a source on the GPU; arrays given mips: colour"
+                                  << (counts[(int)Map::Albedo] > 0) << "normal" << (counts[(int)Map::Normal] > 0) << "mask"
+                                  << (counts[(int)Map::Mask] > 0) << "; colour slices" << _albedoSize << "; sources bound to be made"
+                                  << (int)toMake.size() << "; at" << (qint64)(usecTimestampNow() / 1000) << "ms";
+    }
 }
 
 void TerrainLayerSet::setWorldToTerrain(const glm::mat4& worldToTerrain) {
