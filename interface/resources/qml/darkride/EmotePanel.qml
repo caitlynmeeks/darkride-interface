@@ -116,7 +116,9 @@ Page {
             model: emote.styles
             current: emote.gazeStyle
             // picking a style by hand turns Follow my mood off (emote.js), and the switch shows it when it's told
-            onChosen: emote.send({ type: "gaze", data: value })
+            onChosen: function (value) {
+                emote.send({ type: "gaze", data: value });
+            }
         }
         ListRow {
             label: "Follow my mood"
