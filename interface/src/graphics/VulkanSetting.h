@@ -27,6 +27,8 @@
 #error "DARKRIDE_VULKAN_SETTING is defined as 0 or 1 by interface/CMakeLists.txt"
 #endif
 
+#include <functional>
+
 #include <QtCore/QObject>
 #include <QtCore/QStringList>
 
@@ -102,6 +104,16 @@ struct BackendStartNotice {
 
 // What this start has to say: None until the start's decision sets something else.
 BackendStartNotice backendStartNotice();
+
+// THE CRASH-SAFE START'S WORDS IN THIS START'S DIALOG (ui/CrashStart.cpp, its only caller): one dialog says both.
+// Main thread, before vulkanmenu::install() (the dialog is made when its timer fires and reads what was joined then).
+// True when this start has a notice that makes a start dialog (vulkannotice::startDialogFor) and nothing has been
+// joined yet: the paragraph goes under the notice's own words and the second button beside Continue, which stays
+// the default. False otherwise (no such notice, a second call, or the dialog already made): the caller shows its own.
+// onSecondButton runs only for that button (not Continue, Return, Escape or the close box), on the main thread from
+// the event loop after the dialog has closed, never inside the closing, and not at all once the app's shutdown has
+// begun. Defined in ui/VulkanMenuItem.cpp (DARKRIDE_VULKAN_SETTING builds only).
+bool joinStartNotice(const QString& paragraph, const QString& secondButtonText, std::function<void()> onSecondButton);
 
 // The start's decision sets it (graphics/GraphicsBackendChoice.cpp, its only caller): main thread, before the menu
 // asks. The details are plain lines the caller has made from checked fields, a few at most.

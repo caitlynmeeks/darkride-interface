@@ -12,6 +12,9 @@
 
 #if DARKRIDE_VULKAN_SETTING
 
+#include <functional>
+#include <vector>
+
 #include <QtCore/QList>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
@@ -34,6 +37,38 @@
 #include "ui/QuitCheck.h"
 #include "ui/VulkanQuitEventMac.h"
 #include "ui/VulkanNoticeText.h"
+
+// What the crash-safe start joined to this start's dialog (graphics::joinStartNotice): main thread only.
+namespace {
+struct JoinedStart {
+    bool joined { false };
+    bool dialogMade { false };   // the start's timer has fired: a join after it would never be shown
+    QString paragraph;
+    QString secondButton;
+    std::function<void()> onSecondButton;
+};
+JoinedStart& joinedStart() {
+    static JoinedStart joined;
+    return joined;
+}
+}   // namespace
+
+bool graphics::joinStartNotice(const QString& paragraph, const QString& secondButtonText,
+                               std::function<void()> onSecondButton) {
+    JoinedStart& joined = joinedStart();
+    vulkannotice::Dialog dialog;
+    if (joined.joined || joined.dialogMade || paragraph.isEmpty() || secondButtonText.isEmpty()
+        || !vulkannotice::startDialogFor(graphics::backendStartNotice().kind, dialog)) {
+        return false;
+    }
+    joined.joined = true;
+    joined.paragraph = paragraph;
+    joined.secondButton = secondButtonText;
+    joined.onSecondButton = std::move(onSecondButton);
+    // the fact only: the words are the caller's and fixed, and no place or link is in them
+    qCDebug(interfaceapp) << "Vulkan notice: the crash-safe start's sentence and way back join the start dialog";
+    return true;
+}
 
 namespace vulkanmenu {
 
@@ -68,10 +103,31 @@ static QDialog* newestClosingDialog() {
 // A failure's dialog over the main window: it doesn't stop the app's loop (the view keeps drawing behind it).
 // Shown with show(), modal as the alert makes itself: QDialog::open() would make it a sheet on macOS, with the
 // system's frame in place of the popup's own.
-static void showDialog(const vulkannotice::Dialog& dialog, const QString& details, std::function<void()> then = {}) {
-    auto alert = new popup::Alert(popup::appIcon(), dialog.title, dialog.body, details,
-                                  { { dialog.button, popup::Role::Default } }, qApp->getWindow());
+// A second button (secondButton, onSecondButton) is the crash-safe start's way back on a start's notice
+// (graphics::joinStartNotice); a closing dialog never has one.
+static void showDialog(const vulkannotice::Dialog& dialog, const QString& details, std::function<void()> then = {},
+                       const QString& secondButton = QString(), std::function<void()> onSecondButton = {}) {
+    std::vector<popup::Button> buttons { { dialog.button, popup::Role::Default } };
+    if (!secondButton.isEmpty()) {
+        buttons.push_back({ secondButton, popup::Role::Plain });   // index 1; two buttons: it sits left of the default
+    }
+    auto alert = new popup::Alert(popup::appIcon(), dialog.title, dialog.body, details, buttons, qApp->getWindow());
     alert->setAttribute(Qt::WA_DeleteOnClose);
+    if (onSecondButton && !secondButton.isEmpty()) {
+        // only its own button runs it (Continue, Return, Escape and the close box leave answer() at 0 or -1); from the
+        // event loop after the closing, and not once the app's shutdown has begun, for the reasons given for `then`
+        QObject::connect(alert, &QDialog::finished, qApp, [alert, onSecondButton](int) {
+            if (alert->answer() != 1) {
+                return;
+            }
+            qCDebug(interfaceapp) << "Vulkan notice: the start dialog's second button";
+            QMetaObject::invokeMethod(qApp, [onSecondButton]() {
+                if (!qApp->isShutdownBegun()) {
+                    onSecondButton();
+                }
+            }, Qt::QueuedConnection);
+        });
+    }
     if (then) {
         // WHAT FOLLOWS ITS CLOSING RUNS FROM THE EVENT LOOP, never inside the closing itself. A quit asked while
         // the dialog is up (the app's own, a script's, the Dock's) reaches Qt's "close every window before
@@ -220,9 +276,18 @@ void install() {
         return;
     }
     QTimer::singleShot(START_NOTICE_DELAY_MS, qApp, [notice]() {
+        JoinedStart& joined = joinedStart();
+        joined.dialogMade = true;
         vulkannotice::Dialog dialog;
         if (vulkannotice::startDialogFor(notice.kind, dialog)) {
-            showDialog(dialog, vulkannotice::detailsText(notice.details));
+            if (joined.joined) {
+                // the crash-safe start's sentence as a paragraph of its own under the notice's, its way back beside
+                // Continue (graphics::joinStartNotice)
+                dialog = vulkannotice::withJoinedParagraph(dialog, joined.paragraph);
+                showDialog(dialog, vulkannotice::detailsText(notice.details), {}, joined.secondButton, joined.onSecondButton);
+            } else {
+                showDialog(dialog, vulkannotice::detailsText(notice.details));
+            }
         }
     });
 }

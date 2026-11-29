@@ -147,6 +147,10 @@ Dialog withMicrophone(const Dialog& dialog, bool muted) {
     return { dialog.title, dialog.body + paragraphBreak() + microphoneLine(muted), dialog.button };
 }
 
+Dialog withJoinedParagraph(const Dialog& dialog, const QString& paragraph) {
+    return { dialog.title, paragraph.isEmpty() ? dialog.body : dialog.body + paragraphBreak() + paragraph, dialog.button };
+}
+
 QString unsavedScriptsLine(const QStringList& names) {
     if (names.isEmpty()) {
         return QString();

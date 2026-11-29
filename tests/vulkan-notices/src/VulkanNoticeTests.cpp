@@ -149,6 +149,21 @@ void VulkanNoticeTests::testClosingDialogSaysTheMicrophone() {
                                "can hear you. Unsaved changes to 2 scripts will be lost."));
 }
 
+// the crash-safe start's sentence joins a start's dialog as a paragraph of its own (graphics::joinStartNotice): the
+// notice's words verbatim first, the title and the one button (Continue) unchanged; nothing joined, nothing changes
+void VulkanNoticeTests::testStartDialogTakesTheCrashStartSentence() {
+    using Kind = graphics::BackendStartNotice::Kind;
+    for (Kind kind : { Kind::HungLastTime, Kind::CouldNotStart, Kind::SilentEndLastTime }) {
+        vulkannotice::Dialog start;
+        QVERIFY(vulkannotice::startDialogFor(kind, start));
+        const vulkannotice::Dialog home = vulkannotice::withJoinedParagraph(start, "Darkride is opening Home, to be safe.");
+        QCOMPARE(home.body, start.body + "\n\nDarkride is opening Home, to be safe.");
+        QCOMPARE(home.title, start.title);
+        QCOMPARE(home.button, start.button);
+        QCOMPARE(vulkannotice::withJoinedParagraph(start, QString()).body, start.body);
+    }
+}
+
 void VulkanNoticeTests::testDetailsAreCappedPlainLines() {
     QCOMPARE(vulkannotice::detailsText({}), QString());
     QCOMPARE(vulkannotice::detailsText({ "step: surface", "card: Example GPU" }),

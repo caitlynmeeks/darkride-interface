@@ -33,6 +33,7 @@ private slots:
     void testPanelStoppedOnce();
     void testPanelStoppedWords();
     void testClosingDialogSaysTheMicrophone();
+    void testStartDialogTakesTheCrashStartSentence();
     void testNothingWithoutASignal();
     void testShownName();
     void testUnsavedScriptsLine();
