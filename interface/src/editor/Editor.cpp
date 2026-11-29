@@ -106,6 +106,7 @@
 #include "ui/AssetsPanel.h"
 #include "../ui/RightsLine.h"
 #include "ui/CodeEditor.h"   // interface/src/ui: the Code panel
+#include "ui/KeysOnScreen.h"   // interface/src/ui: View > Show Keys on Screen
 #include <EntityScriptRights.h>
 #include "ui/PanelTheme.h"
 #include "ui/Popup.h"
@@ -933,6 +934,30 @@ namespace {
         auto item = qobject_cast<QQuickItem*>(focus);
         return item && item->inputMethodQuery(Qt::ImEnabled).toBool();
     }
+
+    // View > Show Keys on Screen: a key, click or wheel turn Build mode took never reaches the stream the keys are
+    // shown from (the app stops at Build mode's handler), so each handler gives it on itself as it returns "taken":
+    // `return shown(true);`. Only events Build mode took, only while it's on (each handler's first line); the display
+    // applies its own rules to every one (ui/KeysOnScreen.h)
+    class ShownIfTaken {
+    public:
+        explicit ShownIfTaken(QEvent* event) : _event(event) {}
+        ~ShownIfTaken() {
+            if (_taken) {
+                keysonscreen::editorTook(_event);
+            }
+        }
+        ShownIfTaken(const ShownIfTaken&) = delete;
+        ShownIfTaken& operator=(const ShownIfTaken&) = delete;
+        bool operator()(bool taken) {
+            _taken = taken;
+            return taken;
+        }
+
+    private:
+        QEvent* _event;
+        bool _taken { false };
+    };
 }
 
 void Editor::takeFocusUnlessTyping() {
@@ -4704,6 +4729,7 @@ void Editor::updateWorldControls() {
 // --- input --------------------------------------------------------------------------------------
 
 bool Editor::handleMousePress(QMouseEvent* event) {
+    ShownIfTaken shown(event);   // what Build mode takes is shown on screen too, if that's on (ui/KeysOnScreen.h)
     if (!_active) {
         return false;
     }
@@ -4713,10 +4739,10 @@ bool Editor::handleMousePress(QMouseEvent* event) {
         _rightPressPos = event->pos();   // where the context menu opens, if this is a click
     }
     if (_camera.mousePress(event)) {
-        return true;
+        return shown(true);
     }
     if (event->button() != Qt::LeftButton) {
-        return true;
+        return shown(true);
     }
     PickRay ray = pickRay(event->pos());
     _pressPos = event->pos();
@@ -4725,42 +4751,42 @@ bool Editor::handleMousePress(QMouseEvent* event) {
         GizmoHandle handle = _gizmo.hitTest(ray);
         if (handle != GizmoHandle::None) {
             beginGizmoDrag(handle, ray);
-            return true;
+            return shown(true);
         }
     }
     EditorLightHandle lightHandle = _lightGizmos.handleAt(ray);
     if (!lightHandle.isNone()) {
         beginLightHandleDrag(lightHandle, ray);
-        return true;
+        return shown(true);
     }
     // a Track's control point: a click chooses it (the Move gizmo then stands on it); Shift+click on the curve
     // between the points puts a new one there
     int trackPoint = _trackGizmos.pointAt(ray);
     if (trackPoint >= 0) {
         chooseTrackPoint(trackPoint, false);
-        return true;
+        return shown(true);
     }
     if (event->modifiers().testFlag(Qt::ShiftModifier) && _tool != EditorToolBar::Tool::Terrain) {
         float arcLength;
         glm::vec3 onCurve;
         if (_trackGizmos.curveAt(ray, arcLength, onCurve)) {
             insertTrackPoint(arcLength);
-            return true;
+            return shown(true);
         }
     }
     // the Terrain tool: a press on the ground begins a stroke; elsewhere it is a click like any other
     if (_tool == EditorToolBar::Tool::Terrain && _terrain.pointsAtTerrain(ray)) {
         if (!editable()) {
-            return true;
+            return shown(true);
         }
         QString refusal;
         if (!_terrain.beginStroke(ray, event->modifiers().testFlag(Qt::ShiftModifier), refusal) && !refusal.isEmpty()) {
             setStatus(refusal, STATUS_CLEAR_MS);
         }
-        return true;
+        return shown(true);
     }
     _clickPending = true;
-    return true;
+    return shown(true);
 }
 
 bool Editor::handleMouseMove(QMouseEvent* event) {
@@ -4815,6 +4841,7 @@ bool Editor::handleMouseMove(QMouseEvent* event) {
 }
 
 bool Editor::handleMouseRelease(QMouseEvent* event) {
+    ShownIfTaken shown(event);   // what Build mode takes is shown on screen too, if that's on (ui/KeysOnScreen.h)
     if (!_active) {
         return false;
     }
@@ -4826,10 +4853,10 @@ bool Editor::handleMouseRelease(QMouseEvent* event) {
             QPoint global = viewport ? viewport->mapToGlobal(pos) : event->globalPos();
             QTimer::singleShot(0, this, [this, pos, global] { showViewportMenu(pos, global); });
         }
-        return true;
+        return shown(true);
     }
     if (event->button() != Qt::LeftButton) {
-        return true;
+        return shown(true);
     }
     if (_gizmo.isDragging()) {
         applyDrag(true);
@@ -4837,26 +4864,26 @@ bool Editor::handleMouseRelease(QMouseEvent* event) {
         _dragKind = DragKind::None;
         _trackGizmos.setActive(-1);
         updateGizmo();
-        return true;
+        return shown(true);
     }
     if (!_lightHandleDrag.isNone()) {
         endLightHandleDrag(false);
-        return true;
+        return shown(true);
     }
     if (_terrain.isStroking()) {
         _terrain.endStroke(false);
-        return true;
+        return shown(true);
     }
     if (_marqueeActive) {
         updateMarquee(event->pos());
         finishMarquee(_pressModifiers);
-        return true;
+        return shown(true);
     }
     if (_clickPending) {
         _clickPending = false;
         clickSelect(event->pos(), _pressModifiers);
     }
-    return true;
+    return shown(true);
 }
 
 bool Editor::handleMouseDoubleClick(QMouseEvent* event) {
@@ -4870,12 +4897,13 @@ bool Editor::handleMouseDoubleClick(QMouseEvent* event) {
 }
 
 bool Editor::handleWheel(QWheelEvent* event) {
+    ShownIfTaken shown(event);   // what Build mode takes is shown on screen too, if that's on (ui/KeysOnScreen.h)
     if (!_active) {
         return false;
     }
     bool consumed = _camera.wheel(event);
     emit cameraChanged();
-    return consumed;
+    return shown(consumed);
 }
 
 bool Editor::qmlHasTextFocus() const {
@@ -4883,11 +4911,12 @@ bool Editor::qmlHasTextFocus() const {
 }
 
 bool Editor::handleKeyPress(QKeyEvent* event) {
+    ShownIfTaken shown(event);   // what Build mode takes is shown on screen too, if that's on (ui/KeysOnScreen.h)
     if (!_active || qmlHasTextFocus()) {
         return false;   // a QML or web field being typed in (chat, a dialog, a URL box) keeps every key, paste included
     }
     if (_camera.keyPress(event)) {
-        return true;
+        return shown(true);
     }
     bool command = commandModifier(event->modifiers());
     bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
@@ -4899,18 +4928,18 @@ bool Editor::handleKeyPress(QKeyEvent* event) {
             } else {
                 deleteSelection();
             }
-            return true;
+            return shown(true);
         case Qt::Key_Escape:
             if (_terrain.isStroking()) {
                 _terrain.endStroke(true);   // the ground goes back as it was
-                return true;
+                return shown(true);
             }
             if (_trackPointChosen >= 0) {
                 chooseTrackPoint(-1, false);   // the point first, the track on a second Escape
-                return true;
+                return shown(true);
             }
             _selection.clear();
-            return true;
+            return shown(true);
         case Qt::Key_F:
             if (shift && command) {
                 bringSelectionHere();
@@ -4919,48 +4948,48 @@ bool Editor::handleKeyPress(QKeyEvent* event) {
             } else {
                 frameSelection();
             }
-            return true;
+            return shown(true);
         case Qt::Key_Q:
-            if (!command) { setTool(EditorToolBar::Tool::View); return true; }
+            if (!command) { setTool(EditorToolBar::Tool::View); return shown(true); }
             break;
         case Qt::Key_W:
-            if (!command) { setTool(EditorToolBar::Tool::Move); return true; }
+            if (!command) { setTool(EditorToolBar::Tool::Move); return shown(true); }
             break;
         case Qt::Key_E:
-            if (!command) { setTool(EditorToolBar::Tool::Rotate); return true; }
+            if (!command) { setTool(EditorToolBar::Tool::Rotate); return shown(true); }
             break;
         case Qt::Key_R:
-            if (!command) { setTool(EditorToolBar::Tool::Scale); return true; }
+            if (!command) { setTool(EditorToolBar::Tool::Scale); return shown(true); }
             break;
         case Qt::Key_T:
-            if (!command) { setTool(EditorToolBar::Tool::Terrain); return true; }
+            if (!command) { setTool(EditorToolBar::Tool::Terrain); return shown(true); }
             break;
         case Qt::Key_BracketLeft:
         case Qt::Key_BracketRight:
             // the brush grows and shrinks by steps, as in Unity
             if (_tool == EditorToolBar::Tool::Terrain && _terrainBar) {
                 _terrainBar->setRadius(_terrain.brush().radius * (event->key() == Qt::Key_BracketRight ? 1.25f : 0.8f));
-                return true;
+                return shown(true);
             }
             break;
         case Qt::Key_X:
             if (command) { cutSelection(); } else { setLocalSpace(!_localSpace); }
-            return true;
+            return shown(true);
         case Qt::Key_Z:
             if (command) {
                 if (shift) { redo(); } else { undo(); }
             } else {
                 setPivotMode(!_pivotMode);
             }
-            return true;
+            return shown(true);
         case Qt::Key_A:
-            if (command) { selectAll(); return true; }
+            if (command) { selectAll(); return shown(true); }
             break;
         case Qt::Key_D:
-            if (command) { duplicateSelection(); return true; }
+            if (command) { duplicateSelection(); return shown(true); }
             break;
         case Qt::Key_C:
-            if (command) { copySelection(); return true; }
+            if (command) { copySelection(); return shown(true); }
             break;
         case Qt::Key_V:
             if (command) {
@@ -4968,7 +4997,7 @@ bool Editor::handleKeyPress(QKeyEvent* event) {
             } else if (!event->isAutoRepeat()) {
                 _vertexSnap = true;
             }
-            return true;
+            return shown(true);
         default:
             break;
     }
@@ -4976,6 +5005,7 @@ bool Editor::handleKeyPress(QKeyEvent* event) {
 }
 
 bool Editor::handleKeyRelease(QKeyEvent* event) {
+    ShownIfTaken shown(event);   // what Build mode takes is shown on screen too, if that's on (ui/KeysOnScreen.h)
     if (!_active) {
         return false;
     }
@@ -4985,9 +5015,9 @@ bool Editor::handleKeyRelease(QKeyEvent* event) {
     }
     if (event->key() == Qt::Key_V && !event->isAutoRepeat()) {
         _vertexSnap = false;
-        return true;
+        return shown(true);
     }
-    return _camera.keyRelease(event);
+    return shown(_camera.keyRelease(event));
 }
 
 bool Editor::eventFilter(QObject* watched, QEvent* event) {
