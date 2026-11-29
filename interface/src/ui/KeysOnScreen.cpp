@@ -131,7 +131,7 @@ public:
         if (!_on) {
             return;
         }
-        if (LoginDialog::isShown() || focusTakesText()) {
+        if (hidden()) {
             if (_row) {
                 _row->clear();
                 rearm();
@@ -149,13 +149,22 @@ public:
     }
 
 private:
+    // nothing is drawn while the sign-in page shows or the focused object takes text
+    static bool hidden() { return LoginDialog::isShown() || focusTakesText(); }
+
     explicit KeysDisplay(QObject* parent) : QObject(parent) {
         _clock.start();
         _timer.setSingleShot(true);
         _timer.setTimerType(Qt::PreciseTimer);
         connect(&_timer, &QTimer::timeout, this, [this] {
             if (_row) {
-                _row->advance(_clock.elapsed());
+                // the same rule as for every event: a key held back just before the sign-in page opened or a field
+                // took the focus is never drawn after
+                if (hidden()) {
+                    _row->clear();
+                } else {
+                    _row->advance(_clock.elapsed());
+                }
                 rearm();
             }
         });
@@ -209,8 +218,9 @@ private:
         _connections.clear();
     }
 
-    // The row and its drawing, at the first event: the row goes to the drawing's own new context, never the shared
-    // desktop context, so nothing else on the surface (a world's window included) can reach it
+    // The row and its drawing, at the first event: the row goes to the drawing's own new context, not the shared
+    // desktop context, so no world's window can reach it (worlds load no QML); the visitor's own QML could still find
+    // it under the desktop root
     void makeDrawing() {
         auto offscreenUi = DependencyManager::get<OffscreenUi>();
         if (!offscreenUi) {

@@ -427,3 +427,17 @@ void KeysOnScreenTests::testNothingDueWhenEmpty() {
     run.row.clear();
     QCOMPARE(resets, 0);
 }
+
+// the sign-in page opening or a field taking the focus clears the row (KeysOnScreen.cpp, at an event and at the
+// deadline alike): a key held back just before is never drawn after, and nothing stays due
+void KeysOnScreenTests::testClearDropsAHeldBackKey() {
+    Run run;
+    run.press(1000, Qt::Key_W);   // a key that types: held back for 300 ms
+    run.to(1100);
+    QCOMPARE(run.shown(), QStringList());
+    QVERIFY(run.row.nextDeadline() > 0);   // the control: it is due
+    run.row.clear();
+    QCOMPARE(run.row.nextDeadline(), qint64(-1));
+    run.to(2000);   // still held: without the clear it would be drawn lit as a control
+    QCOMPARE(run.shown(), QStringList());
+}

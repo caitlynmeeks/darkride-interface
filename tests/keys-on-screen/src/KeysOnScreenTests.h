@@ -38,6 +38,7 @@ private slots:
     void testFadesTogether();
     void testSixAtMost();
     void testNothingDueWhenEmpty();
+    void testClearDropsAHeldBackKey();
 };
 
 #endif // hifi_KeysOnScreenTests_h
