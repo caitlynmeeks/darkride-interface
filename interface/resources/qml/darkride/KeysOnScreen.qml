@@ -8,8 +8,8 @@
 //  context only); this file only draws them. (ScreenKeys.qml is another thing: the VR screen's keyboard.)
 //
 //  Cost (performance's read, KEYS-ON-SCREEN-PERF-REVIEW.md): made at the first key after it's turned on, gone when
-//  it's turned off or a headset is in use. Nothing runs while nothing is shown: the only animations are a label's
-//  0.25 s fade and the 150 ms slide when one comes or goes. A held key's light is still.
+//  it's turned off or a headset is in use. Nothing runs while nothing is shown: the only animation is a label's 0.25 s
+//  fade when its time comes; labels appear and move into place at once. A held key's light is still.
 //
 //  Copyright 2026 Darkride.
 //
@@ -67,10 +67,8 @@ Item {
             }
         }
 
-        // when a label comes or goes, the others slide (fadeQuick)
-        move: Transition {
-            NumberAnimation { properties: "x"; duration: 150; easing.type: Easing.OutCubic }
-        }
+        // no slide when a label comes or goes: they jump into place. With the arrow keys steering, every key pushes
+        // the oldest out, and a slide each time would redraw the 2D layer most frames (performance and mary, 11-29)
 
         Repeater {
             model: root.row
