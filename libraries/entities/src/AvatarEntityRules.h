@@ -4,8 +4,10 @@
 //
 //  Which entities another person's avatar may wear: the avatar mixer passes on, and an app adds to its tree, only an
 //  entity whose type is on this allow-list (a type not on it, one added later included, is refused until it is added
-//  here), and a Material only when its parent is its wearer, or one of the wearer's own worn entities that was already
-//  passed on (the mixer) or accepted (the app). The mixer and the app use these same rules.
+//  here), whose parent is its wearer, no parent, or one of the wearer's own worn entities that was already passed on
+//  (the mixer) or built (the app), and a Material only on its wearer or on such a worn entity that isn't a Material.
+//  The mixer and the app use these same rules, each with its own lookup of the wearer's worn entities: the mixer the
+//  ones it passed on, the app the ones it built. Called without a lookup, only the wearer and no parent pass.
 //
 //  Copyright 2026 Darkride.
 //
@@ -39,6 +41,7 @@ using AcceptedWornType = std::function<EntityTypes::EntityType(const QUuid& id)>
 enum class Refusal {
     None,            // may be worn
     Type,            // its type isn't on the list
+    Parent,          // its parent isn't its wearer, no parent, or one of the wearer's accepted worn entities
     MaterialParent,  // a Material whose parent isn't its wearer or one of the wearer's accepted worn entities
     PhysicsRole      // it plays a part physics runs on every computer that shows it (hasPhysicsRole)
 };

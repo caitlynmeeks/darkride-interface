@@ -57,6 +57,15 @@ bool materialParentAllowed(const QUuid& parentID, const QUuid& wearerID, const A
     return parentType != EntityTypes::Material && typeMayBeWornByAnother(parentType);
 }
 
+// any other worn entity may sit on its wearer, on no parent (one put down in the world), or on one of the wearer's
+// accepted worn entities
+bool parentAllowed(const QUuid& parentID, const QUuid& wearerID, const AcceptedWornType& acceptedWornType) {
+    if (parentID.isNull() || isTheWearer(parentID, wearerID)) {
+        return true;
+    }
+    return acceptedWornType && typeMayBeWornByAnother(acceptedWornType(parentID));
+}
+
 }
 
 Refusal refusalFor(EntityTypes::EntityType type, const QUuid& parentID, const QUuid& wearerID,
@@ -64,10 +73,10 @@ Refusal refusalFor(EntityTypes::EntityType type, const QUuid& parentID, const QU
     if (!typeMayBeWornByAnother(type)) {
         return Refusal::Type;
     }
-    if (type == EntityTypes::Material && !materialParentAllowed(parentID, wearerID, acceptedWornType)) {
-        return Refusal::MaterialParent;
+    if (type == EntityTypes::Material) {
+        return materialParentAllowed(parentID, wearerID, acceptedWornType) ? Refusal::None : Refusal::MaterialParent;
     }
-    return Refusal::None;
+    return parentAllowed(parentID, wearerID, acceptedWornType) ? Refusal::None : Refusal::Parent;
 }
 
 namespace {
@@ -96,6 +105,8 @@ QString refusalText(Refusal refusal, EntityTypes::EntityType type) {
             return QString();
         case Refusal::Type:
             return EntityTypes::getEntityTypeName(type);  // "Unknown" for a number that names no type
+        case Refusal::Parent:
+            return "a worn entity whose parent isn't its wearer";
         case Refusal::MaterialParent:
             return "a material whose parent isn't its wearer";
         case Refusal::PhysicsRole:
