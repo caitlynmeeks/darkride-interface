@@ -79,11 +79,19 @@ Page {
                 Layout.preferredWidth: 1   // the five share the width evenly
                 Layout.preferredHeight: 44 * Theme.unit
                 radius: Theme.cardRadius
-                // lit, pressed, under the pointer: each at once, no animation (mary)
-                color: lit ? Theme.tintFill : press.pressed ? Theme.cardPressed : press.containsMouse ? Theme.hover
-                     : Theme.card
+                color: lit ? Theme.tintFill : Theme.card
                 border.width: emote.inHeadset && press.containsMouse ? 2 * Theme.unit : 0
                 border.color: Theme.tint
+
+                // a tile stands on the page, so it takes a button's state layer, in every scheme and lit or not:
+                // the text colour over it, 8 % under the pointer, 16 % pressed, at once (mary, COMPONENTS.md 11-29;
+                // the rows' hover colour is the page's own in Daylight, and a tile vanished under the pointer)
+                Rectangle {
+                    anchors.fill: parent
+                    radius: parent.radius
+                    color: Theme.text
+                    opacity: press.pressed ? 0.16 : press.containsMouse ? 0.08 : 0
+                }
 
                 Text {
                     anchors.centerIn: parent
