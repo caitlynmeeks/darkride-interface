@@ -472,6 +472,22 @@ _client_start_run() {
     fi
     # the names kept from this client, once, never their values
     _secrets=" $(secret_env_names | tr '\n' ' ')"
+    # CLIENT_SINGLE_INSTANCE=darkride-<kit> (the single-instance start under test; see the --args line below): the
+    # name is checked before anything is made: darkride- and then only lower-case letters, digits and '-'
+    if [ -n "${CLIENT_SINGLE_INSTANCE:-}" ]; then
+        case "$CLIENT_SINGLE_INSTANCE" in
+            darkride-*) ;;
+            *) echo "client_start: REFUSED: CLIENT_SINGLE_INSTANCE must be darkride-<kit> (the client's single-instance name), so no client starts" >&2; return 1 ;;
+        esac
+        if [ -z "${CLIENT_SINGLE_INSTANCE#darkride-}" ] || [ -n "$(printf '%s' "${CLIENT_SINGLE_INSTANCE#darkride-}" | tr -d 'a-z0-9-')" ]; then
+            echo "client_start: REFUSED: CLIENT_SINGLE_INSTANCE may hold only lower-case letters, digits and '-' after darkride-, so no client starts" >&2
+            return 1
+        fi
+        if [ -z "$_app" ] || [ "$(uname)" != Darwin ]; then
+            echo "client_start: REFUSED: CLIENT_SINGLE_INSTANCE is for a Mac .app started through open, so no client starts" >&2
+            return 1
+        fi
+    fi
     [ "$_secrets" = " " ] || echo "client_start: not passed to the client (names only):$_secrets"
     # --noAudioInput: the client opens no microphone, so a rebuilt (ad-hoc signed) build raises no macOS microphone
     # prompt in front of the test; CLIENT_MIC=1 for a test that needs the microphone. Older builds list the option as
@@ -508,7 +524,18 @@ _client_start_run() {
     # The caller's words come right after it and the two AppKit pairs last: the client takes a start link only as its
     # first plain word (or after "--"), and the pairs' values ("<log>", "NO") are plain words to its parser, so before
     # the caller's words they would hide a link given that way. AppKit reads the pairs wherever they stand, "--" too.
-    set -- --args --allowMultipleInstances "$@" -DarkrideTestRun "$_log" -NSAutoFillHeuristicsEnabled NO
+    # CLIENT_SINGLE_INSTANCE=darkride-<kit> (a test of the single-instance start itself: editor-ui's crash-safe start,
+    # security 11-29): --allowMultipleInstances is left out, and the client's single-instance name is walled instead.
+    # The name is "Tivoli Cloud VR - " + the client's USERNAME (SharedUtil.cpp getInterfaceSharedMemoryName); USERNAME
+    # is unset for a Darkride started on the Mac the usual way, so this client gets USERNAME=<the option's value>
+    # through open's --env (below), and neither it nor anyone's own Darkride can take the other's start. (The option
+    # carries the name itself because a zsh caller can't export USERNAME: zsh keeps it as the login name.)
+    if [ -n "${CLIENT_SINGLE_INSTANCE:-}" ]; then
+        echo "client_start: single instance: no --allowMultipleInstances; the client's single-instance name is walled by USERNAME=$CLIENT_SINGLE_INSTANCE"
+        set -- --args "$@" -DarkrideTestRun "$_log" -NSAutoFillHeuristicsEnabled NO
+    else
+        set -- --args --allowMultipleInstances "$@" -DarkrideTestRun "$_log" -NSAutoFillHeuristicsEnabled NO
+    fi
     # CLIENT_OPEN_URL=<url>: open hands the URL to this bundle as a link clicked in a browser does (the get-URL Apple
     # Event, a QFileOpenEvent in the client) while it starts, whichever app the scheme's links go to and whether or not
     # the bundle claims the scheme
@@ -520,6 +547,8 @@ _client_start_run() {
         set -- --env "$_var=$_value" "$@"
     done
     [ -z "$_wallhome" ] || set -- --env "CFFIXED_USER_HOME=$_wallhome" "$@"
+    # the single-instance wall (CLIENT_SINGLE_INSTANCE, above), with open's other --env words, before the app
+    [ -z "${CLIENT_SINGLE_INSTANCE:-}" ] || set -- --env "USERNAME=$CLIENT_SINGLE_INSTANCE" "$@"
     # RunningBoard's record of the client's end, and its helpers' lines, as they happen (see client_exit_line): every
     # app's end record goes in, as the client's pid isn't known yet; the file is deleted once read. Started before the
     # launch, and the launch waits (up to 3 s) for its first line, so even a client that quits at once is caught.
