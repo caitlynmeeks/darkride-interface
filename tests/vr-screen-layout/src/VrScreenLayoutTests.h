@@ -42,6 +42,8 @@ private slots:
     void testWhenADragScrolls();
     void testStickScrollSpeed_data();
     void testStickScrollSpeed();
+    void testRiderSeatChange_data();
+    void testRiderSeatChange();
 
 private:
     // the screens the rows are run on: side panels narrow and wide, at the first, middle and both far distances
