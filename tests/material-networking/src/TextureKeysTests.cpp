@@ -142,3 +142,18 @@ void TextureKeysTests::testTheCacheVersionMoved() {
     const QByteArray ktxCache = sourceText("libraries/material-networking/src/material-networking/KTXCache.cpp");
     QVERIFY(ktxCache.contains("const int KTXCache::CURRENT_VERSION = 0x02;"));
 }
+
+// the four fallback textures are made when the cache is made, before any image reader asks for one. By source: the
+// constructor calls each getter.
+void TextureKeysTests::testTheFallbackTexturesAreMadeWithTheCache() {
+    const QByteArray cache = sourceText("libraries/material-networking/src/material-networking/TextureCache.cpp");
+    QVERIFY2(!cache.isEmpty(), "the source tree was not found above the test's folder");
+    const int from = cache.indexOf("TextureCache::TextureCache() {");
+    QVERIFY(from >= 0);
+    const int to = cache.indexOf("\n}\n", from);
+    QVERIFY(to > from);
+    const QByteArray made = cache.mid(from, to - from);
+    for (const char* getter : { "getWhiteTexture();", "getGrayTexture();", "getBlueTexture();", "getBlackTexture();" }) {
+        QCOMPARE(made.count(getter), 1);
+    }
+}

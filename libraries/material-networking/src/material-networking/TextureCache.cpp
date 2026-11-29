@@ -145,6 +145,13 @@ TextureCache::TextureCache() {
     _ktxCache->wipe();
 #endif
     setUnusedResourceCacheSize(0);
+    // THE FOUR FALLBACK TEXTURES ARE MADE HERE, ONCE, on the thread that makes the cache, before any image is read:
+    // the image readers ask for them too (ImageReader::read -> NetworkTexture::getFallbackTexture), and from then on
+    // a getter only reads its member.
+    getWhiteTexture();
+    getGrayTexture();
+    getBlueTexture();
+    getBlackTexture();
     setObjectName("TextureCache");
 }
 

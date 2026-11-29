@@ -24,6 +24,7 @@ private slots:
     void testAWorldFilesKeyIsOfItsConnection();
     void testEveryPathOfTheCacheAsksTheOneFunction();
     void testTheCacheVersionMoved();
+    void testTheFallbackTexturesAreMadeWithTheCache();
 };
 
 #endif  // hifi_TextureKeysTests_h
