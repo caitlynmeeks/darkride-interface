@@ -23,6 +23,8 @@ private slots:
     void materialParent();
     void aMaterialIsJudgedAgainWhenItsParentChanges();
     void aParentAcceptedLaterLetsTheMaterialIn();
+    void physicsRole_data();
+    void physicsRole();
     void refusalTextNamesTheRuleOnly();
 };
 

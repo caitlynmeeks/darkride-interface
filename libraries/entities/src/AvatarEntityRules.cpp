@@ -12,6 +12,10 @@
 
 #include <SharedUtil.h>
 
+#include "EntityItem.h"
+#include "EntityItemProperties.h"
+#include "VehiclePropertyGroup.h"
+
 namespace avatar_entity_rules {
 
 bool typeMayBeWornByAnother(EntityTypes::EntityType type) {
@@ -66,6 +70,26 @@ Refusal refusalFor(EntityTypes::EntityType type, const QUuid& parentID, const QU
     return Refusal::None;
 }
 
+namespace {
+
+// any vehicle type but none counts, a kind added later included
+bool namesAVehicleKind(const QString& vehicleType) {
+    return !vehicleType.isEmpty() && vehicleType != VehicleType::NONE;
+}
+
+}
+
+bool hasPhysicsRole(const EntityItem& entity) {
+    return namesAVehicleKind(entity.getVehicleProperties().getType()) || entity.isVehicle() || entity.isWheel()
+        || entity.isFrame() || !entity.getTrackID().isNull();
+}
+
+bool mayHavePhysicsRole(const EntityItemProperties& properties) {
+    // the userData marker is read by EntityItem::setUserData only when the text holds "frame"
+    return namesAVehicleKind(properties.getVehicle().getType()) || properties.getFrame()
+        || !properties.getTrackID().isNull() || properties.getUserData().contains("frame");
+}
+
 QString refusalText(Refusal refusal, EntityTypes::EntityType type) {
     switch (refusal) {
         case Refusal::None:
@@ -74,6 +98,8 @@ QString refusalText(Refusal refusal, EntityTypes::EntityType type) {
             return EntityTypes::getEntityTypeName(type);  // "Unknown" for a number that names no type
         case Refusal::MaterialParent:
             return "a material whose parent isn't its wearer";
+        case Refusal::PhysicsRole:
+            return "a vehicle, a moving platform or a track car";
     }
     return QString();
 }

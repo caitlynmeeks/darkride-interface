@@ -17,6 +17,8 @@
 #include <QtCore/QHash>
 
 #include <AvatarEntityRules.h>
+#include <EntityItem.h>
+#include <EntityItemProperties.h>
 #include <EntityTypes.h>
 #include <SharedUtil.h>
 
@@ -152,6 +154,63 @@ void AvatarEntityRulesTests::aParentAcceptedLaterLetsTheMaterialIn() {
     QCOMPARE(refusalFor(EntityTypes::Material, WORN_MODEL, WEARER, acceptedSoFar), Refusal::MaterialParent);
 }
 
+void AvatarEntityRulesTests::physicsRole_data() {
+    QTest::addColumn<EntityTypes::EntityType>("type");
+    QTest::addColumn<QString>("vehicleType");
+    QTest::addColumn<bool>("frame");
+    QTest::addColumn<QString>("userData");
+    QTest::addColumn<bool>("onTrack");
+    QTest::addColumn<bool>("role");
+    QTest::addColumn<bool>("mayHave");
+
+    // plays a part physics runs on every computer: refused when another person wears it
+    QTest::newRow("a car") << EntityTypes::Box << "wheeled" << false << "" << false << true << true;
+    QTest::newRow("a car's wheel") << EntityTypes::Shape << "wheel" << false << "" << false << true << true;
+    QTest::newRow("an airship") << EntityTypes::Model << "airship" << false << "" << false << true << true;
+    QTest::newRow("an aircraft") << EntityTypes::Box << "aircraft" << false << "" << false << true << true;
+    QTest::newRow("a vehicle kind added later") << EntityTypes::Box << "hovercraft" << false << "" << false << true
+                                                << true;
+    QTest::newRow("a frame") << EntityTypes::Box << "none" << true << "" << false << true << true;
+    QTest::newRow("a frame by its userData marker") << EntityTypes::Model << "none" << false << "{\"frame\": true}"
+                                                    << false << true << true;
+    QTest::newRow("a car on a track") << EntityTypes::Model << "none" << false << "" << true << true << true;
+
+    // plays none
+    QTest::newRow("a hat") << EntityTypes::Model << "none" << false << "" << false << false << false;
+    QTest::newRow("userData without the marker") << EntityTypes::Box << "none" << false << "{\"colour\": 1}" << false
+                                                 << false << false;
+    QTest::newRow("the marker off") << EntityTypes::Box << "none" << false << "{\"frame\": false}" << false << false
+                                    << true;
+    QTest::newRow("'frame' in another key") << EntityTypes::Image << "none" << false << "{\"picture\": \"frame.png\"}"
+                                            << false << false << true;
+}
+
+void AvatarEntityRulesTests::physicsRole() {
+    QFETCH(EntityTypes::EntityType, type);
+    QFETCH(QString, vehicleType);
+    QFETCH(bool, frame);
+    QFETCH(QString, userData);
+    QFETCH(bool, onTrack);
+    QFETCH(bool, role);
+    QFETCH(bool, mayHave);
+
+    EntityItemProperties properties;
+    properties.setType(type);
+    properties.getVehicle().setType(vehicleType);
+    properties.setFrame(frame);
+    properties.setUserData(userData);
+    if (onTrack) {
+        properties.setTrackID(QUuid("{3d5f7b9a-1c3e-4a50-b7d9-2e4a6c8e0a08}"));
+    }
+
+    QCOMPARE(mayHavePhysicsRole(properties), mayHave);
+    EntityItemPointer entity = EntityTypes::constructBaseEntityItem(type, EntityItemID(QUuid::createUuid()), properties);
+    QVERIFY(entity);
+    QCOMPARE(hasPhysicsRole(*entity), role);
+    // whatever plays a part is caught by the read of its properties first
+    QVERIFY(!role || mayHave);
+}
+
 void AvatarEntityRulesTests::refusalTextNamesTheRuleOnly() {
     QCOMPARE(refusalText(Refusal::None, EntityTypes::Model), QString());
     QCOMPARE(refusalText(Refusal::Type, EntityTypes::Zone), QString("Zone"));
@@ -159,4 +218,5 @@ void AvatarEntityRulesTests::refusalTextNamesTheRuleOnly() {
     QCOMPARE(refusalText(Refusal::Type, EntityTypes::EntityType(EntityTypes::NUM_TYPES + 1)), QString("Unknown"));
     QCOMPARE(refusalText(Refusal::MaterialParent, EntityTypes::Material),
              QString("a material whose parent isn't its wearer"));
+    QCOMPARE(refusalText(Refusal::PhysicsRole, EntityTypes::Box), QString("a vehicle, a moving platform or a track car"));
 }

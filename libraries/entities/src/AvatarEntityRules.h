@@ -23,6 +23,9 @@
 
 #include "EntityTypes.h"
 
+class EntityItem;
+class EntityItemProperties;
+
 namespace avatar_entity_rules {
 
 // Whether another person's avatar may wear an entity of this type at all.
@@ -36,7 +39,8 @@ using AcceptedWornType = std::function<EntityTypes::EntityType(const QUuid& id)>
 enum class Refusal {
     None,            // may be worn
     Type,            // its type isn't on the list
-    MaterialParent   // a Material whose parent isn't its wearer or one of the wearer's accepted worn entities
+    MaterialParent,  // a Material whose parent isn't its wearer or one of the wearer's accepted worn entities
+    PhysicsRole      // it plays a part physics runs on every computer that shows it (hasPhysicsRole)
 };
 
 // Why another person's worn entity is refused, or Refusal::None. parentID as the wearer sent it (AVATAR_SELF_ID means
@@ -49,7 +53,17 @@ inline bool mayBeWornByAnother(EntityTypes::EntityType type, const QUuid& parent
     return refusalFor(type, parentID, wearerID, acceptedWornType) == Refusal::None;
 }
 
-// The refusal in a few words for the log: the type's name, or the material rule. Empty for Refusal::None.
+// Whether an entity plays a part that physics runs on every computer that shows it: a vehicle of any kind or one of its
+// wheels (a vehicle type other than "none"), a moving frame (its frame property or its userData marker), or a car on a
+// track. Another person's worn entity may play none of them (Refusal::PhysicsRole). It reads only properties every entity
+// has, so the mixer's read of an entity's common properties and the app's own entity give the same answer.
+bool hasPhysicsRole(const EntityItem& entity);
+
+// Whether a version could play such a part, read from its properties: true whenever hasPhysicsRole could be, so an app
+// builds an entity to ask hasPhysicsRole only then.
+bool mayHavePhysicsRole(const EntityItemProperties& properties);
+
+// The refusal in a few words for the log: the type's name, or the rule. Empty for Refusal::None.
 QString refusalText(Refusal refusal, EntityTypes::EntityType type);
 
 }
