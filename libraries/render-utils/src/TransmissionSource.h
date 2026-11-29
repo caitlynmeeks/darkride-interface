@@ -41,6 +41,9 @@ public:
 private:
     gpu::FramebufferPointer _copy;
     uint32_t _requestsSeen { 0 };
+    // when a transmissive surface last asked: the copy's memory is kept a while after, so glass that leaves and comes
+    // back into view (a ride past windows) makes no new full-frame texture each time
+    uint64_t _lastWantedUsecs { 0 };
 
     static gpu::TexturePointer _frameSource;
     static std::atomic<uint32_t> _requests;

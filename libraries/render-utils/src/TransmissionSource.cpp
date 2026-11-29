@@ -12,6 +12,11 @@
 
 #include <gpu/Batch.h>
 #include <gpu/Context.h>
+#include <NumericalConstants.h>
+#include <SharedUtil.h>
+
+// how long the copy's memory stays after the last transmissive surface was drawn
+static const uint64_t KEEP_COPY_USECS = 10 * USECS_PER_SECOND;
 
 gpu::TexturePointer CopyTransmissionSource::_frameSource;
 std::atomic<uint32_t> CopyTransmissionSource::_requests { 0 };
@@ -22,10 +27,17 @@ void CopyTransmissionSource::run(const render::RenderContextPointer& renderConte
     bool wanted = requests != _requestsSeen;
     _requestsSeen = requests;
 
+    const uint64_t now = usecTimestampNow();
+    if (wanted) {
+        _lastWantedUsecs = now;
+    }
     if (!wanted || !source || !source->getRenderBuffer(0)) {
-        // nothing transmissive in sight: no copy, and no memory held for one
+        // nothing transmissive in sight: no copy this frame. Its memory is let go only once none has been seen for a
+        // while, so glass coming back into view doesn't allocate a full-frame texture with mips again
         _frameSource.reset();
-        _copy.reset();
+        if (_copy && now - _lastWantedUsecs > KEEP_COPY_USECS) {
+            _copy.reset();
+        }
         return;
     }
 
