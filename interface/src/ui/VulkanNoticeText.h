@@ -86,6 +86,10 @@ Dialog startCannotGoOnDialog();
 QString microphoneLine(bool muted);
 Dialog withMicrophone(const Dialog& dialog, bool muted);
 
+// A start's dialog with the crash-safe start's sentence as a paragraph of its own after the notice's words
+// (graphics::joinStartNotice); the title and the button are the notice's.
+Dialog withJoinedParagraph(const Dialog& dialog, const QString& paragraph);
+
 // A dialog whose one button closes Darkride says, last in its body, what that loses: the Code panel's scripts with
 // typing that isn't saved (worded as the quit check gives them: one is named, several are counted). "" and the
 // dialog as it was when there are none. The terrain isn't named: it is saved before the app closes.

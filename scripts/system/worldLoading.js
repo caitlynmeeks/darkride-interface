@@ -530,6 +530,10 @@
             } else {
                 end("the hop was called off");
             }
+        } else if (data.type === "noWorld" && fromOwnScripts !== false && way && way.kind === "first") {
+            // the start joins no world on purpose (the app's crash-safe start opens Explore instead): there is no
+            // arrival to wait for
+            end("no world at this start");
         }
     }
 
@@ -719,10 +723,11 @@
         Window.worldLoadingChanged.connect(onWorldLoadingChanged);
     }
 
-    // this starts at the end of sign-in: the first arrival is the way in, unless it is already done
+    // this starts at the end of sign-in: the first arrival is the way in, unless it is already done, or this start
+    // joins no world on purpose (the app's crash-safe start; said by a message too when this script was up first)
     if (loadingState().active) {
         begin("whole", placeName(), "", placePicture());
-    } else if (!Window.isPhysicsEnabled() || !avatarLoaded()) {
+    } else if ((!Window.isPhysicsEnabled() || !avatarLoaded()) && !loadingState().noWorld) {
         begin("first", location.isConnected ? placeName() : "", "", location.isConnected ? placePicture() : "");
     }
 

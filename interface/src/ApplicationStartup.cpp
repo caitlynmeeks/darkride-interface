@@ -108,6 +108,7 @@
 #include "ui/Panels.h"
 #include "ui/DialogsManager.h"
 #include "ui/LoginDialog.h"
+#include "ui/CrashStart.h"
 #include "ui/QuitCheck.h"
 #include "ui/VulkanMenuItem.h"
 #include "ui/FocusClick.h"
@@ -1098,6 +1099,9 @@ void Application::startEntityProcessing() {
     connect(this, SIGNAL(aboutToQuit()), this, SLOT(onAboutToQuit()));
     // the window's close button asks about what isn't saved first; a session's end never asks (ui/QuitCheck.h)
     quitcheck::install();
+    // after an unexpected close, where this start goes instead and its dialog's words, decided before the Vulkan
+    // notice is made so that one dialog says both (ui/CrashStart.h); the start acts on it later
+    crashstart::prepare();
 #if DARKRIDE_VULKAN_SETTING
     // what the last start has to say about Vulkan, if anything (ui/VulkanMenuItem.h)
     vulkanmenu::install();

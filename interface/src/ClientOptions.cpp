@@ -126,6 +126,7 @@ void ClientOptions::parse(int argc, const char* argv[]) {
     options.ignoredStartWords = bareWords.size();
     if (!options.hasUrl && !bareWords.isEmpty() && isLink(bareWords.first())) {
         options.hasUrl = true;
+        options.urlFromLink = true;
         options.url = bareWords.first();
         --options.ignoredStartWords;
     }

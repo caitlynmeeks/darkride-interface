@@ -22,6 +22,7 @@ private slots:
     void init();
     void testALinkAsABareWord();
     void testUrlOptionWins();
+    void testUrlFromLink();
     void testOnlyALinkIsTakenAsABareWord();
     void testWordsAfterTheLinkAreNotOptions_data();
     void testWordsAfterTheLinkAreNotOptions();

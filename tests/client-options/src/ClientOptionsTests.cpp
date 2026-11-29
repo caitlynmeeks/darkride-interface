@@ -47,6 +47,34 @@ void ClientOptionsTests::testUrlOptionWins() {
     QCOMPARE(options.url, QString("hifi://first"));
 }
 
+// A typed --url and a clicked link are told apart (the crash-safe start leaves a typed --url alone, never a link). After
+// "--" the quoted link is ONE word: no option inside its text is read, so a link can't pass for a typed --url nor turn
+// anything off.
+void ClientOptionsTests::testUrlFromLink() {
+    const ClientOptions& link = parsed({ "--", "darkride://x --url y" });
+    QVERIFY(link.hasUrl);
+    QVERIFY(link.urlFromLink);
+    QCOMPARE(link.url, QString("darkride://x --url y"));
+
+    const ClientOptions& carrying = parsed({ "--", "darkride://x --allowMultipleInstances --testScript y" });
+    QVERIFY(carrying.hasUrl);
+    QVERIFY(carrying.urlFromLink);
+    QVERIFY(!carrying.allowMultipleInstances);
+    QVERIFY(carrying.testScript.isEmpty());
+
+    const ClientOptions& typed = parsed({ "--url", "y" });
+    QVERIFY(typed.hasUrl);
+    QVERIFY(!typed.urlFromLink);
+    QCOMPARE(typed.url, QString("y"));
+
+    const ClientOptions& both = parsed({ "--url", "y", "--", "darkride://x" });
+    QVERIFY(both.hasUrl);
+    QVERIFY(!both.urlFromLink);
+    QCOMPARE(both.url, QString("y"));
+
+    QVERIFY(!parsed({}).urlFromLink);
+}
+
 // a bare word that is not a link is no address: a file, a web page, the second word of --traceFile or --testScript
 void ClientOptionsTests::testOnlyALinkIsTakenAsABareWord() {
     QVERIFY(!parsed({ "--", "file:///tmp/world.json" }).hasUrl);
