@@ -1,0 +1,162 @@
+//
+//  AvatarEntityRulesTests.cpp
+//  tests/entity-rights/src
+//
+//  Which entities another person's avatar may wear (AvatarEntityRules), as the avatar mixer and the app both judge
+//  them: only the types on the list, every other one refused, one added later included; and a Material only on its
+//  wearer or on one of the wearer's accepted worn entities, judged again whenever its parent changes.
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#include "AvatarEntityRulesTests.h"
+
+#include <QtCore/QHash>
+
+#include <AvatarEntityRules.h>
+#include <EntityTypes.h>
+#include <SharedUtil.h>
+
+QTEST_GUILESS_MAIN(AvatarEntityRulesTests)
+
+using namespace avatar_entity_rules;
+
+Q_DECLARE_METATYPE(EntityTypes::EntityType)
+Q_DECLARE_METATYPE(avatar_entity_rules::Refusal)
+
+namespace {
+
+const QUuid WEARER("{6a1c1f0e-2b4d-4f43-9a51-0c6f1d7e2a01}");
+const QUuid VIEWER("{0d3b5c71-8e2a-4c19-b6f4-7a9e2d1c5b02}");
+const QUuid ANOTHER_AVATAR("{9f2e4a6c-1b3d-4e58-a7c9-3d5f7b1e9c03}");
+const QUuid WORLD_ENTITY("{2c4e6a8b-0d1f-4a3c-9e5b-7f1d3b5a7c04}");
+const QUuid WORN_MODEL("{7b9d1f3a-5c7e-4b20-8d4f-6a8c0e2b4d05}");
+const QUuid WORN_MATERIAL("{4e6a8c0d-2f4b-4d61-a3c5-9b1d3f5a7e06}");
+const QUuid LISTED_NOT_ACCEPTED("{1a3c5e7b-9d0f-4e82-b4d6-8c0e2a4b6d07}");
+
+// the wearer's accepted worn entities: a Model and a Material; anything else (listed only, or no worn entity) is Unknown
+EntityTypes::EntityType acceptedWorn(const QUuid& id) {
+    if (id == WORN_MODEL) {
+        return EntityTypes::Model;
+    }
+    if (id == WORN_MATERIAL) {
+        return EntityTypes::Material;
+    }
+    return EntityTypes::Unknown;
+}
+
+}
+
+void AvatarEntityRulesTests::everyType_data() {
+    QTest::addColumn<EntityTypes::EntityType>("type");
+    QTest::addColumn<Refusal>("refusal");
+
+    // worn by another: kept
+    QTest::newRow("Box") << EntityTypes::Box << Refusal::None;
+    QTest::newRow("Sphere") << EntityTypes::Sphere << Refusal::None;
+    QTest::newRow("Shape") << EntityTypes::Shape << Refusal::None;
+    QTest::newRow("Model") << EntityTypes::Model << Refusal::None;
+    QTest::newRow("Text") << EntityTypes::Text << Refusal::None;
+    QTest::newRow("Image") << EntityTypes::Image << Refusal::None;
+    QTest::newRow("Web") << EntityTypes::Web << Refusal::None;
+    QTest::newRow("ParticleEffect") << EntityTypes::ParticleEffect << Refusal::None;
+    QTest::newRow("PolyLine") << EntityTypes::PolyLine << Refusal::None;
+    QTest::newRow("Material on its wearer") << EntityTypes::Material << Refusal::None;
+
+    // refused
+    QTest::newRow("Unknown") << EntityTypes::Unknown << Refusal::Type;
+    QTest::newRow("Line") << EntityTypes::Line << Refusal::Type;
+    QTest::newRow("RemovedPolyVox") << EntityTypes::RemovedPolyVox << Refusal::Type;
+    QTest::newRow("Grid") << EntityTypes::Grid << Refusal::Type;
+    QTest::newRow("Gizmo") << EntityTypes::Gizmo << Refusal::Type;
+    QTest::newRow("Light") << EntityTypes::Light << Refusal::Type;
+    QTest::newRow("Zone") << EntityTypes::Zone << Refusal::Type;
+    QTest::newRow("Terrain") << EntityTypes::Terrain << Refusal::Type;
+    QTest::newRow("Track") << EntityTypes::Track << Refusal::Type;
+}
+
+void AvatarEntityRulesTests::everyType() {
+    QFETCH(EntityTypes::EntityType, type);
+    QFETCH(Refusal, refusal);
+    QCOMPARE(refusalFor(type, WEARER, WEARER, acceptedWorn), refusal);
+    QCOMPARE(typeMayBeWornByAnother(type), refusal == Refusal::None);
+    QCOMPARE(mayBeWornByAnother(type, WEARER, WEARER, acceptedWorn), refusal == Refusal::None);
+}
+
+void AvatarEntityRulesTests::aTypeAddedLaterIsRefused() {
+    // every type in the enum has a row above; a number past them stands for one added later
+    QCOMPARE(int(EntityTypes::NUM_TYPES), int(EntityTypes::Track) + 1);
+    for (int type = EntityTypes::NUM_TYPES; type < EntityTypes::NUM_TYPES + 3; ++type) {
+        QCOMPARE(refusalFor(EntityTypes::EntityType(type), WEARER, WEARER, acceptedWorn), Refusal::Type);
+    }
+    QCOMPARE(refusalFor(EntityTypes::EntityType(-1), WEARER, WEARER, acceptedWorn), Refusal::Type);
+}
+
+void AvatarEntityRulesTests::materialParent_data() {
+    QTest::addColumn<QUuid>("parentID");
+    QTest::addColumn<QUuid>("wearerID");
+    QTest::addColumn<bool>("withAcceptedWorn");
+    QTest::addColumn<Refusal>("refusal");
+
+    // kept
+    QTest::newRow("the wearer's id") << WEARER << WEARER << true << Refusal::None;
+    QTest::newRow("AVATAR_SELF_ID, as sent") << AVATAR_SELF_ID << WEARER << true << Refusal::None;
+    QTest::newRow("one of the wearer's accepted worn models") << WORN_MODEL << WEARER << true << Refusal::None;
+    QTest::newRow("the wearer's id, no worn list") << WEARER << WEARER << false << Refusal::None;
+
+    // refused
+    QTest::newRow("another avatar") << ANOTHER_AVATAR << WEARER << true << Refusal::MaterialParent;
+    QTest::newRow("a world entity") << WORLD_ENTITY << WEARER << true << Refusal::MaterialParent;
+    QTest::newRow("the viewer's own avatar") << VIEWER << WEARER << true << Refusal::MaterialParent;
+    QTest::newRow("no parent") << QUuid() << WEARER << true << Refusal::MaterialParent;
+    QTest::newRow("a worn entity listed, not accepted") << LISTED_NOT_ACCEPTED << WEARER << true
+                                                        << Refusal::MaterialParent;
+    QTest::newRow("another of the wearer's materials") << WORN_MATERIAL << WEARER << true << Refusal::MaterialParent;
+    QTest::newRow("a worn model, no worn list") << WORN_MODEL << WEARER << false << Refusal::MaterialParent;
+    QTest::newRow("no parent, no wearer id") << QUuid() << QUuid() << true << Refusal::MaterialParent;
+}
+
+void AvatarEntityRulesTests::materialParent() {
+    QFETCH(QUuid, parentID);
+    QFETCH(QUuid, wearerID);
+    QFETCH(bool, withAcceptedWorn);
+    QFETCH(Refusal, refusal);
+    const AcceptedWornType accepted = withAcceptedWorn ? AcceptedWornType(acceptedWorn) : AcceptedWornType();
+    QCOMPARE(refusalFor(EntityTypes::Material, parentID, wearerID, accepted), refusal);
+
+    // the parent rule is the Material's alone: a Model with the same parent is kept
+    QCOMPARE(refusalFor(EntityTypes::Model, parentID, wearerID, accepted), Refusal::None);
+}
+
+void AvatarEntityRulesTests::aMaterialIsJudgedAgainWhenItsParentChanges() {
+    // the same worn Material, as it arrives and after an update that moves it to a world entity, then back
+    QCOMPARE(refusalFor(EntityTypes::Material, WEARER, WEARER, acceptedWorn), Refusal::None);
+    QCOMPARE(refusalFor(EntityTypes::Material, WORLD_ENTITY, WEARER, acceptedWorn), Refusal::MaterialParent);
+    QCOMPARE(refusalFor(EntityTypes::Material, ANOTHER_AVATAR, WEARER, acceptedWorn), Refusal::MaterialParent);
+    QCOMPARE(refusalFor(EntityTypes::Material, WORN_MODEL, WEARER, acceptedWorn), Refusal::None);
+}
+
+void AvatarEntityRulesTests::aParentAcceptedLaterLetsTheMaterialIn() {
+    // a Material that arrives before its parent model is refused until the model is accepted, then kept
+    QHash<QUuid, EntityTypes::EntityType> accepted;
+    const AcceptedWornType acceptedSoFar = [&](const QUuid& id) {
+        return accepted.value(id, EntityTypes::Unknown);
+    };
+    QCOMPARE(refusalFor(EntityTypes::Material, WORN_MODEL, WEARER, acceptedSoFar), Refusal::MaterialParent);
+    accepted.insert(WORN_MODEL, EntityTypes::Model);
+    QCOMPARE(refusalFor(EntityTypes::Material, WORN_MODEL, WEARER, acceptedSoFar), Refusal::None);
+    accepted.remove(WORN_MODEL);
+    QCOMPARE(refusalFor(EntityTypes::Material, WORN_MODEL, WEARER, acceptedSoFar), Refusal::MaterialParent);
+}
+
+void AvatarEntityRulesTests::refusalTextNamesTheRuleOnly() {
+    QCOMPARE(refusalText(Refusal::None, EntityTypes::Model), QString());
+    QCOMPARE(refusalText(Refusal::Type, EntityTypes::Zone), QString("Zone"));
+    QCOMPARE(refusalText(Refusal::Type, EntityTypes::Light), QString("Light"));
+    QCOMPARE(refusalText(Refusal::Type, EntityTypes::EntityType(EntityTypes::NUM_TYPES + 1)), QString("Unknown"));
+    QCOMPARE(refusalText(Refusal::MaterialParent, EntityTypes::Material),
+             QString("a material whose parent isn't its wearer"));
+}
