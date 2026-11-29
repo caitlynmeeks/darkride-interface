@@ -22,6 +22,17 @@
 const char* KeyboardMouseDevice::NAME = "Keyboard/Mouse";
 bool KeyboardMouseDevice::_enableTouch = true;
 
+// The cursor in window points with the fraction the platform reports (macOS keeps the pointer in 1/256-point steps;
+// Windows reports whole pixels, so there the fraction comes only from display scaling). The mouse's deltas below are
+// taken from it, so a slow glide turns the look in small pieces instead of one whole point (0.6 degrees) at a time.
+static QPointF cursorPosition(const QMouseEvent* event) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return event->position();
+#else
+    return event->localPos();
+#endif
+}
+
 void KeyboardMouseDevice::updateDeltaAxisValue(int channel, float value) {
     // Associate timestamps with non-zero delta values so that consecutive identical values can be output.
     _inputDevice->_axisStateMap[channel] = { value, value != 0.0f ? usecTimestampNow() : 0 };
@@ -33,15 +44,17 @@ void KeyboardMouseDevice::pluginUpdate(float deltaTime, const controller::InputC
         _inputDevice->update(deltaTime, inputCalibrationData);
         eraseMouseClicked();
 
-        _inputDevice->_axisStateMap[MOUSE_AXIS_X].value = _lastCursor.x();
-        _inputDevice->_axisStateMap[MOUSE_AXIS_Y].value = _lastCursor.y();
+        _inputDevice->_axisStateMap[MOUSE_AXIS_X].value = (float)_lastCursor.x();
+        _inputDevice->_axisStateMap[MOUSE_AXIS_Y].value = (float)_lastCursor.y();
 
-        QPoint currentMove = _lastCursor - _previousCursor;
-        updateDeltaAxisValue(MOUSE_AXIS_X_POS, currentMove.x() > 0 ? currentMove.x() : 0.0f);
-        updateDeltaAxisValue(MOUSE_AXIS_X_NEG, currentMove.x() < 0 ? -currentMove.x() : 0.0f);
+        const QPointF currentMove = _lastCursor - _previousCursor;
+        const float moveX = (float)currentMove.x();
+        const float moveY = (float)currentMove.y();
+        updateDeltaAxisValue(MOUSE_AXIS_X_POS, moveX > 0.0f ? moveX : 0.0f);
+        updateDeltaAxisValue(MOUSE_AXIS_X_NEG, moveX < 0.0f ? -moveX : 0.0f);
         // Y mouse is inverted positive is pointing up the screen
-        updateDeltaAxisValue(MOUSE_AXIS_Y_POS, currentMove.y() < 0 ? -currentMove.y() : 0.0f);
-        updateDeltaAxisValue(MOUSE_AXIS_Y_NEG, currentMove.y() > 0 ? currentMove.y() : 0.0f);
+        updateDeltaAxisValue(MOUSE_AXIS_Y_POS, moveY < 0.0f ? -moveY : 0.0f);
+        updateDeltaAxisValue(MOUSE_AXIS_Y_NEG, moveY > 0.0f ? moveY : 0.0f);
         _previousCursor = _lastCursor;
     });
 
@@ -85,7 +98,7 @@ void KeyboardMouseDevice::mousePressEvent(QMouseEvent* event) {
     if (!result.second) {
         // key pressed again ? without catching the release event ?
     }
-    _lastCursor = event->pos();
+    _lastCursor = cursorPosition(event);
     _mousePressTime = usecTimestampNow();
 
     _mousePressPos = event->pos();
@@ -129,7 +142,7 @@ void KeyboardMouseDevice::mouseMoveEvent(QMouseEvent* event) {
     // FIXME - this has the characteristic that it will show large jumps when you move the cursor
     // outside of the application window, because we don't get MouseEvents when the cursor is outside
     // of the application window.
-    _lastCursor = currentPos;
+    _lastCursor = cursorPosition(event);
 
     const int CLICK_EVENT_DEADSPOT = 6; // pixels
     if (_clickDeadspotActive && (_mousePressPos - currentPos).manhattanLength() > CLICK_EVENT_DEADSPOT) {

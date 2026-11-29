@@ -15,6 +15,7 @@
 #include <chrono>
 
 #include <QtCore/QPoint>
+#include <QtCore/QPointF>
 
 #include <controllers/InputDevice.h>
 #include "InputPlugin.h"
@@ -126,8 +127,9 @@ public:
     const std::shared_ptr<InputDevice>& getInputDevice() const { return _inputDevice; }
 
 protected:
-    QPoint _lastCursor;
-    QPoint _previousCursor;
+    // in window points, with the fraction the platform reports (cursorPosition in the .cpp)
+    QPointF _lastCursor;
+    QPointF _previousCursor;
     QPoint _mousePressPos;
     quint64 _mousePressTime;
     qreal _lastTotalScaleFactor;
