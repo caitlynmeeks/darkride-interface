@@ -915,9 +915,15 @@ TerrainLayerSet::~TerrainLayerSet() {
     registry().erase(this);
 }
 
+// The frames drawAllMapsDue has run (render thread only): a set looks at its GROWING sources (on the GPU, but not yet
+// every stored mip) once every GROW_LOOK_FRAMES of them. Kept here, not in the class: the header reaches frozen files.
+static uint32_t mapFrames = 0;
+static const uint32_t GROW_LOOK_FRAMES = 30;
+
 void TerrainLayerSet::drawAllMapsDue(RenderArgs* args) {
     // the lock is held through the draws: a set destroyed on the main thread meanwhile waits for them
     std::lock_guard<std::mutex> lock(registryMutex());
+    ++mapFrames;
     for (TerrainLayerSet* set : registry()) {
         set->drawMapsDue(args);
     }
@@ -1086,9 +1092,26 @@ void TerrainLayerSet::drawMapsDue(RenderArgs* args) {
             }
             return false;
         };
+        // A GROWING source: on the GPU (a stamp) but from a smaller mip than its stored ones (getResidentMip above
+        // minAvailableMipLevel). The Vulkan backend makes such a texture again from the larger mip only when it is
+        // bound or drawn, and nothing else binds a layer's texture, so it is bound again, once every GROW_LOOK_FRAMES
+        // frames, until all of it is there; its stamp then changes and its slice is drawn again (below). Bounded by
+        // the texture's mips. On OpenGL, which brings its mips in by itself, only a bind now and then while it loads.
+        const bool lookAtGrowing = mapFrames % GROW_LOOK_FRAMES == 0;
+        auto growing = [](const gpu::TexturePointer& source) {
+            return source && source->getUsageType() == gpu::TextureUsageType::RESOURCE && source->getResidencyStamp() != 0
+                && source->getResidentMip() > source->minAvailableMipLevel();
+        };
         auto check = [&](Map map, Slices& slices, int slot, const Sources& sources) {
             Slice& slice = slices[slot];
             const Stamps stamps = stampsOf(sources);
+            if (lookAtGrowing) {
+                for (const auto& source : sources) {
+                    if (growing(source)) {
+                        toMake.push_back(source);
+                    }
+                }
+            }
             if (!slice.drawn || slice.sources != sources || slice.stamps != stamps) {
                 if (waiting(sources)) {
                     for (const auto& source : sources) {
