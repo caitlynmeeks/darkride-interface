@@ -123,8 +123,8 @@ QString KeysOnScreenRow::keyWords(int key, Qt::KeyboardModifiers modifiers) cons
 }
 
 // A key that types a character: a letter, a digit, a symbol or Space, with no shortcut modifier held. Shift types
-// capitals; Option on the Mac and AltGr on Windows (Ctrl and Alt together) type symbols ("@" on a Spanish keyboard):
-// all of them are typing. Command or Control on the Mac, and Ctrl, Alt or the Windows key alone on Windows, make it a
+// capitals; Option on the Mac and AltGr on Windows (Ctrl and Alt together) type symbols ("@" on a Spanish keyboard),
+// and so do Windows' Alt codes (Alt held, keypad digits): all of them are typing. Command or Control on the Mac, and Ctrl, Alt or the Windows key alone on Windows, make it a
 // shortcut, drawn at once.
 bool KeysOnScreenRow::typesText(int key, const QString& text, Qt::KeyboardModifiers modifiers) const {
     if (_system == System::Mac) {
@@ -137,6 +137,10 @@ bool KeysOnScreenRow::typesText(int key, const QString& text, Qt::KeyboardModifi
         }
         const bool control = modifiers & Qt::ControlModifier;
         const bool alt = modifiers & Qt::AltModifier;
+        // Alt held while keypad digits are typed is an Alt code: it types a character (Alt + 164 = ñ)
+        if (alt && !control && (modifiers & Qt::KeypadModifier) && key >= Qt::Key_0 && key <= Qt::Key_9) {
+            return true;
+        }
         if (control != alt) {
             return false;
         }

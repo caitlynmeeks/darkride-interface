@@ -188,6 +188,25 @@ void KeysOnScreenTests::testShiftAndOptionTypeToo() {
     windows.tap(1150, Qt::Key_X);
     windows.to(1600);
     QCOMPARE(windows.shown(), QStringList({ "Typing" }));
+
+    // Windows: an Alt code (Alt held, keypad 1 6 4 = ñ) types too: no digit drawn
+    Run altCode(System::Windows);
+    altCode.press(1000, Qt::Key_Alt, Qt::AltModifier);
+    const int digits[] = { Qt::Key_1, Qt::Key_6, Qt::Key_4 };
+    for (int i = 0; i < 3; ++i) {
+        altCode.press(1100 + i * 150, digits[i], Qt::AltModifier | Qt::KeypadModifier);
+        altCode.release(1160 + i * 150, digits[i]);
+    }
+    altCode.release(1600, Qt::Key_Alt);
+    altCode.to(2000);
+    for (const QString& shown : altCode.shown()) {
+        QVERIFY2(!shown.contains("1") && !shown.contains("6") && !shown.contains("4"), qPrintable(shown));
+    }
+    QVERIFY(altCode.shown().contains("Typing"));
+    // and Alt with a top-row digit stays a shortcut, drawn at once
+    Run altShortcut(System::Windows);
+    altShortcut.press(1000, Qt::Key_1, Qt::AltModifier);
+    QCOMPARE(altShortcut.shown(), QStringList({ "Alt + 1 (held)" }));
 }
 
 // --- the controls still drawn ----------------------------------------------------------------------------------------
