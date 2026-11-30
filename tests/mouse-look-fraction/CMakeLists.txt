@@ -13,6 +13,11 @@ endif()
 # shown, nothing is drawn, no GPU.
 macro (setup_testcase_dependencies)
   link_hifi_libraries(shared plugins ui-plugins controllers ui input-plugins)
+  if (WIN32)
+    # ui brings in the audio client and webrtc, which call winmm (waveOutGetDevCaps, timeGetTime); the app links it
+    # in interface/CMakeLists.txt, a test program has to link it itself
+    target_link_libraries(${TARGET_NAME} Winmm.lib)
+  endif()
   package_libraries_for_deployment()
 endmacro ()
 
