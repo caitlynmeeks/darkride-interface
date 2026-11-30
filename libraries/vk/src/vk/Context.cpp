@@ -160,6 +160,29 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
             info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
         }
     }
+#if defined(_WIN32)
+    // THE HEADSET RUNTIME'S INSTANCE NAMES (entry 67, V1; the laptop's OpenXR runtime listed them, 11-29): each is
+    // turned on when the library offers it, at every Windows start, so a desktop run can enter the headset without a
+    // restart. All four are core since Vulkan 1.1; the runtime asks for them BY NAME (OpenXR's rule: "enabled"), and
+    // turning a promoted name on changes nothing made or drawn. No OpenXR call is made here.
+    {
+        static const char* const HEADSET_INSTANCE_NAMES[] = {
+            "VK_KHR_external_memory_capabilities", "VK_KHR_external_fence_capabilities",
+            "VK_KHR_external_semaphore_capabilities", "VK_KHR_get_physical_device_properties2",
+        };
+        uint32_t on = 0;
+        for (const char* wanted : HEADSET_INSTANCE_NAMES) {
+            for (const auto& e : offered) {
+                if (strcmp(e.extensionName, wanted) == 0) {
+                    extensions.push_back(wanted);
+                    ++on;
+                    break;
+                }
+            }
+        }
+        logLine("headset names (instance): %u of %u offered, on", on, (uint32_t)(sizeof(HEADSET_INSTANCE_NAMES) / sizeof(HEADSET_INSTANCE_NAMES[0])));
+    }
+#endif
     VkApplicationInfo app { VK_STRUCTURE_TYPE_APPLICATION_INFO };
     app.pApplicationName = name;
     app.apiVersion = VK_API_VERSION_1_2;
@@ -171,6 +194,7 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
         error = failed("vkCreateInstance", result);
         return false;
     }
+    instanceNames.assign(extensions.begin(), extensions.end());   // what this start turned on: written once, read after
     volkLoadInstance(instance);   // the instance's functions (and the device's, through the instance, until createDevice)
     if (debugUtils) {
         const auto create = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT");
@@ -316,6 +340,29 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
             luidValid ? "read" : "not given");
 #endif
     logLine("memory budget (VK_EXT_memory_budget): %s", memoryBudget ? "offered, on" : "not offered");
+#if defined(_WIN32)
+    // THE HEADSET RUNTIME'S DEVICE NAMES (entry 67, V1): as the instance's, each turned on when the card offers it.
+    // Five are core since Vulkan 1.1 and asked for by name; the two _win32 names are not core. VK_KHR_swapchain and
+    // VK_KHR_external_memory_win32, the runtime's other two, are in the list above already. Nothing uses them here.
+    {
+        static const char* const HEADSET_DEVICE_NAMES[] = {
+            "VK_KHR_external_memory", "VK_KHR_external_fence", "VK_KHR_external_semaphore",
+            "VK_KHR_get_memory_requirements2", "VK_KHR_dedicated_allocation",
+            "VK_KHR_external_fence_win32", "VK_KHR_external_semaphore_win32",
+        };
+        uint32_t on = 0;
+        for (const char* wanted : HEADSET_DEVICE_NAMES) {
+            for (const auto& e : offered) {
+                if (strcmp(e.extensionName, wanted) == 0) {
+                    extensions.push_back(wanted);
+                    ++on;
+                    break;
+                }
+            }
+        }
+        logLine("headset names (device): %u of %u offered, on", on, (uint32_t)(sizeof(HEADSET_DEVICE_NAMES) / sizeof(HEADSET_DEVICE_NAMES[0])));
+    }
+#endif
     // Rendering without render pass objects (Vulkan 1.3's, an extension on 1.2): a target is named when drawing to it
     // begins, which is how the gpu library's batches name theirs.
     if (!dynamicRendering) {
@@ -375,6 +422,7 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         error = failed("vkCreateDevice", result);
         return false;
     }
+    deviceNames.assign(extensions.begin(), extensions.end());   // what this device has on: written once, read after
     volkLoadDevice(device);   // the device's functions straight from the device (one device in a process)
     // the device's answers on formats, once (Context.h, formatAnswers): 184 queries of the physical device, here and
     // nowhere later
