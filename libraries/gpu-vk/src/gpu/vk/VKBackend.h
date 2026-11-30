@@ -356,7 +356,6 @@ private:
     bool targetFormats();
 
     const vkutil::Context* _context { nullptr };
-    ReadBackCounts _readBacks;
     bool _logTargets { false };
     uint32_t _shadersMade { 0 };
     uint32_t _shadersFailed { 0 };
@@ -517,6 +516,10 @@ private:
     bool _stageClocksOn { false };
     StageTimes _stageTimes;
     StageClock* _stageOpen { nullptr };
+    // THE LAST DATA MEMBER, on purpose (performance, 2026-11-30): this header's inline getters are compiled into
+    // the display path's files, so every member above keeps the offset it had before read-backs existed and those
+    // files' object code is the same. A later member goes after this one for the same reason.
+    ReadBackCounts _readBacks;
 };
 
 } }

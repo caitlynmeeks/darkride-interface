@@ -299,6 +299,7 @@ bool VKBackend::readFramebuffer(const FramebufferPointer& framebuffer, const Vec
     _readBacks.bytes += bytes;
     const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count();
     _readBacks.nsMax = std::max(_readBacks.nsMax, ns);
+    _readBacks.nsTotal += ns;
     return true;
 }
 

@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include <vk/Context.h>
 
@@ -91,9 +92,7 @@ inline void readBackRows(const uint8_t* from, int width, int height, bool swapRe
                 out[3] = in[3];
             }
         } else {
-            for (size_t byte = 0; byte < (size_t)width * READ_BACK_TEXEL_BYTES; ++byte) {
-                out[byte] = in[byte];
-            }
+            memcpy(out, in, (size_t)width * READ_BACK_TEXEL_BYTES);
         }
     }
 }
@@ -105,6 +104,7 @@ struct ReadBackCounts {
     uint64_t failed { 0 };      // asks the device did not complete (no picture)
     uint64_t bytes { 0 };       // texel bytes read back
     uint64_t nsMax { 0 };       // the longest one, its wait included
+    uint64_t nsTotal { 0 };     // all of them together
 };
 
 } }
