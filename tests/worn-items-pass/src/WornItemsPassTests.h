@@ -29,6 +29,7 @@ private slots:
     void aBroomOfSixteenThenItsTopChanged();
     void anItemBackToItsBuiltVersionIsBuiltAtItsNextChange();
     void aFailedItemIsReadAgainOnlyAtItsNextVersion();
+    void aBuildsTimeBesideSixteenSixtyFourAndAFullOutfit();
 };
 
 #endif // hifi_WornItemsPassTests_h

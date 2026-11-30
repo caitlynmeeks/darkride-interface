@@ -772,3 +772,47 @@ void WornItemsPassTests::aFailedItemIsReadAgainOnlyAtItsNextVersion() {
               .arg(movingBuilt)
               .arg(3 * FRAMES_A_SECOND));
 }
+
+// R8: one build's time (the pass that builds it: decode, rule, tree) on an avatar wearing 16, 64 and a full outfit: an
+// item added, ten times, and an item's new version, about twenty times
+void WornItemsPassTests::aBuildsTimeBesideSixteenSixtyFourAndAFullOutfit() {
+    for (const int worn : { 16, 64, FULL }) {
+        World world;
+        auto wearer = world.arrive(1);
+        for (int n = 0; n < worn - 1; ++n) {
+            world.send(*wearer, itemID(1, n), AVATAR_SELF_ID, 0);
+        }
+        world.settle();
+        QCOMPARE(world.builtCount(*wearer), worn - 1);
+
+        const QUuid added = itemID(1, worn - 1);
+        std::vector<double> adds;
+        for (int k = 0; k < 10; ++k) {
+            world.send(*wearer, added, AVATAR_SELF_ID, k);
+            world.frame();  // its intake
+            const Frame seen = world.frame();
+            QCOMPARE((int)seen.builds.size(), 1);
+            QCOMPARE(seen.builds.front(), added);
+            adds.push_back(seen.passUs);
+            world.takeOff(*wearer, added);
+            world.settle();
+        }
+        world.send(*wearer, added, AVATAR_SELF_ID, 0);
+        world.settle();
+        QCOMPARE(world.builtCount(*wearer), worn);
+
+        std::vector<double> versions;
+        for (int f = 1; f <= 40; ++f) {
+            world.send(*wearer, itemID(1, 0), AVATAR_SELF_ID, f);
+            const Frame seen = world.frame();
+            if (seen.builds.size() == 1) {
+                versions.push_back(seen.passUs);
+            }
+        }
+        QVERIFY(versions.size() >= 19);
+        print(QString("R8 one build with %1 worn on one avatar: an item added %2; a new version %3")
+                  .arg(worn)
+                  .arg(textOf(figuresOf(adds)))
+                  .arg(textOf(figuresOf(versions))));
+    }
+}
