@@ -32,7 +32,7 @@ Q_DECLARE_LOGGING_CATEGORY(rawmouse)
 // Added with no flags: the ordinary mouse messages (and so Qt's cursor) carry on, and no counts come while another app
 // is in front.
 //
-// Main thread only: start, stop, takeFrame and the filter all run there.
+// Main thread only: start, stop, takeFrame and the filter all run there (no lock between the filter and takeFrame).
 class WindowsRawMouse : public QAbstractNativeEventFilter {
 public:
     struct Frame {
@@ -64,6 +64,7 @@ private:
 
     // the hold's numbers for the log (counted only when its lines are on)
     bool _timed { false };
+    long long _startNanoseconds { 0 };
     long long _frameNanoseconds { 0 };
     long long _holdNanoseconds { 0 };
     long long _largestFrameNanoseconds { 0 };

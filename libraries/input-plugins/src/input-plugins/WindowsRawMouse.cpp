@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QThread>
 
 #include <Windows.h>
 
@@ -65,6 +66,10 @@ MouseRegistration currentMouseRegistration() {
     return MouseRegistration::Unknown;
 }
 
+long long elapsedNanoseconds(std::chrono::steady_clock::time_point began) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - began).count();
+}
+
 }  // namespace
 
 WindowsRawMouse::~WindowsRawMouse() {
@@ -72,12 +77,14 @@ WindowsRawMouse::~WindowsRawMouse() {
 }
 
 void WindowsRawMouse::start() {
+    Q_ASSERT(QThread::currentThread() == QCoreApplication::instance()->thread());
     if (_running) {
         return;
     }
+    _timed = rawmouse().isDebugEnabled();
+    const auto began = _timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
     _running = true;
     _frame = Frame();
-    _timed = rawmouse().isDebugEnabled();
     _frameNanoseconds = _holdNanoseconds = _largestFrameNanoseconds = 0;
     _holdMessages = _holdFrames = _holdX = _holdY = 0;
 
@@ -87,14 +94,20 @@ void WindowsRawMouse::start() {
 
     // add a registration only if the process has none: never replace another's
     const MouseRegistration found = currentMouseRegistration();
+    DWORD error = 0;
     if (found == MouseRegistration::None) {
         const RAWINPUTDEVICE device { USAGE_PAGE_GENERIC, USAGE_GENERIC_MOUSE, 0, nullptr };
         _addedByUs = RegisterRawInputDevices(&device, 1, sizeof(device)) != FALSE;
-        const DWORD error = _addedByUs ? 0 : GetLastError();
+        error = _addedByUs ? 0 : GetLastError();
+    } else {
+        _addedByUs = false;
+    }
+    _startNanoseconds = _timed ? elapsedNanoseconds(began) : 0;
+
+    if (found == MouseRegistration::None) {
         qCDebug(rawmouse) << "raw mouse: right button down; the process had no raw-mouse registration;"
                           << (_addedByUs ? "added one" : "adding one failed, error") << (unsigned long)error;
     } else {
-        _addedByUs = false;
         qCDebug(rawmouse) << "raw mouse: right button down; the process's raw-mouse registration is" << describe(found)
                           << "(not ours): left in place; counts only if its messages reach the app's windows";
     }
@@ -104,6 +117,7 @@ void WindowsRawMouse::stop() {
     if (!_running) {
         return;
     }
+    const auto began = _timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
     _running = false;
 
     if (auto app = QCoreApplication::instance()) {
@@ -111,33 +125,46 @@ void WindowsRawMouse::stop() {
     }
 
     // remove the registration only if start() added it and it is still the one it added
-    if (_addedByUs) {
-        _addedByUs = false;
-        const MouseRegistration found = currentMouseRegistration();
+    const bool hadOurs = _addedByUs;
+    _addedByUs = false;
+    MouseRegistration found = MouseRegistration::Unknown;
+    bool removed = false;
+    DWORD error = 0;
+    if (hadOurs) {
+        found = currentMouseRegistration();
         if (found == MouseRegistration::Plain) {
             const RAWINPUTDEVICE device { USAGE_PAGE_GENERIC, USAGE_GENERIC_MOUSE, RIDEV_REMOVE, nullptr };
-            const bool removed = RegisterRawInputDevices(&device, 1, sizeof(device)) != FALSE;
-            const DWORD error = removed ? 0 : GetLastError();
-            qCDebug(rawmouse) << "raw mouse: right button up; our registration"
-                              << (removed ? "removed" : "not removed, error") << (unsigned long)error;
-        } else {
-            qCDebug(rawmouse) << "raw mouse: right button up; the registration is now" << describe(found)
-                              << "(changed since ours was added): left in place";
+            removed = RegisterRawInputDevices(&device, 1, sizeof(device)) != FALSE;
+            error = removed ? 0 : GetLastError();
         }
-    } else {
+    }
+    const long long stopNanoseconds = _timed ? elapsedNanoseconds(began) : 0;
+
+    if (!hadOurs) {
         qCDebug(rawmouse) << "raw mouse: right button up; no registration of ours to remove";
+    } else if (found == MouseRegistration::Plain) {
+        qCDebug(rawmouse) << "raw mouse: right button up; our registration" << (removed ? "removed" : "not removed, error")
+                          << (unsigned long)error;
+    } else {
+        qCDebug(rawmouse) << "raw mouse: right button up; the registration is now" << describe(found)
+                          << "(changed since ours was added): left in place";
     }
 
     if (_timed) {
+        // the filter's figures include its own two clock reads per message (these lines are on only for measuring)
         const double frames = _holdFrames > 0 ? (double)_holdFrames : 1.0;
         qCDebug(rawmouse) << "raw mouse: hold:" << _holdFrames << "frames," << _holdMessages << "messages, counts"
                           << _holdX << _holdY << "; time in the filter: largest frame"
                           << (double)_largestFrameNanoseconds / 1000.0 << "us, mean frame"
-                          << (double)_holdNanoseconds / 1000.0 / frames << "us";
+                          << (double)_holdNanoseconds / 1000.0 / frames << "us; start" << (double)_startNanoseconds / 1000.0
+                          << "us, stop" << (double)stopNanoseconds / 1000.0 << "us";
     }
 }
 
 WindowsRawMouse::Frame WindowsRawMouse::takeFrame() {
+    // _frame is written by the filter and read here with no lock: right only because both run on the main thread
+    // (the filter on the GUI thread's event loop; takeFrame from KeyboardMouseDevice::pluginUpdate, Application's frame)
+    Q_ASSERT(QThread::currentThread() == QCoreApplication::instance()->thread());
     const Frame frame = _frame;
     _frame = Frame();
     if (_timed) {
