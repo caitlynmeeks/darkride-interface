@@ -22,6 +22,11 @@ private slots:
     void testDeleteOnlyThatAvatarsEntities();
     void testNoAvatarRemovesNothing();
     void testSelfIdValue();
+    void testDeleteTakesEveryPart();
+    void testDeleteRemovesEveryEntityGiven();
+    void testServerDeleteRemovesEveryEntityGiven();
+    void testDeleteWalkLeavesNoneOnOrdinaryDeletes();
+    void testDepartedAvatarEntities();
 };
 
 #endif // hifi_AvatarEntityOwnerTests_h

@@ -332,9 +332,9 @@ void Avatar::setTargetScale(float targetScale) {
     }
 }
 
-void Avatar::removeAvatarEntitiesFromTree() {
+std::vector<EntityItemPointer> Avatar::removeAvatarEntitiesFromTree() {
     if (_packedAvatarEntityData.empty()) {
-        return;
+        return {};
     }
     auto treeRenderer = DependencyManager::get<EntityTreeRenderer>();
     EntityTreePointer entityTree = treeRenderer ? treeRenderer->getTree() : nullptr;
@@ -346,8 +346,9 @@ void Avatar::removeAvatarEntitiesFromTree() {
             ids.push_back(itr.key());
             ++itr;
         }
-        entityTree->deleteAvatarEntitiesOf(getID(), ids); // locks tree
+        return entityTree->deleteAvatarEntitiesOf(getID(), ids); // locks tree
     }
+    return {};
 }
 
 bool Avatar::applyGrabChanges() {

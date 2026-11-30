@@ -160,7 +160,8 @@ public:
     typedef render::Payload<AvatarData> Payload;
 
     void init();
-    void removeAvatarEntitiesFromTree();
+    // removes this avatar's entities from the tree; returns the ones that were this avatar's own
+    std::vector<EntityItemPointer> removeAvatarEntitiesFromTree();
     virtual void simulate(float deltaTime, bool inView) = 0;
     virtual void simulateAttachments(float deltaTime);
 

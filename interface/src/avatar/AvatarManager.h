@@ -27,6 +27,7 @@
 #include <AudioInjectorManager.h>
 #include <workload/Space.h>
 #include <EntitySimulation.h> // for SetOfEntities
+#include <DepartedAvatarEntities.h>
 
 #include "AvatarMotionState.h"
 #include "DetailedMotionState.h"
@@ -321,6 +322,10 @@ private:
     AvatarTransit::TransitConfig  _transitConfig;
     bool _drawOtherAvatarSkeletons { false };
     bool _useAvatarPlaceholders { false };
+
+    // the entities removed with an avatar that left, until the simulation reports them gone (removeDeadAvatarEntities);
+    // last, so no member before it moves
+    DepartedAvatarEntities _departedAvatarEntities;
 };
 
 #endif // hifi_AvatarManager_h
