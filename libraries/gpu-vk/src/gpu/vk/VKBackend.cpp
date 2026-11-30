@@ -192,6 +192,10 @@ bool VKBackend::continueIn(VkCommandBuffer commands) {
 // once, without a wait: signalled = all three go; not yet = the entry goes back into the trash for a later look
 // (only while the backend is live: otherwise it is left, and the handles go with the device). After a lost device
 // the trash runs nothing, so nothing is asked.
+// Two things a reader of the trash's figures should know: while such an entry waits, every look runs it and so
+// counts it as one object destroyed (trashEmptied rises by one a look, though nothing was freed); and an entry
+// left for good keeps its buffer's allocation to the device's end, as the entries of a frame never known finished
+// do (a build with the allocator's assertions on will say so when the allocator is destroyed).
 static void letGoOfReadBack(const vkutil::Context* context, vkutil::Buffer buffer, vkutil::Context::OnceLeft left) {
     destroyLater([context, buffer, left]() mutable {
         if (!context->onceLeftFinished(left)) {
