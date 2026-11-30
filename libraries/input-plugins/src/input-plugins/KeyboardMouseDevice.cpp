@@ -39,6 +39,14 @@ void KeyboardMouseDevice::updateDeltaAxisValue(int channel, float value) {
 }
 
 void KeyboardMouseDevice::pluginUpdate(float deltaTime, const controller::InputCalibrationData& inputCalibrationData) {
+#if defined(Q_OS_WIN)
+    // every way a hold can end without its release reaching this device (a release that went elsewhere, another app
+    // in front, a panel taking the focus) ends the raw read here, within a frame
+    if (_rawMouse && _rawMouse->isRunning() && !(rightButtonHeld() && WindowsRawMouse::rightButtonDownInFront())) {
+        stopRawMouse();
+    }
+#endif
+
     auto userInputMapper = DependencyManager::get<controller::UserInputMapper>();
     userInputMapper->withLock([&, this]() {
         _inputDevice->update(deltaTime, inputCalibrationData);
@@ -48,8 +56,15 @@ void KeyboardMouseDevice::pluginUpdate(float deltaTime, const controller::InputC
         _inputDevice->_axisStateMap[MOUSE_AXIS_Y].value = (float)_lastCursor.y();
 
         const QPointF currentMove = _lastCursor - _previousCursor;
-        const float moveX = (float)currentMove.x();
-        const float moveY = (float)currentMove.y();
+        float moveX = (float)currentMove.x();
+        float moveY = (float)currentMove.y();
+#if defined(Q_OS_WIN)
+        if (_rawMouse && _rawMouse->isRunning()) {
+            const WindowsRawMouse::Frame counts = _rawMouse->takeFrame();
+            moveX = _spreadX.step(moveX, (int)counts.x, deltaTime);
+            moveY = _spreadY.step(moveY, (int)counts.y, deltaTime);
+        }
+#endif
         updateDeltaAxisValue(MOUSE_AXIS_X_POS, moveX > 0.0f ? moveX : 0.0f);
         updateDeltaAxisValue(MOUSE_AXIS_X_NEG, moveX < 0.0f ? -moveX : 0.0f);
         // Y mouse is inverted positive is pointing up the screen
@@ -103,11 +118,22 @@ void KeyboardMouseDevice::mousePressEvent(QMouseEvent* event) {
 
     _mousePressPos = event->pos();
     _clickDeadspotActive = true;
+
+#if defined(Q_OS_WIN)
+    if (event->button() == Qt::RightButton) {
+        startRawMouse();
+    }
+#endif
 }
 
 void KeyboardMouseDevice::mouseReleaseEvent(QMouseEvent* event) {
     auto input = _inputDevice->makeInput((Qt::MouseButton) event->button());
     _inputDevice->_buttonPressedMap.erase(input.getChannel());
+#if defined(Q_OS_WIN)
+    if (event->button() == Qt::RightButton) {
+        stopRawMouse();
+    }
+#endif
 
     // if we pressed and released at the same location within a small time window, then create a "_CLICKED" 
     // input for this button we might want to add some small tolerance to this so if you do a small drag it 
@@ -127,8 +153,51 @@ Qt::MouseButtons KeyboardMouseDevice::forgetMouseButtonsNotIn(Qt::MouseButtons d
             forgotten |= button;
         }
     }
+#if defined(Q_OS_WIN)
+    if (forgotten & Qt::RightButton) {
+        stopRawMouse();
+    }
+#endif
     return forgotten;
 }
+
+#if defined(Q_OS_WIN)
+KeyboardMouseDevice::~KeyboardMouseDevice() {
+    stopRawMouse();
+}
+
+void KeyboardMouseDevice::deactivate() {
+    stopRawMouse();
+    InputPlugin::deactivate();
+}
+
+bool KeyboardMouseDevice::rightButtonHeld() const {
+    return _inputDevice->_buttonPressedMap.count(_inputDevice->makeInput(Qt::RightButton).getChannel()) > 0;
+}
+
+void KeyboardMouseDevice::startRawMouse() {
+    if (!_rawMouse) {
+        _rawMouse = std::make_unique<WindowsRawMouse>();
+    }
+    if (_rawMouse->isRunning()) {
+        return;
+    }
+    _rawMouse->start();
+    _spreadX.start();
+    _spreadY.start();
+}
+
+void KeyboardMouseDevice::stopRawMouse() {
+    if (!_rawMouse || !_rawMouse->isRunning()) {
+        return;
+    }
+    _rawMouse->stop();
+    qCDebug(rawmouse) << "raw mouse: spread x: ratio" << _spreadX.ratio() << "points per count, largest catch-up"
+                      << _spreadX.largestCatchUp() << "points, owed at the end" << _spreadX.owed() << "points; y: ratio"
+                      << _spreadY.ratio() << ", largest catch-up" << _spreadY.largestCatchUp() << ", owed"
+                      << _spreadY.owed();
+}
+#endif
 
 void KeyboardMouseDevice::eraseMouseClicked() {
     _inputDevice->_buttonPressedMap.erase(_inputDevice->makeInput(Qt::LeftButton, true).getChannel());
