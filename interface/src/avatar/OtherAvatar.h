@@ -74,6 +74,7 @@ public:
     void simulate(float deltaTime, bool inView) override;
     void debugJointData() const;
     friend AvatarManager;
+    friend class OtherAvatarWornItems;
 
 protected:
     void handleChangedAvatarEntityData();
