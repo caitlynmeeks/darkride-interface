@@ -3883,6 +3883,9 @@ bool EntityItemProperties::decodeEntityEditPacket(const unsigned char* data, int
     // Property Flags...
     QByteArray encodedPropertyFlags((const char*)dataAt, (bytesToRead - processedBytes));
     EntityPropertyFlags propertyFlags = encodedPropertyFlags;
+    if (propertyFlags.getEncodedLength() == 0) {
+        return false; // a flags field the edit doesn't hold whole
+    }
     dataAt += propertyFlags.getEncodedLength();
     processedBytes += propertyFlags.getEncodedLength();
     if (processedBytes > bytesToRead) {

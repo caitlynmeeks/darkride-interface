@@ -53,7 +53,14 @@ public:
 
     template <typename T>
     inline void readFlags(PropertyFlags<T>& result) {
-        _offset += result.decode(_data + _offset, remaining());
+        const size_t used = result.decode(_data + _offset, remaining());
+        if (used == 0) {
+            // a flags field the buffer doesn't hold whole: nothing of it is taken
+            _offset = _size;
+            _overrun = true;
+            return;
+        }
+        _offset += used;
     }
 
     template<typename T>
