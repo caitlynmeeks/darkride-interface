@@ -137,6 +137,43 @@ void SettingKeyTests::microphonePortAndCacheNames() {
     }
 }
 
+// How the app draws, the headset's comfort settings and how the app handles sound: the person's own choices, read
+// when the app starts. Each is refused to a world's script and to a script the network rule holds, as stored in any
+// spelling; the visitor's own script keeps them. The controls beside them stay open: sound levels, and a world's own
+// names that only look like these.
+void SettingKeyTests::drawingComfortAndSoundNames() {
+    auto refused = [](const char* key, bool worldScript, bool heldToNetworkRule) {
+        return Setting::isProtected(key) && Setting::refusedProtected(worldScript, heldToNetworkRule);
+    };
+    for (const char* key : { "renderMethod", "shadowsEnabled", "vsyncEnabled", "ambientOcclusionEnabled",
+                             "antialiasingMethod", "msaaSamples", "forwardDefaultApplied", "nametagsEnabled",
+                             "nametagsShowSelf", "maximumTextureMemory", "fieldOfView", "farClip", "nearClip",
+                             "performancePreset", "refreshRateProfile", "desktopWorldDetailQuality",
+                             "hmdWorldDetailQuality", "impostorAngleDeg", "meshLodErrorPixels", "maxOctreePPS",
+                             "customShadersOnModelsReset1_1", "arrival/nearbyRadius", "enableInterstitialMode",
+                             "hmd.ipdScale", "visionSqueezeEnabled", "visionSqueezeGroundPlaneY", "visionSqueezePerEye",
+                             "visionSqueezeRatioX", "visionSqueezeRatioY", "visionSqueezeSpotlightSize",
+                             "visionSqueezeTransition", "visionSqueezeTurningXFactor", "visionSqueezeTurningYFactor",
+                             "visionSqueezeUnSqueezeDelay", "visionSqueezeUnSqueezeSpeed", "allowTeleporting",
+                             "preferMalletsOverLaser", "audioOutputBufferFrames", "audioOutputStarveDetectionEnabled",
+                             "dynamicJitterBuffersEnabled", "staticJitterBufferFrames",
+                             "Audio/AcousticEchoCancellation", "Audio/NoiseReduction", "loginDialogPoppedUp",
+                             // other spellings of the same stored names
+                             "FARCLIP", "/fieldOfView/", "renderMethod/", "Audio\\NoiseReduction", "//nearClip",
+                             "fieldOfView/x" }) {
+        QVERIFY2(refused(key, true, false), key);       // a world's script
+        QVERIFY2(refused(key, true, true), key);
+        QVERIFY2(refused(key, false, true), key);       // a script held to the network rule
+        QVERIFY2(!refused(key, false, false), key);     // the control: the visitor's own script keeps it
+        QVERIFY2(!Setting::neverToScripts(key), key);   // not hidden from the app's own panels, which write it
+    }
+    for (const char* key : { "myWorld/farClip", "farClips", "fieldOfViewX", "myWorld/renderMethod", "hmd", "hmd.ipd",
+                             "visionSqueeze", "Audio/AvatarGain", "Audio/InjectorGain", "Audio/LocalInjectorGain",
+                             "Audio/SystemInjectorGain", "Audio/NoiseReductionX", "arrival/other", "myWorld/score" }) {
+        QVERIFY2(!refused(key, true, false), key);
+    }
+}
+
 void SettingKeyTests::appKeys() {
     // a part of the app names a key it keeps (a menu: each tick under its own title, whatever the title): protected
     // from then on, however it is written, and nothing beside it

@@ -22,7 +22,8 @@ const QStringList NEVER_TO_SCRIPTS { "private/domainIdSecret" };
 
 // The settings a script from the network may not write: the scripts the client runs at start (a world's script
 // would install itself for good), where the client goes, whose avatar it wears, what scripting and development
-// allow, the client's own options, where its files are, and what the input plugins keep (which devices are on and
+// allow, the client's own options (how it draws, the headset's comfort, how it handles sound), where its files are,
+// and what the input plugins keep (which devices are on and
 // how they are set up: the camera for face tracking, game controllers, VR controllers). Everything under "private/"
 // too (what the app keeps for itself, such as which computers of the network the person trusts). A name in the exact
 // list covers the settings kept under it as well ("keepMeLoggedIn/...").
@@ -44,7 +45,32 @@ const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keep
                                     // personal space is on, the port the app uses, and how much disk its cache takes
                                     "Audio/mutedDesktop", "Audio/mutedHMD", "Audio/pushToTalkDesktop",
                                     "Audio/pushToTalkHMD", "IgnoreRadiusEnabled", "LimitedNodeList.LocalPort",
-                                    "maximumCacheSize" };
+                                    "maximumCacheSize",
+                                    // how the app draws, as the person set it in Settings > Graphics or as their
+                                    // computer's preset chose: the method, shadows, sync, smoothing, name tags, the
+                                    // view's angle and depth, texture memory, detail levels, the refresh profile, and
+                                    // how fast entities stream in (each is read when the app starts)
+                                    "renderMethod", "shadowsEnabled", "vsyncEnabled", "ambientOcclusionEnabled",
+                                    "antialiasingMethod", "msaaSamples", "forwardDefaultApplied", "nametagsEnabled",
+                                    "nametagsShowSelf", "maximumTextureMemory", "fieldOfView", "farClip", "nearClip",
+                                    "performancePreset", "refreshRateProfile", "desktopWorldDetailQuality",
+                                    "hmdWorldDetailQuality", "impostorAngleDeg", "meshLodErrorPixels", "maxOctreePPS",
+                                    "customShadersOnModelsReset1_1", "arrival/nearbyRadius", "enableInterstitialMode",
+                                    // the headset's comfort settings: the eye distance, the comfort vignette while
+                                    // moving, teleporting, and the keyboard's mallets
+                                    "hmd.ipdScale", "visionSqueezeEnabled", "visionSqueezeGroundPlaneY",
+                                    "visionSqueezePerEye", "visionSqueezeRatioX", "visionSqueezeRatioY",
+                                    "visionSqueezeSpotlightSize", "visionSqueezeTransition",
+                                    "visionSqueezeTurningXFactor", "visionSqueezeTurningYFactor",
+                                    "visionSqueezeUnSqueezeDelay", "visionSqueezeUnSqueezeSpeed", "allowTeleporting",
+                                    "preferMalletsOverLaser",
+                                    // how the app handles sound: its output buffer and jitter buffers, and the
+                                    // microphone's echo cancelling and noise reduction (sound levels stay open)
+                                    "audioOutputBufferFrames", "audioOutputStarveDetectionEnabled",
+                                    "dynamicJitterBuffersEnabled", "staticJitterBufferFrames",
+                                    "Audio/AcousticEchoCancellation", "Audio/NoiseReduction",
+                                    // whether the sign-in window has been shown
+                                    "loginDialogPoppedUp" };
 const QStringList PROTECTED_PREFIXES { "RunningScripts/", "AddressManager/", "Start-Up Location/", "Avatar/", "Scripting/",
                                        "Settings/", "Developer/", "Darkride Options/", "private/", "Networking/",
                                        "Account/", "AccountManager/", "FaceTracking/", "SDL2/", "OpenVR/",
