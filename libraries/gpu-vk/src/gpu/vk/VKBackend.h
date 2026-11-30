@@ -20,6 +20,7 @@
 #include <vk/Context.h>
 
 #include "VKPipeline.h"
+#include "VKReadBack.h"
 #include "VKWritten.h"
 
 #include <map>
@@ -66,7 +67,25 @@ public:
     void syncProgram(const gpu::ShaderPointer& program) override {}
     // every round of the display path: what died in a frame known finished is destroyed (VKLive.h); waits for nothing
     void recycle() const override;
-    void downloadFramebuffer(const FramebufferPointer& srcFramebuffer, const Vec4i& region, QImage& destImage) override {}
+    // A FRAMEBUFFER'S COLOUR PICTURE READ BACK TO MEMORY (VKReadBack.h has the rule: every byte of the region, or
+    // false and no picture). Paid only when asked: nothing is made, kept or recorded for it until a call, and
+    // nothing stays behind after one. true = every texel of the region was written to the destination's first
+    // region.z texels of its first region.w rows, in ARGB32's memory order, rows in the image's own order.
+    // WHERE IT MAY BE CALLED: on the thread that executes frames, BETWEEN frames (after endFrame, and after the
+    // frame's commands were handed to the device: the copy goes through a command buffer of its own that is
+    // submitted behind them and WAITED for, so the caller pays that frame's remaining GPU time), with whatever lock
+    // the display path holds round its own use of the device's queue. Inside a frame's recording it is refused.
+    // It reads the image the framebuffer's first colour picture HAS (it never makes one), one sample a texel,
+    // 8 bits a channel RGBA or BGRA, and only a layer that was written over its whole extent: a picture never
+    // drawn is refused, never read. The image's layout is put back as it was within the same commands, so the
+    // backend's record of it is the same after a call as before, done or failed.
+    // It never notes the device lost and never notes a frame finished (both are the display path's: VKLive.h); a
+    // false answer after a failed wait is the caller's to act on.
+    bool readFramebuffer(const FramebufferPointer& framebuffer, const Vec4i& region, QImage& destination);
+    // gpu::Backend's call: readFramebuffer, and on false the destination is made a NULL picture (the base call
+    // has no answer to give: a caller must find no picture rather than one that was not read)
+    void downloadFramebuffer(const FramebufferPointer& srcFramebuffer, const Vec4i& region, QImage& destImage) override;
+    const ReadBackCounts& getReadBackCounts() const { return _readBacks; }
     bool supportedTextureFormat(const gpu::Element& format) override { return true; }
     bool isTextureManagementSparseEnabled() const override { return false; }
 
@@ -337,6 +356,7 @@ private:
     bool targetFormats();
 
     const vkutil::Context* _context { nullptr };
+    ReadBackCounts _readBacks;
     bool _logTargets { false };
     uint32_t _shadersMade { 0 };
     uint32_t _shadersFailed { 0 };

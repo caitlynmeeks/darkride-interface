@@ -16,6 +16,8 @@
 
 #include <chrono>
 
+#include <QtGui/QImage>
+
 using namespace gpu;
 using namespace gpu::vk;
 
@@ -182,6 +184,124 @@ bool VKBackend::continueIn(VkCommandBuffer commands) {
     const float noBlendColour[4] { 0.0f, 0.0f, 0.0f, 0.0f };
     vkCmdSetBlendConstants(_commands, noBlendColour);
     return wasRendering;
+}
+
+// (the rules are at the declaration and in VKReadBack.h)
+bool VKBackend::readFramebuffer(const FramebufferPointer& framebuffer, const Vec4i& region, QImage& destination) {
+    // a refusal: before anything is asked of the device and before a byte of the destination is written. Its line
+    // names a fixed reason only; the first few are logged, all are counted
+    const auto refuse = [this](const char* why) {
+        if (_readBacks.refused++ < 8) {
+            vkutil::logLine("framebuffer read-back refused: %s", why);
+        }
+        return false;
+    };
+    if (!_context) {
+        return refuse("this backend has no device");
+    }
+    if (deviceIsLost()) {
+        return refuse("the graphics device was lost");
+    }
+    if (_context->dry) {
+        return refuse("a dry context hands the device nothing");
+    }
+    if (_commands != VK_NULL_HANDLE) {
+        return refuse("asked inside a frame's recording");
+    }
+    if (!framebuffer || framebuffer->isSwapchain()) {
+        return refuse("no framebuffer of this backend's own pictures");
+    }
+    const char* const sizeProblem = readBackSizeProblem(framebuffer->getWidth(), framebuffer->getHeight(), region.x, region.y, region.z,
+                                                        region.w, destination.width(), destination.height(),
+                                                        destination.format() == QImage::Format_ARGB32);
+    if (sizeProblem) {
+        return refuse(sizeProblem);
+    }
+    const TexturePointer texture = framebuffer->getRenderBuffer(0);
+    VKTexture* const image = texture ? VKTexture::imageOf(*texture) : nullptr;
+    if (!image) {
+        return refuse("the framebuffer's colour picture has no image");
+    }
+    const uint32_t layer = framebuffer->getRenderBufferSubresource(0);
+    if (image->samples != VK_SAMPLE_COUNT_1_BIT) {
+        return refuse("the picture has several samples a texel (its resolved picture is the one to read)");
+    }
+    if (image->volume || !(image->aspect & VK_IMAGE_ASPECT_COLOR_BIT) || layer >= image->layers) {
+        return refuse("the picture is not a colour layer of a flat, array or cube image");
+    }
+    // (the image's own extent, not only the framebuffer's: the two are tested apart so neither is trusted for the other)
+    if ((uint64_t)region.x + (uint64_t)region.z > image->extent.width || (uint64_t)region.y + (uint64_t)region.w > image->extent.height) {
+        return refuse("the image is too small for the region");
+    }
+    bool swapRedBlue = false;
+    if (!readBackFormat(image->format, swapRedBlue)) {
+        return refuse("the picture's format is not 8 bits a channel RGBA or BGRA");
+    }
+    if (image->layout == VK_IMAGE_LAYOUT_UNDEFINED || !image->written.written(layer)) {
+        return refuse("the picture was never drawn over its whole extent");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto fail = [this](const char* why) {
+        if (_readBacks.failed++ < 8) {
+            vkutil::logLine("framebuffer read-back failed: %s (no picture)", why);
+        }
+        return false;
+    };
+    const uint64_t bytes = readBackBytes(region.z, region.w);
+    vkutil::Buffer buffer;
+    if (!vkutil::createBuffer(*_context, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, vkutil::BufferAccess::CPU_READS, buffer) || !buffer.mapped) {
+        vkutil::destroyBuffer(*_context, buffer);   // (made but not mapped: nothing was recorded that names it)
+        return fail("its memory could not be made");
+    }
+    const VkCommandBuffer once = _context->beginOnce();
+    if (once == VK_NULL_HANDLE) {
+        vkutil::destroyBuffer(*_context, buffer);
+        return fail("its command buffer could not be made");
+    }
+    // the image to a copy's source and back to the layout it had, within these commands: the record of its layout
+    // (VKTexture::layout, which the next frame's recording goes by) is the same after them as before
+    const VkImageLayout layoutBefore = image->layout;
+    image->toLayout(once, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy copy {};
+    copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1 };
+    copy.imageOffset = { region.x, region.y, 0 };
+    copy.imageExtent = { (uint32_t)region.z, (uint32_t)region.w, 1 };
+    vkCmdCopyImageToBuffer(once, image->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.buffer, 1, &copy);
+    // what the copy wrote is read by the CPU next
+    VkBufferMemoryBarrier toHost { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
+    toHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    toHost.srcQueueFamilyIndex = toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toHost.buffer = buffer.buffer;
+    toHost.offset = 0;
+    toHost.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(once, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &toHost, 0, nullptr);
+    image->toLayout(once, layoutBefore);
+    // submitted behind every frame handed over so far, and waited for (the queue idle): then the bytes are there
+    bool ok = _context->endOnce(once);
+    ok = ok && vmaInvalidateAllocation(_context->allocator, buffer.allocation, 0, VK_WHOLE_SIZE) == VK_SUCCESS;
+    if (!ok) {
+        // the commands may or may not have run, and the device may be lost: nothing more is asked of it here. The
+        // buffer goes the way of every object a frame in flight may name (destroyed once a later frame is known
+        // finished; never, after a lost device)
+        destroyLater([context = _context, buffer]() mutable { vkutil::destroyBuffer(*context, buffer); });
+        return fail("the device did not complete the copy");
+    }
+    // every byte of the region, in one step that cannot stop half way
+    readBackRows((const uint8_t*)buffer.mapped, region.z, region.w, swapRedBlue, destination.bits(), (size_t)destination.bytesPerLine());
+    vkutil::destroyBuffer(*_context, buffer);   // the wait is over: no command names it any more
+    ++_readBacks.done;
+    _readBacks.bytes += bytes;
+    const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count();
+    _readBacks.nsMax = std::max(_readBacks.nsMax, ns);
+    return true;
+}
+
+void VKBackend::downloadFramebuffer(const FramebufferPointer& srcFramebuffer, const Vec4i& region, QImage& destImage) {
+    if (!readFramebuffer(srcFramebuffer, region, destImage)) {
+        destImage = QImage();
+    }
 }
 
 void VKBackend::endFrame() {
