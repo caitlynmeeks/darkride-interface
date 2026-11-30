@@ -20,6 +20,9 @@ private slots:
     void decodeTimeOfAFullField();
     void entityDataCutInItsFlagsIsNotRead();
     void anEditCutInItsFlagsIsNotRead();
+    void aWholeEditBeforeAnUnreadablePageIsRead();
+    void anEditCutInItsTypeFieldIsNotRead();
+    void anEditCutInItsUpdateDeltaFieldIsNotRead();
 };
 
 #endif // hifi_PropertyFlagsCutTests_h

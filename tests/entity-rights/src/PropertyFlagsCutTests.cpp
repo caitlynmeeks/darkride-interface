@@ -9,15 +9,25 @@
 //
 //  Entity data and entity edits whose property flags field is cut short by the end of the buffer are not read, at
 //  every length that ends inside that field; and the time one decode of a full-size field takes (printed, compared
-//  across builds by hand).
+//  across builds by hand). Entity edits cut short inside their type or update-delta field are not read either; those
+//  rows place the edit's bytes so that the page after them can't be read, so a decode passes only by reading no byte
+//  beyond the ones it is given.
 //
 
 #include "PropertyFlagsCutTests.h"
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 #include <QElapsedTimer>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include <AccountManager.h>
 #include <AddressManager.h>
@@ -68,6 +78,103 @@ int countCodedLength(const QByteArray& data, int at) {
 
 const unsigned char* bytes(const QByteArray& data) {
     return reinterpret_cast<const unsigned char*>(data.constData());
+}
+
+// the first `length` bytes of some data, copied so that they end where a page begins that may not be read or written
+class BytesBeforeAnUnreadablePage {
+public:
+    BytesBeforeAnUnreadablePage(const QByteArray& data, int length) {
+        Q_ASSERT(length >= 0 && length <= data.size());
+#ifdef Q_OS_WIN
+        SYSTEM_INFO info;
+        GetSystemInfo(&info);
+        const size_t pageSize = info.dwPageSize;
+#else
+        const size_t pageSize = (size_t)sysconf(_SC_PAGESIZE);
+#endif
+        const size_t readablePages = ((size_t)length + pageSize - 1) / pageSize + 1;
+        _size = (readablePages + 1) * pageSize;
+        char* unreadable = nullptr;
+#ifdef Q_OS_WIN
+        _base = static_cast<char*>(VirtualAlloc(nullptr, _size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        if (_base) {
+            unreadable = _base + readablePages * pageSize;
+            DWORD before = 0;
+            _ok = VirtualProtect(unreadable, pageSize, PAGE_NOACCESS, &before) != 0;
+        }
+#else
+        void* mapped = mmap(nullptr, _size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (mapped != MAP_FAILED) {
+            _base = static_cast<char*>(mapped);
+            unreadable = _base + readablePages * pageSize;
+            _ok = mprotect(unreadable, pageSize, PROT_NONE) == 0;
+        }
+#endif
+        if (_ok) {
+            _bytes = unreadable - length;
+            memcpy(_bytes, data.constData(), (size_t)length);
+        }
+    }
+    ~BytesBeforeAnUnreadablePage() {
+        if (_base) {
+#ifdef Q_OS_WIN
+            VirtualFree(_base, 0, MEM_RELEASE);
+#else
+            munmap(_base, _size);
+#endif
+        }
+    }
+    BytesBeforeAnUnreadablePage(const BytesBeforeAnUnreadablePage&) = delete;
+    BytesBeforeAnUnreadablePage& operator=(const BytesBeforeAnUnreadablePage&) = delete;
+
+    bool ok() const { return _ok; }
+    const unsigned char* bytes() const { return reinterpret_cast<const unsigned char*>(_bytes); }
+
+private:
+    char* _base { nullptr };
+    size_t _size { 0 };
+    char* _bytes { nullptr };
+    bool _ok { false };
+};
+
+// a Box's edit as an app sends it, and where its type, update-delta and flags fields begin
+struct BoxEdit {
+    QByteArray buffer;
+    int typeAt { 0 };
+    int updateDeltaAt { 0 };
+    int flagsAt { 0 };
+};
+
+BoxEdit boxEdit() {
+    BoxEdit edit;
+    EntityItemProperties properties = boxProperties();
+    edit.buffer = QByteArray(NLPacket::maxPayloadSize(PacketType::EntityEdit) * 10, 0);
+    EntityPropertyFlags didntFit;
+    if (EntityItemProperties::encodeEntityEditPacket(PacketType::EntityEdit, EntityItemID(BOX_ID), properties, edit.buffer,
+                                                     properties.getChangedProperties(), didntFit) != OctreeElement::COMPLETED) {
+        edit.buffer.clear();
+        return edit;
+    }
+    // the header before the type: the octal code, last edited, id
+    edit.typeAt = (int)bytesRequiredForCodeLength(numberOfThreeBitSectionsInCode(bytes(edit.buffer), edit.buffer.size()));
+    edit.typeAt += (int)sizeof(quint64) + NUM_BYTES_RFC4122_UUID;
+    edit.updateDeltaAt = edit.typeAt + countCodedLength<quint32>(edit.buffer, edit.typeAt);
+    edit.flagsAt = edit.updateDeltaAt + countCodedLength<quint64>(edit.buffer, edit.updateDeltaAt);
+    return edit;
+}
+
+// whether an edit cut to each length from `from` up to (not including) `to`, placed before a page that may not be
+// read, is not read
+void checkEditsCutBetween(const BoxEdit& edit, int from, int to, const char* field) {
+    for (int length = from; length < to; length++) {
+        BytesBeforeAnUnreadablePage cut(edit.buffer, length);
+        QVERIFY(cut.ok());
+        EntityItemProperties properties;
+        EntityItemID readID;
+        int processed = 0;
+        QVERIFY2(!EntityItemProperties::decodeEntityEditPacket(cut.bytes(), length, processed, readID, properties),
+                 qPrintable(QString("cut to %1 bytes (%2 field at %3 to %4): read").arg(length).arg(QString::fromLatin1(field)).arg(from).arg(to)));
+    }
 }
 
 }
@@ -159,4 +266,32 @@ void PropertyFlagsCutTests::anEditCutInItsFlagsIsNotRead() {
         QVERIFY2(!EntityItemProperties::decodeEntityEditPacket(bytes(buffer), length, processed, readID, cut),
                  qPrintable(QString("cut to %1 bytes (flags at %2 to %3): read").arg(length).arg(at).arg(flagsEnd)));
     }
+}
+
+void PropertyFlagsCutTests::aWholeEditBeforeAnUnreadablePageIsRead() {
+    const BoxEdit edit = boxEdit();
+    QVERIFY(!edit.buffer.isEmpty());
+    BytesBeforeAnUnreadablePage whole(edit.buffer, edit.buffer.size());
+    QVERIFY(whole.ok());
+    EntityItemProperties read;
+    EntityItemID readID;
+    int processed = 0;
+    QVERIFY(EntityItemProperties::decodeEntityEditPacket(whole.bytes(), edit.buffer.size(), processed, readID, read));
+    QCOMPARE(QUuid(readID), BOX_ID);
+    QCOMPARE(read.getName(), QString("a box"));
+    QCOMPARE(processed, edit.buffer.size());
+}
+
+void PropertyFlagsCutTests::anEditCutInItsTypeFieldIsNotRead() {
+    const BoxEdit edit = boxEdit();
+    QVERIFY(!edit.buffer.isEmpty());
+    QVERIFY(edit.updateDeltaAt > edit.typeAt);
+    checkEditsCutBetween(edit, edit.typeAt, edit.updateDeltaAt, "type");
+}
+
+void PropertyFlagsCutTests::anEditCutInItsUpdateDeltaFieldIsNotRead() {
+    const BoxEdit edit = boxEdit();
+    QVERIFY(!edit.buffer.isEmpty());
+    QVERIFY(edit.flagsAt > edit.updateDeltaAt);
+    checkEditsCutBetween(edit, edit.updateDeltaAt, edit.flagsAt, "update-delta");
 }
