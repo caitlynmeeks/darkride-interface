@@ -11,6 +11,7 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QLocale>
 #include <QtCore/QUrl>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
@@ -48,6 +49,7 @@ ImpostorEditor::ImpostorEditor(const PropertySpec& spec, QWidget* parent) : Prop
     layout->setSpacing(4);
 
     _summary = new QLabel(this);
+    _summary->setTextFormat(Qt::PlainText);   // it shows the entry's own words (its "baked"), which are world text
     _summary->setWordWrap(true);
     layout->addWidget(_summary);
     _state = new QLabel(this);
@@ -137,8 +139,12 @@ ImpostorEditor::ImpostorEditor(const PropertySpec& spec, QWidget* parent) : Prop
     auto baker = DependencyManager::get<ImpostorBaker>();
     if (baker) {
         connect(baker.data(), &ImpostorBaker::baked, this, [this](const QUuid& id, bool ok, const QString& message) {
-            if (_baking.remove(id) && !ok) {
-                _summary->setText("Bake failed: " + message);
+            if (_baking.remove(id)) {
+                const auto line = impostorbakeline::forOne(ok, message);
+                if (!line.clears) {
+                    _note = line;
+                }
+                setValue(QVariant(_entryText), _mixed);
             }
             _bake->setEnabled(!_ids.isEmpty());
         });
@@ -166,21 +172,27 @@ void ImpostorEditor::setValue(const QVariant& value, bool mixed) {
             _size->setCurrentIndex(index);
         }
     }
+    const bool noted = !_note.text.isEmpty() && _baking.isEmpty();
     if (mixed) {
         _summary->setText("—");
     } else if (!has) {
-        _summary->setText(_baking.isEmpty() ? "No card of its own" : "Baking…");
+        _summary->setText(!_baking.isEmpty() ? "Baking…" : noted ? _note.text : "No card of its own");
     } else {
         QString baked = entry.value("baked").toString();
         QDateTime when = QDateTime::fromString(baked, Qt::ISODate);
-        QString whenText = when.isValid() ? when.toLocalTime().toString("yyyy-MM-dd hh:mm") : baked;
+        // VOICE: the month spelled out, never the short form ("Nov 30, 2026" where space is tight), in English
+        QString whenText = when.isValid() ? QLocale::c().toString(when.toLocalTime(), "MMM d, yyyy hh:mm") : baked;
         QString text = QString("Baked %1: %2 px a frame, radius %3 m").arg(whenText).arg(entry.value("size").toInt(256))
                            .arg(entry.value("radius").toDouble(), 0, 'f', 2);
         if (entry.value("material").toString().isEmpty()) {
             text += " (no material atlas: bake again for roughness and metallic per texel)";
         }
+        if (noted) {
+            text += '\n' + _note.text;   // a card from before, or one only on this computer
+        }
         _summary->setText(text);
     }
+    _summary->setToolTip(noted && !mixed ? (_note.tooltip.isEmpty() ? _note.text : _note.tooltip) : QString());
     showAtlas(_albedo, has ? entry.value("albedo").toString() : QString());
     showAtlas(_normal, has ? entry.value("normal").toString() : QString());
     showAtlas(_material, has ? entry.value("material").toString() : QString());
@@ -225,12 +237,15 @@ void ImpostorEditor::bake() {
         return;
     }
     int size = _size->currentData().toInt();
+    // before the bakes: one that fails as it starts reports inside bake(), and its line must stay
+    _note = impostorbakeline::Line();
+    _summary->setText("Baking…");
+    _summary->setToolTip(QString());
+    _bake->setEnabled(false);
     for (const QUuid& id : _ids) {
         _baking.insert(id);
         baker->bake(id, size);
     }
-    _summary->setText("Baking…");
-    _bake->setEnabled(false);
 }
 
 void ImpostorEditor::remove() {
