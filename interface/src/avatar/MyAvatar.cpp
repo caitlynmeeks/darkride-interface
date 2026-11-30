@@ -935,6 +935,9 @@ void MyAvatar::simulate(float deltaTime, bool inView) {
                 turnTime = engine->getLastSteppedTime();
             }
         }
+        if (FrameTrace::enabled()) {
+            FrameTrace::set("look.turn_ms", turnTime * 1000.0f);
+        }
         updateOrientation(turnTime);
         updatePosition(deltaTime);
         updateViewBoom();
@@ -3945,6 +3948,27 @@ void MyAvatar::setRotationThreshold(float angleRadians) {
     _rotationThreshold = angleRadians;
 }
 
+// The first-person mouse look is eased: a mouse moves the look in whole steps (one screen point is 0.6 degrees of
+// yaw), and a step applied whole in one frame shows as a jump. `owed` is the part of the hand's turn not yet turned,
+// in degrees; `input` is this frame's new part. Each frame turns the share 1 - exp(-deltaTime / LOOK_EASE_SECONDS) of
+// what is owed and keeps the rest, so the same hand travel always ends in the same total turn. deltaTime is the time
+// the caller stepped this frame by (the world's stepped time), so the look is eased on the same clock as the world.
+// Returns the degrees to turn this frame. With nothing owed and no input it does nothing.
+static float takeEasedLook(float& owed, float input, float deltaTime) {
+    const float LOOK_EASE_SECONDS = 0.025f;
+    const float LOOK_EASE_DONE_DEGREES = 0.001f;
+    if (owed == 0.0f && input == 0.0f) {
+        return 0.0f;
+    }
+    owed += input;
+    float turnNow = owed * (1.0f - expf(-deltaTime / LOOK_EASE_SECONDS));
+    if (fabsf(owed - turnNow) < LOOK_EASE_DONE_DEGREES) {
+        turnNow = owed;
+    }
+    owed -= turnNow;
+    return turnNow;
+}
+
 void MyAvatar::updateOrientation(float deltaTime) {
     //  Smoothly rotate body with arrow keys
     float targetSpeed = getDriveKey(YAW) * _yawSpeed;
@@ -3963,6 +3987,10 @@ void MyAvatar::updateOrientation(float deltaTime) {
         // TODO: include when we can smooth the pitch too
         // mode == CAMERA_MODE_THIRD_PERSON
     );
+
+    // First person off a headset: the mouse's yaw and pitch are eased together (takeEasedLook above). Every other
+    // mode turns as it always did; whatever the ease still owes when the mode changes is turned at once, below.
+    bool easeLook = computeLookAt && mode == CAMERA_MODE_FIRST_PERSON_LOOK_AT;
 
     if (smoothCameraYaw) {
         // For "Look At" and "Selfie" camera modes we also smooth the yaw rotation from right-click mouse movement.
@@ -3995,7 +4023,13 @@ void MyAvatar::updateOrientation(float deltaTime) {
     float totalBodyYaw = _bodyYawDelta * deltaTime;
     if (!smoothCameraYaw) {
         // Rotate directly proportional to delta yaw and delta pitch from right-click mouse movement.
-        totalBodyYaw += getDriveKey(DELTA_YAW) * _yawSpeed / YAW_SPEED_DEFAULT;
+        float mouseYaw = getDriveKey(DELTA_YAW) * _yawSpeed / YAW_SPEED_DEFAULT;
+        totalBodyYaw += easeLook ? takeEasedLook(_lookYawOwed, mouseYaw, deltaTime) : mouseYaw;
+    }
+    if (!easeLook && _lookYawOwed != 0.0f) {
+        // the mode changed in the middle of an eased turn: the rest of it now, so the total turn stays exact
+        totalBodyYaw += _lookYawOwed;
+        _lookYawOwed = 0.0f;
     }
     // Comfort Mode: If you press any of the left/right rotation drive keys or input, you'll
     // get an instantaneous 15 degree turn. If you keep holding the key down you'll get another
@@ -4061,7 +4095,8 @@ void MyAvatar::updateOrientation(float deltaTime) {
     bool faceForward = false;
     bool isMovingFwdBwd = getDriveKey(TRANSLATE_Z) != 0.0f;
     bool isMovingSideways = getDriveKey(TRANSLATE_X) != 0.0f;
-    bool isCameraYawing = getDriveKey(DELTA_YAW) + getDriveKey(STEP_YAW) + getDriveKey(YAW) != 0.0f;
+    // (an eased look still turning counts as the camera yawing, as its input did)
+    bool isCameraYawing = getDriveKey(DELTA_YAW) + getDriveKey(STEP_YAW) + getDriveKey(YAW) != 0.0f || _lookYawOwed != 0.0f;
     bool isRotatingWhileSeated = !isCameraYawing && isMovingSideways && _characterController.getSeated();
     glm::quat previousOrientation = getLocalOrientation();
     glm::quat previousYaw = _lookAtYaw;
@@ -4070,14 +4105,22 @@ void MyAvatar::updateOrientation(float deltaTime) {
         _lookAtCameraTarget = eyesPosition + getWorldOrientation() * Vectors::FRONT;
         _lookAtYaw = getWorldOrientation();
         _lookAtPitch = Quaternions::IDENTITY;
+        _lookPitchOwed = 0.0f;   // this mode keeps no look pitch
     } else {
         // Compute new look at vectors
         if (totalBodyYaw != 0.0f) {
             _lookAtYaw = _lookAtYaw * glm::quat(glm::radians(glm::vec3(0.0f, totalBodyYaw, 0.0f)));
             _lookAtYawSpeed = glm::degrees(glm::angle(_lookAtYaw * glm::inverse(previousYaw))) / deltaTime;
         }
-        float pitchIncrement = getDriveKey(PITCH) * _pitchSpeed * deltaTime
-            + getDriveKey(DELTA_PITCH) * _pitchSpeed / PITCH_SPEED_DEFAULT;
+        float mousePitch = getDriveKey(DELTA_PITCH) * _pitchSpeed / PITCH_SPEED_DEFAULT;
+        if (easeLook) {
+            mousePitch = takeEasedLook(_lookPitchOwed, mousePitch, deltaTime);
+        } else if (_lookPitchOwed != 0.0f) {
+            // the mode changed in the middle of an eased turn: the rest of it now
+            mousePitch += _lookPitchOwed;
+            _lookPitchOwed = 0.0f;
+        }
+        float pitchIncrement = getDriveKey(PITCH) * _pitchSpeed * deltaTime + mousePitch;
         if (pitchIncrement != 0.0f) {
             glm::quat _previousLookAtPitch = _lookAtPitch;
             _lookAtPitch = _lookAtPitch * glm::quat(glm::radians(glm::vec3(pitchIncrement, 0.0f, 0.0f)));
@@ -4086,6 +4129,7 @@ void MyAvatar::updateOrientation(float deltaTime) {
             float pitchFromHorizont = glm::degrees(angleBetween(getLookAtRotation() * Vectors::FRONT, _lookAtYaw * Vectors::FRONT));
             if (pitchFromHorizont > MAX_LOOK_AT_PITCH_DEGREES) {
                 _lookAtPitch = _previousLookAtPitch;
+                _lookPitchOwed = 0.0f;   // at the limit nothing more is owed: it must not keep pressing there
             }
         }
 
@@ -4293,7 +4337,7 @@ void MyAvatar::updateOrientation(float deltaTime) {
         _headLookAtActive = true;
         const float FIRST_PERSON_RECENTER_SECONDS = 15.0f;
         if (mode == CAMERA_MODE_FIRST_PERSON_LOOK_AT) {
-            if (getDriveKey(YAW) + getDriveKey(STEP_YAW) + getDriveKey(DELTA_YAW) == 0.0f) {
+            if (getDriveKey(YAW) + getDriveKey(STEP_YAW) + getDriveKey(DELTA_YAW) == 0.0f && _lookYawOwed == 0.0f) {
                 if (_firstPersonSteadyHeadTimer < FIRST_PERSON_RECENTER_SECONDS) {
                     if (_firstPersonSteadyHeadTimer > 0.0f) {
                         _firstPersonSteadyHeadTimer += deltaTime;
@@ -7495,6 +7539,8 @@ void MyAvatar::resetLookAtRotation(const glm::vec3& avatarPosition, const glm::q
     float yaw = safeEulerAngles(avatarOrientation).y;
     _lookAtYaw = glm::angleAxis(yaw, avatarOrientation * Vectors::UP);
     _lookAtPitch = Quaternions::IDENTITY;
+    _lookYawOwed = 0.0f;     // a reset look owes nothing
+    _lookPitchOwed = 0.0f;
     _lookAtCameraTarget =  avatarPosition + avatarOrientation * Vectors::FRONT;
     resetHeadLookAt();
 }
