@@ -95,6 +95,7 @@
 #include "EditorCreate.h"
 #include "graphics/GraphicsBackendChoice.h"
 #include "SizeNoticeLine.h"
+#include "WornNoticeLine.h"
 #include "EditorWorld.h"
 #include "EditorEntityList.h"
 #include "EntityTreeModel.h"
@@ -259,6 +260,24 @@ Editor::Editor() : _selection(this), _undo(this), _terrain(&_undo, this) {
                     _statusLabel->setToolTip(line.tooltip);
                 }
             });
+    // one of the person's own worn items that didn't go on (WornItemNotices, at most once a minute whatever the
+    // source). It is sent on the thread of the script engine that asked, so it is queued to the Editor, on the main
+    // thread, before anything is shown. The words come from the action, the reason and the count alone (WornNoticeLine).
+    // Build mode open: the status bar, the second sentence its tooltip; closed: the corner banner, both sentences
+    connect(WornItemNotices::instance(), &WornItemNotices::refused, this,
+            [this](WornItemNotices::Action action, WornItemNotices::Reason reason, int count) {
+                const wornnoticeline::Line line = wornnoticeline::forRefusal(action, reason, count);
+                qCDebug(interfaceapp) << "editor worn notice:" << (_active ? "status bar" : "banner");
+                if (_active) {
+                    setStatus(line.text, STATUS_CLEAR_MS * 2);
+                    if (_statusLabel) {
+                        _statusLabel->setToolTip(line.tooltip);
+                    }
+                } else {
+                    new popup::Banner(popup::appIcon(), line.text, line.tooltip, qApp->getWindow());
+                }
+            },
+            Qt::QueuedConnection);
     _undo.setSelectionApplier([this](const QList<QUuid>& ids) {
         ++_historyDepth;
         _selection.set(ids);
@@ -3634,7 +3653,28 @@ void Editor::reparent(const QList<QUuid>& ids, const QUuid& parentId) {
     if (moved.isEmpty()) {
         return;
     }
-    _undo.pushPropertyEdit(parentId.isNull() ? "Unparent" : "Parent", moved, before, after, false);
+    // each change goes in first, and only the ones the app took make the undo step: one turned down (a worn item past
+    // the worn limits, a parent the world doesn't allow) changed nothing and sent nothing, so there is nothing to undo
+    auto entities = DependencyManager::get<EntityScriptingInterface>();
+    QList<QUuid> taken;
+    QVector<EntityItemProperties> takenBefore;
+    QVector<EntityItemProperties> takenAfter;
+    for (int i = 0; i < moved.size(); ++i) {
+        if (!entities->editEntity(moved[i], after[i]).isNull()) {
+            taken << moved[i];
+            takenBefore << before[i];
+            takenAfter << after[i];
+        }
+    }
+    if (taken.size() < moved.size()) {
+        qCDebug(interfaceapp) << "editor reparent:" << moved.size() - taken.size() << "of" << moved.size()
+                              << "turned down, left out of the undo step";
+    }
+    if (taken.isEmpty()) {
+        refreshInspector(false);   // the Parent field shows the parent it still has
+        return;
+    }
+    _undo.pushPropertyEdit(parentId.isNull() ? "Unparent" : "Parent", taken, takenBefore, takenAfter, true);
     if (!parentId.isNull() && _hierarchy) {
         _hierarchy->expand(parentId);   // what went under it shows
     }
