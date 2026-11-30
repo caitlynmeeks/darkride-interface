@@ -19,6 +19,10 @@
 #include <PathUtils.h>
 #include <NumericalConstants.h>
 
+#if defined(Q_OS_WIN)
+#include <FrameTrace.h>
+#endif
+
 const char* KeyboardMouseDevice::NAME = "Keyboard/Mouse";
 bool KeyboardMouseDevice::_enableTouch = true;
 
@@ -67,8 +71,21 @@ void KeyboardMouseDevice::pluginUpdate(float deltaTime, const controller::InputC
 #if defined(Q_OS_WIN)
         if (_rawMouse && _rawMouse->isRunning()) {
             const WindowsRawMouse::Frame counts = _rawMouse->takeFrame();
+            const float cursorX = moveX;
+            const float cursorY = moveY;
             moveX = _spreadX.step(moveX, (int)counts.x, deltaTime);
             moveY = _spreadY.step(moveY, (int)counts.y, deltaTime);
+            // the frame trace, while a hold is read (blank outside holds; a frame with no counts writes 0): the raw
+            // counts, the cursor's travel and the travel handed to the look. Written in this frame's record after the
+            // input mapper has used the previous frame's travel, so the look turns by them in the NEXT record's cam.*
+            if (FrameTrace::enabled()) {
+                FrameTrace::set("mouse.raw_x_cnt", (double)counts.x);
+                FrameTrace::set("mouse.raw_y_cnt", (double)counts.y);
+                FrameTrace::set("mouse.cursor_x_pt", cursorX);
+                FrameTrace::set("mouse.cursor_y_pt", cursorY);
+                FrameTrace::set("mouse.out_x_pt", moveX);
+                FrameTrace::set("mouse.out_y_pt", moveY);
+            }
         }
 #endif
         updateDeltaAxisValue(MOUSE_AXIS_X_POS, moveX > 0.0f ? moveX : 0.0f);
