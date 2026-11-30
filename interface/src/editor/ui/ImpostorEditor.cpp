@@ -192,7 +192,13 @@ void ImpostorEditor::setValue(const QVariant& value, bool mixed) {
         }
         _summary->setText(text);
     }
-    _summary->setToolTip(noted && !mixed ? (_note.tooltip.isEmpty() ? _note.text : _note.tooltip) : QString());
+    // set only when it changes: this runs every refresh, and each setToolTip sends an event through the app's filters;
+    // shown plain, never as markup (a tooltip guesses rich text), like the status bar's
+    const QString tip = noted && !mixed ? "<qt>" + (_note.tooltip.isEmpty() ? _note.text : _note.tooltip).toHtmlEscaped() + "</qt>"
+                                        : QString();
+    if (_summary->toolTip() != tip) {
+        _summary->setToolTip(tip);
+    }
     showAtlas(_albedo, has ? entry.value("albedo").toString() : QString());
     showAtlas(_normal, has ? entry.value("normal").toString() : QString());
     showAtlas(_material, has ? entry.value("material").toString() : QString());

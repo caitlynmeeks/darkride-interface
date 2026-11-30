@@ -5220,7 +5220,8 @@ void followImpostorBakes(QObject* context, bool& connected, int& queued, int& do
             show(impostorbakeline::forOne(ok, message));
             return;
         }
-        tally->add(entityNameOf(id), ok, message);
+        // only the first failure's name is shown: no lookup (and no read lock) for the others
+        tally->add(!ok && tally->failed == 0 ? entityNameOf(id) : QString(), ok, message);
         ++done;
         if (done < queued) {
             show({ QString("Baking impostors: %1 of %2…").arg(done).arg(queued), QString(), false });
