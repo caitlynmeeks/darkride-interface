@@ -180,12 +180,13 @@ WindowsRawMouse::Frame WindowsRawMouse::takeFrame() {
     return frame;
 }
 
-bool WindowsRawMouse::rightButtonDownInFront() {
+bool WindowsRawMouse::rightButtonDown() {
     // GetAsyncKeyState reads the physical buttons: with the buttons swapped, the right button is the physical left
     const int key = GetSystemMetrics(SM_SWAPBUTTON) ? VK_LBUTTON : VK_RBUTTON;
-    if ((GetAsyncKeyState(key) & 0x8000) == 0) {
-        return false;
-    }
+    return (GetAsyncKeyState(key) & 0x8000) != 0;
+}
+
+bool WindowsRawMouse::appInFront() {
     DWORD frontProcess = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &frontProcess);
     return frontProcess == GetCurrentProcessId();

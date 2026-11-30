@@ -42,8 +42,14 @@ void KeyboardMouseDevice::pluginUpdate(float deltaTime, const controller::InputC
 #if defined(Q_OS_WIN)
     // every way a hold can end without its release reaching this device (a release that went elsewhere, another app
     // in front, a panel taking the focus) ends the raw read here, within a frame
-    if (_rawMouse && _rawMouse->isRunning() && !(rightButtonHeld() && WindowsRawMouse::rightButtonDownInFront())) {
-        stopRawMouse();
+    if (_rawMouse && _rawMouse->isRunning()) {
+        if (!rightButtonHeld()) {
+            stopRawMouse("the device no longer holds the right button (the focus moved, or a release went elsewhere)");
+        } else if (!WindowsRawMouse::appInFront()) {
+            stopRawMouse("another app is in front");
+        } else if (!WindowsRawMouse::rightButtonDown()) {
+            stopRawMouse("the right button is up (its release didn't reach the device)");
+        }
     }
 #endif
 
@@ -131,7 +137,7 @@ void KeyboardMouseDevice::mouseReleaseEvent(QMouseEvent* event) {
     _inputDevice->_buttonPressedMap.erase(input.getChannel());
 #if defined(Q_OS_WIN)
     if (event->button() == Qt::RightButton) {
-        stopRawMouse();
+        stopRawMouse("released");
     }
 #endif
 
@@ -155,7 +161,7 @@ Qt::MouseButtons KeyboardMouseDevice::forgetMouseButtonsNotIn(Qt::MouseButtons d
     }
 #if defined(Q_OS_WIN)
     if (forgotten & Qt::RightButton) {
-        stopRawMouse();
+        stopRawMouse("its release went elsewhere (forgotten)");
     }
 #endif
     return forgotten;
@@ -163,11 +169,11 @@ Qt::MouseButtons KeyboardMouseDevice::forgetMouseButtonsNotIn(Qt::MouseButtons d
 
 #if defined(Q_OS_WIN)
 KeyboardMouseDevice::~KeyboardMouseDevice() {
-    stopRawMouse();
+    stopRawMouse("the device is going away");
 }
 
 void KeyboardMouseDevice::deactivate() {
-    stopRawMouse();
+    stopRawMouse("the keyboard and mouse plugin stopped");
     InputPlugin::deactivate();
 }
 
@@ -187,10 +193,11 @@ void KeyboardMouseDevice::startRawMouse() {
     _spreadY.start();
 }
 
-void KeyboardMouseDevice::stopRawMouse() {
+void KeyboardMouseDevice::stopRawMouse(const char* why) {
     if (!_rawMouse || !_rawMouse->isRunning()) {
         return;
     }
+    qCDebug(rawmouse) << "raw mouse: hold ended:" << why;
     _rawMouse->stop();
     qCDebug(rawmouse) << "raw mouse: spread x: ratio" << _spreadX.ratio() << "points per count, largest catch-up"
                       << _spreadX.largestCatchUp() << "points, owed at the end" << _spreadX.owed() << "points; y: ratio"

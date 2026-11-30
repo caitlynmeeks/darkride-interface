@@ -48,8 +48,10 @@ public:
 
     Frame takeFrame();
 
-    // the right button (Windows' button swap followed) is down and an app window of this process is in front
-    static bool rightButtonDownInFront();
+    // the right button is down (Windows' button swap followed)
+    static bool rightButtonDown();
+    // a window of this process is in front
+    static bool appInFront();
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;

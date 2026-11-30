@@ -163,7 +163,7 @@ private:
     // Windows: while the right button is held, the mouse's raw counts spread the cursor's travel smoothly in time (the
     // pixels still decide how far the look turns; WindowsRawMouse, MouseTravelSpreader)
     void startRawMouse();
-    void stopRawMouse();
+    void stopRawMouse(const char* why);
     bool rightButtonHeld() const;
     std::unique_ptr<WindowsRawMouse> _rawMouse;
     MouseTravelSpreader _spreadX;
