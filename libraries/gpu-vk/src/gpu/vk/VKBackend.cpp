@@ -280,7 +280,11 @@ bool VKBackend::readFramebuffer(const FramebufferPointer& framebuffer, const Vec
     image->toLayout(once, layoutBefore);
     // submitted behind every frame handed over so far, and waited for (the queue idle): then the bytes are there
     bool ok = _context->endOnce(once);
-    ok = ok && vmaInvalidateAllocation(_context->allocator, buffer.allocation, 0, VK_WHOLE_SIZE) == VK_SUCCESS;
+    if (ok) {
+        // memory the CPU reads after the GPU wrote it (a no-op where such memory needs none; the tree's allocator,
+        // version 2.3, answers nothing here, so there is nothing to test)
+        vmaInvalidateAllocation(_context->allocator, buffer.allocation, 0, VK_WHOLE_SIZE);
+    }
     if (!ok) {
         // the commands may or may not have run, and the device may be lost: nothing more is asked of it here. The
         // buffer goes the way of every object a frame in flight may name (destroyed once a later frame is known
