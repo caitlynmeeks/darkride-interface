@@ -447,7 +447,7 @@ namespace {
 
 // The visitor's own worn items as the worn limits read them (WornChainDepth.h): every own worn item in this app's tree
 // counts. Look-ups only, never the tree's own lock (as treeOutsideParent). The walk under an item stops once it is past
-// either limit, which is all the rule needs to say no.
+// either limit, within a level as soon as the count is past, which is all the rule needs to say no.
 AcceptedWornItems ownWornItemsOf(const EntityTreePointer& tree) {
     AcceptedWornItems accepted;
     accepted.parentOf = [tree](const QUuid& id, QUuid& parentID) {
@@ -475,6 +475,7 @@ AcceptedWornItems ownWornItemsOf(const EntityTreePointer& tree) {
         QList<SpatiallyNestablePointer> level { top };
         while (!level.isEmpty() && countUnder <= MAX_WORN_ITEMS_UNDER_ONE && levelsUnder <= MAX_WORN_CHAIN_DEPTH) {
             QList<SpatiallyNestablePointer> next;
+            bool pastCount = false;
             for (const SpatiallyNestablePointer& nestable : level) {
                 for (const SpatiallyNestablePointer& child : nestable->getChildren()) {
                     if (!child || child->getNestableType() != NestableType::Entity || seen.contains(child->getID())) {
@@ -485,6 +486,13 @@ AcceptedWornItems ownWornItemsOf(const EntityTreePointer& tree) {
                     }
                     seen.insert(child->getID());
                     next.push_back(child);
+                    if (countUnder + (int)next.size() > MAX_WORN_ITEMS_UNDER_ONE) {
+                        pastCount = true;  // past the limit already: the rule needs no more of this level
+                        break;
+                    }
+                }
+                if (pastCount) {
+                    break;
                 }
             }
             if (next.isEmpty()) {
