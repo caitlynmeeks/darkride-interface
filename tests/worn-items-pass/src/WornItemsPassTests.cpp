@@ -1,0 +1,774 @@
+//
+//  WornItemsPassTests.cpp
+//  tests/worn-items-pass/src
+//
+//  Other avatars' worn items as an app shows them (OtherAvatarWornItems, compiled in as it is). The bytes a wearer's app
+//  sends (an entity's own data, as EntityEditPacketSender packs it) reach the avatar data as the avatar mixer's traits
+//  do (storeAvatarEntityDataPayload, processDeletedTraitInstance); each frame runs the pass first and then each avatar's
+//  own update with its intake, as AvatarManager::updateOtherAvatars does; the tree is the entity library's own. The rows
+//  count what each pass takes and print what the pass and the intake cost: wall time on this computer, the tree's own
+//  work included, nothing drawn and no physics.
+//
+//  What a pass touched is read from outside: each build (the stand-in avatar's hashes see it, failed ones too) and each
+//  item no longer built after it. A build of an item that was built counts the items built under it (their parents as
+//  last sent). A turn that builds nothing (an item the rule doesn't build, an unreadable one, one back to the version
+//  that is built) isn't seen; the rows that count touched items have none.
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#include "WornItemsPassTests.h"
+
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#include <numeric>
+#include <vector>
+
+#include <QtCore/QFile>
+#include <QtCore/QReadWriteLock>
+#include <QtCore/QSet>
+
+#include <AccountManager.h>
+#include <AddressManager.h>
+#include <AvatarTraits.h>
+#include <EntityItemProperties.h>
+#include <EntitySimulation.h>
+#include <EntityTree.h>
+#include <EntityTypes.h>
+#include <NodeList.h>
+#include <OctreePacketData.h>
+#include <SharedUtil.h>
+#include <SpatialParentFinder.h>
+#include <WornChainDepth.h>
+#include <WornChangeTurns.h>
+
+#include "OtherAvatarStandIn.h"
+#include "avatar/OtherAvatarWornItems.h"
+
+QTEST_GUILESS_MAIN(WornItemsPassTests)
+
+namespace {
+
+const int K = MAX_WORN_ITEMS_TOUCHED_PER_PASS;
+const int N = MAX_WORN_CHAIN_DEPTH;
+const int S = MAX_WORN_ITEMS_UNDER_ONE;
+const int FULL = MAX_NUM_AVATAR_ENTITIES;
+const int FRAMES_A_SECOND = 90;
+
+using Clock = std::chrono::steady_clock;
+
+double microsecondsSince(Clock::time_point start) {
+    return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+}
+
+QUuid avatarID(int n) {
+    return QUuid(QString("{a1000000-0000-4000-8000-%1}").arg(n, 12, 16, QChar('0')));
+}
+
+// item n of avatar a
+QUuid itemID(int a, int n) {
+    return QUuid(QString("{f%1-0000-4000-8000-%2}").arg(a, 7, 16, QChar('0')).arg(n, 12, 16, QChar('0')));
+}
+
+uint32_t hashOfBytes(const QByteArray& bytes) {
+    return qHash(bytes);  // as OtherAvatarWornItems keeps it
+}
+
+struct Figures {
+    double max { 0.0 };
+    double median { 0.0 };
+    double p95 { 0.0 };
+    double sum { 0.0 };
+    int count { 0 };
+};
+
+Figures figuresOf(std::vector<double> values) {
+    Figures figures;
+    figures.count = (int)values.size();
+    if (values.empty()) {
+        return figures;
+    }
+    std::sort(values.begin(), values.end());
+    figures.max = values.back();
+    figures.median = values[values.size() / 2];
+    figures.p95 = values[std::min(values.size() - 1, (size_t)(0.95 * (double)values.size()))];
+    figures.sum = std::accumulate(values.begin(), values.end(), 0.0);
+    return figures;
+}
+
+QString textOf(const Figures& figures) {
+    return QString("max %1 us, median %2 us, p95 %3 us, over %4")
+        .arg(figures.max, 0, 'f', 1)
+        .arg(figures.median, 0, 'f', 1)
+        .arg(figures.p95, 0, 'f', 1)
+        .arg(figures.count);
+}
+
+void print(const QString& line) {
+    qInfo().noquote() << line;
+}
+
+int countOf(const std::vector<QUuid>& ids, const QUuid& id) {
+    return (int)std::count(ids.begin(), ids.end(), id);
+}
+
+class World;
+World* theWorld { nullptr };
+
+// as the app's parent finder: an entity of the tree, else an avatar
+class AppParentFinder : public SpatialParentFinder {
+public:
+    SpatiallyNestableWeakPointer find(QUuid parentID, bool& success, SpatialParentTree* entityTree) const override;
+};
+
+// one frame, as seen from outside
+struct Frame {
+    bool lineWasEmpty { true };    // the pass found no avatar waiting (it didn't ask for the tree)
+    double passUs { 0.0 };
+    std::vector<double> intakeUs;  // each intake this frame
+    std::vector<QUuid> builds;     // the items built (or tried) in the pass, in order
+    int gone { 0 };                // items with a version here before the pass and none after, not built in it
+    int touched { 0 };             // what the builds and the items gone touched
+};
+
+// the app's side: its tree (held by the renderer's stand-in) and its avatars (in a hash with its own lock, as the avatar
+// hash is); and each item's parent as its wearer's app last sent it
+class World {
+public:
+    World() {
+        tree = EntityTreePointer(new EntityTree());
+        tree->createRootElement();
+        simulation->setEntityTree(tree);
+        tree->setSimulation(simulation);
+        renderer()->tree = tree;
+        OtherAvatarWornItems::get().forgetAll();
+        theWorld = this;
+    }
+    ~World() {
+        OtherAvatarWornItems::get().forgetAll();
+        renderer()->tree.reset();
+        theWorld = nullptr;
+    }
+
+    static QSharedPointer<EntityTreeRenderer> renderer() { return DependencyManager::get<EntityTreeRenderer>(); }
+
+    std::shared_ptr<OtherAvatar> arrive(int n) {
+        auto avatar = std::make_shared<OtherAvatar>();
+        avatar->setSessionUUID(avatarID(n));
+        {
+            QWriteLocker locker(&hashLock);
+            hash.insert(avatar->getID(), avatar);
+        }
+        avatars.push_back(avatar);
+        return avatar;
+    }
+
+    // as AvatarHashMap::findAvatar
+    AvatarSharedPointer findAvatar(const QUuid& sessionID) const {
+        QReadLocker locker(&hashLock);
+        auto found = hash.find(sessionID);
+        if (found != hash.end()) {
+            return found.value();
+        }
+        return nullptr;
+    }
+
+    // what a wearer's app sends for one version of an item, as EntityEditPacketSender packs it: the entity's own data,
+    // with the time of its edit. An item worn on the wearer names the wearer's session id (the sender writes its own for
+    // AVATAR_SELF_ID)
+    QByteArray pack(const OtherAvatar& wearer, const QUuid& item, const QUuid& parent, int version,
+                    EntityTypes::EntityType type = EntityTypes::Model, bool locked = false) {
+        lastEdit = std::max(usecTimestampNow(), lastEdit + 1);
+        EntityItemProperties properties;
+        properties.setType(type);
+        properties.setName("worn item");
+        properties.setLocked(locked);
+        properties.setEntityHostType(entity::HostType::AVATAR);
+        properties.setParentID(parent == AVATAR_SELF_ID ? wearer.getID() : parent);
+        properties.setPosition(glm::vec3(0.01f * (float)(version % 100), 0.1f, 0.0f));  // in its parent's frame
+        properties.setDimensions(glm::vec3(0.2f));
+        properties.setUserData(QString("{\"look\":\"%1\"}").arg(QString(160, QChar('w'))));
+        if (type == EntityTypes::Model) {
+            properties.setModelURL("https://example.com/worn/item.fbx");
+        }
+        packing = true;  // the wearer's app is elsewhere: its parents aren't looked up here
+        EntityItemPointer entity = EntityTypes::constructEntityItem(type, EntityItemID(item), properties);
+        QByteArray bytes;
+        if (entity) {
+            entity->setLastEdited(lastEdit);
+            OctreePacketData packetData(false, AvatarTraits::MAXIMUM_TRAIT_SIZE);
+            EncodeBitstreamParams params;
+            EntityTreeElementExtraEncodeDataPointer extra { nullptr };
+            if (entity->appendEntityData(&packetData, params, extra) == OctreeElement::COMPLETED) {
+                bytes = QByteArray((const char*)packetData.getUncompressedData(), packetData.getUncompressedSize());
+            }
+        }
+        packing = false;
+        return bytes;
+    }
+
+    // a version of an item reaches this app's avatar data, worn on parent (AVATAR_SELF_ID: on the wearer)
+    QByteArray send(OtherAvatar& wearer, const QUuid& item, const QUuid& parent, int version,
+                    EntityTypes::EntityType type = EntityTypes::Model, bool locked = false) {
+        const QByteArray bytes = pack(wearer, item, parent, version, type, locked);
+        sendBytes(wearer, item, parent, bytes);
+        return bytes;
+    }
+    void sendBytes(OtherAvatar& wearer, const QUuid& item, const QUuid& parent, const QByteArray& bytes) {
+        parentOf[item] = parent == AVATAR_SELF_ID ? wearer.getID() : parent;
+        wearer.storeAvatarEntityDataPayload(item, bytes);
+    }
+    void takeOff(OtherAvatar& wearer, const QUuid& item) {
+        wearer.processDeletedTraitInstance(AvatarTraits::AvatarEntity, item);
+    }
+
+    // one frame: the pass at the top of the avatars' update, then each avatar's own update (its intake)
+    Frame frame() {
+        Frame seen;
+        QHash<QUuid, bool> before;  // each item with a version here: built or not
+        for (const auto& avatar : avatars) {
+            avatar->takeBuilds();
+            const auto& versions = avatar->builtVersions();
+            for (auto itr = versions.constBegin(); itr != versions.constEnd(); ++itr) {
+                before.insert(itr.key(), itr.value().success);
+            }
+        }
+        const int asked = renderer()->treeAsked;
+        const auto start = Clock::now();
+        OtherAvatarWornItems::get().pass([this](const QUuid& sessionID) { return findAvatar(sessionID); });
+        seen.passUs = microsecondsSince(start);
+        seen.lineWasEmpty = renderer()->treeAsked == asked;
+
+        QSet<QUuid> builtNow;
+        QSet<QUuid> after;
+        for (const auto& avatar : avatars) {
+            for (const QUuid& id : avatar->takeBuilds()) {
+                seen.builds.push_back(id);
+                builtNow.insert(id);
+            }
+            const auto& versions = avatar->builtVersions();
+            for (auto itr = versions.constBegin(); itr != versions.constEnd(); ++itr) {
+                after.insert(itr.key());
+            }
+        }
+        for (const QUuid& id : seen.builds) {
+            seen.touched += 1 + (before.value(id) ? builtUnder(id, before) : 0);
+        }
+        for (auto itr = before.constBegin(); itr != before.constEnd(); ++itr) {
+            if (!after.contains(itr.key()) && !builtNow.contains(itr.key())) {
+                ++seen.gone;
+                ++seen.touched;
+            }
+        }
+
+        for (const auto& avatar : avatars) {
+            const auto intakeStart = Clock::now();
+            if (avatar->simulateWornItems()) {
+                seen.intakeUs.push_back(microsecondsSince(intakeStart));
+            }
+        }
+        return seen;
+    }
+
+    // frames until one whose pass found no avatar waiting and took no intake; answers the frames run
+    int settle(int most = 4000) {
+        for (int n = 1; n <= most; ++n) {
+            const Frame seen = frame();
+            if (seen.lineWasEmpty && seen.intakeUs.empty()) {
+                return n;
+            }
+        }
+        return most + 1;
+    }
+
+    // the built items under id (by their parents as last sent)
+    int builtUnder(const QUuid& id, const QHash<QUuid, bool>& built) const {
+        int count = 0;
+        for (auto itr = built.constBegin(); itr != built.constEnd(); ++itr) {
+            if (!itr.value() || itr.key() == id) {
+                continue;
+            }
+            QUuid at = parentOf.value(itr.key());
+            for (int up = 0; up <= 2 * N && !at.isNull(); ++up) {
+                if (at == id) {
+                    ++count;
+                    break;
+                }
+                at = parentOf.value(at);
+            }
+        }
+        return count;
+    }
+
+    int builtCount(const OtherAvatar& wearer) const {
+        int count = 0;
+        const auto& versions = wearer.builtVersions();
+        for (auto itr = versions.constBegin(); itr != versions.constEnd(); ++itr) {
+            count += itr.value().success ? 1 : 0;
+        }
+        return count;
+    }
+
+    // the version built for an item (0 when none)
+    uint32_t builtHash(const OtherAvatar& wearer, const QUuid& item) const {
+        const auto& versions = wearer.builtVersions();
+        auto found = versions.constFind(item);
+        return found != versions.constEnd() && found.value().success ? found.value().hash : 0;
+    }
+
+    EntityItemPointer entityOf(const QUuid& item) const {
+        EntityItemPointer entity;
+        tree->withReadLock([&] { entity = tree->findEntityByEntityItemID(EntityItemID(item)); });
+        return entity;
+    }
+
+    // the item stands in the tree as the wearer's
+    bool treeHas(const OtherAvatar& wearer, const QUuid& item) const {
+        EntityItemPointer entity = entityOf(item);
+        return entity && entity->isAvatarEntityOf(wearer.getID());
+    }
+
+    std::shared_ptr<EntitySimulation> simulation { std::make_shared<EntitySimulation>() };
+    EntityTreePointer tree;
+    mutable QReadWriteLock hashLock;
+    QHash<QUuid, AvatarSharedPointer> hash;
+    std::vector<std::shared_ptr<OtherAvatar>> avatars;
+    QHash<QUuid, QUuid> parentOf;
+    bool packing { false };
+    quint64 lastEdit { 0 };
+};
+
+SpatiallyNestableWeakPointer AppParentFinder::find(QUuid parentID, bool& success, SpatialParentTree* entityTree) const {
+    SpatiallyNestableWeakPointer parent;
+    if (parentID.isNull()) {
+        success = true;
+        return parent;
+    }
+    if (!theWorld || theWorld->packing) {
+        success = false;
+        return parent;
+    }
+    SpatialParentTree* searched = entityTree ? entityTree : theWorld->tree.get();
+    parent = searched->findByID(parentID);
+    if (parent.expired()) {
+        parent = theWorld->findAvatar(parentID);
+    }
+    success = !parent.expired();
+    return parent;
+}
+
+} // namespace
+
+void WornItemsPassTests::initTestCase() {
+    // the node list reaches for the account manager (its signals at construction); the tree's adds need the node list
+    DependencyManager::set<AccountManager>();
+    DependencyManager::set<AddressManager>();
+    DependencyManager::set<NodeList>(NodeType::Agent, INVALID_PORT);
+    DependencyManager::set<SpatialParentFinder, AppParentFinder>();
+    DependencyManager::set<EntityTreeRenderer>();
+}
+
+// the stand-in sees every build: OtherAvatarWornItems finds a built version's hash for writing in its build step only
+void WornItemsPassTests::onlyTheBuildStepFindsAHashForWriting() {
+    QFile source(WORN_ITEMS_SOURCE);
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    const QString text = QString::fromUtf8(source.readAll());
+    const QString findForWriting = "_avatarEntityDataHashes.find(";
+    QCOMPARE(text.count(findForWriting), 1);
+    const int build = text.indexOf("OtherAvatarWornItems::Built OtherAvatarWornItems::build(");
+    const int buildEnd = text.indexOf("\nvoid OtherAvatarWornItems::removeBuilt(");
+    const int at = text.indexOf(findForWriting);
+    QVERIFY(build > 0 && at > build && at < buildEnd);
+    // and nothing in the build step returns before it
+    QVERIFY(!text.mid(build, at - build).contains("return"));
+}
+
+// R1: with no avatar waiting, a pass asks for neither the tree nor an avatar
+void WornItemsPassTests::anEmptyLineAsksNothing() {
+    World world;
+    world.arrive(1);
+    int avatarsAsked = 0;
+    const int treeAsked = World::renderer()->treeAsked;
+    const int PASSES = 100000;
+    const auto start = Clock::now();
+    for (int n = 0; n < PASSES; ++n) {
+        // the function object is made at the call, as AvatarManager makes it each frame
+        OtherAvatarWornItems::get().pass([&avatarsAsked](const QUuid&) {
+            ++avatarsAsked;
+            return AvatarSharedPointer();
+        });
+    }
+    const double us = microsecondsSince(start);
+    QCOMPARE(avatarsAsked, 0);
+    QCOMPARE(World::renderer()->treeAsked, treeAsked);
+    print(QString("R1 empty line: %1 ns a pass over %2 passes; the tree asked 0 times, avatars 0 times")
+              .arg(1000.0 * us / PASSES, 0, 'f', 1)
+              .arg(PASSES));
+}
+
+// R2: 8 wearers of a full outfit, one item of each moving every frame: what each intake costs
+void WornItemsPassTests::intakeOfEightWearersOfAFullOutfit() {
+    World world;
+    const int WEARERS = 8;
+    std::vector<std::shared_ptr<OtherAvatar>> wearers;
+    for (int a = 1; a <= WEARERS; ++a) {
+        auto wearer = world.arrive(a);
+        for (int n = 0; n < FULL; ++n) {
+            world.send(*wearer, itemID(a, n), AVATAR_SELF_ID, 0);
+        }
+        wearers.push_back(wearer);
+    }
+    const int framesToBuild = world.settle();
+    for (const auto& wearer : wearers) {
+        QCOMPARE(world.builtCount(*wearer), FULL);
+    }
+    const int bytesEach = world.pack(*wearers.front(), itemID(1, 0), AVATAR_SELF_ID, 0).size();
+
+    const int FRAMES = 300;
+    std::vector<double> intakes;
+    std::vector<double> passes;
+    std::vector<QByteArray> latest(WEARERS);
+    int builds = 0;
+    for (int f = 1; f <= FRAMES; ++f) {
+        for (int a = 1; a <= WEARERS; ++a) {
+            latest[a - 1] = world.send(*wearers[a - 1], itemID(a, 0), AVATAR_SELF_ID, f);
+        }
+        const Frame seen = world.frame();
+        intakes.insert(intakes.end(), seen.intakeUs.begin(), seen.intakeUs.end());
+        passes.push_back(seen.passUs);
+        builds += (int)seen.builds.size();
+        QVERIFY(seen.touched <= K);
+    }
+    world.settle();
+    for (int a = 1; a <= WEARERS; ++a) {
+        QCOMPARE(world.builtHash(*wearers[a - 1], itemID(a, 0)), hashOfBytes(latest[a - 1]));
+    }
+    print(QString("R2 intake: %1 wearers x %2 items (%3 bytes each), one item of each moving every frame: %4")
+              .arg(WEARERS)
+              .arg(FULL)
+              .arg(bytesEach)
+              .arg(textOf(figuresOf(intakes))));
+    print(QString("R2 the pass beside it: %1; %2 versions built of %3 sent (the outfits were built in %4 frames)")
+              .arg(textOf(figuresOf(passes)))
+              .arg(builds)
+              .arg(WEARERS * FRAMES)
+              .arg(framesToBuild));
+}
+
+// R2: 100 wearers in line (each looked up every pass), one item of each moving every frame: what the pass costs
+void WornItemsPassTests::aPassWithAHundredWearersInLine() {
+    World world;
+    const int WEARERS = 100;
+    std::vector<std::shared_ptr<OtherAvatar>> wearers;
+    for (int a = 1; a <= WEARERS; ++a) {
+        wearers.push_back(world.arrive(a));
+        world.send(*wearers.back(), itemID(a, 0), AVATAR_SELF_ID, 0);
+    }
+    world.settle();
+    for (const auto& wearer : wearers) {
+        QCOMPARE(world.builtCount(*wearer), 1);
+    }
+    const int FRAMES = 300;
+    std::vector<double> passes;
+    int mostBuilt = 0;
+    for (int f = 1; f <= FRAMES; ++f) {
+        for (int a = 1; a <= WEARERS; ++a) {
+            world.send(*wearers[a - 1], itemID(a, 0), AVATAR_SELF_ID, f);
+        }
+        const Frame seen = world.frame();
+        if (f > 1) {
+            passes.push_back(seen.passUs);  // from the second frame on, all 100 stand in line
+        }
+        QVERIFY(seen.touched <= K);
+        mostBuilt = std::max(mostBuilt, (int)seen.builds.size());
+    }
+    QCOMPARE(mostBuilt, K);
+    print(QString("R2 a pass with %1 wearers in line, one item of each moving every frame: %2; items built a pass: %3")
+              .arg(WEARERS)
+              .arg(textOf(figuresOf(passes)))
+              .arg(mostBuilt));
+}
+
+// R3: a full flat outfit arriving, alone, then beside a wearer whose top item (with S built under it) moves every frame
+void WornItemsPassTests::aFlatArrivalAloneAndBesideAMovingParent() {
+    int alonePasses = 0;
+    {
+        World world;
+        auto arriving = world.arrive(1);
+        for (int n = 0; n < FULL; ++n) {
+            world.send(*arriving, itemID(1, n), AVATAR_SELF_ID, 0);
+        }
+        world.frame();  // its intake
+        std::vector<double> times;
+        int mostTouched = 0;
+        while (world.builtCount(*arriving) < FULL && alonePasses < 4 * FULL) {
+            const Frame seen = world.frame();
+            ++alonePasses;
+            times.push_back(seen.passUs);
+            mostTouched = std::max(mostTouched, seen.touched);
+            QVERIFY(seen.touched <= K);
+        }
+        QCOMPARE(world.builtCount(*arriving), FULL);
+        for (int n = 0; n < FULL; ++n) {
+            QVERIFY(world.treeHas(*arriving, itemID(1, n)));
+        }
+        QCOMPARE(alonePasses, FULL / K);
+        QCOMPARE(mostTouched, K);
+        print(QString("R3a %1 flat items arriving alone: built in %2 passes, touched a pass at most %3; the pass %4")
+                  .arg(FULL)
+                  .arg(alonePasses)
+                  .arg(mostTouched)
+                  .arg(textOf(figuresOf(times))));
+    }
+    {
+        World world;
+        auto mover = world.arrive(1);
+        const QUuid top = itemID(1, 0);
+        world.send(*mover, top, AVATAR_SELF_ID, 0);
+        for (int n = 1; n <= S; ++n) {
+            world.send(*mover, itemID(1, n), top, 0);
+        }
+        world.settle();
+        QCOMPARE(world.builtCount(*mover), 1 + S);
+
+        auto arriving = world.arrive(2);
+        for (int n = 0; n < FULL; ++n) {
+            world.send(*arriving, itemID(2, n), AVATAR_SELF_ID, 0);
+        }
+        int version = 0;
+        world.send(*mover, top, AVATAR_SELF_ID, ++version);
+        world.frame();  // the intakes
+        int passes = 0;
+        int mostTouched = 0;
+        int topBuilds = 0;
+        std::vector<double> times;
+        while (world.builtCount(*arriving) < FULL && passes < 4 * FULL) {
+            world.send(*mover, top, AVATAR_SELF_ID, ++version);  // the top moves every frame
+            const Frame seen = world.frame();
+            ++passes;
+            times.push_back(seen.passUs);
+            mostTouched = std::max(mostTouched, seen.touched);
+            topBuilds += countOf(seen.builds, top);
+            // more than K only for the pass's first change, taken alone; never more than the top and the items under it
+            QVERIFY(seen.touched <= K || seen.builds.size() == 1);
+            QVERIFY(seen.touched <= 1 + S);
+        }
+        QCOMPARE(world.builtCount(*arriving), FULL);
+        QVERIFY(passes <= 2 * FULL);  // one wearer ahead: each change taken within 2 passes
+        print(QString("R3b the same arrival beside a top with %1 under it moving every frame: built in %2 passes (alone: %3), "
+                      "touched a pass at most %4, the top built %5 times; the pass %6")
+                  .arg(S)
+                  .arg(passes)
+                  .arg(alonePasses)
+                  .arg(mostTouched)
+                  .arg(topBuilds)
+                  .arg(textOf(figuresOf(times))));
+    }
+}
+
+// R4: a hundred items the rule doesn't build (each N + 1 deep), while one built item moves every frame for 2 seconds;
+// each move of a built item judges the hundred again, a few each pass
+void WornItemsPassTests::aHundredItemsNotBuiltWhileABuiltOneMoves() {
+    World world;
+    auto wearer = world.arrive(1);
+    QUuid parent = AVATAR_SELF_ID;
+    for (int n = 0; n < N; ++n) {
+        world.send(*wearer, itemID(1, n), parent, 0);
+        parent = itemID(1, n);
+    }
+    const int NOT_BUILT = 100;
+    for (int n = 0; n < NOT_BUILT; ++n) {
+        world.send(*wearer, itemID(1, 0x100 + n), parent, 0);
+    }
+    const QUuid stand = itemID(1, 0x200);
+    const QUuid moving = itemID(1, 0x201);
+    world.send(*wearer, stand, AVATAR_SELF_ID, 0);
+    world.send(*wearer, moving, AVATAR_SELF_ID, 0);
+    world.settle();
+    QCOMPARE(world.builtCount(*wearer), N + 2);
+
+    const int FRAMES = 2 * FRAMES_A_SECOND;
+    std::vector<double> times;
+    int movesBuilt = 0;
+    int builds = 0;
+    for (int f = 1; f <= FRAMES; ++f) {
+        world.send(*wearer, moving, f % 2 ? stand : AVATAR_SELF_ID, f);
+        const Frame seen = world.frame();
+        times.push_back(seen.passUs);
+        builds += (int)seen.builds.size();
+        movesBuilt += countOf(seen.builds, moving);
+    }
+    for (int n = 0; n < NOT_BUILT; ++n) {
+        QVERIFY(!world.treeHas(*wearer, itemID(1, 0x100 + n)));
+    }
+    QCOMPARE(world.builtCount(*wearer), N + 2);
+    QVERIFY(movesBuilt > 0);
+    const Figures figures = figuresOf(times);
+    print(QString("R4 %1 items not built (%2 deep) while a built item moves every frame for 2 s: the pass %3; "
+                  "%4 us a second in all; the moves built %5 of %6, builds in all %7")
+              .arg(NOT_BUILT)
+              .arg(N + 1)
+              .arg(textOf(figures))
+              .arg(figures.sum / 2.0, 0, 'f', 1)
+              .arg(movesBuilt)
+              .arg(FRAMES)
+              .arg(builds));
+}
+
+// R5: a full flat outfit taken off at once
+void WornItemsPassTests::aFullOutfitTakenOffAtOnce() {
+    World world;
+    auto wearer = world.arrive(1);
+    for (int n = 0; n < FULL; ++n) {
+        world.send(*wearer, itemID(1, n), AVATAR_SELF_ID, 0);
+    }
+    world.settle();
+    QCOMPARE(world.builtCount(*wearer), FULL);
+    QCOMPARE((int)wearer->attached().size(), FULL);
+
+    for (int n = 0; n < FULL; ++n) {
+        world.takeOff(*wearer, itemID(1, n));
+    }
+    world.frame();  // its intake
+    int passes = 0;
+    int mostTouched = 0;
+    std::vector<double> times;
+    while (world.builtCount(*wearer) > 0 && passes < 4 * FULL) {
+        const Frame seen = world.frame();
+        ++passes;
+        times.push_back(seen.passUs);
+        mostTouched = std::max(mostTouched, seen.touched);
+        QVERIFY(seen.builds.empty());
+        QVERIFY(seen.touched <= K);
+    }
+    QCOMPARE(world.builtCount(*wearer), 0);
+    QCOMPARE(passes, FULL / K);
+    QCOMPARE(mostTouched, K);
+    for (int n = 0; n < FULL; ++n) {
+        QVERIFY(!world.entityOf(itemID(1, n)));
+    }
+    QVERIFY(wearer->attached().empty());
+    QCOMPARE(world.settle(), 1);
+    print(QString("R5 a full outfit of %1 taken off at once: gone in %2 passes, touched a pass at most %3; the pass %4")
+              .arg(FULL)
+              .arg(passes)
+              .arg(mostTouched)
+              .arg(textOf(figuresOf(times))));
+}
+
+// R6: a broom: a top, then 2 S items put under it one at a time (S are built, S aren't), then the top's new version
+void WornItemsPassTests::aBroomOfSixteenThenItsTopChanged() {
+    World world;
+    auto wearer = world.arrive(1);
+    const QUuid top = itemID(1, 0);
+    world.send(*wearer, top, AVATAR_SELF_ID, 0);
+    world.settle();
+    for (int n = 1; n <= 2 * S; ++n) {
+        world.send(*wearer, itemID(1, n), top, 0);
+        world.settle();
+    }
+    QCOMPARE(world.builtCount(*wearer), 1 + S);
+    for (int n = 1; n <= 2 * S; ++n) {
+        QCOMPARE(world.treeHas(*wearer, itemID(1, n)), n <= S);
+    }
+
+    world.send(*wearer, top, AVATAR_SELF_ID, 1);  // the top's new version, on the same parent
+    world.frame();                                // its intake
+    const Frame seen = world.frame();
+    QCOMPARE((int)seen.builds.size(), 1);
+    QCOMPARE(seen.builds.front(), top);
+    QCOMPARE(seen.touched, 1 + S);
+    QCOMPARE(world.settle(), 1);
+    QCOMPARE(world.builtCount(*wearer), 1 + S);
+    print(QString("R6 a broom of %1 under one top (%2 built): the top's new version touched %3 in one pass of %4 us")
+              .arg(2 * S)
+              .arg(S)
+              .arg(seen.touched)
+              .arg(seen.passUs, 0, 'f', 1));
+}
+
+// R7: an item built at version A; B arrives and waits; A arrives again before B's turn, and the turn finds the version
+// that is built; then B arrives again: B is built
+void WornItemsPassTests::anItemBackToItsBuiltVersionIsBuiltAtItsNextChange() {
+    World world;
+    auto wearer = world.arrive(1);
+    const QUuid item = itemID(1, 0);
+    const QByteArray a = world.send(*wearer, item, AVATAR_SELF_ID, 0);
+    world.settle();
+    QCOMPARE(world.builtHash(*wearer, item), hashOfBytes(a));
+
+    const QByteArray b = world.pack(*wearer, item, AVATAR_SELF_ID, 1);
+    QVERIFY(hashOfBytes(a) != hashOfBytes(b));
+    world.sendBytes(*wearer, item, AVATAR_SELF_ID, b);
+    world.frame();  // its intake: B waits
+    world.sendBytes(*wearer, item, AVATAR_SELF_ID, a);
+    const Frame turn = world.frame();  // the turn reads A, the version that is built
+    QVERIFY(!turn.lineWasEmpty);
+    QVERIFY(turn.builds.empty());
+    QCOMPARE(world.builtHash(*wearer, item), hashOfBytes(a));
+    world.settle();
+
+    world.sendBytes(*wearer, item, AVATAR_SELF_ID, b);
+    world.settle();
+    QCOMPARE(world.builtHash(*wearer, item), hashOfBytes(b));
+    EntityItemPointer entity = world.entityOf(item);
+    QVERIFY(entity);
+    QVERIFY(glm::distance(entity->getLocalPosition(), glm::vec3(0.01f, 0.1f, 0.0f)) < 1.0e-5f);  // version 1's place
+    print("R7 an item back to its built version before its turn, then changed again: the new version is built");
+}
+
+// R7: a built item's new version this app fails to build (it locks the item, which a visitor who can't edit the world
+// can't do: the tree refuses the edit), beside an item moving every frame: it is tried once, and again only at its next
+// version; the tree keeps the version it built
+void WornItemsPassTests::aFailedItemIsReadAgainOnlyAtItsNextVersion() {
+    World world;
+    auto wearer = world.arrive(1);
+    QVERIFY(!DependencyManager::get<NodeList>()->isAllowedEditor());
+    const QUuid moving = itemID(1, 0);
+    const QUuid failing = itemID(1, 1);
+    world.send(*wearer, moving, AVATAR_SELF_ID, 0);
+    world.send(*wearer, failing, AVATAR_SELF_ID, 0);
+    world.settle();
+    QCOMPARE(world.builtCount(*wearer), 2);
+
+    std::vector<int> triesEachSecond(3, 0);
+    int movingBuilt = 0;
+    int version = 0;
+    world.send(*wearer, failing, AVATAR_SELF_ID, 1, EntityTypes::Model, true);
+    for (int f = 0; f < 3 * FRAMES_A_SECOND; ++f) {
+        if (f == 2 * FRAMES_A_SECOND) {
+            // its next version, still locked, in the third second
+            world.send(*wearer, failing, AVATAR_SELF_ID, 2, EntityTypes::Model, true);
+        }
+        world.send(*wearer, moving, AVATAR_SELF_ID, ++version);  // the item beside it moves every frame
+        const Frame seen = world.frame();
+        triesEachSecond[f / FRAMES_A_SECOND] += countOf(seen.builds, failing);
+        movingBuilt += countOf(seen.builds, moving);
+    }
+    QCOMPARE(triesEachSecond[0], 1);
+    QCOMPARE(triesEachSecond[1], 0);
+    QCOMPARE(triesEachSecond[2], 1);
+    // each build takes the newest bytes, so an item sent before every pass is built every other frame
+    QVERIFY(movingBuilt >= 3 * FRAMES_A_SECOND / 2 - 1);
+    EntityItemPointer entity = world.entityOf(failing);
+    QVERIFY(entity && !entity->getLocked());
+    QVERIFY(glm::distance(entity->getLocalPosition(), glm::vec3(0.0f, 0.1f, 0.0f)) < 1.0e-5f);  // version 0's place
+
+    // a version that leaves it unlocked is built
+    world.send(*wearer, failing, AVATAR_SELF_ID, 3);
+    world.settle();
+    QCOMPARE(world.builtCount(*wearer), 2);
+    QVERIFY(glm::distance(entity->getLocalPosition(), glm::vec3(0.03f, 0.1f, 0.0f)) < 1.0e-5f);  // version 3's place
+    print(QString("R7 a built item's locked versions (refused here) beside one moving every frame: tried %1, %2 and %3 "
+                  "times in seconds 1, 2 and 3 (its next version in the third); the moving item, sent every frame, "
+                  "built %4 times in %5 frames")
+              .arg(triesEachSecond[0])
+              .arg(triesEachSecond[1])
+              .arg(triesEachSecond[2])
+              .arg(movingBuilt)
+              .arg(3 * FRAMES_A_SECOND));
+}
