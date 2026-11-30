@@ -240,10 +240,21 @@ PhysicsMotionType EntityMotionState::computePhysicsMotionType() const {
     }
 
     if (_entity->getLocked()) {
-        if (_entity->isMoving()) {
-            return MOTION_TYPE_KINEMATIC;
+        // A locked car on a track, or a locked vehicle, is still the physics server's to run: on the server (and
+        // only there) it goes on to the lines below as an unlocked one does. For every other locked entity the answer
+        // is the one a lock has always given, and off the server nothing here is written.
+        bool serverCar = false;
+        if (Physics::isServerAuthority()) {
+            _trackDriven = !_entity->getTrackID().isNull();
+            _vehicle = _entity->isVehicle();
+            serverCar = _trackDriven || _vehicle;
         }
-        return MOTION_TYPE_STATIC;
+        if (!serverCar) {
+            if (_entity->isMoving()) {
+                return MOTION_TYPE_KINEMATIC;
+            }
+            return MOTION_TYPE_STATIC;
+        }
     }
 
     _trackDriven = !_entity->getTrackID().isNull();
@@ -1317,7 +1328,7 @@ bool EntityMotionState::shouldSendBid() const {
         && (_region == workload::Region::R1 || serverTakesCar)
         && _ownershipState != EntityMotionState::OwnershipState::Unownable
         && computeFinalBidPriority() >= _entity->getSimulationPriority()
-        && !_entity->getLocked()
+        && (!_entity->getLocked() || serverTakesCar)   // the server takes its car, locked or not; a client never bids for a locked one
         && (!(_body->IsStatic() || _body->IsKinematic()) || _entity->stillHasMyGrab() || unownedTrackCar || serverTakesCar);
 }
 
