@@ -7,7 +7,7 @@
 //  Distributed under the MIT License.
 //  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
 //
-//  OtherAvatarWornItems.cpp is compiled into this test as it is (WornItemsUnderTest.cpp). The app's OtherAvatar and the
+//  OtherAvatarWornItems.cpp is compiled into this test as it is (OtherAvatarWornItemsAsIs.cpp). The app's OtherAvatar and the
 //  entity renderer are too large for a test, so their headers are found but not read, and these take their place: an
 //  avatar that is the library's avatar data with the two things OtherAvatar keeps for its worn items (the built
 //  versions' hashes and the attached items, as OtherAvatar keeps them), and the renderer with only its tree. The hashes'

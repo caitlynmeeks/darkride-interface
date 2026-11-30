@@ -1,6 +1,6 @@
 //
-//  WornItemsUnderTest.cpp
-//  tests/worn-items-pass/src
+//  OtherAvatarWornItemsAsIs.cpp
+//  tests/worn-items-pass
 //
 //  Copyright 2026 Darkride.
 //
@@ -8,6 +8,7 @@
 //  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
 //
 //  OtherAvatarWornItems.cpp as it is, beside the stand-ins (OtherAvatarStandIn.h), and the stand-in avatar's own parts.
+//  It sits outside src/, where each .cpp is a test of its own; CMakeLists.txt adds it to the test.
 //
 
 #include "OtherAvatarStandIn.h"
