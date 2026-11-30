@@ -1295,9 +1295,11 @@ void EntityTree::deleteEntitiesByID(const std::vector<EntityItemID>& ids, bool f
     }
 }
 
-void EntityTree::deleteAvatarEntitiesOf(const QUuid& avatarID, const std::vector<EntityItemID>& entityIDs) {
+std::vector<EntityItemPointer> EntityTree::deleteAvatarEntitiesOf(const QUuid& avatarID,
+                                                                  const std::vector<EntityItemID>& entityIDs) {
     // a non-null id: collectChildrenForDelete takes null to mean every child, of any kind
     static const QUuid COLLECT_LOCAL_CHILDREN = AVATAR_SELF_ID;
+    std::vector<EntityItemPointer> theirs;
     withWriteLock([&] {
         std::vector<EntityItemPointer> entitiesToDelete;
         entitiesToDelete.reserve(entityIDs.size());
@@ -1310,6 +1312,7 @@ void EntityTree::deleteAvatarEntitiesOf(const QUuid& avatarID, const std::vector
             if (entity && entity->isAvatarEntityOf(avatarID) &&
                 std::find(entitiesToDelete.begin(), entitiesToDelete.end(), entity) == entitiesToDelete.end()) {
                 entitiesToDelete.push_back(entity);
+                theirs.push_back(entity);
                 entity->collectChildrenForDelete(entitiesToDelete, COLLECT_LOCAL_CHILDREN);
             }
         }
@@ -1317,6 +1320,7 @@ void EntityTree::deleteAvatarEntitiesOf(const QUuid& avatarID, const std::vector
             deleteEntitiesByPointer(entitiesToDelete);
         }
     });
+    return theirs;
 }
 
 void EntityTree::deleteEntitiesByPointer(const std::vector<EntityItemPointer>& entities) {
@@ -1338,6 +1342,15 @@ void EntityTree::deleteEntitiesByPointer(const std::vector<EntityItemPointer>& e
 
     if (!theOperator.getEntities().empty()) {
         recurseTreeWithOperator(&theOperator);
+        // a delete removes every entity it was given, whether the walk reached it or not: one the walk didn't reach (its
+        // element is still the one it was found in) leaves that element here, as a reached one does
+        for (const auto& details : theOperator.getEntities()) {
+            if (details.entity->getElement() == details.containingElement &&
+                details.containingElement->removeEntityItem(details.entity, true)) {
+                details.containingElement->markWithChangedTime();
+                clearEntityMapEntry(details.entity->getEntityItemID());
+            }
+        }
         processRemovedEntities(theOperator);
         _isDirty = true;
     }

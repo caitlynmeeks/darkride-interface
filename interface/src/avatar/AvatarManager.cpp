@@ -568,12 +568,18 @@ void AvatarManager::removeDeadAvatarEntities(const SetOfEntities& deadEntities) 
     auto treeRenderer = DependencyManager::get<EntityTreeRenderer>();
     EntityTreePointer entityTree = treeRenderer ? treeRenderer->getTree() : nullptr;
     for (auto entity : deadEntities) {
+        // one removed with an avatar that left isn't the avatar's that has that session id now (the same person, back
+        // after a lost avatar mixer): that avatar's data for it stays
+        if (_departedAvatarEntities.take(entity)) {
+            continue;
+        }
         QUuid entityOwnerID = entity->getOwningAvatarID();
         AvatarSharedPointer avatar = getAvatarBySessionID(entityOwnerID);
         if (avatar) {
             avatar->clearAvatarEntity(entity->getID());
         }
     }
+    _departedAvatarEntities.forgetUnheld();
 }
 
 void AvatarManager::handleRemovedAvatar(const AvatarSharedPointer& removedAvatar, KillAvatarReason removalReason) {
@@ -588,7 +594,7 @@ void AvatarManager::handleRemovedAvatar(const AvatarSharedPointer& removedAvatar
     // remove this avatar's entities from the tree now, if we wait (as we did previously) for this Avatar's destructor
     // it might not fire until after we create a new instance for the same remote avatar, which creates a race
     // on the creation of entities for that avatar instance and the deletion of entities for this instance
-    avatar->removeAvatarEntitiesFromTree();
+    _departedAvatarEntities.add(avatar->removeAvatarEntitiesFromTree());
     if (removalReason != KillAvatarReason::AvatarDisconnected) {
         if (removalReason == KillAvatarReason::TheirAvatarEnteredYourBubble) {
             emit AvatarInputs::getInstance()->avatarEnteredIgnoreRadius(avatar->getSessionUUID());
