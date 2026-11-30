@@ -75,7 +75,8 @@ public:
     // frame's commands were handed to the device: the copy goes through a command buffer of its own that is
     // submitted behind them and WAITED for, at most READ_BACK_WAIT_NS: the caller pays that frame's remaining GPU
     // time or the bound, and a copy not finished inside it is a false answer), with whatever lock the display path
-    // holds round its own use of the device's queue. Inside a frame's recording it is refused.
+    // holds round its own use of the device's queue. Inside a frame's recording it is refused, and so is every ask
+    // while an earlier read-back's copy is not yet seen finished: one wait of the bound, never one a present.
     // It reads the image the framebuffer's first colour picture HAS (it never makes one), one sample a texel,
     // 8 bits a channel RGBA or BGRA, and only a layer that was written over its whole extent: a picture never
     // drawn is refused, never read. The image's layout is put back as it was within the same commands, so the

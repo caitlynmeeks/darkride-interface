@@ -14,6 +14,7 @@
 
 #include <gpu/Pipeline.h>
 
+#include <atomic>
 #include <chrono>
 
 #include <QtGui/QImage>
@@ -196,6 +197,15 @@ bool VKBackend::continueIn(VkCommandBuffer commands) {
 // counts it as one object destroyed (trashEmptied rises by one a look, though nothing was freed); and an entry
 // left for good keeps its buffer's allocation to the device's end, as the entries of a frame never known finished
 // do (a build with the allocator's assertions on will say so when the allocator is destroyed).
+//
+// NO SECOND WAIT BEHIND AN UNFINISHED COPY (physics, 2026-11-30): while a read-back's copy was handed over and is not
+// yet seen finished, every later read-back is refused at once, before anything is asked of the device. Without
+// this a caller that asks every present would wait the whole bound in each one, and the game loop's next update
+// with it. The count falls when that copy's fence is seen signalled (at a look through the trash, so at the
+// earliest in the present after); it never falls for an entry left for good, and after a lost device every ask is
+// refused anyway. One device is live in the process (VKLive.h), so the count is the process's.
+static std::atomic<uint32_t> readBacksNotSeenFinished { 0 };
+
 static void letGoOfReadBack(const vkutil::Context* context, vkutil::Buffer buffer, vkutil::Context::OnceLeft left) {
     destroyLater([context, buffer, left]() mutable {
         if (!context->onceLeftFinished(left)) {
@@ -204,8 +214,12 @@ static void letGoOfReadBack(const vkutil::Context* context, vkutil::Buffer buffe
             }
             return;
         }
+        const bool wasHandedOver = left.fence != VK_NULL_HANDLE;
         vkutil::destroyBuffer(*context, buffer);
         context->freeOnceLeft(left);
+        if (wasHandedOver) {
+            readBacksNotSeenFinished.fetch_sub(1, std::memory_order_relaxed);
+        }
     });
 }
 
@@ -230,6 +244,9 @@ bool VKBackend::readFramebuffer(const FramebufferPointer& framebuffer, const Vec
     }
     if (_commands != VK_NULL_HANDLE) {
         return refuse("asked inside a frame's recording");
+    }
+    if (readBacksNotSeenFinished.load(std::memory_order_relaxed) != 0) {
+        return refuse("an earlier read-back's copy is not yet seen finished (no second wait behind it)");
     }
     if (!framebuffer || framebuffer->isSwapchain()) {
         return refuse("no framebuffer of this backend's own pictures");
@@ -316,6 +333,9 @@ bool VKBackend::readFramebuffer(const FramebufferPointer& framebuffer, const Vec
         // lost: nothing more is asked of it here and nothing is waited for again. The image's layout record needs
         // no mending: the commands themselves put the layout back, so once they run it is as the record says.
         // The buffer, the fence and the command buffer go together, later (letGoOfReadBack)
+        if (left.fence != VK_NULL_HANDLE) {
+            readBacksNotSeenFinished.fetch_add(1, std::memory_order_relaxed);   // before the entry can run
+        }
         letGoOfReadBack(_context, buffer, left);
         if (end == vkutil::Context::OnceEnd::TIMED_OUT) {
             ++_readBacks.timedOut;
