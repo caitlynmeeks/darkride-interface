@@ -19,8 +19,23 @@
 #include <PathUtils.h>
 #include <NumericalConstants.h>
 
+#if defined(Q_OS_WIN)
+#include <FrameTrace.h>
+#endif
+
 const char* KeyboardMouseDevice::NAME = "Keyboard/Mouse";
 bool KeyboardMouseDevice::_enableTouch = true;
+
+// The cursor in window points with the fraction the platform reports (macOS keeps the pointer in 1/256-point steps;
+// Windows reports whole pixels, so there the fraction comes only from display scaling). The mouse's deltas below are
+// taken from it, so a slow glide turns the look in small pieces instead of one whole point (0.6 degrees) at a time.
+static QPointF cursorPosition(const QMouseEvent* event) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return event->position();
+#else
+    return event->localPos();
+#endif
+}
 
 void KeyboardMouseDevice::updateDeltaAxisValue(int channel, float value) {
     // Associate timestamps with non-zero delta values so that consecutive identical values can be output.
@@ -28,20 +43,56 @@ void KeyboardMouseDevice::updateDeltaAxisValue(int channel, float value) {
 }
 
 void KeyboardMouseDevice::pluginUpdate(float deltaTime, const controller::InputCalibrationData& inputCalibrationData) {
+#if defined(Q_OS_WIN)
+    // every way a hold can end without its release reaching this device (a release that went elsewhere, another app
+    // in front, a panel taking the focus) ends the raw read here, within a frame
+    if (_rawMouse && _rawMouse->isRunning()) {
+        if (!rightButtonHeld()) {
+            stopRawMouse("the device no longer holds the right button (the focus moved, or a release went elsewhere)");
+        } else if (!WindowsRawMouse::appInFront()) {
+            stopRawMouse("another app is in front");
+        } else if (!WindowsRawMouse::rightButtonDown()) {
+            stopRawMouse("the right button is up (its release didn't reach the device)");
+        }
+    }
+#endif
+
     auto userInputMapper = DependencyManager::get<controller::UserInputMapper>();
     userInputMapper->withLock([&, this]() {
         _inputDevice->update(deltaTime, inputCalibrationData);
         eraseMouseClicked();
 
-        _inputDevice->_axisStateMap[MOUSE_AXIS_X].value = _lastCursor.x();
-        _inputDevice->_axisStateMap[MOUSE_AXIS_Y].value = _lastCursor.y();
+        _inputDevice->_axisStateMap[MOUSE_AXIS_X].value = (float)_lastCursor.x();
+        _inputDevice->_axisStateMap[MOUSE_AXIS_Y].value = (float)_lastCursor.y();
 
-        QPoint currentMove = _lastCursor - _previousCursor;
-        updateDeltaAxisValue(MOUSE_AXIS_X_POS, currentMove.x() > 0 ? currentMove.x() : 0.0f);
-        updateDeltaAxisValue(MOUSE_AXIS_X_NEG, currentMove.x() < 0 ? -currentMove.x() : 0.0f);
+        const QPointF currentMove = _lastCursor - _previousCursor;
+        float moveX = (float)currentMove.x();
+        float moveY = (float)currentMove.y();
+#if defined(Q_OS_WIN)
+        if (_rawMouse && _rawMouse->isRunning()) {
+            const WindowsRawMouse::Frame counts = _rawMouse->takeFrame();
+            const float cursorX = moveX;
+            const float cursorY = moveY;
+            moveX = _spreadX.step(moveX, (int)counts.x, deltaTime);
+            moveY = _spreadY.step(moveY, (int)counts.y, deltaTime);
+            // the frame trace, while a hold is read (blank outside holds; a frame with no counts writes 0): the raw
+            // counts, the cursor's travel and the travel handed to the look. Written in this frame's record after the
+            // input mapper has used the previous frame's travel, so the look turns by them in the NEXT record's cam.*
+            if (FrameTrace::enabled()) {
+                FrameTrace::set("mouse.raw_x_cnt", (double)counts.x);
+                FrameTrace::set("mouse.raw_y_cnt", (double)counts.y);
+                FrameTrace::set("mouse.cursor_x_pt", cursorX);
+                FrameTrace::set("mouse.cursor_y_pt", cursorY);
+                FrameTrace::set("mouse.out_x_pt", moveX);
+                FrameTrace::set("mouse.out_y_pt", moveY);
+            }
+        }
+#endif
+        updateDeltaAxisValue(MOUSE_AXIS_X_POS, moveX > 0.0f ? moveX : 0.0f);
+        updateDeltaAxisValue(MOUSE_AXIS_X_NEG, moveX < 0.0f ? -moveX : 0.0f);
         // Y mouse is inverted positive is pointing up the screen
-        updateDeltaAxisValue(MOUSE_AXIS_Y_POS, currentMove.y() < 0 ? -currentMove.y() : 0.0f);
-        updateDeltaAxisValue(MOUSE_AXIS_Y_NEG, currentMove.y() > 0 ? currentMove.y() : 0.0f);
+        updateDeltaAxisValue(MOUSE_AXIS_Y_POS, moveY < 0.0f ? -moveY : 0.0f);
+        updateDeltaAxisValue(MOUSE_AXIS_Y_NEG, moveY > 0.0f ? moveY : 0.0f);
         _previousCursor = _lastCursor;
     });
 
@@ -85,16 +136,27 @@ void KeyboardMouseDevice::mousePressEvent(QMouseEvent* event) {
     if (!result.second) {
         // key pressed again ? without catching the release event ?
     }
-    _lastCursor = event->pos();
+    _lastCursor = cursorPosition(event);
     _mousePressTime = usecTimestampNow();
 
     _mousePressPos = event->pos();
     _clickDeadspotActive = true;
+
+#if defined(Q_OS_WIN)
+    if (event->button() == Qt::RightButton) {
+        startRawMouse();
+    }
+#endif
 }
 
 void KeyboardMouseDevice::mouseReleaseEvent(QMouseEvent* event) {
     auto input = _inputDevice->makeInput((Qt::MouseButton) event->button());
     _inputDevice->_buttonPressedMap.erase(input.getChannel());
+#if defined(Q_OS_WIN)
+    if (event->button() == Qt::RightButton) {
+        stopRawMouse("released");
+    }
+#endif
 
     // if we pressed and released at the same location within a small time window, then create a "_CLICKED" 
     // input for this button we might want to add some small tolerance to this so if you do a small drag it 
@@ -114,8 +176,52 @@ Qt::MouseButtons KeyboardMouseDevice::forgetMouseButtonsNotIn(Qt::MouseButtons d
             forgotten |= button;
         }
     }
+#if defined(Q_OS_WIN)
+    if (forgotten & Qt::RightButton) {
+        stopRawMouse("its release went elsewhere (forgotten)");
+    }
+#endif
     return forgotten;
 }
+
+#if defined(Q_OS_WIN)
+KeyboardMouseDevice::~KeyboardMouseDevice() {
+    stopRawMouse("the device is going away");
+}
+
+void KeyboardMouseDevice::deactivate() {
+    stopRawMouse("the keyboard and mouse plugin stopped");
+    InputPlugin::deactivate();
+}
+
+bool KeyboardMouseDevice::rightButtonHeld() const {
+    return _inputDevice->_buttonPressedMap.count(_inputDevice->makeInput(Qt::RightButton).getChannel()) > 0;
+}
+
+void KeyboardMouseDevice::startRawMouse() {
+    if (!_rawMouse) {
+        _rawMouse = std::make_unique<WindowsRawMouse>();
+    }
+    if (_rawMouse->isRunning()) {
+        return;
+    }
+    _rawMouse->start();
+    _spreadX.start();
+    _spreadY.start();
+}
+
+void KeyboardMouseDevice::stopRawMouse(const char* why) {
+    if (!_rawMouse || !_rawMouse->isRunning()) {
+        return;
+    }
+    qCDebug(rawmouse) << "raw mouse: hold ended:" << why;
+    _rawMouse->stop();
+    qCDebug(rawmouse) << "raw mouse: spread x: ratio" << _spreadX.ratio() << "points per count, largest catch-up"
+                      << _spreadX.largestCatchUp() << "points, owed at the end" << _spreadX.owed() << "points; y: ratio"
+                      << _spreadY.ratio() << ", largest catch-up" << _spreadY.largestCatchUp() << ", owed"
+                      << _spreadY.owed();
+}
+#endif
 
 void KeyboardMouseDevice::eraseMouseClicked() {
     _inputDevice->_buttonPressedMap.erase(_inputDevice->makeInput(Qt::LeftButton, true).getChannel());
@@ -129,7 +235,7 @@ void KeyboardMouseDevice::mouseMoveEvent(QMouseEvent* event) {
     // FIXME - this has the characteristic that it will show large jumps when you move the cursor
     // outside of the application window, because we don't get MouseEvents when the cursor is outside
     // of the application window.
-    _lastCursor = currentPos;
+    _lastCursor = cursorPosition(event);
 
     const int CLICK_EVENT_DEADSPOT = 6; // pixels
     if (_clickDeadspotActive && (_mousePressPos - currentPos).manhattanLength() > CLICK_EVENT_DEADSPOT) {

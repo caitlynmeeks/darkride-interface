@@ -13,11 +13,18 @@
 #define hifi_KeyboardMouseDevice_h
 
 #include <chrono>
+#include <memory>
 
 #include <QtCore/QPoint>
+#include <QtCore/QPointF>
 
 #include <controllers/InputDevice.h>
 #include "InputPlugin.h"
+
+#if defined(Q_OS_WIN)
+#include "MouseTravelSpreader.h"
+#include "WindowsRawMouse.h"
+#endif
 
 class QTouchEvent;
 class QKeyEvent;
@@ -68,6 +75,11 @@ public:
     enum TouchButtonChannel {
         TOUCH_BUTTON_PRESS = TOUCH_AXIS_Y_NEG + 1,
     };
+
+#if defined(Q_OS_WIN)
+    ~KeyboardMouseDevice() override;
+    void deactivate() override;
+#endif
 
     // Plugin functions
     bool isSupported() const override { return true; }
@@ -126,8 +138,9 @@ public:
     const std::shared_ptr<InputDevice>& getInputDevice() const { return _inputDevice; }
 
 protected:
-    QPoint _lastCursor;
-    QPoint _previousCursor;
+    // in window points, with the fraction the platform reports (cursorPosition in the .cpp)
+    QPointF _lastCursor;
+    QPointF _previousCursor;
     QPoint _mousePressPos;
     quint64 _mousePressTime;
     qreal _lastTotalScaleFactor;
@@ -145,6 +158,17 @@ protected:
 
 private:
     void updateDeltaAxisValue(int channel, float value);
+
+#if defined(Q_OS_WIN)
+    // Windows: while the right button is held, the mouse's raw counts spread the cursor's travel smoothly in time (the
+    // pixels still decide how far the look turns; WindowsRawMouse, MouseTravelSpreader)
+    void startRawMouse();
+    void stopRawMouse(const char* why);
+    bool rightButtonHeld() const;
+    std::unique_ptr<WindowsRawMouse> _rawMouse;
+    MouseTravelSpreader _spreadX;
+    MouseTravelSpreader _spreadY;
+#endif
 };
 
 #endif // hifi_KeyboardMouseDevice_h
