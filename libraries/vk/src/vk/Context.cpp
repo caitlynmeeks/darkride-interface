@@ -108,6 +108,19 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL validationMessage(VkDebugUtilsMessageSever
     return VK_FALSE;
 }
 
+// what the start turned on (Context.h, startedInstanceNames): written on the thread that starts Vulkan, before any
+// reader exists; never changed while a device lives
+static std::vector<std::string> keptInstanceNames;
+static std::vector<std::string> keptDeviceNames;
+
+const std::vector<std::string>& startedInstanceNames() {
+    return keptInstanceNames;
+}
+
+const std::vector<std::string>& startedDeviceNames() {
+    return keptDeviceNames;
+}
+
 bool Context::createInstance(const char* name, const std::vector<const char*>& surfaceExtensions, std::string& error) {
     if (!loadVulkan(error)) {
         return false;
@@ -172,9 +185,15 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
         };
         uint32_t on = 0;
         for (const char* wanted : HEADSET_INSTANCE_NAMES) {
+            bool listed = false;   // in the list already (the caller's names, ours above): never asked for twice
+            for (const char* have : extensions) {
+                listed = listed || strcmp(have, wanted) == 0;
+            }
             for (const auto& e : offered) {
                 if (strcmp(e.extensionName, wanted) == 0) {
-                    extensions.push_back(wanted);
+                    if (!listed) {
+                        extensions.push_back(wanted);
+                    }
                     ++on;
                     break;
                 }
@@ -194,7 +213,7 @@ bool Context::createInstance(const char* name, const std::vector<const char*>& s
         error = failed("vkCreateInstance", result);
         return false;
     }
-    instanceNames.assign(extensions.begin(), extensions.end());   // what this start turned on: written once, read after
+    keptInstanceNames.assign(extensions.begin(), extensions.end());   // what this start turned on: written once, read after
     volkLoadInstance(instance);   // the instance's functions (and the device's, through the instance, until createDevice)
     if (debugUtils) {
         const auto create = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT");
@@ -352,9 +371,15 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         };
         uint32_t on = 0;
         for (const char* wanted : HEADSET_DEVICE_NAMES) {
+            bool listed = false;   // in the list already (the caller's names, ours above): never asked for twice
+            for (const char* have : extensions) {
+                listed = listed || strcmp(have, wanted) == 0;
+            }
             for (const auto& e : offered) {
                 if (strcmp(e.extensionName, wanted) == 0) {
-                    extensions.push_back(wanted);
+                    if (!listed) {
+                        extensions.push_back(wanted);
+                    }
                     ++on;
                     break;
                 }
@@ -422,7 +447,7 @@ bool Context::createDevice(VkSurfaceKHR surface, std::string& error) {
         error = failed("vkCreateDevice", result);
         return false;
     }
-    deviceNames.assign(extensions.begin(), extensions.end());   // what this device has on: written once, read after
+    keptDeviceNames.assign(extensions.begin(), extensions.end());   // what this device has on: written once, read after
     volkLoadDevice(device);   // the device's functions straight from the device (one device in a process)
     // the device's answers on formats, once (Context.h, formatAnswers): 184 queries of the physical device, here and
     // nowhere later
@@ -689,6 +714,7 @@ void Context::destroy() {
         windowsLuidValid.store(false);
 #endif
         vkDestroyDevice(device, nullptr);
+        keptDeviceNames.clear();
     }
     if (messenger != VK_NULL_HANDLE) {
         const auto destroyMessenger = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT");
@@ -698,6 +724,7 @@ void Context::destroy() {
     }
     if (instance != VK_NULL_HANDLE) {
         vkDestroyInstance(instance, nullptr);
+        keptInstanceNames.clear();
     }
     *this = Context();
 }

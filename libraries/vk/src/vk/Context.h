@@ -57,11 +57,6 @@ struct Context {
     // VK_EXT_memory_budget is turned on where the device offers it. It changes nothing drawn: it lets readMemory ask
     // how much of each memory heap this process uses.
     bool memoryBudget { false };
-    // The extension names this start turned on, the instance's and the device's, written once (createInstance,
-    // createDevice) and only read after that. Entering the headset compares the OpenXR runtime's two lists with
-    // these instead of asking the device again (vehicle master plan entry 67, V1 and V4). Names only.
-    std::vector<std::string> instanceNames;
-    std::vector<std::string> deviceNames;
 #if defined(__APPLE__)
     // The Mac: VK_EXT_metal_objects is turned on where the device offers it. A panel's shared surface is taken in as
     // an image through it (libraries/gpu-vk VKExternalTexture.cpp); nothing else uses it and nothing drawn changes.
@@ -101,6 +96,14 @@ struct Context {
     VkCommandBuffer beginOnce() const;
     bool endOnce(VkCommandBuffer commands) const;
 };
+
+// The extension names the process's Vulkan start turned on: the instance's (written once, when createInstance
+// succeeds) and the device's (when createDevice's vkCreateDevice succeeds); emptied by destroy(). One device in a
+// process. They are kept OUTSIDE Context so that struct's size and every member's place stay as they were (it is held
+// by value in the view). Read-only after the start: entering the headset compares the OpenXR runtime's two lists with
+// these instead of asking the device again (vehicle master plan entry 67, V1 and V4). Names only.
+const std::vector<std::string>& startedInstanceNames();
+const std::vector<std::string>& startedDeviceNames();
 
 // Images and buffers made through the allocator and not yet freed, by kind, with each allocation's own size. A
 // staging buffer is one the CPU writes that is only a copy's source (an upload's bytes on their way to an image).
