@@ -41,6 +41,18 @@ const vec4 CONNECTION_STATUS_BORDER_COLOR{ 1.0f, 0.0f, 0.0f, 0.8f };
 static const float ORTHO_NEAR_CLIP = -1000.0f;
 static const float ORTHO_FAR_CLIP = 1000.0f;
 
+// How a view on Vulkan samples the 2D layer's picture. OpenGL never reads this: it takes an external
+// texture by its id with the settings the QML texture cache gave it (libraries/qml TextureCache.cpp: smooth, between
+// mips, 8x anisotropic, clamped), and GLExternalTexture::syncSampler does nothing. The Vulkan backend uses the gpu
+// texture's own sampler, and createExternal's default is nearest on the top mip only: a 2D layer drawn at any display
+// scale but 100 % came out stepped. So the same settings as OpenGL's are given here.
+// RenderableWebEntityItem.cpp has the same lines for Web entities: keep the two alike.
+static gpu::Sampler qmlPictureSampler() {
+    gpu::Sampler::Desc desc(gpu::Sampler::FILTER_ANISOTROPIC, gpu::Sampler::WRAP_CLAMP);
+    desc._maxAnisotropy = 8;
+    return gpu::Sampler(desc);
+}
+
 ApplicationOverlay::ApplicationOverlay()
 {
     auto geometryCache = DependencyManager::get<GeometryCache>();
@@ -52,7 +64,7 @@ ApplicationOverlay::ApplicationOverlay()
     // Panels drawn with Metal (Vulkan chosen; the header). This object is a member of the application object: made
     // on the main thread, after the services (the 2D layer's surface among them) and long before the render thread.
     if (hifi::qml::panelsOnMetal()) {
-        _uiTexture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda());
+        _uiTexture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda(), qmlPictureSampler());
         _uiTexture->setSource("ApplicationOverlay::renderQmlUi");
         if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
             // main thread (this object's and the surface's), after the surface has made its producer. The surface is
@@ -76,7 +88,7 @@ ApplicationOverlay::ApplicationOverlay()
     // WINDOWS' TWIN of the block above (master plan entry 63, N5c): panels drawn with Direct3D 11 (Vulkan chosen).
     // The same steps on the same thread at the same moment; on Windows the block above tests the constant false.
     if (hifi::qml::panelsOnDirect3D()) {
-        _uiTexture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda());
+        _uiTexture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda(), qmlPictureSampler());
         _uiTexture->setSource("ApplicationOverlay::renderQmlUi");
         if (auto offscreenUi = DependencyManager::get<OffscreenUi>()) {
             connect(offscreenUi.data(), &hifi::qml::OffscreenSurface::rootItemCreated, this, [this](QQuickItem*) {
@@ -205,7 +217,7 @@ void ApplicationOverlay::renderQmlUi(RenderArgs* renderArgs) {
 #endif
 
     if (!_uiTexture) {
-        _uiTexture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda());
+        _uiTexture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda(), qmlPictureSampler());
         _uiTexture->setSource(__FUNCTION__);
     }
     // Once we move UI rendering and screen rendering to different
