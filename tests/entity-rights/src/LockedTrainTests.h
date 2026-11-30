@@ -38,7 +38,7 @@ private slots:
     void aChainWithoutACarIsRefused();
     void aChainWithAParentNotFoundIsRefused();
     void aChainThroughAnAvatarIsRefused();
-    void aLoopOfParentsIsRefused();
+    void aLoopOfParentsEndsTheWalk();
     void thirtyParentsPassAndOneMoreIsRefused();
     void theCarTestIsTheOneFunction();
     void anUnlockedTrainIsAsBefore();

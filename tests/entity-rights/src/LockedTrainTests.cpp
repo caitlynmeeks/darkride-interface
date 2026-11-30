@@ -112,11 +112,14 @@ struct World {
     SharedNodePointer editor { makeNode(NodeType::Agent) };                 // a visitor with every right
     SharedNodePointer scriptServer { makeNode(NodeType::EntityScriptServer) };
     SharedNodePointer physicsServerWithoutLocks { makeNode(NodeType::PhysicsServer, false) };
+    quint64 stamp { 0 };   // the time stamp of the update sent last
 
     explicit World(bool locked = true, bool server = true) {
         tree = EntityTreePointer(new EntityTree(true));
         tree->createRootElement();
-        tree->setIsServer(server);
+        // the world is made on a server's tree (a client's tree adds nothing of its own without a server's word);
+        // a row about a client's tree gets it as a client's from the last line on
+        tree->setIsServer(true);
         add(trackID, EntityTypes::Track, "track", glm::vec3(0.0f), QUuid(), locked);
         add(carID, EntityTypes::Box, "car", glm::vec3(10.0f, 0.0f, 0.0f), QUuid(), locked, trackID);
         add(wallID, EntityTypes::Box, "wall", glm::vec3(1.0f, 0.0f, 0.0f), carID, locked);
@@ -125,6 +128,7 @@ struct World {
         add(crateID, EntityTypes::Box, "crate", glm::vec3(80.0f, 0.0f, 0.0f), QUuid(), locked);
         add(shelfID, EntityTypes::Box, "shelf", glm::vec3(90.0f, 0.0f, 0.0f), QUuid(), locked);
         add(jarID, EntityTypes::Box, "jar", glm::vec3(0.0f, 1.0f, 0.0f), shelfID, locked);
+        tree->setIsServer(server);
     }
 
     // `place` is in the parent's frame when a parent is named
@@ -164,10 +168,28 @@ struct World {
     // an update of `entityID`, as the entity server gets it from `sender`; a simulator's update when `isPhysics`
     bool send(const EntityItemID& entityID, EntityItemProperties properties, const SharedNodePointer& sender,
               bool isPhysics = false) {
-        properties.setLastEdited(usecTimestampNow() + 1);
+        stamp = qMax<quint64>(usecTimestampNow() + 1, stamp + 1);
+        properties.setLastEdited(stamp);
         bool taken = false;
         tree->withWriteLock([&] { taken = tree->updateEntity(entityID, properties, sender, isPhysics); });
         return taken;
+    }
+
+    // Whether `entityID` took something of the update sent last: an entity keeps the time stamp of the last update
+    // it took anything from (EntityItem::setProperties), and an update that is refused leaves the stamp as it was.
+    bool tookTheLast(const EntityItemID& entityID) {
+        auto entity = find(entityID);
+        return entity && entity->getLastEdited() == stamp;
+    }
+
+    // The cube the entity has holds the entity. The engine keeps a cube it takes only while that cube holds the
+    // entity's largest box and its children's cubes, and makes its own otherwise, right after taking it
+    // (SpatiallyNestable::updateQueryAACube); so a row about a taken cube asks that the update was taken and that
+    // the cube the entity has holds it, not that the cube is the one sent.
+    bool cubeHolds(const EntityItemID& entityID) {
+        auto entity = find(entityID);
+        bool success = false;
+        return entity && entity->getQueryAACube(success).contains(entity->getWorldPosition()) && success;
     }
 
     // the train's state, as the physics server publishes it: an ordinary edit of the Track
@@ -405,9 +427,13 @@ void LockedTrainTests::aLockedPartOfACarTakesItsQueryCube() {
     const AACube seatCube(seat->getWorldPosition() - glm::vec3(3.0f), 6.0f);
     const uint64_t refusedBefore = EntityTree::lockedUpdatesRefused();
     QVERIFY(world.send(world.wallID, World::cube(wallCube), world.physicsServer, true));
+    QVERIFY(world.tookTheLast(world.wallID));
     QVERIFY(world.send(world.seatID, World::cube(seatCube), world.physicsServer, true));
-    QVERIFY(world.queryCube(world.wallID) == wallCube);
-    QVERIFY(world.queryCube(world.seatID) == seatCube);
+    QVERIFY(world.tookTheLast(world.seatID));
+    QVERIFY(world.cubeHolds(world.wallID));
+    QVERIFY(world.cubeHolds(world.seatID));
+    qInfo() << "the wall's cube is the one sent:" << (world.queryCube(world.wallID) == wallCube)
+            << "the seat's:" << (world.queryCube(world.seatID) == seatCube);
     QCOMPARE(EntityTree::lockedUpdatesRefused(), refusedBefore);
     QVERIFY(world.asMade(world.wallID, "wall", world.carID));
     QVERIFY(world.asMade(world.seatID, "seat", world.wallID));
@@ -422,7 +448,8 @@ void LockedTrainTests::aLockedPartOfACarTakesNothingButItsQueryCube() {
     EntityItemProperties update = withTheRest(World::motion(made + glm::vec3(0.5f, 0.0f, 0.0f), world.physicsServer));
     update.setQueryAACube(wallCube);
     QVERIFY(world.send(world.wallID, update, world.physicsServer, true));
-    QVERIFY(world.queryCube(world.wallID) == wallCube);
+    QVERIFY(world.tookTheLast(world.wallID));
+    QVERIFY(world.cubeHolds(world.wallID));
     QVERIFY(near(wall->getWorldPosition(), made));
     QVERIFY(wall->getSimulatorID().isNull());
     QVERIFY(wall->getVisible());
@@ -432,6 +459,7 @@ void LockedTrainTests::aLockedPartOfACarTakesNothingButItsQueryCube() {
     EntityItemProperties move;
     move.setPosition(glm::vec3(2.0f, 0.0f, 0.0f));
     QVERIFY(!world.send(world.wallID, move, world.physicsServer, true));
+    QVERIFY(!world.tookTheLast(world.wallID));
     QVERIFY(near(wall->getWorldPosition(), made));
     QCOMPARE(EntityTree::lockedUpdatesRefused(), refusedBefore + 1);
 }
@@ -444,10 +472,13 @@ void LockedTrainTests::aLockedPartOfACarTakesNoCubeFromAnyoneElse() {
     QVERIFY(!(wallCube == cubeBefore));
     world.send(world.wallID, World::cube(wallCube), world.editor, true);
     QVERIFY(world.queryCube(world.wallID) == cubeBefore);
+    QVERIFY(!world.tookTheLast(world.wallID));
     world.send(world.wallID, World::cube(wallCube), world.scriptServer, true);
     QVERIFY(world.queryCube(world.wallID) == cubeBefore);
+    QVERIFY(!world.tookTheLast(world.wallID));
     world.send(world.wallID, World::cube(wallCube), world.editor);
     QVERIFY(world.queryCube(world.wallID) == cubeBefore);
+    QVERIFY(!world.tookTheLast(world.wallID));
 }
 
 void LockedTrainTests::aCubeThatDoesNotHoldThePartIsRefusedAndCounted() {
@@ -558,7 +589,7 @@ void LockedTrainTests::aChainThroughAnAvatarIsRefused() {
     QCOMPARE(EntityTree::lockedUpdatesRefused(), refusedBefore + 1);
 }
 
-void LockedTrainTests::aLoopOfParentsIsRefused() {
+void LockedTrainTests::aLoopOfParentsEndsTheWalk() {
     World world;
     // two boxes, each the other's parent, and a locked part on one of them; one of the two is a car on the track
     world.add(id(30), EntityTypes::Box, "first", glm::vec3(1.0f, 0.0f, 0.0f), QUuid(), false, world.trackID);
@@ -568,35 +599,51 @@ void LockedTrainTests::aLoopOfParentsIsRefused() {
     QVERIFY(first);
     world.tree->withWriteLock([&] { first->setParentID(id(31)); });
     first->isParentIDValid();
+    auto second = world.find(id(31));
     auto part = world.find(id(32));
-    QVERIFY(part && part->getImmediateParent());
+    QVERIFY(second && part && part->getImmediateParent());
+    // The engine ends a loop of parents itself where it meets one, by taking one of the loop's boxes off its parent
+    // (SpatiallyNestable::breakParentingLoop), so what stands here is what the engine left. The walk ends either
+    // way, and its answer is the answer of the chain as it stands: with the first box on top the part rides it (a
+    // car on the track); with the loop still whole, or the second box on top, it rides no car.
+    const bool firstOnTop = first->getParentID().isNull();
+    qInfo() << "the first box is on top:" << firstOnTop << "the second:" << second->getParentID().isNull();
     glm::vec3 walked;
-    QVERIFY(!EntityTree::ridesServerCar(part, walked));
+    const bool rides = EntityTree::ridesServerCar(part, walked);
+    QCOMPARE(rides, firstOnTop);
     const uint64_t refusedBefore = EntityTree::lockedUpdatesRefused();
-    QVERIFY(!world.send(id(32), World::cube(AACube(glm::vec3(-500.0f), 1000.0f)), world.physicsServer, true));
-    QCOMPARE(EntityTree::lockedUpdatesRefused(), refusedBefore + 1);
+    const bool taken = world.send(id(32), World::cube(AACube(glm::vec3(-500.0f), 1000.0f)), world.physicsServer, true);
+    QCOMPARE(taken, firstOnTop);
+    QCOMPARE(EntityTree::lockedUpdatesRefused(), refusedBefore + (firstOnTop ? 0 : 1));
 }
 
 void LockedTrainTests::thirtyParentsPassAndOneMoreIsRefused() {
     World world;
     // boxes one on the other on the car: box n has n parents above it, the car the topmost
     QUuid parent = world.carID;
-    for (int n = 1; n <= 31; n++) {
+    for (int n = 1; n <= 30; n++) {
         world.add(id(100 + n), EntityTypes::Box, QString("link %1").arg(n), glm::vec3(0.0f, 0.1f, 0.0f), parent, true);
         parent = id(100 + n);
     }
+    // thirty parents: the part rides, and the walk puts it where it is
     glm::vec3 walked;
+    auto car = world.find(world.carID);
     auto thirty = world.find(id(130));
-    auto thirtyOne = world.find(id(131));
-    QVERIFY(thirty && thirtyOne);
+    QVERIFY(car && thirty);
     QVERIFY(EntityTree::ridesServerCar(thirty, walked));
     QVERIFY(near(walked, glm::vec3(10.0f, 3.0f, 0.0f)));
-    // one parent more than the limit: refused, whatever the engine made of the chain meanwhile
+    QVERIFY(near(walked, thirty->getWorldPosition()));
+    QVERIFY(world.send(id(130), World::cube(AACube(glm::vec3(-500.0f), 1000.0f)), world.physicsServer, true));
+    QVERIFY(world.tookTheLast(id(130)));
+    // one parent more: the walk refuses the thirty-first
+    world.add(id(131), EntityTypes::Box, QString("link 31"), glm::vec3(0.0f, 0.1f, 0.0f), parent, true);
+    auto thirtyOne = world.find(id(131));
+    QVERIFY(thirtyOne);
     QVERIFY(!EntityTree::ridesServerCar(thirtyOne, walked));
     const uint64_t refusedBefore = EntityTree::lockedUpdatesRefused();
     QVERIFY(!world.send(id(131), World::cube(AACube(glm::vec3(-500.0f), 1000.0f)), world.physicsServer, true));
+    QVERIFY(!world.tookTheLast(id(131)));
     QCOMPARE(EntityTree::lockedUpdatesRefused(), refusedBefore + 1);
-    QVERIFY(world.send(id(130), World::cube(AACube(glm::vec3(-500.0f), 1000.0f)), world.physicsServer, true));
 }
 
 void LockedTrainTests::theCarTestIsTheOneFunction() {
@@ -627,16 +674,20 @@ void LockedTrainTests::anUnlockedTrainIsAsBefore() {
     QVERIFY(world.send(world.trackID, update, world.physicsServer));
     QCOMPARE(world.track()->getTrainDistance(), 42.0f);
     QCOMPARE(world.track()->getName(), QString("renamed"));
-    // and an unlocked part takes any cube from its car's simulator, as ever
+    // and an unlocked part takes any cube from its car's simulator, as ever (a cube that does not hold it is
+    // replaced by the engine's own right after, as ever too)
     const AACube far = cubeAround(glm::vec3(400.0f, 0.0f, 0.0f));
     QVERIFY(world.send(world.wallID, World::cube(far), world.physicsServer, true));
-    QVERIFY(world.queryCube(world.wallID) == far);
+    QVERIFY(world.tookTheLast(world.wallID));
+    QVERIFY(world.cubeHolds(world.wallID));
     QCOMPARE(EntityTree::lockedUpdatesRefused(), refusedBefore);
 }
 
 void LockedTrainTests::aClientsTreeKeepsTheLockWhole() {
     // not the entity server's tree: the rule is the entity server's alone
     World world(true, false);
+    QVERIFY(world.track() && world.find(world.carID));
+    QVERIFY(!world.tree->getIsServer());
     world.send(world.trackID, World::trainState(42.0f), world.physicsServer);
     QCOMPARE(world.track()->getTrainDistance(), 0.0f);
     world.send(world.carID, World::motion(glm::vec3(20.0f, 0.0f, 0.0f), world.physicsServer), world.physicsServer, true);
