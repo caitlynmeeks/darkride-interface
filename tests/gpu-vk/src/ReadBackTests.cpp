@@ -136,3 +136,13 @@ void ReadBackTests::testRowsKeepTheirOrder() {
     QCOMPARE(to[0], uint8_t(10));
     QCOMPARE(to[4], uint8_t(20));
 }
+
+void ReadBackTests::testTheWaitHasAnEndAndItsCountStartsAtZero() {
+    // the bound on a read-back's wait is a real one: above nothing, and not the "wait without end" value
+    QVERIFY(READ_BACK_WAIT_NS > 0);
+    QVERIFY(READ_BACK_WAIT_NS <= uint64_t(2000000000));
+    QVERIFY(READ_BACK_WAIT_NS != UINT64_MAX);
+    const ReadBackCounts counts;
+    QCOMPARE(counts.timedOut, uint64_t(0));
+    QCOMPARE(counts.failed, uint64_t(0));
+}

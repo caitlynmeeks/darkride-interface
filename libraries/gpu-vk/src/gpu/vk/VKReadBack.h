@@ -105,6 +105,12 @@ struct ReadBackCounts {
     uint64_t bytes { 0 };       // texel bytes read back
     uint64_t nsMax { 0 };       // the longest one, its wait included
     uint64_t nsTotal { 0 };     // all of them together
+    uint64_t timedOut { 0 };    // of the failed ones: the copy was handed over and not finished inside the bound
 };
+
+// THE BOUND on a read-back's wait for its copy: the frame's own (the display path waits two seconds for a frame it
+// handed over). A copy not finished inside it is a failed read-back: no picture, counted apart (timedOut), and the
+// caller's thread goes on. The wait is never for the whole queue and never without an end.
+static const uint64_t READ_BACK_WAIT_NS = 2000000000ull;
 
 } }

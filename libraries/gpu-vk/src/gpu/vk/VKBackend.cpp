@@ -186,6 +186,25 @@ bool VKBackend::continueIn(VkCommandBuffer commands) {
     return wasRendering;
 }
 
+// What a read-back that was not known finished leaves behind: its buffer, and (when the copy was handed over) the
+// fence and the command buffer. A frame known finished is NOT enough to free them: the copy was handed over BEHIND
+// the last frame, so that frame's end says nothing about it. Each time the trash is looked through the fence is asked
+// once, without a wait: signalled = all three go; not yet = the entry goes back into the trash for a later look
+// (only while the backend is live: otherwise it is left, and the handles go with the device). After a lost device
+// the trash runs nothing, so nothing is asked.
+static void letGoOfReadBack(const vkutil::Context* context, vkutil::Buffer buffer, vkutil::Context::OnceLeft left) {
+    destroyLater([context, buffer, left]() mutable {
+        if (!context->onceLeftFinished(left)) {
+            if (isLive()) {
+                letGoOfReadBack(context, buffer, left);
+            }
+            return;
+        }
+        vkutil::destroyBuffer(*context, buffer);
+        context->freeOnceLeft(left);
+    });
+}
+
 // (the rules are at the declaration and in VKReadBack.h)
 bool VKBackend::readFramebuffer(const FramebufferPointer& framebuffer, const Vec4i& region, QImage& destination) {
     // a refusal: before anything is asked of the device and before a byte of the destination is written. Its line
@@ -278,18 +297,26 @@ bool VKBackend::readFramebuffer(const FramebufferPointer& framebuffer, const Vec
     toHost.size = VK_WHOLE_SIZE;
     vkCmdPipelineBarrier(once, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &toHost, 0, nullptr);
     image->toLayout(once, layoutBefore);
-    // submitted behind every frame handed over so far, and waited for (the queue idle): then the bytes are there
-    bool ok = _context->endOnce(once);
+    // submitted behind every frame handed over so far, with a fence of its own, and waited for at most
+    // READ_BACK_WAIT_NS (the frame wait's own bound): then the bytes are there, or there is no picture
+    vkutil::Context::OnceLeft left;
+    const vkutil::Context::OnceEnd end = _context->endOnceWithin(once, READ_BACK_WAIT_NS, left);
+    const bool ok = end == vkutil::Context::OnceEnd::DONE;
     if (ok) {
         // memory the CPU reads after the GPU wrote it (a no-op where such memory needs none; the tree's allocator,
         // version 2.3, answers nothing here, so there is nothing to test)
         vmaInvalidateAllocation(_context->allocator, buffer.allocation, 0, VK_WHOLE_SIZE);
     }
     if (!ok) {
-        // the commands may or may not have run, and the device may be lost: nothing more is asked of it here. The
-        // buffer goes the way of every object a frame in flight may name (destroyed once a later frame is known
-        // finished; never, after a lost device)
-        destroyLater([context = _context, buffer]() mutable { vkutil::destroyBuffer(*context, buffer); });
+        // the commands may or may not have run (after a time-out they are still to run), and the device may be
+        // lost: nothing more is asked of it here and nothing is waited for again. The image's layout record needs
+        // no mending: the commands themselves put the layout back, so once they run it is as the record says.
+        // The buffer, the fence and the command buffer go together, later (letGoOfReadBack)
+        letGoOfReadBack(_context, buffer, left);
+        if (end == vkutil::Context::OnceEnd::TIMED_OUT) {
+            ++_readBacks.timedOut;
+            return fail("the device did not finish the copy inside the wait's bound");
+        }
         return fail("the device did not complete the copy");
     }
     // every byte of the region, in one step that cannot stop half way

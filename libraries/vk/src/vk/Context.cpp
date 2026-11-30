@@ -684,6 +684,56 @@ bool Context::endOnce(VkCommandBuffer commands) const {
     return ok;
 }
 
+Context::OnceEnd Context::endOnceWithin(VkCommandBuffer commands, uint64_t waitNs, OnceLeft& left) const {
+    left = OnceLeft();
+    const bool ended = vkEndCommandBuffer(commands) == VK_SUCCESS;
+    if (dry || !ended) {
+        vkFreeCommandBuffers(device, pool, 1, &commands);   // recorded, never handed over
+        return ended ? OnceEnd::DONE : OnceEnd::NOT_HANDED_OVER;
+    }
+    VkFenceCreateInfo fenceInfo { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    VkFence fence = VK_NULL_HANDLE;
+    if (vkCreateFence(device, &fenceInfo, nullptr, &fence) != VK_SUCCESS) {
+        vkFreeCommandBuffers(device, pool, 1, &commands);
+        return OnceEnd::NOT_HANDED_OVER;
+    }
+    VkSubmitInfo submit { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &commands;
+    const VkResult submitted = vkQueueSubmit(queue, 1, &submit, fence);
+    if (submitted == VK_ERROR_OUT_OF_HOST_MEMORY || submitted == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+        // the two refusals after which the device answers for its state being as before the call: nothing is
+        // pending, so both can go here
+        vkDestroyFence(device, fence, nullptr);
+        vkFreeCommandBuffers(device, pool, 1, &commands);
+        return OnceEnd::NOT_HANDED_OVER;
+    }
+    const VkResult waited = submitted == VK_SUCCESS ? vkWaitForFences(device, 1, &fence, VK_TRUE, waitNs) : submitted;
+    if (waited == VK_SUCCESS) {
+        vkDestroyFence(device, fence, nullptr);
+        vkFreeCommandBuffers(device, pool, 1, &commands);
+        return OnceEnd::DONE;
+    }
+    // not known finished: the command buffer may be pending and the fence in use. Neither is touched again here
+    left.commands = commands;
+    left.fence = fence;
+    return waited == VK_TIMEOUT ? OnceEnd::TIMED_OUT : OnceEnd::NOT_KNOWN;
+}
+
+bool Context::onceLeftFinished(const OnceLeft& left) const {
+    return left.fence == VK_NULL_HANDLE || vkGetFenceStatus(device, left.fence) == VK_SUCCESS;
+}
+
+void Context::freeOnceLeft(OnceLeft& left) const {
+    if (left.fence != VK_NULL_HANDLE) {
+        vkDestroyFence(device, left.fence, nullptr);
+    }
+    if (left.commands != VK_NULL_HANDLE) {
+        vkFreeCommandBuffers(device, pool, 1, &left.commands);
+    }
+    left = OnceLeft();
+}
+
 bool createImage(const Context& context, VkFormat format, VkExtent2D extent, VkSampleCountFlagBits samples,
                  VkImageUsageFlags usage, VkImageAspectFlags aspect, Image& image) {
     VkImageCreateInfo info { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };

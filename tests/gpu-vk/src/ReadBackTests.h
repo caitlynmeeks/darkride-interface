@@ -31,6 +31,7 @@ private slots:
     void testBgraIsCopiedAsItIs();
     void testEveryByteOfTheRegionIsWrittenAndNothingElse();
     void testRowsKeepTheirOrder();
+    void testTheWaitHasAnEndAndItsCountStartsAtZero();
 };
 
 #endif // hifi_ReadBackTests_h
