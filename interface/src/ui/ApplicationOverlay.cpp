@@ -151,10 +151,9 @@ void ApplicationOverlay::renderOverlay(RenderArgs* renderArgs) {
         batch.setViewportTransform(glm::ivec4(0, 0, width, height));
         batch.setFramebuffer(_overlayFramebuffer);
 
+        // colour only: the layer has no depth target (buildFramebufferObject)
         glm::vec4 color { 0.0f, 0.0f, 0.0f, 0.0f };
-        float depth = 0.0f; // the far plane (reversed-Z)
-        int stencil = 0;
-        batch.clearFramebuffer(gpu::Framebuffer::BUFFER_COLOR0 | gpu::Framebuffer::BUFFER_DEPTH, color, depth, stencil);
+        batch.clearColorFramebuffer(gpu::Framebuffer::BUFFER_COLOR0, color);
 
         // Now render the overlay components together into a single texture
         renderDomainConnectionStatusBorder(renderArgs); // renders the connected domain line
@@ -296,27 +295,27 @@ void ApplicationOverlay::renderDomainConnectionStatusBorder(RenderArgs* renderAr
 }
 
 static const auto COLOR_FORMAT = gpu::Element(gpu::VEC4, gpu::NUINT8, gpu::RGBA);
-static const auto DEFAULT_SAMPLER = gpu::Sampler(gpu::Sampler::FILTER_MIN_MAG_LINEAR);
-static const auto DEPTH_FORMAT = gpu::Element(gpu::SCALAR, gpu::FLOAT, gpu::DEPTH);
 
 void ApplicationOverlay::buildFramebufferObject() {
     PROFILE_RANGE(render, __FUNCTION__);
 
-    auto uiSize = glm::uvec2(qApp->getUiSize());
-    if (!_overlayFramebuffer || uiSize != _overlayFramebuffer->getSize()) {
+    // On a screen the layer is made at the view's own pixels, the size the display plugin draws it over the view at
+    // (getHUDOperator's viewport), so the panels' picture reaches the screen pixel for pixel at every display scale.
+    // Made at the UI's size in points it was shrunk here and stretched back there whenever the scale was over 100 %
+    // (0.8x then 1.25x at 125 %; half resolution on a Retina screen). Positions and the mouse stay in points
+    // (getUiSize): everything drawn into the layer covers it by clip-space coordinates or sets its own projection.
+    // In a headset the layer keeps the plugin's fixed UI size.
+    // No depth target: every draw into the layer uses the simple draw pipeline, whose depth test is off, and only the
+    // colour picture is read afterwards (getOverlayTexture).
+    auto layerSize = qApp->isHMDMode() ? glm::uvec2(qApp->getUiSize())
+                                       : glm::max(glm::uvec2(qApp->getDeviceSize()), glm::uvec2(1));
+    if (!_overlayFramebuffer || layerSize != _overlayFramebuffer->getSize()) {
         _overlayFramebuffer = gpu::FramebufferPointer(gpu::Framebuffer::create("ApplicationOverlay"));
-    }
-
-    auto width = uiSize.x;
-    auto height = uiSize.y;
-    if (!_overlayFramebuffer->getDepthStencilBuffer()) {
-        auto overlayDepthTexture = gpu::Texture::createRenderBuffer(DEPTH_FORMAT, width, height, gpu::Texture::SINGLE_MIP, DEFAULT_SAMPLER);
-        _overlayFramebuffer->setDepthStencilBuffer(overlayDepthTexture, DEPTH_FORMAT);
     }
 
     if (!_overlayFramebuffer->getRenderBuffer(0)) {
         const gpu::Sampler OVERLAY_SAMPLER(gpu::Sampler::FILTER_MIN_MAG_LINEAR, gpu::Sampler::WRAP_CLAMP);
-        auto colorBuffer = gpu::Texture::createRenderBuffer(COLOR_FORMAT, width, height, gpu::Texture::SINGLE_MIP, OVERLAY_SAMPLER);
+        auto colorBuffer = gpu::Texture::createRenderBuffer(COLOR_FORMAT, layerSize.x, layerSize.y, gpu::Texture::SINGLE_MIP, OVERLAY_SAMPLER);
         _overlayFramebuffer->setRenderBuffer(0, colorBuffer);
     }
 }
