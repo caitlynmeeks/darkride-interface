@@ -128,6 +128,7 @@ template<typename Enum> PropertyFlags<Enum>& operator<<(PropertyFlags<Enum>& out
 
 
 template<typename Enum> inline void PropertyFlags<Enum>::setHasProperty(Enum flag, bool value) {
+    Q_ASSERT(static_cast<int>(flag) >= 0); // there is no flag below the first
     // keep track of our min flag
     if (flag < _minFlag) {
         if (value) {
@@ -200,6 +201,11 @@ template<typename Enum>
 inline size_t PropertyFlags<Enum>::decode(const uint8_t* data, size_t size) {
     clear(); // we are cleared out!
 
+    // a whole field is at least one byte; a field the buffer doesn't hold whole returns 0 and leaves no flag set
+    if (size == 0) {
+        return 0;
+    }
+
     size_t bytesConsumed = 0;
     int bitCount = BITS_IN_BYTE * (int)size;
 
@@ -227,7 +233,7 @@ inline size_t PropertyFlags<Enum>::decode(const uint8_t* data, size_t size) {
 
                     // check to see if the remainder of our buffer is sufficient
                     if (expectedBitCount > (bitCount - leadBits)) {
-                        break;
+                        return 0;
                     }
                 }
             } else {
@@ -245,6 +251,9 @@ inline size_t PropertyFlags<Enum>::decode(const uint8_t* data, size_t size) {
         if (!inLeadBits && bitAt > lastValueBit) {
             break;
         }
+    }
+    if (inLeadBits) {
+        return 0; // the lead bits run to the end of the buffer
     }
     _encodedLength = (int)bytesConsumed;
     return bytesConsumed;

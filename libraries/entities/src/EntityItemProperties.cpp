@@ -3864,6 +3864,9 @@ bool EntityItemProperties::decodeEntityEditPacket(const unsigned char* data, int
     encodedType = typeCoder; // determine true bytesToRead
     dataAt += encodedType.size();
     processedBytes += encodedType.size();
+    if (processedBytes > bytesToRead) {
+        return false; // the type field ends past the edit
+    }
 
     // Update Delta - when was this item updated relative to last edit... this really should be 0
     // TODO: Should we get rid of this in this in edit packets, since this has to always be 0?
@@ -3875,6 +3878,9 @@ bool EntityItemProperties::decodeEntityEditPacket(const unsigned char* data, int
     encodedUpdateDelta = updateDeltaCoder; // determine true bytesToRead
     dataAt += encodedUpdateDelta.size();
     processedBytes += encodedUpdateDelta.size();
+    if (processedBytes > bytesToRead) {
+        return false; // the update delta field ends past the edit
+    }
 
     // TODO: Do we need this lastUpdated?? We don't seem to use it.
     //quint64 updateDelta = updateDeltaCoder;
@@ -3883,6 +3889,9 @@ bool EntityItemProperties::decodeEntityEditPacket(const unsigned char* data, int
     // Property Flags...
     QByteArray encodedPropertyFlags((const char*)dataAt, (bytesToRead - processedBytes));
     EntityPropertyFlags propertyFlags = encodedPropertyFlags;
+    if (propertyFlags.getEncodedLength() == 0) {
+        return false; // a flags field the edit doesn't hold whole
+    }
     dataAt += propertyFlags.getEncodedLength();
     processedBytes += propertyFlags.getEncodedLength();
     if (processedBytes > bytesToRead) {
