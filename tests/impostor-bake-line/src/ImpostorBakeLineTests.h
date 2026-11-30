@@ -16,7 +16,7 @@
 class ImpostorBakeLineTests : public QObject {
     Q_OBJECT
 private slots:
-    void testUploadErrorOf();
+    void testBackendRefusal();
     void testQuotedName();
     void testOneBake();
     void testCountAllBaked();

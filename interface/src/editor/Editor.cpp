@@ -5215,13 +5215,16 @@ void followImpostorBakes(QObject* context, bool& connected, int& queued, int& do
     auto baker = DependencyManager::get<ImpostorBaker>();
     auto tally = std::make_shared<impostorbakeline::Tally>();
     QObject::connect(baker.data(), &ImpostorBaker::baked, context,
-                     [&queued, &done, show, tally](const QUuid& id, bool ok, const QString& message) {
+                     [&queued, &done, show, tally](const QUuid& id, bool ok, const QString& message,
+                                                   const QString& uploadError) {
         if (queued == 0) {
-            show(impostorbakeline::forOne(ok, message));
+            // a refusal still reaches here from a bake asked for elsewhere (a script): the same words as Build mode's
+            const bool refused = !ok && message == ImpostorBaker::REASON_BACKEND_CANNOT_BAKE;
+            show(refused ? impostorbakeline::forBackendRefusal() : impostorbakeline::forOne(ok, message, uploadError));
             return;
         }
         // only the first failure's name is shown: no lookup (and no read lock) for the others
-        tally->add(!ok && tally->failed == 0 ? entityNameOf(id) : QString(), ok, message);
+        tally->add(!ok && tally->failed == 0 ? entityNameOf(id) : QString(), ok, message, uploadError);
         ++done;
         if (done < queued) {
             show({ QString("Baking impostors: %1 of %2…").arg(done).arg(queued), QString(), false });
@@ -5239,14 +5242,7 @@ void followImpostorBakes(QObject* context, bool& connected, int& queued, int& do
 }
 
 void Editor::bakeImpostor() {
-    QList<QUuid> ids = _selection.topLevel();
-    if (ids.isEmpty()) {
-        qCDebug(interfaceapp) << "Bake Impostor: nothing selected";
-        setStatus("Bake Impostor: nothing selected", STATUS_CLEAR_MS);
-        return;
-    }
-    followImpostorBakes(this, _impostorBakerConnected, _impostorBakesQueued, _impostorBakesDone,
-                        [this](const impostorbakeline::Line& line) {
+    const auto show = [this](const impostorbakeline::Line& line) {
         if (line.clears) {
             setStatus(line.text, STATUS_CLEAR_MS);
         } else {
@@ -5254,7 +5250,21 @@ void Editor::bakeImpostor() {
             const QString tooltip = line.tooltip.isEmpty() ? line.text : line.tooltip;
             setStatusWithDetail(line.text, "<qt>" + tooltip.toHtmlEscaped() + "</qt>");
         }
-    });
+    };
+    // said up front, never after a wait (mary, VULKAN-WORDS draft 44)
+    if (!ImpostorBaker::canBakeNow()) {
+        qCDebug(interfaceapp) << "Bake Impostor: refused up front:" << ImpostorBaker::REASON_BACKEND_CANNOT_BAKE;
+        show(impostorbakeline::forBackendRefusal());
+        return;
+    }
+    QList<QUuid> ids = _selection.topLevel();
+    if (ids.isEmpty()) {
+        qCDebug(interfaceapp) << "Bake Impostor: nothing selected";
+        setStatus("Bake Impostor: nothing selected", STATUS_CLEAR_MS);
+        return;
+    }
+    followImpostorBakes(this, _impostorBakerConnected, _impostorBakesQueued, _impostorBakesDone,
+                        show);
     auto baker = DependencyManager::get<ImpostorBaker>();
     for (const QUuid& id : ids) {
         baker->bake(id, 256);
@@ -5263,9 +5273,7 @@ void Editor::bakeImpostor() {
 }
 
 void Editor::bakeAllImpostors() {
-    auto baker = DependencyManager::get<ImpostorBaker>();
-    followImpostorBakes(this, _impostorBakerConnected, _impostorBakesQueued, _impostorBakesDone,
-                        [this](const impostorbakeline::Line& line) {
+    const auto show = [this](const impostorbakeline::Line& line) {
         if (line.clears) {
             setStatus(line.text, STATUS_CLEAR_MS);
         } else {
@@ -5273,7 +5281,16 @@ void Editor::bakeAllImpostors() {
             const QString tooltip = line.tooltip.isEmpty() ? line.text : line.tooltip;
             setStatusWithDetail(line.text, "<qt>" + tooltip.toHtmlEscaped() + "</qt>");
         }
-    });
+    };
+    // said up front: the baker would queue nothing and give 0, which reads as "nothing to bake"
+    if (!ImpostorBaker::canBakeNow()) {
+        qCDebug(interfaceapp) << "Bake All Impostors: refused up front:" << ImpostorBaker::REASON_BACKEND_CANNOT_BAKE;
+        show(impostorbakeline::forBackendRefusal());
+        return;
+    }
+    auto baker = DependencyManager::get<ImpostorBaker>();
+    followImpostorBakes(this, _impostorBakerConnected, _impostorBakesQueued, _impostorBakesDone,
+                        show);
     const float MAX_RADIUS = 4.0f;   // a prop's size: a bigger group is opened and its children taken in turn
     const float MIN_RADIUS = 0.3f;   // a die needs no card
     int count = baker->bakeAll(256, MAX_RADIUS, MIN_RADIUS, false);

@@ -26,17 +26,18 @@ struct Line {
     bool clears { false };  // true: a success, which leaves the bar after a while; a failure stays
 };
 
-// The upload error an ok bake carries in its message ("<address> (upload failed: <error>)": the pictures are only on
-// this computer); empty when they reached My Files.
-QString uploadErrorOf(const QString& bakerMessage);
-
 // A model's name as a sentence shows it: in curly quotes, as anyone can choose it (mary's VOICE: “Lamp”, a double quote
 // inside as ', longer than 40 characters cut in the middle with one …); a model without a name is "a model".
 QString quotedName(const QString& name);
 
 // One bake on its own (Build > Bake Impostor, the Inspector's Bake): "this impostor", as both act on the selection.
 // A bake that made its card and uploaded it says so and clears; a failure, or a card only on this computer, stays.
-Line forOne(bool ok, const QString& bakerMessage);
+// `uploadError` is baked()'s: empty when the pictures reached My Files.
+Line forOne(bool ok, const QString& bakerMessage, const QString& uploadError);
+
+// With a graphics backend that can't bake (Vulkan, for now; ImpostorBaker::canBakeNow): said up front, before any bake
+// and never after a wait or inside a count (mary, VULKAN-WORDS draft 44).
+Line forBackendRefusal();
 
 // A whole-world bake (Build > Bake All Impostors): each result is added as it comes, the line once all are in.
 struct Tally {
@@ -46,8 +47,8 @@ struct Tally {
     QString firstFailure;   // the baker's own words
     QString firstUploadError;
 
-    // `name`: the entity's name when its bake ended (empty once it is gone)
-    void add(const QString& name, bool ok, const QString& bakerMessage);
+    // `name`: the entity's name when its bake ended (empty once it is gone); `uploadError` as baked() gives it
+    void add(const QString& name, bool ok, const QString& bakerMessage, const QString& uploadError);
     // `total`: how many bakes the count waited for
     Line line(int total) const;
 };

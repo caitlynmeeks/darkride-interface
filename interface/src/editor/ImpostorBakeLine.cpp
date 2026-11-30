@@ -16,7 +16,6 @@ namespace impostorbakeline {
 
 namespace {
 
-const QString UPLOAD_FAILED_MARK = QStringLiteral(" (upload failed: ");   // ImpostorBaker::writeEntry's ok message
 const int MAX_NAME_CHARACTERS = 40;   // VOICE: a longer name is cut in the middle, so its ending stays; the log has it whole
 
 struct Reason {
@@ -113,15 +112,6 @@ QString impostors(int count) {
 
 }
 
-QString uploadErrorOf(const QString& bakerMessage) {
-    const int at = bakerMessage.indexOf(UPLOAD_FAILED_MARK);
-    if (at < 0 || !bakerMessage.endsWith(')')) {
-        return QString();
-    }
-    const int start = at + UPLOAD_FAILED_MARK.size();
-    return bakerMessage.mid(start, bakerMessage.size() - 1 - start);
-}
-
 QString quotedName(const QString& name) {
     QString shown = name.simplified();   // a line break or a run of spaces in a name shows as one space
     if (shown.isEmpty()) {
@@ -139,10 +129,10 @@ QString quotedName(const QString& name) {
     return QChar(0x201C) + shown + QChar(0x201D);
 }
 
-Line forOne(bool ok, const QString& bakerMessage) {
+Line forOne(bool ok, const QString& bakerMessage, const QString& uploadError) {
     Line line;
     if (ok) {
-        const QString error = uploadErrorOf(bakerMessage);
+        const QString& error = uploadError;
         if (error.isEmpty()) {
             line.text = QStringLiteral("Impostor baked.");
             line.clears = true;
@@ -162,7 +152,15 @@ Line forOne(bool ok, const QString& bakerMessage) {
     return line;
 }
 
-void Tally::add(const QString& name, bool ok, const QString& bakerMessage) {
+Line forBackendRefusal() {
+    Line line;
+    line.text = QStringLiteral("Impostors can't be baked with Vulkan yet.");
+    line.tooltip = QStringLiteral("To bake them, untick Developer > Render > Use Vulkan (experimental) and restart "
+                                  "Darkride. The old ones stay as they are.");
+    return line;
+}
+
+void Tally::add(const QString& name, bool ok, const QString& bakerMessage, const QString& uploadError) {
     if (!ok) {
         if (failed == 0) {
             firstFailedName = name;
@@ -171,10 +169,9 @@ void Tally::add(const QString& name, bool ok, const QString& bakerMessage) {
         ++failed;
         return;
     }
-    const QString error = uploadErrorOf(bakerMessage);
-    if (!error.isEmpty()) {
+    if (!uploadError.isEmpty()) {
         if (localOnly == 0) {
-            firstUploadError = error;
+            firstUploadError = uploadError;
         }
         ++localOnly;
     }
