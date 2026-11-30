@@ -43,6 +43,8 @@
 #include <Profile.h>
 #include "GrabPropertyGroup.h"
 #include "ScriptCaller.h"
+#include "WornChainDepth.h"
+#include "WornItemNotices.h"
 #include <QtCore/QSet>
 
 const QString GRABBABLE_USER_DATA = "{\"grabbableKey\":{\"grabbable\":true}}";
@@ -441,6 +443,76 @@ void synchronizeEditedGrabProperties(EntityItemProperties& properties, const QSt
     }
 }
 
+namespace {
+
+// The visitor's own worn items as the worn limits read them (WornChainDepth.h): every own worn item in this app's tree
+// counts. Look-ups only, never the tree's own lock (as treeOutsideParent). The walk under an item stops once it is past
+// either limit, which is all the rule needs to say no.
+AcceptedWornItems ownWornItemsOf(const EntityTreePointer& tree) {
+    AcceptedWornItems accepted;
+    accepted.parentOf = [tree](const QUuid& id, QUuid& parentID) {
+        if (!tree || id.isNull()) {
+            return false;
+        }
+        EntityItemPointer entity = tree->findEntityByEntityItemID(EntityItemID(id));
+        if (!entity || !entity->isMyAvatarEntity()) {
+            return false;
+        }
+        parentID = entity->getParentID();
+        return true;
+    };
+    accepted.under = [tree](const QUuid& id, int& countUnder, int& levelsUnder) {
+        countUnder = 0;
+        levelsUnder = 0;
+        if (!tree || id.isNull()) {
+            return;
+        }
+        EntityItemPointer top = tree->findEntityByEntityItemID(EntityItemID(id));
+        if (!top) {
+            return;
+        }
+        QSet<QUuid> seen { id };
+        QList<SpatiallyNestablePointer> level { top };
+        while (!level.isEmpty() && countUnder <= MAX_WORN_ITEMS_UNDER_ONE && levelsUnder <= MAX_WORN_CHAIN_DEPTH) {
+            QList<SpatiallyNestablePointer> next;
+            for (const SpatiallyNestablePointer& nestable : level) {
+                for (const SpatiallyNestablePointer& child : nestable->getChildren()) {
+                    if (!child || child->getNestableType() != NestableType::Entity || seen.contains(child->getID())) {
+                        continue;
+                    }
+                    if (!std::static_pointer_cast<EntityItem>(child)->isMyAvatarEntity()) {
+                        continue;
+                    }
+                    seen.insert(child->getID());
+                    next.push_back(child);
+                }
+            }
+            if (next.isEmpty()) {
+                break;
+            }
+            ++levelsUnder;
+            countUnder += next.size();
+            level = next;
+        }
+    };
+    return accepted;
+}
+
+// whether a judgement says the worn item doesn't go on, and why, for the notice
+bool pastWornLimits(WornFit fit, WornItemNotices::Reason& reason) {
+    if (fit == WornFit::TooDeep) {
+        reason = WornItemNotices::Reason::TooDeep;
+        return true;
+    }
+    if (fit == WornFit::TooMany) {
+        reason = WornItemNotices::Reason::TooMany;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 QUuid EntityScriptingInterface::addEntityInternal(const EntityItemProperties& properties, entity::HostType entityHostType) {
     PROFILE_RANGE(script_entities, __FUNCTION__);
 
@@ -488,6 +560,18 @@ QUuid EntityScriptingInterface::addEntityInternal(const EntityItemProperties& pr
         // a worn item holding more than an avatar can carry is not made: no one else would ever see it
         EntitySizeCheck::reportWornItemRefusal(QUuid());
         return QUuid();
+    }
+
+    // a worn item past the worn limits is not made: what the wearer sees stays what everyone else sees. A parent that
+    // isn't the avatar or one of its own worn items is left to the avatar mixer, as before.
+    if (entityHostType == entity::HostType::AVATAR && _entityTree) {
+        WornItemNotices::Reason reason;
+        if (pastWornLimits(judgeWornChange(sessionID, QUuid::createUuid(), propertiesWithSimID.getParentID(),
+                                           ownWornItemsOf(_entityTree)),
+                           reason)) {
+            WornItemNotices::instance()->report(WornItemNotices::Action::Wear, reason);
+            return QUuid();
+        }
     }
 
     EntityItemID id;
@@ -936,6 +1020,19 @@ QUuid EntityScriptingInterface::editEntity(const QUuid& id, const EntityItemProp
         // before any of it is applied. Only a change bringing a long value is measured (a moved or resized item never is).
         if (!EntitySizeCheck::wornItemFitsWith(entity, properties)) {
             EntitySizeCheck::reportWornItemRefusal(entityID);
+            return QUuid();
+        }
+    }
+
+    // a new parent that takes one of the visitor's own worn items past the worn limits: the whole edit is refused
+    // before any of it is applied or sent. A parent that isn't the avatar or one of its own worn items is left to the
+    // avatar mixer, as before.
+    if (entity && entity->isMyAvatarEntity() && properties.parentIDChanged() &&
+        properties.getParentID() != entity->getParentID()) {
+        WornItemNotices::Reason reason;
+        if (pastWornLimits(judgeWornChange(sessionID, entityID, properties.getParentID(), ownWornItemsOf(_entityTree)),
+                           reason)) {
+            WornItemNotices::instance()->report(WornItemNotices::Action::Reparent, reason);
             return QUuid();
         }
     }
