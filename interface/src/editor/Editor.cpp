@@ -4280,6 +4280,7 @@ void Editor::pollModelDimensions() {
     auto isNear = [](const glm::vec3& a, const glm::vec3& b) {   // not "near": a macro on Windows
         return !glm::any(glm::greaterThan(glm::abs(a - b), glm::vec3(MIN_DIMENSION)));
     };
+    QStringList lost;   // the names of the models that didn't keep their own size, this time round
     for (auto it = _modelsAwaitingDimensions.begin(); it != _modelsAwaitingDimensions.end();) {
         AwaitedModel& awaited = it.value();
         QUuid id = _undo.resolve(it.key());
@@ -4308,18 +4309,18 @@ void Editor::pollModelDimensions() {
             }
             if (awaited.sizings >= MODEL_SIZE_ATTEMPTS) {
                 qCWarning(interfaceapp) << "editor: a new model keeps losing its size" << id;
-                // never a silent box: what happened and the way back, kept on the bar until the next note (mary's
-                // words)
-                const QString name = current.getName().isEmpty() ? QString("The new model")
-                                                                 : "\"" + current.getName() + "\"";
-                setStatus(name + " couldn't keep its own size. Select it and set Scale to 1 in the Inspector.");
+                lost << current.getName();
                 done = true;
             } else {
                 EntityItemProperties edit;
                 edit.setDimensions(natural);
-                glm::vec3 position = current.getPosition();
-                position.y += (natural.y - size.y) * 0.5f;
-                edit.setPosition(position);
+                // its bottom kept where it was; but not once it hangs on a parent or moves: a world position read
+                // here would put it back where it was a moment ago (a car it was put on, physics 12-01)
+                if (current.getParentID().isNull() && current.getVelocity() == glm::vec3(0.0f)) {
+                    glm::vec3 position = current.getPosition();
+                    position.y += (natural.y - size.y) * 0.5f;
+                    edit.setPosition(position);
+                }
                 entities->editEntity(id, edit);
                 _undo.amendCreated(it.key(), edit);   // so that a redo makes it this size, not the box
                 awaited.sizedAt = now;
@@ -4333,6 +4334,32 @@ void Editor::pollModelDimensions() {
         } else {
             ++it;
         }
+    }
+    if (!lost.isEmpty()) {
+        // never a silent box: what happened on the bar, kept there until the next note; why and the way back in its
+        // tooltip (mary's words, 12-01). A name anyone could choose goes only to the bar, which is plain text, in
+        // curly quotes, a straight quote in it shown as an apostrophe
+        QString what;
+        if (lost.size() > 1) {
+            what = QString("%1 models didn't keep their own size.").arg(lost.size());
+        } else if (lost.first().isEmpty()) {
+            what = "The new model didn't keep its own size.";
+        } else {
+            // a long name cut, so the bar still says what happened (security 12-01)
+            const int NAME_SHOWN = 60;
+            QString name = QString(lost.first()).replace('"', '\'');
+            if (name.size() > NAME_SHOWN) {
+                const int cut = name.at(NAME_SHOWN - 1).isHighSurrogate() ? NAME_SHOWN - 1 : NAME_SHOWN;   // whole
+                name = name.left(cut) + QChar(0x2026);                                                     // letters
+            }
+            what = QChar(0x201C) + name + QChar(0x201D) + " didn't keep its own size.";
+        }
+        const QString why = lost.size() > 1
+            ? QString("Build mode set their sizes %1 times, but they kept changing back. Select each one and set "
+                      "Scale to 1 in the Inspector: 1 is the model's own size.").arg(MODEL_SIZE_ATTEMPTS)
+            : QString("Build mode set its size %1 times, but it kept changing back. Select it and set Scale to 1 in "
+                      "the Inspector: 1 is the model's own size.").arg(MODEL_SIZE_ATTEMPTS);
+        setStatusWithDetail(what, "<qt>" + why.toHtmlEscaped() + "</qt>");
     }
     if (_modelsAwaitingDimensions.isEmpty()) {
         _modelDimensionsTimer.stop();
@@ -4727,7 +4754,9 @@ void Editor::setStatusWithDetail(const QString& text, const QString& detail) {
 void Editor::setStatus(const QString& text, int clearAfterMs) {
     if (_statusLabel) {
         _statusLabel->setText(text);
-        _statusLabel->setToolTip(text);   // the whole message, should the bar have had to cut it
+        // the whole message, should the bar have had to cut it; plain, as the bar is: a note can carry a name, and a
+        // thing's name is world text (security 12-01)
+        _statusLabel->setToolTip("<qt>" + text.toHtmlEscaped() + "</qt>");
     }
     // in normal play there's no status bar: My Files shows the note at its foot (an upload's progress, a link copied)
     if (_assets) {
