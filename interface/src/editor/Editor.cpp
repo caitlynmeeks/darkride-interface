@@ -138,10 +138,12 @@ namespace {
     const int MODEL_DIMENSIONS_POLL_LIMIT = 1200;   // 10 minutes
     // a model already in the cache loads at once, and its size went out before the server had the new entity:
     // the server never took it and sent back its own 1 m box. So the size waits a moment after the creation,
-    // and is watched for a while after, to be applied again if the box comes back.
+    // and is watched for a while after, to be applied again if the box comes back. On a slow or lossy link the
+    // server's box can come back many seconds later (a builder's model stayed a box for good, 12-01, when the watch
+    // was 5 s and three tries): half a minute and six tries
     const quint64 MODEL_SIZE_DELAY_USECS = 1500 * USECS_PER_MSEC;
-    const quint64 MODEL_SIZE_WATCH_USECS = 5 * USECS_PER_SECOND;
-    const int MODEL_SIZE_ATTEMPTS = 3;
+    const quint64 MODEL_SIZE_WATCH_USECS = 30 * USECS_PER_SECOND;
+    const int MODEL_SIZE_ATTEMPTS = 6;
     const int REFRAME_FRAMES = 180;               // how long after Shift+F a camera reset re-frames
     const int REJECTION_CHECK_MS = 3000;          // a new entity gone by then was refused by the server
     const int STATUS_CLEAR_MS = 6000;             // how long a note on the status bar stays
@@ -4290,12 +4292,27 @@ void Editor::pollModelDimensions() {
         if (current.getType() != EntityTypes::Model) {
             done = true;   // gone: deleted, or its creation undone
         } else if (!isBox && !(awaited.sizedAt > 0 && isNear(size, natural))) {
+            qCDebug(interfaceapp) << "editor: a new model was resized meanwhile, left as it is" << id;
             done = true;   // resized by hand meanwhile: leave it be
         } else if (awaited.sizedAt > 0 && !isBox) {
             done = now - awaited.sizedAt > MODEL_SIZE_WATCH_USECS;   // kept its size long enough
+            if (done) {
+                qCDebug(interfaceapp) << "editor: a new model kept its own size" << id
+                    << "after try" << awaited.sizings;
+            }
         } else if (loaded && now - awaited.createdAt > MODEL_SIZE_DELAY_USECS) {
+            if (awaited.sizedAt > 0) {
+                // the server's own copy, sent before it had the size (or the size never reached it)
+                qCDebug(interfaceapp) << "editor: a new model is a 1 m box again" << id
+                    << (now - awaited.sizedAt) / USECS_PER_MSEC << "ms after try" << awaited.sizings;
+            }
             if (awaited.sizings >= MODEL_SIZE_ATTEMPTS) {
                 qCWarning(interfaceapp) << "editor: a new model keeps losing its size" << id;
+                // never a silent box: what happened and the way back, kept on the bar until the next note (mary's
+                // words)
+                const QString name = current.getName().isEmpty() ? QString("The new model")
+                                                                 : "\"" + current.getName() + "\"";
+                setStatus(name + " couldn't keep its own size. Select it and set Scale to 1 in the Inspector.");
                 done = true;
             } else {
                 EntityItemProperties edit;
@@ -4307,6 +4324,8 @@ void Editor::pollModelDimensions() {
                 _undo.amendCreated(it.key(), edit);   // so that a redo makes it this size, not the box
                 awaited.sizedAt = now;
                 ++awaited.sizings;
+                qCDebug(interfaceapp) << "editor: a new model takes its own size" << id << "try" << awaited.sizings
+                    << (now - awaited.createdAt) / USECS_PER_MSEC << "ms after it was placed";
             }
         }
         if (done || ++awaited.polls > MODEL_DIMENSIONS_POLL_LIMIT) {
