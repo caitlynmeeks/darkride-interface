@@ -13,6 +13,9 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonValue>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QThread>
+#include <QtCore/QUrl>
 #include <QtQml/QJSValue>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
@@ -23,6 +26,14 @@
 
 #include "InterfaceLogging.h"
 #include "RightsLine.h"
+
+namespace {
+    // what a log line may say about a request: the route's fixed start ("/api/v1/friends"), never the rest, which can
+    // name another person or a world (/api/v1/friends/<username>, /api/v1/friends/requests/<id>)
+    QString routeStart(const QUrl& url) {
+        return url.path().section('/', 0, 3);
+    }
+}
 
 MetaverseRequests::MetaverseRequests(QJSEngine* engine, QObject* parent) : QObject(parent), _engine(engine) {
 }
@@ -76,15 +87,38 @@ void MetaverseRequests::send(const QString& method, const QString& path, const Q
         : method == "DELETE" ? networkAccessManager.deleteResource(request)
         : networkAccessManager.get(request);
     reply->setParent(this);   // a surface that closes takes its panels' unanswered requests with it
-    connect(reply, &QNetworkReply::finished, this, [reply, answer]() mutable {
+    // the metaverse's optional sign-in routes check a sign-in only if one comes: a 401 there is its own trouble
+    // checking a token, not a refused token, so it is never reported (servers, 11-12: the six GET routes behind its
+    // optional guard: the world and domain lists and pages, a domain's instances, a person's location); everything
+    // else needs the sign-in, the instance start (POST /api/worlds/<id>/instances) among them
+    static const QRegularExpression OPTIONAL_SIGN_IN(QStringLiteral(
+        "^/api/(worlds(/[^/]+)?|domains|domain/[^/]+|instances/by-domain/[^/]+|v1/users/[^/]+/location)$"));
+    const bool optionalSignIn = method == "GET" && OPTIONAL_SIGN_IN.match(url.path()).hasMatch();
+    connect(reply, &QNetworkReply::finished, this, [reply, answer, optionalSignIn]() mutable {
         int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // a 401 to the token this request carried: the account manager's one refresh decides whether the sign-in has
+        // ended (revoked elsewhere), as for its own requests and chat's (servers, 11-12). Before the body is read: the
+        // judge peeks at it, and an "Unverified" answer (a valid token) must still be readable as such. On the account
+        // manager's thread only; it ignores an older sign-in's token, another host, a 5xx or no answer
+        if (status == 401 && !optionalSignIn) {
+            auto accountManager = DependencyManager::get<AccountManager>();
+            if (accountManager && QThread::currentThread() == accountManager->thread()) {
+                accountManager->reportRefusedAccessToken(reply, "panel");
+            } else {
+                // every panel's engine runs on the account manager's (main) thread today; a move would quietly stop
+                // panels from ending a revoked sign-in, so it says so (the route's fixed start and the status only)
+                qCWarning(interfaceapp) << "A panel's metaverse request was refused off the account manager's thread;"
+                    << "not reported:" << routeStart(reply->url()) << status;
+            }
+        }
         const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
         const QJsonValue data = document.isArray() ? QJsonValue(document.array())
             : document.isObject() ? QJsonValue(document.object()) : QJsonValue();   // null when it isn't JSON
         if (reply->error() == QNetworkReply::NoError && status >= 200 && status < 300) {
             answer(QJSValue(QJSValue::NullValue), status, data);
         } else {
-            qCDebug(interfaceapp) << "Metaverse request failed:" << reply->url().path() << status << reply->errorString();
+            // the error's code, not its text: Qt's text for an HTTP error carries the whole address
+            qCDebug(interfaceapp) << "Metaverse request failed:" << routeStart(reply->url()) << status << reply->error();
             answer(QJSValue(status > 0 ? QString("the metaverse answered %1").arg(status) : reply->errorString()), status, data);
         }
         reply->deleteLater();
