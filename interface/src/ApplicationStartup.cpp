@@ -587,6 +587,12 @@ void Application::startServices() {
     // come back during start-up
     connect(accountManager.data(), &AccountManager::signInEnded, this,
             [this](const QString& reason) { _signInGate.noteSignInEnded(reason); }, Qt::DirectConnection);
+    // and its acceptance: once the start's profile request has come back good, "Continue as" goes in at once
+    // (performance, 11-11); a sign-out forgets it
+    connect(accountManager.data(), &AccountManager::profileChanged, this,
+            [this] { _signInGate.setSavedSignInAccepted(true); }, Qt::DirectConnection);
+    connect(accountManager.data(), &AccountManager::logoutComplete, this,
+            [this] { _signInGate.setSavedSignInAccepted(false); }, Qt::DirectConnection);
     accountManager->setAuthURL(NetworkingConstants::METAVERSE_SERVER_URL());
     StartupProfiler::end(authStep);
     int keypairStep = StartupProfiler::begin("keypair check (a new pair is generated on the pool)");

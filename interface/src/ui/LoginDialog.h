@@ -71,6 +71,8 @@ protected slots:
     Q_INVOKABLE void login(const QString& username, const QString& password) const;
 
     Q_INVOKABLE bool getLoginDialogPoppedUp() const;
+    // "Continue as": the saved sign-in already came back good from the metaverse since this start (SignInGate)
+    Q_INVOKABLE bool savedSignInAccepted() const;
 
 private:
     QString _failureReason;

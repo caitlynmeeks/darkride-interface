@@ -190,3 +190,7 @@ void LoginDialog::login(const QString& username, const QString& password) const 
 bool LoginDialog::getLoginDialogPoppedUp() const {
     return qApp->getLoginDialogPoppedUp();
 }
+
+bool LoginDialog::savedSignInAccepted() const {
+    return qApp->getSignInGate().savedSignInAccepted();
+}
