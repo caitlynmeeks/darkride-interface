@@ -50,8 +50,27 @@ bool hasPrivateParts(const QUrl& url) {
            (url.hasQuery() || url.hasFragment() || !url.userInfo().isEmpty());
 }
 
+// Text that is itself an address: it starts with a scheme (a letter, then letters, digits, '+', '-' or '.'; two at
+// least, so not a Windows drive) and "://". Narrow on purpose: an event name like "Class::method #2" or a note like
+// "note: a@b" isn't one, though QUrl would give each a scheme. (A QUrl value is an address by its type.)
+bool startsAsAnAddress(const QString& text) {
+    const int separator = text.indexOf(QLatin1String("://"));
+    if (separator < 2) {
+        return false;
+    }
+    for (int i = 0; i < separator; ++i) {
+        const ushort c = text[i].unicode();
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (!(letter || (i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool mayBeAnAddressWithPrivateParts(const QString& text) {
-    return text.contains(QLatin1Char('?')) || text.contains(QLatin1Char('#')) || text.contains(QLatin1Char('@'));
+    return startsAsAnAddress(text) && (text.contains(QLatin1Char('?')) || text.contains(QLatin1Char('#')) ||
+                                       text.contains(QLatin1Char('@')));
 }
 
 QString withPrivatePartsHidden(const QUrl& url, const QString& asGiven, QUrl::FormattingOptions format) {

@@ -44,7 +44,8 @@ struct Event {
 
 // Events with no web address that has a user name, a query or a fragment, but with everything near it: a '?', '#'
 // and '@' outside an address, addresses without those parts (as text and as QUrl, one with an encoded space), a
-// Windows path, numbers, a nested map and a list
+// Windows path, numbers, a nested map and a list; and text that isn't itself an address (an address inside a
+// sentence is left as written: the tracer's address arguments are whole addresses)
 QList<Event> eventsWithoutPrivateParts() {
     return {
         { "Resource:Texture", tracing::AsyncNestableStart, 1000, "17",
@@ -58,6 +59,11 @@ QList<Event> eventsWithoutPrivateParts() {
           { { "map", QVariantMap { { "n", 1 }, { "s", "plain" } } }, { "list", QStringList { "a", "b?" } },
             { "values", QVariantList { 1, "two", QUrl("atp:/abc.fbx") } } } },
         { "ModelResource::downloadFinished", tracing::AsyncNestableEnd, 1005, "https://files.example/m.fbx", {} },
+        // names and notes QUrl would give a scheme to: not addresses (performance 17:15 12-01)
+        { "Script::evaluate #2", tracing::DurationBegin, 1006, "",
+          { { "note", "error: what?" }, { "who", "note: a@b" }, { "drive", "C://folder/x?y" },
+            { "inside", "see https://files.example/a.fbx?k=1" } } },
+        { "Script::evaluate #2", tracing::DurationEnd, 1007, "", {} },
     };
 }
 

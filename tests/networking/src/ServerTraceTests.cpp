@@ -547,3 +547,22 @@ void ServerTraceTests::aWrittenTraceHidesWhereKeysLive() {
     QVERIFY2(args["activeURL"].toString().startsWith("https://files.example/u/a.js [rest hidden, "),
              qPrintable(args["activeURL"].toString()));
 }
+
+// Only when a test kit names folders in SERVER_TRACE_TESTS_KEEP_IN (separated by ';'): a trace is written into each
+// and LEFT there, with its rights printed, so a reader outside this program (icacls, ls -l) can check them too. The kit
+// makes the folders and removes them after.
+void ServerTraceTests::tracesKeptForAnOutsideReader() {
+    const QString folders = qEnvironmentVariable("SERVER_TRACE_TESTS_KEEP_IN");
+    if (folders.isEmpty()) {
+        QSKIP("no SERVER_TRACE_TESTS_KEEP_IN: nothing to keep");
+    }
+    for (const QString& keepIn : folders.split(';', Qt::SkipEmptyParts)) {
+        server_trace::resetForTests();
+        const QString target = traceInto(QDir::fromNativeSeparators(keepIn) + "/kept");
+        QVERIFY2(QFile::exists(target), qPrintable(keepIn));
+        QString rights;
+        const bool only = onlyThisAccountMayOpen(target, rights);
+        qInfo().noquote() << "kept:" << QDir::toNativeSeparators(target) << "rights:" << rights;
+        QVERIFY2(only, qPrintable(rights));
+    }
+}
