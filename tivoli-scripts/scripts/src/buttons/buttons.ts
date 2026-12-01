@@ -116,12 +116,6 @@ export class Buttons {
 			},
 		);
 
-		// (Tivoli's "Market" web page had its button here, long switched off: its handler is gone too; its page stays in
-		// frontend/src/app/market until the clean-up)
-
-		// (Tivoli's "Things" web page had its button here: obsolete, gone (Caity 10-28); its page stays in
-		// frontend/src/app/things until the clean-up)
-
 		Controller.enableMapping(this.exploreMappingName);
 	}
 

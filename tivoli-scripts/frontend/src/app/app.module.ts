@@ -6,16 +6,6 @@ import { RouterModule, Routes } from "@angular/router";
 import { AppComponent } from "./app.component";
 
 const routes: Routes = [
-	// {
-	// 	path: "market",
-	// 	loadChildren: () =>
-	// 		import("./market/market.module").then(m => m.MarketModule),
-	// },
-	{
-		path: "things",
-		loadChildren: () =>
-			import("./things/things.module").then(m => m.ThingsModule),
-	},
 	{
 		path: "overview",
 		loadChildren: () =>
