@@ -283,6 +283,10 @@ void AudioDeviceList::onDevicesChanged(QAudio::Mode mode, const QList<HifiAudioD
     checkHmdDefaultsChange(mode);
     HifiAudioDeviceInfo oldHmdDevice = HifiAudioDeviceInfo(_selectedHMDDevice);
     HifiAudioDeviceInfo oldDesktopDevice = HifiAudioDeviceInfo(_selectedDesktopDevice);
+    // the person's device came back (their saved one, missing at start, or the one that was unplugged): switch back to
+    // it below, not only mark it selected, which showed it in the panel while the sound stayed on the fallback (#250)
+    bool hmdReturned = false;
+    bool desktopReturned = false;
 
     foreach(const HifiAudioDeviceInfo& deviceInfo, devices) {
         for (bool isHMD : {false, true}) {
@@ -291,9 +295,11 @@ void AudioDeviceList::onDevicesChanged(QAudio::Mode mode, const QList<HifiAudioD
                 if (isHMD && deviceInfo.getDeviceType() != HifiAudioDeviceInfo::desktop) {
                     _selectedHMDDevice = deviceInfo;
                     backupSelectedDeviceName.clear();
+                    hmdReturned = deviceInfo != oldHmdDevice;
                 } else if (!isHMD && deviceInfo.getDeviceType() != HifiAudioDeviceInfo::hmd) {
                     _selectedDesktopDevice = deviceInfo;
                     backupSelectedDeviceName.clear();
+                    desktopReturned = deviceInfo != oldDesktopDevice;
                 }
             }
         }
@@ -387,6 +393,15 @@ void AudioDeviceList::onDevicesChanged(QAudio::Mode mode, const QList<HifiAudioD
     }
 
     if (_selectedDesktopDevice.isDefault() && _selectedDesktopDevice != oldDesktopDevice) {
+        emit selectedDevicePlugged(_selectedDesktopDevice, false);
+    }
+
+    // a returned device that isn't a default entry (those are switched to just above); not handled before the first
+    // list is in, where the saved devices are applied by name (AudioDevices::onDevicesChanged)
+    if (hmdReturned && !_selectedHMDDevice.isDefault()) {
+        emit selectedDevicePlugged(_selectedHMDDevice, true);
+    }
+    if (desktopReturned && !_selectedDesktopDevice.isDefault()) {
         emit selectedDevicePlugged(_selectedDesktopDevice, false);
     }
 }
