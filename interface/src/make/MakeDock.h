@@ -123,14 +123,15 @@ class MakeDock : public QObject, public Dependency {
     Q_PROPERTY(QString startLine READ startLine NOTIFY setupTextChanged)
     // the Claude-plan route's chat in the panel over a Claude Code channel (MAKE-CHANNEL-PLAN.md): a choice of its own
     // beside typing in Terminal (the default) and the API key, when offered; what the connected Claude Code said of the
-    // channel ("on", "off", "unknown"); its version; a message sent and not yet taken up; the first message not taken
-    // up in 30 s
+    // channel ("on", "off", "unknown"); its version; a message sent and not yet taken up; a message not taken up in time
+    // (the first of a Connect in 30 s; a later one, after Claude has taken one up, in 60 s: notGotItLater)
     Q_PROPERTY(bool chat READ chat NOTIFY routeChanged)
     Q_PROPERTY(bool chatOffered READ chatOffered CONSTANT)
     Q_PROPERTY(QString channelFlag READ channelFlag NOTIFY stateChanged)
     Q_PROPERTY(QString claudeVersion READ claudeVersion NOTIFY stateChanged)
     Q_PROPERTY(bool sentWaiting READ sentWaiting NOTIFY channelChanged)
     Q_PROPERTY(bool notGotIt READ notGotIt NOTIFY channelChanged)
+    Q_PROPERTY(bool notGotItLater READ notGotItLater NOTIFY channelChanged)
     Q_PROPERTY(bool working READ isWorking NOTIFY workingChanged)
     /// What waits to be sent when Claude finishes, in order: each { text, pictures }.
     Q_PROPERTY(QVariantList waiting READ waiting NOTIFY waitingChanged)
@@ -180,6 +181,9 @@ public:
     QString claudeVersion() const;
     bool sentWaiting() const { return _sentWaiting; }
     bool notGotIt() const { return _notGotIt; }
+    // the message not taken up came after Claude had taken one up this Connect: the chat works, Claude Code is busy,
+    // waiting in Terminal or out of usage (not an account that doesn't allow chat)
+    bool notGotItLater() const { return _notGotIt && _channelProven; }
     bool moreMenuOpen() const { return _moreMenuOpen; }
     QString filesPlace() const;
     bool filesChoice() const;
@@ -369,7 +373,8 @@ private:
     QTimer _terminalQuiet;
     bool _moreMenuOpen { false };
     // the channel: a message sent and not yet taken up by Claude (from the link's "sent to Claude" to the request's
-    // next activity or reply); the first message of a Connect not taken up in 30 s (not got: org policy, no flag)
+    // next activity or reply); not taken up in time (the first of a Connect: org policy, no flag; a later one: Claude
+    // Code busy, waiting in Terminal or out of usage), measured from the oldest message still waiting
     bool _sentWaiting { false };
     bool _notGotIt { false };
     bool _channelProven { false };  // Claude has taken up a message this Connect

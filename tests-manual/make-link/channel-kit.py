@@ -8,7 +8,7 @@
 #  line would. Prints one line per check or event and "CHANNEL KIT PASS" or "CHANNEL KIT FAIL n".
 #    python3 -I channel-kit.py <the test client's Make folder> [--mode check|chat|chat-late|silent]
 #                              [--line chat|plain|edited|none] [--version 2.1.319] [--seconds 10] [--late-seconds 6]
-#                              [--early-add] [--log <the test client's log>]
+#                              [--early-add] [--answer-first <n>] [--log <the test client's log>]
 #  --mode check  (default) what a channel client must see: the initialize reply (the protocol held at 2025-11-25 when
 #                2026-07-28 is asked, "claude/channel" the only experimental capability, never the permission relay),
 #                the reply tool taking msg_id and the picture tool taking reference, a reply by msg_id shown, a
@@ -18,6 +18,9 @@
 #                channel event the dock's Send makes, answers it with reply {msg_id, text}, and fetches the first
 #                attached picture by reference; one line per event.
 #  --mode silent the same, but it never calls a tool (the dock's "Claude didn't get your message" line after 30 s).
+#  --answer-first <n>  (chat and chat-late) answers the first n channel events as usual and then takes no more: each
+#                later event is read and printed, never answered, and the kit stays connected until --seconds is
+#                up (the dock's line for a later message nobody took up). 0, the default, answers every event.
 #  --mode chat-late  chat, and after each reply it waits --late-seconds (default 6) and makes ONE world edit in the same
 #                request, the smallest that adds a named thing (add a 0.3 m box "Kit late box <msg_id>"), then prints
 #                what Make did with it (added with its id, or refused with the code). For editor-ui's Undo edge (qa):
@@ -63,6 +66,7 @@ version = option("--version", "2.1.319")
 seconds = float(option("--seconds", "10"))
 late = float(option("--late-seconds", "6"))   # chat-late: the wait between the reply and the one late world edit
 early_add = "--early-add" in sys.argv or os.environ.get("CHANNEL_KIT_EARLY_ADD") == "1"   # chat-late: an add before the reply
+answer_first = int(option("--answer-first", "0"))   # chat, chat-late: answer this many events, then none (0: all)
 log = option("--log", "")   # the test client's log, for --line edited: the pass needs Make's own refusal line in it
 log_start = os.path.getsize(log) if log and os.path.exists(log) else 0
 
@@ -74,6 +78,7 @@ if line in ("chat", "plain", "edited") and not os.environ.get("CHANNEL_KIT_RERUN
     env = dict(os.environ, CHANNEL_KIT_RERUN="1", CHANNEL_KIT_FOLDER=folder, CHANNEL_KIT_MODE=mode,
                CHANNEL_KIT_LINE=line, CHANNEL_KIT_VERSION=version, CHANNEL_KIT_SECONDS=str(seconds),
                CHANNEL_KIT_LATE_SECONDS=str(late), CHANNEL_KIT_EARLY_ADD="1" if early_add else "0", CHANNEL_KIT_LOG=log,
+               CHANNEL_KIT_ANSWER_FIRST=str(answer_first),
                PYTHONSAFEPATH="1", PYTHONNOUSERSITE="1")
     for name in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONEXECUTABLE"):
         env.pop(name, None)
@@ -94,6 +99,7 @@ if os.environ.get("CHANNEL_KIT_RERUN"):
     seconds = float(os.environ["CHANNEL_KIT_SECONDS"])
     late = float(os.environ["CHANNEL_KIT_LATE_SECONDS"])
     early_add = os.environ.get("CHANNEL_KIT_EARLY_ADD") == "1"
+    answer_first = int(os.environ.get("CHANNEL_KIT_ANSWER_FIRST") or "0")
 
 config = json.load(open(os.path.join(folder, ".darkride-mcp.json")))["mcpServers"]["darkride"]
 helper = subprocess.Popen([config["command"]] + config["args"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -229,6 +235,7 @@ if mode == "check":
 else:
     # chat, chat-late or silent: the other end of the dock's Send, for --seconds
     say("mode", mode, "line", line, "version", version, "taking events for %.0f s" % seconds,
+        ("answering the first %d only" % answer_first) if answer_first and mode != "silent" else "",
         ("late edit after %.1f s" % late + (", an early add before the reply" if early_add else "")) if mode == "chat-late" else "")
     deadline = time.time() + seconds
     handled = 0
@@ -236,6 +243,7 @@ else:
     late_taken = 0
     early_calls = 0
     early_taken = 0
+    unanswered = 0
 
     def added_id(answer):
         # the id of a thing an add made, or "" (not JSON, JSON that isn't an object, or an error)
@@ -260,6 +268,10 @@ else:
         say("event msg_id=%s pictures=%s content=%r" % (meta.get("msg_id"), meta.get("pictures"), content[:200]))
         events.append(message)
         if mode == "silent":
+            continue
+        if answer_first and handled >= answer_first:
+            unanswered += 1
+            say("not answered (--answer-first %d): msg_id %s" % (answer_first, meta.get("msg_id")))
             continue
         if mode == "chat-late" and early_add:
             # an edit before the reply, so the request has something an Undo in the gap can undo
@@ -297,6 +309,7 @@ else:
                 time.time() - waited, meta.get("msg_id"), name,
                 ("added, id %s" % added_id(added)) if not added["error"] else "refused %s: %s" % (added["code"], added["text"][:160])))
     say("events %d, answered %d" % (len(events), handled) +
+        ((", left unanswered %d" % unanswered) if answer_first else "") +
         ((", late adds %d, taken %d" % (late_calls, late_taken) +
           (", early adds %d, taken %d" % (early_calls, early_taken) if early_add else "")) if mode == "chat-late" else ""))
 
