@@ -232,6 +232,26 @@ namespace {
             default: return GizmoMode::Move;
         }
     }
+
+    // A scale drag keeps an entity's old collision shape while it lasts: a rebuild from the mesh is slow and stalls the
+    // main thread, so each live edit's shape change is taken back. At the drag's end the shape is rebuilt for the size
+    // it ends at, even when the last edit brings no change of its own (the hand stopped before letting go): without that
+    // the person who scaled it stood on the old shape until a reload, while everyone else had the new one. The physics
+    // hears of it as it does of a track's or a terrain's new shape (the flags, then entityChanged).
+    void holdShapeDuringScale(const EntityTreePointer& tree, const QUuid& id, bool final, bool scaled) {
+        tree->withWriteLock([&] {
+            auto entity = tree->findEntityByEntityItemID(id);
+            if (!entity) {
+                return;
+            }
+            if (!final) {
+                entity->clearDirtyFlags(Simulation::DIRTY_SHAPE | Simulation::DIRTY_MASS);
+            } else if (scaled && entity->isSimulated()) {
+                entity->markDirtyFlags(Simulation::DIRTY_SHAPE | Simulation::DIRTY_MASS);
+                tree->entityChanged(entity);
+            }
+        });
+    }
 }
 
 Editor::Editor() : _selection(this), _undo(this), _terrain(&_undo, this) {
@@ -3531,14 +3551,8 @@ void Editor::applyDrag(bool final) {
                 return;
         }
         entities->editEntity(_dragIds[i], properties);
-        if (_dragKind == DragKind::Scale && !final && tree) {
-            // a dimension change makes physics rebuild the collision shape from the mesh, which is
-            // slow and stalls the main thread; while the drag lasts the old shape is good enough
-            tree->withWriteLock([&] {
-                if (auto entity = tree->findEntityByEntityItemID(_dragIds[i])) {
-                    entity->clearDirtyFlags(Simulation::DIRTY_SHAPE | Simulation::DIRTY_MASS);
-                }
-            });
+        if (_dragKind == DragKind::Scale && tree) {
+            holdShapeDuringScale(tree, _dragIds[i], final, _dragScale != glm::vec3(1.0f));
         }
         after << properties;
     }
@@ -3551,6 +3565,11 @@ void Editor::applyDrag(bool final) {
         }
         QVector<EntityItemProperties> childEdits = childScaleEdits(_dragChildren, ratios);
         sendChildScale(_dragChildren, childEdits, final);
+        if (final && tree) {
+            for (const auto& child : _dragChildren) {
+                holdShapeDuringScale(tree, child.id, true, _dragScale != glm::vec3(1.0f));
+            }
+        }
         for (int i = 0; i < _dragChildren.size(); ++i) {
             ids << _dragChildren[i].id;
             before << childScaleBefore(_dragChildren[i]);
