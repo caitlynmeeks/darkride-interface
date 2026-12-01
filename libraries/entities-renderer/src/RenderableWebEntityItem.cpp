@@ -92,6 +92,17 @@ static int MAX_WINDOW_SIZE = 4096;
 const float METERS_TO_INCHES = 39.3701f;
 static float OPAQUE_ALPHA_THRESHOLD = 0.999f;
 
+// How a view on Vulkan samples a Web entity's picture. OpenGL never reads this: it takes an external
+// texture by its id with the settings the QML texture cache gave it (libraries/qml TextureCache.cpp: smooth, between
+// mips, 8x anisotropic, clamped). The Vulkan backend uses the gpu texture's own sampler, and createExternal's default
+// is nearest on the top mip only, so a page seen from a distance or at an angle came out stepped.
+// interface/src/ui/ApplicationOverlay.cpp has the same lines for the 2D layer: keep the two alike.
+static gpu::Sampler qmlPictureSampler() {
+    gpu::Sampler::Desc desc(gpu::Sampler::FILTER_ANISOTROPIC, gpu::Sampler::WRAP_CLAMP);
+    desc._maxAnisotropy = 8;
+    return gpu::Sampler(desc);
+}
+
 // If a web-view hasn't been rendered for 30 seconds, de-allocate the framebuffer
 static uint64_t MAX_NO_RENDER_INTERVAL = 30 * USECS_PER_SECOND;
 
@@ -449,7 +460,7 @@ WebEntityRenderer::WebEntityRenderer(const EntityItemPointer& entity) : Parent(e
     });
     _geometryId = DependencyManager::get<GeometryCache>()->allocateID();
 
-    _texture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda());
+    _texture = gpu::Texture::createExternal(OffscreenQmlSurface::getDiscardLambda(), qmlPictureSampler());
     _texture->setSource(__FUNCTION__);
 
     // made on the main thread (the entities' renderer adds an entity to the scene there), so deleteLater, the
