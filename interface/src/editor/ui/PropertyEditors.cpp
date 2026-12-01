@@ -24,6 +24,7 @@
 
 #include <NetworkAccessManager.h>
 
+#include "ChosenFolder.h"
 #include "DriveableEditor.h"
 #include "ImpostorEditor.h"
 #include "ScriptEditor.h"
@@ -955,9 +956,10 @@ void ImageEditor::showMenu() {
 }
 
 void ImageEditor::chooseFile() {
-    QString path = QFileDialog::getOpenFileName(this, "Choose an Image", QDir::homePath(),
+    QString path = QFileDialog::getOpenFileName(this, "Choose an Image", chosenfolder::start(),
         "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tga *.tif *.tiff *.ktx *.exr *.hdr)");
     if (!path.isEmpty()) {
+        chosenfolder::remember(path);
         takeFile(path);
     }
 }
