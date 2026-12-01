@@ -161,7 +161,9 @@ void TraceWriteTests::addressesLoseTheirPrivateParts() {
           { "values", QVariantList { QUrl("https://host.example/z.png?SECRET7"), 3, QUrl("atp:/h.fbx?SECRET9") } },
           { "other", "https://files.example/u/a.fbx?token=SECRET8" },
           // QUrl refuses this one (the port): cut by the text, failing closed
-          { "refused", "https://user:SECRET10@host.example:99999/x.js?SECRET11#SECRET12" } });
+          { "refused", "https://user:SECRET10@host.example:99999/x.js?SECRET11#SECRET12" },
+          // and as a QUrl value Qt itself calls invalid (security 17:24 12-01): nothing of it may reach the file
+          { "refusedValue", QUrl("https://host.example:99999/x.js?SECRET13") } });
     tracer->stopTracing();
     const QByteArray written = tracer->toJson();
 
