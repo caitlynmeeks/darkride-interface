@@ -6,6 +6,7 @@
 //  Copyright 2026 Darkride contributors. MIT License.
 //
 #include "VKShader.h"
+#include "VKLive.h"
 
 #include <gpu/BackendChoice.h>
 #include <gpu/Context.h>
@@ -375,7 +376,10 @@ uint64_t VKShader::serialOf(const Shader& shader) {
 
 void ModuleHold::destroyNow() {
     if (module != VK_NULL_HANDLE) {
-        vkDestroyShaderModule(device, module, nullptr);
+        // a device seen lost is asked nothing more, not even a destroy (VKLive.h): the module goes with the process
+        if (!deviceIsLost()) {
+            vkDestroyShaderModule(device, module, nullptr);
+        }
         module = VK_NULL_HANDLE;
     }
 }
