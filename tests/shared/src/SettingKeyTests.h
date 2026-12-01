@@ -22,6 +22,7 @@ private slots:
     void refusedProtected();
     void protectedKeys();
     void microphonePortAndCacheNames();
+    void drawingComfortAndSoundNames();
     void appKeys();
 };
 

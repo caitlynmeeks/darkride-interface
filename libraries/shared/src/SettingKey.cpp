@@ -22,7 +22,8 @@ const QStringList NEVER_TO_SCRIPTS { "private/domainIdSecret" };
 
 // The settings a script from the network may not write: the scripts the client runs at start (a world's script
 // would install itself for good), where the client goes, whose avatar it wears, what scripting and development
-// allow, the client's own options, where its files are, and what the input plugins keep (which devices are on and
+// allow, the client's own options (how it draws, the headset's comfort, how it handles sound), where its files are,
+// and what the input plugins keep (which devices are on and
 // how they are set up: the camera for face tracking, game controllers, VR controllers). Everything under "private/"
 // too (what the app keeps for itself, such as which computers of the network the person trusts). A name in the exact
 // list covers the settings kept under it as well ("keepMeLoggedIn/...").
@@ -44,14 +45,50 @@ const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keep
                                     // personal space is on, the port the app uses, and how much disk its cache takes
                                     "Audio/mutedDesktop", "Audio/mutedHMD", "Audio/pushToTalkDesktop",
                                     "Audio/pushToTalkHMD", "IgnoreRadiusEnabled", "LimitedNodeList.LocalPort",
-                                    "maximumCacheSize" };
+                                    "maximumCacheSize",
+                                    // how the app draws, as the person set it in Settings > Graphics or as their
+                                    // computer's preset chose: the method, shadows, sync, smoothing, name tags, the
+                                    // view's angle and depth, texture memory, detail levels, the refresh profile, and
+                                    // how fast entities stream in (each is read when the app starts)
+                                    "renderMethod", "shadowsEnabled", "vsyncEnabled", "ambientOcclusionEnabled",
+                                    "antialiasingMethod", "msaaSamples", "forwardDefaultApplied", "nametagsEnabled",
+                                    "nametagsShowSelf", "maximumTextureMemory", "fieldOfView", "farClip", "nearClip",
+                                    "performancePreset", "refreshRateProfile", "desktopWorldDetailQuality",
+                                    "hmdWorldDetailQuality", "impostorAngleDeg", "meshLodErrorPixels", "maxOctreePPS",
+                                    "customShadersOnModelsReset1_1", "arrival/nearbyRadius", "enableInterstitialMode",
+                                    // the headset's comfort settings: the eye distance, the comfort vignette while
+                                    // moving, teleporting, and the keyboard's mallets
+                                    "hmd.ipdScale", "visionSqueezeEnabled", "visionSqueezeGroundPlaneY",
+                                    "visionSqueezePerEye", "visionSqueezeRatioX", "visionSqueezeRatioY",
+                                    "visionSqueezeSpotlightSize", "visionSqueezeTransition",
+                                    "visionSqueezeTurningXFactor", "visionSqueezeTurningYFactor",
+                                    "visionSqueezeUnSqueezeDelay", "visionSqueezeUnSqueezeSpeed", "allowTeleporting",
+                                    "preferMalletsOverLaser",
+                                    // how the app handles sound: its output buffer and jitter buffers, the
+                                    // microphone's echo cancelling and noise reduction, the person's sound levels
+                                    // (other people's voices, the world's sounds, local and system sounds), and the
+                                    // notice when they speak while muted
+                                    "audioOutputBufferFrames", "audioOutputStarveDetectionEnabled",
+                                    "dynamicJitterBuffersEnabled", "staticJitterBufferFrames",
+                                    "Audio/AcousticEchoCancellation", "Audio/NoiseReduction", "Audio/AvatarGain",
+                                    "Audio/InjectorGain", "Audio/LocalInjectorGain", "Audio/SystemInjectorGain",
+                                    "Audio/WarnWhenMuted",
+                                    // the app's own layout as the person left it: the mute and personal-space
+                                    // buttons shown, the chat window's place, the skin, where the system toolbar
+                                    // sits, the log window kept on top; and whether the sign-in window has been shown
+                                    "AvatarInputs/showAudioTools", "AvatarInputs/showBubbleTools",
+                                    "chat/windowGeometry", "skin/current", "toolbar/systemPlace", "keepLogWindowOnTop",
+                                    "loginDialogPoppedUp" };
 const QStringList PROTECTED_PREFIXES { "RunningScripts/", "AddressManager/", "Start-Up Location/", "Avatar/", "Scripting/",
                                        "Settings/", "Developer/", "Darkride Options/", "private/", "Networking/",
                                        "Account/", "AccountManager/", "FaceTracking/", "SDL2/", "OpenVR/",
                                        // the window's layout (its panels and tabs), and the ticks of the app's own
                                        // menus, which the app keeps under each menu's title
                                        "window/", "File/", "Edit/", "View/", "Build/", "Navigate/", "Tools/", "Help/",
-                                       "Display/" };
+                                       "Display/",
+                                       // the panels' colour theme, and Build mode's own view of the assets and what
+                                       // it hides or keeps from picking
+                                       "panelTheme/", "editor/" };
 const QStringList PROTECTED_SUFFIXES { "Location" };
 
 // The keys the app's own parts named while it runs (protectAppKey), as stored, in lower case. Scripts ask from their
