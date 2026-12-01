@@ -24,3 +24,9 @@ if (APPLE)
   find_library(CoreFoundation CoreFoundation)
   target_link_libraries(${TARGET_NAME} ${CoreAudio} ${CoreFoundation})
 endif ()
+
+if (WIN32)
+  # the audio client (waveOutGetDevCaps, waveInGetDevCaps) and WebRTC (timeGetTime) call winmm; linked here so every
+  # program that uses this static library gets it, test programs included
+  target_link_libraries(${TARGET_NAME} Winmm.lib)
+endif ()
