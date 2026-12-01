@@ -64,6 +64,7 @@
 #include "../../ui/RightsLine.h"
 #include "../EditorCreate.h"
 #include "AssetThumbnails.h"
+#include "ChosenFolder.h"
 #include "../../ui/DockTitleBar.h"
 #include "../../ui/CodeEditor.h"
 
@@ -1759,8 +1760,10 @@ void AssetsPanel::chooseUploads() {
         emit status("Sign in to upload", STATUS_MS);
         return;
     }
-    QStringList paths = QFileDialog::getOpenFileNames(this, "Upload to " + (_folder == "/" ? ROOT_LABEL : _folder), QDir::homePath());
+    QStringList paths = QFileDialog::getOpenFileNames(this, "Upload to " + (_folder == "/" ? ROOT_LABEL : _folder),
+                                                      chosenfolder::start());
     if (!paths.isEmpty()) {
+        chosenfolder::remember(paths.first());
         uploadFiles(paths, _folder);
     }
 }

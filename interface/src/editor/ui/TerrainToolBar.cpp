@@ -32,6 +32,7 @@
 
 #include <RenderableTerrainEntityItem.h>
 
+#include "ChosenFolder.h"
 #include "PropertyEditors.h"
 
 namespace {
@@ -309,11 +310,12 @@ void TerrainToolBar::chooseShape(const QString& name, const QString& path, const
 }
 
 void TerrainToolBar::loadShapePicture() {
-    const QString path = QFileDialog::getOpenFileName(this, "Choose a Brush Image", QDir::homePath(),
+    const QString path = QFileDialog::getOpenFileName(this, "Choose a Brush Image", chosenfolder::start(),
         "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tga *.tif *.tiff)");
     if (path.isEmpty()) {
         return;
     }
+    chosenfolder::remember(path);
     const QString name = QFileInfo(path).completeBaseName();
     addShape(name, path, path);
     chooseShape(name, path, path);
