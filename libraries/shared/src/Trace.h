@@ -93,6 +93,9 @@ public:
     void startTracing();
     void stopTracing();
     void serialize(const QString& file);
+    // What serialize() writes, as bytes (before any compression), taking the events as serialize() does: for a
+    // program that writes the file itself
+    QByteArray toJson();
     bool isEnabled() const { return _enabled; }
 
 private:

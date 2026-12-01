@@ -25,6 +25,8 @@
 
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QUrl>
 
 #include <BuildInfo.h>
 
@@ -35,6 +37,114 @@
 #include "shared/GlobalAppProperties.h"
 
 using namespace tracing;
+
+namespace {
+
+// A trace is a file people pass to each other to read, so a web address in it keeps its scheme, host, port and path
+// and loses its user name, query and fragment (a private file's link carries its key in the query). What it loses
+// becomes a short id, so two addresses that differ only there still read apart. This runs only when a trace is
+// written, and anything without such an address is written exactly as before, uncopied.
+bool hasPrivateParts(const QUrl& url) {
+    // a scheme of one letter is a Windows drive ("C:/..."), not an address
+    return url.isValid() && url.scheme().size() >= 2 &&
+           (url.hasQuery() || url.hasFragment() || !url.userInfo().isEmpty());
+}
+
+bool mayBeAnAddressWithPrivateParts(const QString& text) {
+    return text.contains(QLatin1Char('?')) || text.contains(QLatin1Char('#')) || text.contains(QLatin1Char('@'));
+}
+
+QString withPrivatePartsHidden(const QUrl& url, const QString& asGiven, QUrl::FormattingOptions format) {
+    const QByteArray id = QCryptographicHash::hash(asGiven.toUtf8(), QCryptographicHash::Sha256).toHex().left(8);
+    return url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment).toString(format) +
+           " [rest hidden, " + QString::fromLatin1(id) + "]";
+}
+
+QString withoutPrivateParts(const QString& text) {
+    if (!mayBeAnAddressWithPrivateParts(text)) {
+        return text;
+    }
+    const QUrl url(text);
+    return hasPrivateParts(url) ? withPrivatePartsHidden(url, text, QUrl::PrettyDecoded) : text;
+}
+
+// Whether a value holds such an address, itself or inside a map or a list
+bool holdsPrivateParts(const QVariant& value) {
+    switch (value.userType()) {
+        case QMetaType::QString: {
+            const QString text = value.toString();
+            return mayBeAnAddressWithPrivateParts(text) && hasPrivateParts(QUrl(text));
+        }
+        case QMetaType::QUrl:
+            return hasPrivateParts(value.toUrl());
+        case QMetaType::QStringList:
+        case QMetaType::QVariantList:
+            for (const QVariant& item : value.toList()) {
+                if (holdsPrivateParts(item)) {
+                    return true;
+                }
+            }
+            return false;
+        case QMetaType::QVariantMap:
+            for (const QVariant& item : value.toMap()) {
+                if (holdsPrivateParts(item)) {
+                    return true;
+                }
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
+QVariant withoutPrivateParts(const QVariant& value) {
+    if (!holdsPrivateParts(value)) {
+        return value;
+    }
+    switch (value.userType()) {
+        case QMetaType::QString:
+            return withoutPrivateParts(value.toString());
+        case QMetaType::QUrl: {
+            // as the JSON writer writes an address: fully encoded
+            const QUrl url = value.toUrl();
+            return withPrivatePartsHidden(url, url.toString(QUrl::FullyEncoded), QUrl::FullyEncoded);
+        }
+        case QMetaType::QStringList: {
+            QStringList list = value.toStringList();
+            for (QString& item : list) {
+                item = withoutPrivateParts(item);
+            }
+            return list;
+        }
+        case QMetaType::QVariantList: {
+            QVariantList list = value.toList();
+            for (QVariant& item : list) {
+                item = withoutPrivateParts(item);
+            }
+            return list;
+        }
+        case QMetaType::QVariantMap: {
+            QVariantMap map = value.toMap();
+            for (auto it = map.begin(); it != map.end(); ++it) {
+                it.value() = withoutPrivateParts(it.value());
+            }
+            return map;
+        }
+        default:
+            return value;
+    }
+}
+
+QVariantMap withoutPrivateParts(const QVariantMap& map) {
+    for (const QVariant& item : map) {
+        if (holdsPrivateParts(item)) {
+            return withoutPrivateParts(QVariant(map)).toMap();
+        }
+    }
+    return map;
+}
+
+} // namespace
 
 bool tracing::enabled() {
     return DependencyManager::get<Tracer>()->isEnabled();
@@ -82,7 +192,7 @@ void TraceEvent::writeJson(QTextStream& out) const {
     out << '}';
 #else
     QJsonObject ev {
-        { "name", QJsonValue(name) },
+        { "name", QJsonValue(withoutPrivateParts(name)) },
         { "cat", category.categoryName() },
         { "ph", QString(QLatin1Char(type)) },
         { "ts", timestamp },
@@ -90,28 +200,22 @@ void TraceEvent::writeJson(QTextStream& out) const {
         { "tid", threadID }
     };
     if (!id.isEmpty()) {
-        ev["id"] = id;
+        ev["id"] = withoutPrivateParts(id);
     }
     if (!args.empty()) {
-        ev["args"] = QJsonObject::fromVariantMap(args);
+        ev["args"] = QJsonObject::fromVariantMap(withoutPrivateParts(args));
     }
     if (!extra.empty()) {
         auto it = extra.begin();
         for (; it != extra.end(); it++) {
-            ev[it.key()] = QJsonValue::fromVariant(it.value());
+            ev[it.key()] = QJsonValue::fromVariant(withoutPrivateParts(it.value()));
         }
     }
     out << QJsonDocument(ev).toJson(QJsonDocument::Compact);
 #endif
 }
 
-void Tracer::serialize(const QString& filename) {
-    QString fullPath = FileUtils::replaceDateTimeTokens(filename);
-    fullPath = FileUtils::computeDocumentPath(fullPath);
-    if (!FileUtils::canCreateFile(fullPath)) {
-        return;
-    }
-
+QByteArray Tracer::toJson() {
     std::list<TraceEvent> currentEvents;
     {
         std::lock_guard<std::mutex> guard(_eventsMutex);
@@ -121,7 +225,6 @@ void Tracer::serialize(const QString& filename) {
         }
     }
 
-    // If we can't open a temp file for writing, fail early
     QByteArray data;
     {
         QTextStream out(&data);
@@ -137,6 +240,17 @@ void Tracer::serialize(const QString& filename) {
         }
         out << "\n]";
     }
+    return data;
+}
+
+void Tracer::serialize(const QString& filename) {
+    QString fullPath = FileUtils::replaceDateTimeTokens(filename);
+    fullPath = FileUtils::computeDocumentPath(fullPath);
+    if (!FileUtils::canCreateFile(fullPath)) {
+        return;
+    }
+
+    QByteArray data = toJson();
 
     if (fullPath.endsWith(".gz")) {
         QByteArray compressed;
