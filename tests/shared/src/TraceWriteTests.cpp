@@ -64,6 +64,8 @@ QList<Event> eventsWithoutPrivateParts() {
           { { "note", "error: what?" }, { "who", "note: a@b" }, { "drive", "C://folder/x?y" },
             { "inside", "see https://files.example/a.fbx?k=1" } } },
         { "Script::evaluate #2", tracing::DurationEnd, 1007, "", {} },
+        // an asset-server address as text has no '://': left as written (its query carries nothing private)
+        { "asset", tracing::Instant, 1008, "", { { "url", "atp:/abc.fbx?v=2" } } },
     };
 }
 
@@ -154,10 +156,12 @@ void TraceWriteTests::addressesLoseTheirPrivateParts() {
         "https://files.example/m.fbx?token=SECRET3");
     tracer->traceEvent(trace_write_test(), "elsewhere", tracing::Instant, 2003, "",
         { { "login", "https://name:SECRET4@host.example/x.js" },
-          { "list", QStringList { "atp:/h.fbx?SECRET5", "plain" } },
+          { "list", QStringList { "https://host.example/h.fbx?SECRET5", "plain" } },
           { "nested", QVariantMap { { "u", "https://host.example/y.js#SECRET6" } } },
-          { "values", QVariantList { QUrl("https://host.example/z.png?SECRET7"), 3 } },
-          { "other", "https://files.example/u/a.fbx?token=SECRET8" } });
+          { "values", QVariantList { QUrl("https://host.example/z.png?SECRET7"), 3, QUrl("atp:/h.fbx?SECRET9") } },
+          { "other", "https://files.example/u/a.fbx?token=SECRET8" },
+          // QUrl refuses this one (the port): cut by the text, failing closed
+          { "refused", "https://user:SECRET10@host.example:99999/x.js?SECRET11#SECRET12" } });
     tracer->stopTracing();
     const QByteArray written = tracer->toJson();
 
@@ -191,13 +195,17 @@ void TraceWriteTests::addressesLoseTheirPrivateParts() {
     QVERIFY(split(last["login"].toString(), kept, id3));
     QCOMPARE(kept, QString("https://host.example/x.js"));
     QVERIFY(split(last["list"].toArray()[0].toString(), kept, id3));
-    QCOMPARE(kept, QString("atp:/h.fbx"));
+    QCOMPARE(kept, QString("https://host.example/h.fbx"));
     QCOMPARE(last["list"].toArray()[1].toString(), QString("plain"));
     QVERIFY(split(last["nested"].toObject()["u"].toString(), kept, id3));
     QCOMPARE(kept, QString("https://host.example/y.js"));
     QVERIFY(split(last["values"].toArray()[0].toString(), kept, id3));
     QCOMPARE(kept, QString("https://host.example/z.png"));
     QCOMPARE(last["values"].toArray()[1].toInt(), 3);
+    QVERIFY(split(last["values"].toArray()[2].toString(), kept, id3));
+    QCOMPARE(kept, QString("atp:/h.fbx"));
+    QVERIFY(split(last["refused"].toString(), kept, id3));
+    QCOMPARE(kept, QString("https://host.example:99999/x.js"));
     // the same path with another key: another id
     QVERIFY(split(last["other"].toString(), kept, idOther));
     QCOMPARE(kept, QString("https://files.example/u/a.fbx"));

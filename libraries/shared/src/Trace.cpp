@@ -26,6 +26,8 @@
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QMessageAuthenticationCode>
+#include <QtCore/QRandomGenerator>
 #include <QtCore/QUrl>
 
 #include <BuildInfo.h>
@@ -73,10 +75,44 @@ bool mayBeAnAddressWithPrivateParts(const QString& text) {
                                        text.contains(QLatin1Char('@')));
 }
 
+// The short id for an address: keyed with a random key made once per program, so ids pair within a trace (and the
+// program's other traces) but can't be used to test guesses at what was hidden (a weak password, say)
+QString idFor(const QString& asGiven) {
+    static const QByteArray KEY = [] {
+        QByteArray key(32, 0);
+        QRandomGenerator::system()->fillRange(reinterpret_cast<quint32*>(key.data()), key.size() / 4);
+        return key;
+    }();
+    return QString::fromLatin1(
+        QMessageAuthenticationCode::hash(asGiven.toUtf8(), KEY, QCryptographicHash::Sha256).toHex().left(8));
+}
+
 QString withPrivatePartsHidden(const QUrl& url, const QString& asGiven, QUrl::FormattingOptions format) {
-    const QByteArray id = QCryptographicHash::hash(asGiven.toUtf8(), QCryptographicHash::Sha256).toHex().left(8);
     return url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment).toString(format) +
-           " [rest hidden, " + QString::fromLatin1(id) + "]";
+           " [rest hidden, " + idFor(asGiven) + "]";
+}
+
+// For text QUrl won't take as an address (an out-of-range port, say): cut by the text itself, failing closed: the
+// user info, and everything from the first '?' or '#' after the scheme
+QString withPrivatePartsHiddenByText(const QString& text) {
+    const int authority = text.indexOf(QLatin1String("://")) + 3;
+    int end = text.size();
+    for (const QChar stop : { QLatin1Char('?'), QLatin1Char('#') }) {
+        const int at = text.indexOf(stop, authority);
+        if (at >= 0 && at < end) {
+            end = at;
+        }
+    }
+    QString kept = text.left(end);
+    int path = kept.indexOf(QLatin1Char('/'), authority);
+    if (path < 0) {
+        path = kept.size();
+    }
+    const int userEnd = path > authority ? kept.lastIndexOf(QLatin1Char('@'), path - 1) : -1;
+    if (userEnd >= authority) {
+        kept = kept.left(authority) + kept.mid(userEnd + 1);
+    }
+    return kept + " [rest hidden, " + idFor(text) + "]";
 }
 
 QString withoutPrivateParts(const QString& text) {
@@ -84,6 +120,9 @@ QString withoutPrivateParts(const QString& text) {
         return text;
     }
     const QUrl url(text);
+    if (!url.isValid()) {
+        return withPrivatePartsHiddenByText(text);
+    }
     return hasPrivateParts(url) ? withPrivatePartsHidden(url, text, QUrl::PrettyDecoded) : text;
 }
 
@@ -92,7 +131,11 @@ bool holdsPrivateParts(const QVariant& value) {
     switch (value.userType()) {
         case QMetaType::QString: {
             const QString text = value.toString();
-            return mayBeAnAddressWithPrivateParts(text) && hasPrivateParts(QUrl(text));
+            if (!mayBeAnAddressWithPrivateParts(text)) {
+                return false;
+            }
+            const QUrl url(text);
+            return !url.isValid() || hasPrivateParts(url);
         }
         case QMetaType::QUrl:
             return hasPrivateParts(value.toUrl());
