@@ -38,6 +38,16 @@ class ImpostorBaker : public QObject, public Dependency {
 public:
     ImpostorBaker();
 
+    // Whether a bake can run in this session. False when the view is drawn by a graphics backend other than OpenGL:
+    // the bake reads its six frames back from the display path, and only OpenGL's hands them back (with another
+    // backend a bake waited 15 s and then timed out). Read-only, main thread, cheap (one read of the process's backend
+    // record, gpu/BackendChoice.h, which is empty with OpenGL, also after a start that fell back to it). The Build
+    // menu and the Inspector ask before they offer a bake; bake() asks again and refuses at once with
+    // REASON_BACKEND_CANNOT_BAKE, bakeAll() queues nothing.
+    static bool canBakeNow();
+    // the reason baked() carries for such a refusal, word for word (callers compare against it; they show their own words)
+    static const QString REASON_BACKEND_CANNOT_BAKE;
+
     // bakes the entity, size x size pixels a frame (128 to 1024); queued behind a bake under way; baked() says how it went
     Q_INVOKABLE void bake(const QUuid& entityID, int size = 256);
     Q_INVOKABLE bool isBusy() const { return _job != nullptr || !_pending.empty(); }
@@ -56,8 +66,11 @@ public:
     Q_INVOKABLE void remove(const QUuid& entityID);
 
 signals:
-    // message: the albedo atlas's URL when ok, the reason otherwise
-    void baked(const QUuid& entityID, bool ok, const QString& message);
+    // ok: the card's files were made on this computer and the entity has its entry. message: the albedo atlas's URL
+    // when ok, the reason otherwise. uploadError: empty when ok and the atlases reached My Files; else the upload's
+    // own error text: the card then points at files on this computer only, and visitors do not see it (ok stays
+    // true). The message still ends " (upload failed: <error>)" in that case, for listeners that take three arguments.
+    void baked(const QUuid& entityID, bool ok, const QString& message, const QString& uploadError);
 
 private:
     struct Job {
@@ -92,7 +105,7 @@ private:
     void upload(const QByteArray& png, const QString& fileName, QString& urlOut);
     void writeEntry();
     void untag();
-    void finish(bool ok, const QString& message);
+    void finish(bool ok, const QString& message, const QString& uploadError = QString());
 
     std::unique_ptr<Job> _job;
     std::vector<std::pair<QUuid, int>> _pending;

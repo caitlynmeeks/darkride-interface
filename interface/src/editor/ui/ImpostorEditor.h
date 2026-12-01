@@ -24,6 +24,7 @@
 #include <QtCore/QUuid>
 
 #include "PropertyEditors.h"
+#include "../ImpostorBakeLine.h"
 
 class QCheckBox;
 class QComboBox;
@@ -41,8 +42,13 @@ public:
     void setValue(const QVariant& value, bool mixed) override;
     QVariant currentValue() const override { return QVariant(_entryText); }
     bool isMixed() const override { return _mixed; }
-    // the entities shown, which Bake bakes
-    void setEntities(const QList<QUuid>& ids) { _ids = ids; }
+    // the entities shown, which Bake bakes; another selection forgets the last bake's note
+    void setEntities(const QList<QUuid>& ids) {
+        if (ids != _ids) {
+            _note = impostorbakeline::Line();
+        }
+        _ids = ids;
+    }
 
 private:
     struct Atlas {
@@ -71,6 +77,9 @@ private:
     bool _mixed { false };
     QList<QUuid> _ids;
     QSet<QUuid> _baking;
+    // the last bake's line when it failed or stayed on this computer, kept under the summary (which is written again
+    // every moment) until another selection or bake
+    impostorbakeline::Line _note;
 };
 
 #endif // hifi_ImpostorEditor_h

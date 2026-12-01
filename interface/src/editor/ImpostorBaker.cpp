@@ -27,6 +27,7 @@
 #include <EntityTree.h>
 #include <EntityTreeElement.h>
 #include <EntityTreeRenderer.h>
+#include <gpu/BackendChoice.h>
 #include <PathUtils.h>
 #include <RenderableModelEntityItem.h>
 
@@ -52,6 +53,14 @@ namespace {
         { glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f) },     // +Z
         { glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f, 0.0f) }     // -Z
     };
+}
+
+const QString ImpostorBaker::REASON_BACKEND_CANNOT_BAKE = QStringLiteral("this graphics backend cannot bake impostors yet");
+
+bool ImpostorBaker::canBakeNow() {
+    // the record's display-plugin slot is filled only while another backend than OpenGL draws the view (the app's
+    // own test for that, as in ApplicationSettings.cpp); a start that fell back to OpenGL has emptied the record
+    return !gpu::backendChoice().makeDisplayPlugins;
 }
 
 ImpostorBaker::ImpostorBaker() {
@@ -82,6 +91,12 @@ void ImpostorBaker::start(const QUuid& entityID, int size, int meshWaits) {
     _job->id = entityID;
     _job->size = size;
     _job->clock.start();
+
+    // before anything is looked up, tagged or waited for: no 15 s wait for frames that cannot come back
+    if (!canBakeNow()) {
+        finish(false, REASON_BACKEND_CANNOT_BAKE);
+        return;
+    }
 
     auto entityTreeRenderer = DependencyManager::get<EntityTreeRenderer>();
     auto tree = entityTreeRenderer ? entityTreeRenderer->getTree() : nullptr;
@@ -305,6 +320,11 @@ int ImpostorBaker::bakeAll(int size, float maxRadius, float minRadius, bool reba
         QMetaObject::invokeMethod(this, [&] { count = bakeAll(size, maxRadius, minRadius, rebake); }, Qt::BlockingQueuedConnection);
         return count;
     }
+    if (!canBakeNow()) {
+        // nothing is queued: one line here instead of a refusal for every subject of the world
+        qCWarning(interfaceapp) << "impostor bake all: nothing queued:" << REASON_BACKEND_CANNOT_BAKE;
+        return 0;
+    }
     QStringList lines;
     QVector<QUuid> ids = candidates(maxRadius, minRadius, rebake, lines);
     qCDebug(interfaceapp) << "impostor bake all:" << ids.size() << "subjects between" << minRadius << "and" << maxRadius << "m:" << lines.join("; ");
@@ -507,10 +527,11 @@ void ImpostorBaker::writeEntry() {
     if (!_job->uploadError.isEmpty()) {
         message += " (upload failed: " + _job->uploadError + ")";
     }
-    finish(true, message);
+    const QString uploadError = _job->uploadError;   // a copy: finish() lets the job go before it emits
+    finish(true, message, uploadError);
 }
 
-void ImpostorBaker::finish(bool ok, const QString& message) {
+void ImpostorBaker::finish(bool ok, const QString& message, const QString& uploadError) {
     _timer.stop();
     untag();
     QUuid id = _job ? _job->id : QUuid();
@@ -520,7 +541,7 @@ void ImpostorBaker::finish(bool ok, const QString& message) {
     } else {
         qCWarning(interfaceapp) << "impostor bake failed" << id << message;
     }
-    emit baked(id, ok, message);
+    emit baked(id, ok, message, uploadError);
     if (!_pending.empty()) {
         auto next = _pending.front();
         _pending.erase(_pending.begin());

@@ -11,6 +11,7 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QLocale>
 #include <QtCore/QUrl>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
@@ -40,6 +41,8 @@ namespace {
     const int DEFAULT_SIZE_INDEX = 1;
     const int STATE_REFRESH_MS = 250;
     const int TINT_DEBUG_VIEW = 10;   // impostor.slf: the card drawn as it is, tinted blue
+    const QString BAKE_TOOLTIP = QStringLiteral(
+        "Draws the entity's models from six sides and writes the card's atlases (Build > Bake Impostor)");
 }
 
 ImpostorEditor::ImpostorEditor(const PropertySpec& spec, QWidget* parent) : PropertyEditor(spec, parent) {
@@ -48,6 +51,7 @@ ImpostorEditor::ImpostorEditor(const PropertySpec& spec, QWidget* parent) : Prop
     layout->setSpacing(4);
 
     _summary = new QLabel(this);
+    _summary->setTextFormat(Qt::PlainText);   // it shows the entry's own words (its "baked"), which are world text
     _summary->setWordWrap(true);
     layout->addWidget(_summary);
     _state = new QLabel(this);
@@ -81,7 +85,7 @@ ImpostorEditor::ImpostorEditor(const PropertySpec& spec, QWidget* parent) : Prop
     _size->setToolTip("A frame's side in texels: the card's detail (256 does for a prop; 512 for a big one)");
     _bake = new QPushButton("Bake", this);
     _bake->setAttribute(Qt::WA_LayoutUsesWidgetRect);     // laid out by its real size under a skin too (ScriptEditor.cpp)
-    _bake->setToolTip("Draws the entity's models from six sides and writes the card's atlases (Build > Bake Impostor)");
+    _bake->setToolTip(BAKE_TOOLTIP);
     _remove = new QPushButton("Remove", this);
     _remove->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     _remove->setToolTip("Takes the card off the entity (the atlases stay in My Files)");
@@ -136,11 +140,18 @@ ImpostorEditor::ImpostorEditor(const PropertySpec& spec, QWidget* parent) : Prop
     connect(_remove, &QPushButton::clicked, this, &ImpostorEditor::remove);
     auto baker = DependencyManager::get<ImpostorBaker>();
     if (baker) {
-        connect(baker.data(), &ImpostorBaker::baked, this, [this](const QUuid& id, bool ok, const QString& message) {
-            if (_baking.remove(id) && !ok) {
-                _summary->setText("Bake failed: " + message);
+        connect(baker.data(), &ImpostorBaker::baked, this,
+                [this](const QUuid& id, bool ok, const QString& message, const QString& uploadError) {
+            if (_baking.remove(id)) {
+                const bool refused = !ok && message == ImpostorBaker::REASON_BACKEND_CANNOT_BAKE;
+                const auto line = refused ? impostorbakeline::forBackendRefusal()
+                                          : impostorbakeline::forOne(ok, message, uploadError);
+                if (!line.clears) {
+                    _note = line;
+                }
+                setValue(QVariant(_entryText), _mixed);
             }
-            _bake->setEnabled(!_ids.isEmpty());
+            _bake->setEnabled(!_ids.isEmpty() && ImpostorBaker::canBakeNow());
         });
     }
     setValue(QVariant(QString()), false);
@@ -166,26 +177,52 @@ void ImpostorEditor::setValue(const QVariant& value, bool mixed) {
             _size->setCurrentIndex(index);
         }
     }
+    // one read of the process's backend record (ImpostorBaker::canBakeNow), as cheap as the refresh's other reads
+    const bool canBake = ImpostorBaker::canBakeNow();
+    // with a backend that can't bake, the section says so in place (below), and a note could only repeat it
+    const bool noted = canBake && !_note.text.isEmpty() && _baking.isEmpty();
+    QString summary;
     if (mixed) {
-        _summary->setText("—");
+        summary = "—";
     } else if (!has) {
-        _summary->setText(_baking.isEmpty() ? "No card of its own" : "Baking…");
+        summary = !_baking.isEmpty() ? "Baking…" : noted ? _note.text : "No card of its own";
     } else {
         QString baked = entry.value("baked").toString();
         QDateTime when = QDateTime::fromString(baked, Qt::ISODate);
-        QString whenText = when.isValid() ? when.toLocalTime().toString("yyyy-MM-dd hh:mm") : baked;
+        // VOICE: the month spelled out, never the short form ("Nov 30, 2026" where space is tight), in English
+        QString whenText = when.isValid() ? QLocale::c().toString(when.toLocalTime(), "MMM d, yyyy hh:mm") : baked;
         QString text = QString("Baked %1: %2 px a frame, radius %3 m").arg(whenText).arg(entry.value("size").toInt(256))
                            .arg(entry.value("radius").toDouble(), 0, 'f', 2);
         if (entry.value("material").toString().isEmpty()) {
             text += " (no material atlas: bake again for roughness and metallic per texel)";
         }
-        _summary->setText(text);
+        if (noted) {
+            text += '\n' + _note.text;   // a card from before, or one only on this computer
+        }
+        summary = text;
+    }
+    if (!canBake && !mixed) {
+        // said in place, before any bake (mary, VULKAN-WORDS draft 44): the bar's sentence and its why
+        const auto refusal = impostorbakeline::forBackendRefusal();
+        summary += '\n' + refusal.text + ' ' + refusal.tooltip;
+    }
+    _summary->setText(summary);
+    // set only when it changes: this runs every refresh, and each setToolTip sends an event through the app's filters;
+    // shown plain, never as markup (a tooltip guesses rich text), like the status bar's
+    const QString tip = noted && !mixed ? "<qt>" + (_note.tooltip.isEmpty() ? _note.text : _note.tooltip).toHtmlEscaped() + "</qt>"
+                                        : QString();
+    if (_summary->toolTip() != tip) {
+        _summary->setToolTip(tip);
     }
     showAtlas(_albedo, has ? entry.value("albedo").toString() : QString());
     showAtlas(_normal, has ? entry.value("normal").toString() : QString());
     showAtlas(_material, has ? entry.value("material").toString() : QString());
     _remove->setEnabled(has);
-    _bake->setEnabled(!_ids.isEmpty() && _baking.isEmpty());
+    _bake->setEnabled(!_ids.isEmpty() && _baking.isEmpty() && canBake);
+    const QString bakeTip = canBake ? BAKE_TOOLTIP : impostorbakeline::forBackendRefusal().text;
+    if (_bake->toolTip() != bakeTip) {
+        _bake->setToolTip(bakeTip);   // a greyed Bake still shows why
+    }
 }
 
 void ImpostorEditor::showState() {
@@ -221,16 +258,19 @@ void ImpostorEditor::showState() {
 
 void ImpostorEditor::bake() {
     auto baker = DependencyManager::get<ImpostorBaker>();
-    if (!baker || _ids.isEmpty()) {
+    if (!baker || _ids.isEmpty() || !ImpostorBaker::canBakeNow()) {
         return;
     }
     int size = _size->currentData().toInt();
+    // before the bakes: one that fails as it starts reports inside bake(), and its line must stay
+    _note = impostorbakeline::Line();
+    _summary->setText("Baking…");
+    _summary->setToolTip(QString());
+    _bake->setEnabled(false);
     for (const QUuid& id : _ids) {
         _baking.insert(id);
         baker->bake(id, size);
     }
-    _summary->setText("Baking…");
-    _bake->setEnabled(false);
 }
 
 void ImpostorEditor::remove() {
