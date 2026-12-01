@@ -104,14 +104,15 @@ void SettingKeyTests::protectedKeys() {
     }
     for (const char* key : { "myWorld/score", "privateX/y", "Avatars", "LocationNote", "game/level", "keepMeLoggedInX",
                              "keepMeLoggedIn2/x", "addressBook/x", "myWorld/keepMeLoggedIn/x",
-                             // the settings beside them that stay open: sound levels, and names that only look
-                             // like the protected ones
-                             "Audio/AvatarGain", "Audio/Desktop", "Audio/muted", "Audio/mutedDesktop2",
+                             // the settings beside them that stay open: names that only look like the protected
+                             // ones
+                             "Audio/AvatarGainX", "Audio/Desktop", "Audio/muted", "Audio/mutedDesktop2",
                              "myWorld/Audio/mutedDesktop", "IgnoreRadiusEnabledX", "LimitedNodeList.LocalPorts",
                              "myWorld/maximumCacheSize", "alsoTakeAnimatedSnapshot", "myWorld/cacheDirectory",
                              // a world's own names that only look like the app's
                              "windowX/layout", "windows", "WindowGeometryX", "myWorld/WindowGeometry", "Files/x",
-                             "Editor/x", "Viewer/x", "Displays/x", "myWorld/Display/x", "Helpers/x", "Toolset/x",
+                             "Editors/x", "myWorld/editor/x", "Viewer/x", "Displays/x", "myWorld/Display/x", "Helpers/x",
+                             "Toolset/x",
                              "Building/x", "viewportResolutionScale2" }) {
         QVERIFY2(!Setting::isProtected(key), key);
     }
@@ -131,16 +132,16 @@ void SettingKeyTests::microphonePortAndCacheNames() {
         QVERIFY2(refused(key, false, true), key);       // a script held to the network rule
         QVERIFY2(!refused(key, false, false), key);     // the control: the visitor's own script keeps it
     }
-    // the control beside them: a world's own name, and a sound level, go through for a world's script
-    for (const char* key : { "myWorld/score", "Audio/AvatarGain" }) {
+    // the control beside them: a world's own names go through for a world's script
+    for (const char* key : { "myWorld/score", "myWorld/Audio/AvatarGain" }) {
         QVERIFY2(!refused(key, true, false), key);
     }
 }
 
-// How the app draws, the headset's comfort settings and how the app handles sound: the person's own choices, read
-// when the app starts. Each is refused to a world's script and to a script the network rule holds, as stored in any
-// spelling; the visitor's own script keeps them. The controls beside them stay open: sound levels, and a world's own
-// names that only look like these.
+// How the app draws, the headset's comfort settings, how the app handles sound and the person's sound levels, and
+// the app's own layout: the person's own choices, read when the app starts. Each is refused to a world's script and
+// to a script the network rule holds, as stored in any spelling; the visitor's own script keeps them. The controls
+// beside them stay open: a world's own names that only look like these.
 void SettingKeyTests::drawingComfortAndSoundNames() {
     auto refused = [](const char* key, bool worldScript, bool heldToNetworkRule) {
         return Setting::isProtected(key) && Setting::refusedProtected(worldScript, heldToNetworkRule);
@@ -157,10 +158,17 @@ void SettingKeyTests::drawingComfortAndSoundNames() {
                              "visionSqueezeUnSqueezeDelay", "visionSqueezeUnSqueezeSpeed", "allowTeleporting",
                              "preferMalletsOverLaser", "audioOutputBufferFrames", "audioOutputStarveDetectionEnabled",
                              "dynamicJitterBuffersEnabled", "staticJitterBufferFrames",
-                             "Audio/AcousticEchoCancellation", "Audio/NoiseReduction", "loginDialogPoppedUp",
+                             "Audio/AcousticEchoCancellation", "Audio/NoiseReduction", "Audio/AvatarGain",
+                             "Audio/InjectorGain", "Audio/LocalInjectorGain", "Audio/SystemInjectorGain",
+                             "Audio/WarnWhenMuted", "AvatarInputs/showAudioTools", "AvatarInputs/showBubbleTools",
+                             "chat/windowGeometry", "skin/current", "toolbar/systemPlace", "keepLogWindowOnTop",
+                             "loginDialogPoppedUp", "panelTheme/custom", "panelTheme/scheme", "editor/assetsSort",
+                             "editor/assetsSortDescending", "editor/assetsView", "editor/fovBeforeBuild",
+                             "editor/hiddenHere", "editor/noPick",
                              // other spellings of the same stored names
                              "FARCLIP", "/fieldOfView/", "renderMethod/", "Audio\\NoiseReduction", "//nearClip",
-                             "fieldOfView/x" }) {
+                             "fieldOfView/x", "audio/avatargain", "/AvatarInputs//showAudioTools", "PANELTHEME/x",
+                             "Editor\\noPick" }) {
         QVERIFY2(refused(key, true, false), key);       // a world's script
         QVERIFY2(refused(key, true, true), key);
         QVERIFY2(refused(key, false, true), key);       // a script held to the network rule
@@ -168,8 +176,11 @@ void SettingKeyTests::drawingComfortAndSoundNames() {
         QVERIFY2(!Setting::neverToScripts(key), key);   // not hidden from the app's own panels, which write it
     }
     for (const char* key : { "myWorld/farClip", "farClips", "fieldOfViewX", "myWorld/renderMethod", "hmd", "hmd.ipd",
-                             "visionSqueeze", "Audio/AvatarGain", "Audio/InjectorGain", "Audio/LocalInjectorGain",
-                             "Audio/SystemInjectorGain", "Audio/NoiseReductionX", "arrival/other", "myWorld/score" }) {
+                             "visionSqueeze", "Audio/AvatarGainX", "Audio/Gain", "myWorld/Audio/InjectorGain",
+                             "Audio/NoiseReductionX", "arrival/other", "myWorld/score", "AvatarInputs/other",
+                             "AvatarInputsX/showAudioTools", "chat/other", "chat/windowGeometryX", "skin/other",
+                             "skins/current", "toolbar/other", "keepLogWindowOnTopX", "panelThemes/x",
+                             "panelTheme", "myWorld/panelTheme/x", "editors/x", "editor", "myWorld/editor/x" }) {
         QVERIFY2(!refused(key, true, false), key);
     }
 }
