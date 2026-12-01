@@ -4315,7 +4315,9 @@ void Editor::pollModelDimensions() {
                 EntityItemProperties edit;
                 edit.setDimensions(natural);
                 // its bottom kept where it was; but not once it hangs on a parent or moves: a world position read
-                // here would put it back where it was a moment ago (a car it was put on, physics 12-01)
+                // here would put it back where it was a moment ago (a car it was put on, physics 12-01). A new model
+                // has no parent unless the builder gave it one since (place() and modelProperties set none), and is
+                // not dynamic, so it stands still until something moves it
                 if (current.getParentID().isNull() && current.getVelocity() == glm::vec3(0.0f)) {
                     glm::vec3 position = current.getPosition();
                     position.y += (natural.y - size.y) * 0.5f;
