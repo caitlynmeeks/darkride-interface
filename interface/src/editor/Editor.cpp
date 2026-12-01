@@ -138,10 +138,12 @@ namespace {
     const int MODEL_DIMENSIONS_POLL_LIMIT = 1200;   // 10 minutes
     // a model already in the cache loads at once, and its size went out before the server had the new entity:
     // the server never took it and sent back its own 1 m box. So the size waits a moment after the creation,
-    // and is watched for a while after, to be applied again if the box comes back.
+    // and is watched for a while after, to be applied again if the box comes back. On a slow or lossy link the
+    // server's box can come back many seconds later (a builder's model stayed a box for good, 12-01, when the watch
+    // was 5 s and three tries): half a minute and six tries
     const quint64 MODEL_SIZE_DELAY_USECS = 1500 * USECS_PER_MSEC;
-    const quint64 MODEL_SIZE_WATCH_USECS = 5 * USECS_PER_SECOND;
-    const int MODEL_SIZE_ATTEMPTS = 3;
+    const quint64 MODEL_SIZE_WATCH_USECS = 30 * USECS_PER_SECOND;
+    const int MODEL_SIZE_ATTEMPTS = 6;
     const int REFRAME_FRAMES = 180;               // how long after Shift+F a camera reset re-frames
     const int REJECTION_CHECK_MS = 3000;          // a new entity gone by then was refused by the server
     const int STATUS_CLEAR_MS = 6000;             // how long a note on the status bar stays
@@ -4278,6 +4280,7 @@ void Editor::pollModelDimensions() {
     auto isNear = [](const glm::vec3& a, const glm::vec3& b) {   // not "near": a macro on Windows
         return !glm::any(glm::greaterThan(glm::abs(a - b), glm::vec3(MIN_DIMENSION)));
     };
+    QStringList lost;   // the names of the models that didn't keep their own size, this time round
     for (auto it = _modelsAwaitingDimensions.begin(); it != _modelsAwaitingDimensions.end();) {
         AwaitedModel& awaited = it.value();
         QUuid id = _undo.resolve(it.key());
@@ -4290,23 +4293,42 @@ void Editor::pollModelDimensions() {
         if (current.getType() != EntityTypes::Model) {
             done = true;   // gone: deleted, or its creation undone
         } else if (!isBox && !(awaited.sizedAt > 0 && isNear(size, natural))) {
+            qCDebug(interfaceapp) << "editor: a new model was resized meanwhile, left as it is" << id;
             done = true;   // resized by hand meanwhile: leave it be
         } else if (awaited.sizedAt > 0 && !isBox) {
             done = now - awaited.sizedAt > MODEL_SIZE_WATCH_USECS;   // kept its size long enough
+            if (done) {
+                qCDebug(interfaceapp) << "editor: a new model kept its own size" << id
+                    << "after try" << awaited.sizings;
+            }
         } else if (loaded && now - awaited.createdAt > MODEL_SIZE_DELAY_USECS) {
+            if (awaited.sizedAt > 0) {
+                // the server's own copy, sent before it had the size (or the size never reached it)
+                qCDebug(interfaceapp) << "editor: a new model is a 1 m box again" << id
+                    << (now - awaited.sizedAt) / USECS_PER_MSEC << "ms after try" << awaited.sizings;
+            }
             if (awaited.sizings >= MODEL_SIZE_ATTEMPTS) {
                 qCWarning(interfaceapp) << "editor: a new model keeps losing its size" << id;
+                lost << current.getName();
                 done = true;
             } else {
                 EntityItemProperties edit;
                 edit.setDimensions(natural);
-                glm::vec3 position = current.getPosition();
-                position.y += (natural.y - size.y) * 0.5f;
-                edit.setPosition(position);
+                // its bottom kept where it was; but not once it hangs on a parent or moves: a world position read
+                // here would put it back where it was a moment ago (a car it was put on, physics 12-01). A new model
+                // has no parent unless the builder gave it one since (place() and modelProperties set none), and is
+                // not dynamic, so it stands still until something moves it
+                if (current.getParentID().isNull() && current.getVelocity() == glm::vec3(0.0f)) {
+                    glm::vec3 position = current.getPosition();
+                    position.y += (natural.y - size.y) * 0.5f;
+                    edit.setPosition(position);
+                }
                 entities->editEntity(id, edit);
                 _undo.amendCreated(it.key(), edit);   // so that a redo makes it this size, not the box
                 awaited.sizedAt = now;
                 ++awaited.sizings;
+                qCDebug(interfaceapp) << "editor: a new model takes its own size" << id << "try" << awaited.sizings
+                    << (now - awaited.createdAt) / USECS_PER_MSEC << "ms after it was placed";
             }
         }
         if (done || ++awaited.polls > MODEL_DIMENSIONS_POLL_LIMIT) {
@@ -4314,6 +4336,32 @@ void Editor::pollModelDimensions() {
         } else {
             ++it;
         }
+    }
+    if (!lost.isEmpty()) {
+        // never a silent box: what happened on the bar, kept there until the next note; why and the way back in its
+        // tooltip (mary's words, 12-01). A name anyone could choose goes only to the bar, which is plain text, in
+        // curly quotes, a straight quote in it shown as an apostrophe
+        QString what;
+        if (lost.size() > 1) {
+            what = QString("%1 models didn't keep their own size.").arg(lost.size());
+        } else if (lost.first().isEmpty()) {
+            what = "The new model didn't keep its own size.";
+        } else {
+            // a long name cut, so the bar still says what happened (security 12-01)
+            const int NAME_SHOWN = 60;
+            QString name = QString(lost.first()).replace('"', '\'');
+            if (name.size() > NAME_SHOWN) {
+                const int cut = name.at(NAME_SHOWN - 1).isHighSurrogate() ? NAME_SHOWN - 1 : NAME_SHOWN;   // whole
+                name = name.left(cut) + QChar(0x2026);                                                     // letters
+            }
+            what = QChar(0x201C) + name + QChar(0x201D) + " didn't keep its own size.";
+        }
+        const QString why = lost.size() > 1
+            ? QString("Build mode set their sizes %1 times, but they kept changing back. Select each one and set "
+                      "Scale to 1 in the Inspector: 1 is the model's own size.").arg(MODEL_SIZE_ATTEMPTS)
+            : QString("Build mode set its size %1 times, but it kept changing back. Select it and set Scale to 1 in "
+                      "the Inspector: 1 is the model's own size.").arg(MODEL_SIZE_ATTEMPTS);
+        setStatusWithDetail(what, "<qt>" + why.toHtmlEscaped() + "</qt>");
     }
     if (_modelsAwaitingDimensions.isEmpty()) {
         _modelDimensionsTimer.stop();
@@ -4708,7 +4756,9 @@ void Editor::setStatusWithDetail(const QString& text, const QString& detail) {
 void Editor::setStatus(const QString& text, int clearAfterMs) {
     if (_statusLabel) {
         _statusLabel->setText(text);
-        _statusLabel->setToolTip(text);   // the whole message, should the bar have had to cut it
+        // the whole message, should the bar have had to cut it; plain, as the bar is: a note can carry a name, and a
+        // thing's name is world text (security 12-01)
+        _statusLabel->setToolTip("<qt>" + text.toHtmlEscaped() + "</qt>");
     }
     // in normal play there's no status bar: My Files shows the note at its foot (an upload's progress, a link copied)
     if (_assets) {
