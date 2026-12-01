@@ -64,7 +64,9 @@ uint64_t lastFinishedFrame();
 
 // The present thread, any round, as often as it likes: destroys the entries whose frame is at or under
 // lastFinishedFrame() and leaves the rest. It waits for nothing and asks the GPU nothing but the destroys
-// themselves; with nothing ready it takes the lock, finds nothing and returns. The backend's recycle() is this.
+// themselves and, for a read-back left behind unfinished (VKBackend.cpp letGoOfReadBack), one fence status that
+// waits for nothing and uses no queue; with nothing ready it takes the lock, finds nothing and returns. The
+// backend's recycle() is this.
 void recycleFinished();
 // The present thread, ONCE: last in its shutdown, after the last frame handed over was waited for and noted
 // finished (security's NEW 1). finishedFrame is that frame's number; entries above it stay undestroyed (their

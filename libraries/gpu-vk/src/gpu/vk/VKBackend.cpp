@@ -14,7 +14,10 @@
 
 #include <gpu/Pipeline.h>
 
+#include <atomic>
 #include <chrono>
+
+#include <QtGui/QImage>
 
 using namespace gpu;
 using namespace gpu::vk;
@@ -182,6 +185,179 @@ bool VKBackend::continueIn(VkCommandBuffer commands) {
     const float noBlendColour[4] { 0.0f, 0.0f, 0.0f, 0.0f };
     vkCmdSetBlendConstants(_commands, noBlendColour);
     return wasRendering;
+}
+
+// What a read-back that was not known finished leaves behind: its buffer, and (when the copy was handed over) the
+// fence and the command buffer. A frame known finished is NOT enough to free them: the copy was handed over BEHIND
+// the last frame, so that frame's end says nothing about it. Each time the trash is looked through the fence is asked
+// once, without a wait: signalled = all three go; not yet = the entry goes back into the trash for a later look
+// (only while the backend is live: otherwise it is left, and the handles go with the device). After a lost device
+// the trash runs nothing, so nothing is asked.
+// Two things a reader of the trash's figures should know: while such an entry waits, every look runs it and so
+// counts it as one object destroyed (trashEmptied rises by one a look, though nothing was freed); and an entry
+// left for good keeps its buffer's allocation to the device's end, as the entries of a frame never known finished
+// do (a build with the allocator's assertions on will say so when the allocator is destroyed).
+//
+// NO SECOND WAIT BEHIND AN UNFINISHED COPY (physics, 2026-11-30): while a read-back's copy was handed over and is not
+// yet seen finished, every later read-back is refused at once, before anything is asked of the device. Without
+// this a caller that asks every present would wait the whole bound in each one, and the game loop's next update
+// with it. The count falls when that copy's fence is seen signalled (at a look through the trash, so at the
+// earliest in the present after); it never falls for an entry left for good, and after a lost device every ask is
+// refused anyway. One device is live in the process (VKLive.h), so the count is the process's.
+static std::atomic<uint32_t> readBacksNotSeenFinished { 0 };
+
+static void letGoOfReadBack(const vkutil::Context* context, vkutil::Buffer buffer, vkutil::Context::OnceLeft left) {
+    destroyLater([context, buffer, left]() mutable {
+        if (!context->onceLeftFinished(left)) {
+            if (isLive()) {
+                letGoOfReadBack(context, buffer, left);
+            }
+            return;
+        }
+        const bool wasHandedOver = left.fence != VK_NULL_HANDLE;
+        vkutil::destroyBuffer(*context, buffer);
+        context->freeOnceLeft(left);
+        if (wasHandedOver) {
+            readBacksNotSeenFinished.fetch_sub(1, std::memory_order_relaxed);
+        }
+    });
+}
+
+// (the rules are at the declaration and in VKReadBack.h)
+bool VKBackend::readFramebuffer(const FramebufferPointer& framebuffer, const Vec4i& region, QImage& destination) {
+    // a refusal: before anything is asked of the device and before a byte of the destination is written. Its line
+    // names a fixed reason only; the first few are logged, all are counted
+    const auto refuse = [this](const char* why) {
+        if (_readBacks.refused++ < 8) {
+            vkutil::logLine("framebuffer read-back refused: %s", why);
+        }
+        return false;
+    };
+    if (!_context) {
+        return refuse("this backend has no device");
+    }
+    if (deviceIsLost()) {
+        return refuse("the graphics device was lost");
+    }
+    if (_context->dry) {
+        return refuse("a dry context hands the device nothing");
+    }
+    if (_commands != VK_NULL_HANDLE) {
+        return refuse("asked inside a frame's recording");
+    }
+    if (readBacksNotSeenFinished.load(std::memory_order_relaxed) != 0) {
+        return refuse("an earlier read-back's copy is not yet seen finished (no second wait behind it)");
+    }
+    if (!framebuffer || framebuffer->isSwapchain()) {
+        return refuse("no framebuffer of this backend's own pictures");
+    }
+    const char* const sizeProblem = readBackSizeProblem(framebuffer->getWidth(), framebuffer->getHeight(), region.x, region.y, region.z,
+                                                        region.w, destination.width(), destination.height(),
+                                                        destination.format() == QImage::Format_ARGB32);
+    if (sizeProblem) {
+        return refuse(sizeProblem);
+    }
+    const TexturePointer texture = framebuffer->getRenderBuffer(0);
+    VKTexture* const image = texture ? VKTexture::imageOf(*texture) : nullptr;
+    if (!image) {
+        return refuse("the framebuffer's colour picture has no image");
+    }
+    const uint32_t layer = framebuffer->getRenderBufferSubresource(0);
+    if (image->samples != VK_SAMPLE_COUNT_1_BIT) {
+        return refuse("the picture has several samples a texel (its resolved picture is the one to read)");
+    }
+    if (image->volume || !(image->aspect & VK_IMAGE_ASPECT_COLOR_BIT) || layer >= image->layers) {
+        return refuse("the picture is not a colour layer of a flat, array or cube image");
+    }
+    // (the image's own extent, not only the framebuffer's: the two are tested apart so neither is trusted for the other)
+    if ((uint64_t)region.x + (uint64_t)region.z > image->extent.width || (uint64_t)region.y + (uint64_t)region.w > image->extent.height) {
+        return refuse("the image is too small for the region");
+    }
+    bool swapRedBlue = false;
+    if (!readBackFormat(image->format, swapRedBlue)) {
+        return refuse("the picture's format is not 8 bits a channel RGBA or BGRA");
+    }
+    if (image->layout == VK_IMAGE_LAYOUT_UNDEFINED || !image->written.written(layer)) {
+        return refuse("the picture was never drawn over its whole extent");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto fail = [this](const char* why) {
+        if (_readBacks.failed++ < 8) {
+            vkutil::logLine("framebuffer read-back failed: %s (no picture)", why);
+        }
+        return false;
+    };
+    const uint64_t bytes = readBackBytes(region.z, region.w);
+    vkutil::Buffer buffer;
+    if (!vkutil::createBuffer(*_context, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, vkutil::BufferAccess::CPU_READS, buffer) || !buffer.mapped) {
+        vkutil::destroyBuffer(*_context, buffer);   // (made but not mapped: nothing was recorded that names it)
+        return fail("its memory could not be made");
+    }
+    const VkCommandBuffer once = _context->beginOnce();
+    if (once == VK_NULL_HANDLE) {
+        vkutil::destroyBuffer(*_context, buffer);
+        return fail("its command buffer could not be made");
+    }
+    // the image to a copy's source and back to the layout it had, within these commands: the record of its layout
+    // (VKTexture::layout, which the next frame's recording goes by) is the same after them as before
+    const VkImageLayout layoutBefore = image->layout;
+    image->toLayout(once, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy copy {};
+    copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1 };
+    copy.imageOffset = { region.x, region.y, 0 };
+    copy.imageExtent = { (uint32_t)region.z, (uint32_t)region.w, 1 };
+    vkCmdCopyImageToBuffer(once, image->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.buffer, 1, &copy);
+    // what the copy wrote is read by the CPU next
+    VkBufferMemoryBarrier toHost { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
+    toHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    toHost.srcQueueFamilyIndex = toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toHost.buffer = buffer.buffer;
+    toHost.offset = 0;
+    toHost.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(once, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &toHost, 0, nullptr);
+    image->toLayout(once, layoutBefore);
+    // submitted behind every frame handed over so far, with a fence of its own, and waited for at most
+    // READ_BACK_WAIT_NS (the frame wait's own bound): then the bytes are there, or there is no picture
+    vkutil::Context::OnceLeft left;
+    const vkutil::Context::OnceEnd end = _context->endOnceWithin(once, READ_BACK_WAIT_NS, left);
+    const bool ok = end == vkutil::Context::OnceEnd::DONE;
+    if (ok) {
+        // memory the CPU reads after the GPU wrote it (a no-op where such memory needs none; the tree's allocator,
+        // version 2.3, answers nothing here, so there is nothing to test)
+        vmaInvalidateAllocation(_context->allocator, buffer.allocation, 0, VK_WHOLE_SIZE);
+    }
+    if (!ok) {
+        // the commands may or may not have run (after a time-out they are still to run), and the device may be
+        // lost: nothing more is asked of it here and nothing is waited for again. The image's layout record needs
+        // no mending: the commands themselves put the layout back, so once they run it is as the record says.
+        // The buffer, the fence and the command buffer go together, later (letGoOfReadBack)
+        if (left.fence != VK_NULL_HANDLE) {
+            readBacksNotSeenFinished.fetch_add(1, std::memory_order_relaxed);   // before the entry can run
+        }
+        letGoOfReadBack(_context, buffer, left);
+        if (end == vkutil::Context::OnceEnd::TIMED_OUT) {
+            ++_readBacks.timedOut;
+            return fail("the device did not finish the copy inside the wait's bound");
+        }
+        return fail("the device did not complete the copy");
+    }
+    // every byte of the region, in one step that cannot stop half way
+    readBackRows((const uint8_t*)buffer.mapped, region.z, region.w, swapRedBlue, destination.bits(), (size_t)destination.bytesPerLine());
+    vkutil::destroyBuffer(*_context, buffer);   // the wait is over: no command names it any more
+    ++_readBacks.done;
+    _readBacks.bytes += bytes;
+    const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count();
+    _readBacks.nsMax = std::max(_readBacks.nsMax, ns);
+    _readBacks.nsTotal += ns;
+    return true;
+}
+
+void VKBackend::downloadFramebuffer(const FramebufferPointer& srcFramebuffer, const Vec4i& region, QImage& destImage) {
+    if (!readFramebuffer(srcFramebuffer, region, destImage)) {
+        destImage = QImage();
+    }
 }
 
 void VKBackend::endFrame() {

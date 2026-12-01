@@ -95,6 +95,26 @@ struct Context {
     // a command buffer for one piece of set-up work, submitted and waited for
     VkCommandBuffer beginOnce() const;
     bool endOnce(VkCommandBuffer commands) const;
+
+    // endOnce WITH A BOUND ON ITS WAIT, for work whose caller must not wait without end (a picture's read-back on
+    // the thread that presents). The commands get a fence of their own and the wait is for that fence, at most
+    // waitNs: so the wait is these commands and what was handed to the queue ahead of them, never the whole queue.
+    //   DONE: the commands finished (a dry context: recorded and dropped); the fence and the command buffer are gone.
+    //   NOT_HANDED_OVER: the device did not take them and says its state is as before; both are gone.
+    //   TIMED_OUT: handed over and not finished inside waitNs. NOT_KNOWN: the hand-over or the wait reported
+    //     something else (a lost device among them). In both the command buffer may still be PENDING and the fence
+    //     in use, so NEITHER is freed here: they come back in `left`, and the caller frees them (freeOnceLeft) only
+    //     once onceLeftFinished says the fence is signalled; never after a lost device.
+    // Nothing here notes a lost device or waits a second time. No member is added: this type's layout is as it was.
+    enum class OnceEnd { DONE, NOT_HANDED_OVER, TIMED_OUT, NOT_KNOWN };
+    struct OnceLeft {
+        VkCommandBuffer commands { VK_NULL_HANDLE };
+        VkFence fence { VK_NULL_HANDLE };
+    };
+    OnceEnd endOnceWithin(VkCommandBuffer commands, uint64_t waitNs, OnceLeft& left) const;
+    // one question of the device, no wait: has what endOnceWithin left behind finished? (nothing left = true)
+    bool onceLeftFinished(const OnceLeft& left) const;
+    void freeOnceLeft(OnceLeft& left) const;
 };
 
 // Images and buffers made through the allocator and not yet freed, by kind, with each allocation's own size. A
