@@ -42,6 +42,7 @@
 #include "InterfaceLogging.h"
 #include "Menu.h"
 #include "MyAvatar.h"
+#include "OtherAvatarWornItems.h"
 #include "DebugDraw.h"
 #include "SceneScriptingInterface.h"
 
@@ -238,6 +239,9 @@ void AvatarManager::updateOtherAvatars(float deltaTime) {
             return;
         }
     }
+
+    // other avatars' worn-item changes, a few each frame over all of them (OtherAvatarWornItems.h); nothing when none wait
+    OtherAvatarWornItems::get().pass([this](const QUuid& sessionID) { return findAvatar(sessionID); });
 
     PerformanceTimer perfTimer("otherAvatars");
 
@@ -590,6 +594,7 @@ void AvatarManager::handleRemovedAvatar(const AvatarSharedPointer& removedAvatar
     avatar->die();
     queuePhysicsChange(avatar);
     avatar->removeOrb();
+    OtherAvatarWornItems::get().forget(avatar->getID());
 
     // remove this avatar's entities from the tree now, if we wait (as we did previously) for this Avatar's destructor
     // it might not fire until after we create a new instance for the same remote avatar, which creates a race
@@ -668,6 +673,7 @@ void AvatarManager::clearOtherAvatars() {
 
 void AvatarManager::deleteAllAvatars() {
     _otherAvatarsToChangeInPhysics.clear();
+    OtherAvatarWornItems::get().forgetAll();
     QReadLocker locker(&_hashLock);
     AvatarHash::iterator avatarIterator = _avatarHash.begin();
     while (avatarIterator != _avatarHash.end()) {
