@@ -49,6 +49,7 @@
 #include <QtWidgets/QScrollBar>
 #include <QShortcut>  // QtWidgets on Qt 5, QtGui on Qt 6
 #include <QtWidgets/QStackedWidget>
+#include <QtWidgets/QStyle>
 #include <QtWidgets/QStyledItemDelegate>
 #include <QtWidgets/QTextBrowser>
 #include <QtWidgets/QToolButton>
@@ -192,6 +193,25 @@ static QImage friendsIcon(int size, qreal pixelRatio) {
     return image;
 }
 
+// the map pin: mary's drawing on a 24 grid (LOCAL-CHAT-C.md), in a square `side` wide with its top left at `origin`
+static void drawMapPin(QPainter& painter, const QPointF& origin, qreal side, const QColor& colour, qreal width) {
+    const qreal unit = side / 24.0;
+    auto at = [&](qreal x, qreal y) { return origin + QPointF(x * unit, y * unit); };
+    QPainterPath pin;
+    pin.moveTo(at(12, 21.2));
+    pin.cubicTo(at(12, 21.2), at(5.4, 15), at(5.4, 10));
+    pin.arcTo(QRectF(at(5.4, 3.4), at(18.6, 16.6)), 180, -180);
+    pin.cubicTo(at(18.6, 15), at(12, 21.2), at(12, 21.2));
+    pin.closeSubpath();
+    QPen pen(colour, width);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(pin);
+    painter.drawEllipse(at(12, 10), 2.4 * unit, 2.4 * unit);
+}
+
 // Local Chat's picture: a map pin, here, the people around you (mary, 11-29: a globe reads as everyone, General's reach)
 static QImage worldIcon(int size, qreal pixelRatio) {
     QImage image(QSize(size, size) * pixelRatio, QImage::Format_ARGB32_Premultiplied);
@@ -202,23 +222,20 @@ static QImage worldIcon(int size, qreal pixelRatio) {
     painter.setPen(Qt::NoPen);
     painter.setBrush(COLOUR_SURFACE);
     painter.drawEllipse(QRectF(0, 0, size, size));
-    // mary's drawing on a 24 grid (LOCAL-CHAT-C.md), scaled into the circle's middle
-    const qreal unit = size * 0.6 / 24.0;
-    const QPointF origin(size * 0.2, size * 0.2);
-    auto at = [&](qreal x, qreal y) { return origin + QPointF(x * unit, y * unit); };
-    QPainterPath pin;
-    pin.moveTo(at(12, 21.2));
-    pin.cubicTo(at(12, 21.2), at(5.4, 15), at(5.4, 10));
-    pin.arcTo(QRectF(at(5.4, 3.4), at(18.6, 16.6)), 180, -180);
-    pin.cubicTo(at(18.6, 15), at(12, 21.2), at(12, 21.2));
-    pin.closeSubpath();
-    QPen pen(COLOUR_TEXT, std::max(1.0, size / 18.0));
-    pen.setCapStyle(Qt::RoundCap);
-    pen.setJoinStyle(Qt::RoundJoin);
-    painter.setPen(pen);
-    painter.setBrush(Qt::NoBrush);
-    painter.drawPath(pin);
-    painter.drawEllipse(at(12, 10), 2.4 * unit, 2.4 * unit);
+    // the pin scaled into the circle's middle
+    drawMapPin(painter, QPointF(size * 0.2, size * 0.2), size * 0.6, COLOUR_TEXT, std::max(1.0, size / 18.0));
+    return image;
+}
+
+// Local Chat's pin in its header, as the tablet's (LOCAL-CHAT-C.md): the pin alone, no circle, in the header's quieter
+// text colour
+static QImage headerPinIcon(int size, qreal pixelRatio) {
+    QImage image(QSize(size, size) * pixelRatio, QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(pixelRatio);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    drawMapPin(painter, QPointF(0, 0), size, COLOUR_MUTED, std::max(1.0, size / 12.0));
     return image;
 }
 
@@ -881,6 +898,11 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
     _roomsButton->setCursor(Qt::PointingHandCursor);
     _roomsButton->hide();
     roomHeadLayout->addWidget(_roomsButton);
+    // Local Chat's map pin before its title, as in the list and on the tablet (LOCAL-CHAT-C.md); shown by updateRoomTopic
+    _roomPin = new QLabel(roomHead);
+    _roomPin->setObjectName("ChatRoomPin");
+    _roomPin->hide();
+    roomHeadLayout->addWidget(_roomPin);
     _roomTitle = new QLabel(roomHead);
     _roomTitle->setObjectName("ChatRoomTitle");
     _roomTitle->setTextFormat(Qt::PlainText);
@@ -1641,11 +1663,21 @@ void ChatWindow::showRoomPage() {
 }
 
 void ChatWindow::updateRoomTopic() {
-    if (_room != WORLD_ROOM || _friendsShown) {
-        _roomTopic->clear();
-        return;
+    // Local Chat's header as the tablet's (mary's LOCAL-CHAT-C.md): its map pin, "Local Chat", a thin line, then where
+    // you are and who's here. The pin is drawn when it comes into sight, not on every change of who's here
+    const bool here = _room == WORLD_ROOM && !_friendsShown;
+    if (here && _roomPin->isHidden()) {
+        _roomPin->setPixmap(QPixmap::fromImage(headerPinIcon(22, devicePixelRatioF())));
     }
-    _roomTopic->setText(WorldChat::instance()->hereLine());
+    _roomPin->setVisible(here);
+    for (QLabel* label : { _roomTitle, _roomTopic }) {
+        if (label->property("local").toBool() != here) {
+            label->setProperty("local", here);
+            label->style()->unpolish(label);
+            label->style()->polish(label);
+        }
+    }
+    _roomTopic->setText(here ? WorldChat::instance()->hereLine() : QString());
 }
 
 void ChatWindow::updateTimeline(const QString& room, const QJsonArray& items) {
@@ -2614,7 +2646,7 @@ void ChatWindow::showFriendsPage() {
         }
     }
     _roomTitle->setText("Friends");
-    _roomTopic->clear();
+    updateRoomTopic();   // no pin, no line, no here-line on the Friends page
     _roomServer->hide();
     _roomBlock->hide();
     _roomTitle->setCursor(Qt::ArrowCursor);
@@ -2986,6 +3018,11 @@ void ChatWindow::applyColours() {
         #ChatSidebarHead, #ChatRoomHead { border-bottom: 1px solid rgba(0, 0, 0, 0.35); }
         #ChatSidebarHead, #ChatRoomTitle { color: %3; font-size: 15px; font-weight: 500; padding: 0 16px; }
         #ChatRoomTopic { color: %4; font-size: 13px; }
+        #ChatRoomPin { padding-left: 16px; }
+        #ChatRoomTitle[local="true"] { padding: 0 8px; }
+        #ChatRoomTopic[local="true"] {
+            border-left: 1px solid rgba(255, 255, 255, 0.16); padding-left: 12px; margin-left: 4px;
+        }
         QToolButton#ChatRoomsButton {
             background: transparent; color: %3; border: none; font-size: 26px; padding: 0 0 4px 12px;
         }

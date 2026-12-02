@@ -177,6 +177,7 @@ private:
     QLabel* _userName { nullptr };
     QLabel* _userStatus { nullptr };
     QLabel* _roomTitle { nullptr };
+    QLabel* _roomPin { nullptr };     // before the title: Local Chat's map pin
     QLabel* _roomTopic { nullptr };   // beside the title: Local Chat's world and who's there
     QLabel* _roomServer { nullptr };  // beside the title: another Matrix server's mark
     QPushButton* _roomBlock { nullptr };  // a direct message's person elsewhere: Block or Unblock
