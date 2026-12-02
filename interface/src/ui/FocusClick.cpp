@@ -30,6 +30,7 @@
 #include <input-plugins/KeyboardMouseDevice.h>
 
 #include "Application.h"
+#include "HeldButtons.h"
 #include "InterfaceLogging.h"
 
 namespace {
@@ -72,6 +73,7 @@ public:
             _armed = false;
             _held = Qt::NoButton;   // its release goes to whoever is in front now
         }
+        letGoOnFrontChange(active);
         _active = active;
     }
 
@@ -196,6 +198,21 @@ private:
             ++_forgotten;
             qCDebug(interfaceapp) << "FocusClick: a mouse button the camera still held was let go elsewhere; forgotten"
                 << forgotten;
+        }
+    }
+
+    // The app lost the front or came back to it: the camera's device lets go of every mouse button it holds
+    // (ui/HeldButtons.h). One line, only when it held one. Once per change of front, never per frame
+    void letGoOnFrontChange(bool active) {
+        auto device = qApp->getKeyboardMouseDevice();
+        if (!device) {
+            return;
+        }
+        const Qt::MouseButtons letGo = heldbuttons::letGoOnFrontChange(*device, _active, active);
+        if (letGo) {
+            ++_forgotten;
+            qCDebug(interfaceapp) << "FocusClick: the app" << (active ? "came back to the front" : "lost the front")
+                << "and the camera let go of" << letGo;
         }
     }
 
@@ -365,6 +382,24 @@ void selfTest(Watcher* watcher, QWidget* view, int mode) {
                 watcher->_forgotten - before, 1);
             send(QEvent::MouseMove, Qt::NoButton);
             checkCount("and only once", watcher->_forgotten - before, 1);
+
+            // the app loses the front while the right button is held and moves still report it down (a posted press):
+            // the camera lets go at once, and holds nothing after the app comes back
+            device->mousePressEvent(&press);
+            const int beforeFront = watcher->_forgotten;
+            watcher->stateChanged(Qt::ApplicationInactive);
+            checkCount("losing the front lets go of a held right button", watcher->_forgotten - beforeFront, 1);
+            watcher->stateChanged(Qt::ApplicationActive);
+            watcher->_becameActive.invalidate();
+            send(QEvent::MouseMove, Qt::RightButton);
+            checkCount("and the camera holds nothing after it comes back",
+                int(device->forgetMouseButtonsNotIn(Qt::NoButton)), 0);
+            // a press the device took while the app was in the back is let go when it comes back
+            watcher->stateChanged(Qt::ApplicationInactive);
+            device->mousePressEvent(&press);
+            watcher->stateChanged(Qt::ApplicationActive);
+            watcher->_becameActive.invalidate();
+            checkCount("coming back lets go of a button held from the back", watcher->_forgotten - beforeFront, 2);
             device->forgetMouseButtonsNotIn(Qt::NoButton);   // whatever the cases left
         }
     }
