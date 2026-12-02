@@ -169,6 +169,54 @@ void AvatarParentLoopTests::noParentIsKept() {
     QVERIFY(!avatar_parent_loop::wouldLoop(QUuid(), QUuid(), parentsIn({})));
 }
 
+void AvatarParentLoopTests::anEntityToItselfReaches() {
+    QVERIFY(avatar_parent_loop::reachesAny(id(1), { id(1) }, parentsIn({})));
+}
+
+void AvatarParentLoopTests::anEntityToItsChildOrAChainBackReaches() {
+    // its child: the child's parent is the entity
+    QVERIFY(avatar_parent_loop::reachesAny(id(2), { id(1) }, parentsIn({ { id(2), id(1) } })));
+    // two steps back, and the longest chain back the cap allows
+    QVERIFY(avatar_parent_loop::reachesAny(id(2), { id(1) }, parentsIn(chain(2, 2, id(1)))));
+    QVERIFY(avatar_parent_loop::reachesAny(id(2), { id(1) },
+                                           parentsIn(chain(2, avatar_parent_loop::MAX_PARENT_STEPS - 1, id(1)))));
+}
+
+void AvatarParentLoopTests::anEntityThroughMyAvatarBackToItReaches() {
+    // the box under my avatar given my avatar as its parent, by either of my avatar's ids
+    QVERIFY(avatar_parent_loop::reachesAny(AVATAR_SELF_ID, { id(1) }, parentsIn({ { AVATAR_SELF_ID, id(1) } })));
+    QVERIFY(avatar_parent_loop::reachesAny(ME, { id(1) }, parentsIn({ { ME, id(1) } })));
+    // my avatar on a seat whose parent is the box
+    QVERIFY(avatar_parent_loop::reachesAny(ME, { id(1) }, parentsIn({ { ME, id(2) }, { id(2), id(1) } })));
+}
+
+void AvatarParentLoopTests::anEntityChainPastTheCapReaches() {
+    const int cap = avatar_parent_loop::MAX_PARENT_STEPS;
+    QVERIFY(!avatar_parent_loop::reachesAny(id(2), { id(1) }, parentsIn(chain(2, cap, QUuid()))));
+    QVERIFY(avatar_parent_loop::reachesAny(id(2), { id(1) }, parentsIn(chain(2, cap + 1, QUuid()))));
+    // a new entity (no ids of its own yet): only the cap refuses
+    QVERIFY(!avatar_parent_loop::reachesAny(id(2), {}, parentsIn(chain(2, cap, QUuid()))));
+    QVERIFY(avatar_parent_loop::reachesAny(id(2), {}, parentsIn(chain(2, cap + 1, QUuid()))));
+    // a loop already there that doesn't hold the entity: the walk stops at the cap
+    QVERIFY(avatar_parent_loop::reachesAny(id(2), { id(1) }, parentsIn({ { id(2), id(3) }, { id(3), id(2) } })));
+}
+
+void AvatarParentLoopTests::anEntityChainEndingInNoParentOrNotFoundIsKept() {
+    // a worn item on my avatar, my avatar on nothing; a seat on a kart; no parent; a parent not found here
+    QVERIFY(!avatar_parent_loop::reachesAny(AVATAR_SELF_ID, { id(1) }, parentsIn({ { AVATAR_SELF_ID, QUuid() } })));
+    QVERIFY(!avatar_parent_loop::reachesAny(id(2), { id(1) }, parentsIn(chain(2, 2, QUuid()))));
+    QVERIFY(!avatar_parent_loop::reachesAny(QUuid(), { id(1) }, parentsIn({})));
+    QVERIFY(!avatar_parent_loop::reachesAny(id(2), { id(1) }, parentsIn({})));
+    QVERIFY(!avatar_parent_loop::reachesAny(id(2), { id(1) }, nullptr));
+}
+
+void AvatarParentLoopTests::myAvatarIsNoStopForAnEntity() {
+    // where wouldLoop stops at my avatar, the entity's walk goes on through my avatar's own parent, and keeps it when
+    // that chain ends in no parent
+    QVERIFY(avatar_parent_loop::wouldLoop(AVATAR_SELF_ID, ME, parentsIn({})));
+    QVERIFY(!avatar_parent_loop::reachesAny(AVATAR_SELF_ID, { id(1) }, parentsIn({ { AVATAR_SELF_ID, id(2) } })));
+}
+
 void AvatarParentLoopTests::aLoopedAvatarIsClearedWithoutItsOwnSetter() {
     StandInPointer avatar = standIn(NestableType::Avatar, 101, true);
     setParentByBase(avatar, avatar);

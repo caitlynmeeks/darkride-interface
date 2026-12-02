@@ -46,6 +46,11 @@
 #include "WornChainDepth.h"
 #include "WornItemNotices.h"
 #include <QtCore/QSet>
+#include <AvatarParentLoop.h>
+
+#include <atomic>
+#include <mutex>
+#include <set>
 
 const QString GRABBABLE_USER_DATA = "{\"grabbableKey\":{\"grabbable\":true}}";
 const QString NOT_GRABBABLE_USER_DATA = "{\"grabbableKey\":{\"grabbable\":false}}";
@@ -519,7 +524,67 @@ bool pastWornLimits(WornFit fit, WornItemNotices::Reason& reason) {
     return false;
 }
 
+// The parents refused for making a parenting loop that were logged: one line for each entity, in a set of its own so
+// that the size check's lines and these never fill each other's room. Full: it starts over, so an entity refused later
+// still gets its line. New entities have no id yet: their line comes no more than once in a few seconds.
+std::mutex parentLoopReportedMutex;
+std::set<QUuid> parentLoopReported;
+const size_t MAX_PARENT_LOOP_REPORTED = 1000;
+std::atomic<quint64> lastParentLoopAddReported { 0 };
+const quint64 PARENT_LOOP_ADD_REPORT_EVERY_USECS = 5 * USECS_PER_SECOND;
+
+// Logs that an add (`entityID` null) or an edit was refused for a parent that would make a parenting loop, with the
+// rule only, and tells EntitySizeNotices as one more kind of refusal (its property "parentID", no size), so Build mode
+// shows the person's own refusals on its status line and a world's script's stay in the log.
+void reportParentLoopRefusal(const QUuid& entityID) {
+    const bool isAdd = entityID.isNull();
+    bool log = true;
+    if (isAdd) {
+        const quint64 now = usecTimestampNow();
+        quint64 last = lastParentLoopAddReported.load();
+        log = (last == 0 || now - last >= PARENT_LOOP_ADD_REPORT_EVERY_USECS) &&
+            lastParentLoopAddReported.compare_exchange_strong(last, now);
+    } else {
+        std::lock_guard<std::mutex> lock(parentLoopReportedMutex);
+        if (parentLoopReported.size() >= MAX_PARENT_LOOP_REPORTED && !parentLoopReported.count(entityID)) {
+            parentLoopReported.clear();
+        }
+        log = parentLoopReported.insert(entityID).second;
+    }
+    if (log) {
+        qCWarning(entities).noquote() << (isAdd ? "add of a new entity" : "edit of an entity")
+            << "refused before it was applied: its parent would make a parenting loop";
+    }
+    emit EntitySizeNotices::instance()->refused(entityID, QString("parentID"), 0, 0,
+                                                EntityScriptingInterface::parentingLoopSentence(),
+                                                ScriptCaller::isWorld());
+}
+
 }  // namespace
+
+bool EntityScriptingInterface::wouldMakeParentingLoop(const QUuid& entityID, const QUuid& parentID) const {
+    if (parentID.isNull()) {
+        return false;
+    }
+    // each step finds the thing by its id (an entity, or an avatar: AVATAR_SELF_ID and my session id are my avatar) and
+    // reads only its parent's id: no transform and no parent pointer, so a loop already there is never walked through
+    static const avatar_parent_loop::ParentOf parentOf = [](const QUuid& id, bool& found) {
+        found = false;
+        SpatiallyNestablePointer nestable = SpatiallyNestable::findByID(id, found);
+        found = found && nestable;
+        return found ? nestable->getParentID() : QUuid();
+    };
+    QVector<QUuid> targets;
+    if (!entityID.isNull()) {
+        targets << entityID;
+    }
+    return avatar_parent_loop::reachesAny(parentID, targets, parentOf);
+}
+
+QString EntityScriptingInterface::parentingLoopSentence() {
+    // mary's words (11-29): what a person can see, not the structure
+    return QString("Can't use that parent: it already moves with this entity. Nothing changed.");
+}
 
 QUuid EntityScriptingInterface::addEntityInternal(const EntityItemProperties& properties, entity::HostType entityHostType) {
     PROFILE_RANGE(script_entities, __FUNCTION__);
@@ -529,6 +594,13 @@ QUuid EntityScriptingInterface::addEntityInternal(const EntityItemProperties& pr
         return QUuid();
     }
     if (properties.parentIDChanged() && !worldMayParentTo(properties.getParentID(), "addEntity")) {
+        return QUuid();
+    }
+    // a new entity has no children, so only a chain of parents past the steps refuses it: the whole add, since without
+    // its parent its local place would be taken as a world one. The walk holds no tree or avatar lock (it takes and
+    // releases their read locks itself)
+    if (properties.parentIDChanged() && wouldMakeParentingLoop(QUuid(), properties.getParentID())) {
+        reportParentLoopRefusal(QUuid());
         return QUuid();
     }
 
@@ -900,6 +972,13 @@ QUuid EntityScriptingInterface::editEntity(const QUuid& id, const EntityItemProp
 
     if (!worldMayChange(id, "editEntity") ||
         (scriptSideProperties.parentIDChanged() && !worldMayParentTo(scriptSideProperties.getParentID(), "editEntity"))) {
+        return QUuid();
+    }
+    // a parent that would make a parenting loop (the entity itself, a chain back to it through entities or avatars, or a
+    // chain past the steps) is refused with the whole edit, after the world's reach and before the tree's write lock.
+    // The walk holds no tree or avatar lock (it takes and releases their read locks itself)
+    if (scriptSideProperties.parentIDChanged() && wouldMakeParentingLoop(id, scriptSideProperties.getParentID())) {
+        reportParentLoopRefusal(id);
         return QUuid();
     }
 

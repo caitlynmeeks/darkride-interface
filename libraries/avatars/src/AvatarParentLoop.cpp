@@ -33,4 +33,23 @@ bool wouldLoop(const QUuid& parentID, const QUuid& myID, const ParentOf& parentO
     return !current.isNull();
 }
 
+bool reachesAny(const QUuid& parentID, const QVector<QUuid>& targets, const ParentOf& parentOf) {
+    QUuid current = parentID;
+    for (int step = 0; step < MAX_PARENT_STEPS; ++step) {
+        if (current.isNull()) {
+            return false;
+        }
+        if (targets.contains(current)) {
+            return true;
+        }
+        bool found = false;
+        QUuid next = parentOf ? parentOf(current, found) : QUuid();
+        if (!found) {
+            return false;
+        }
+        current = next;
+    }
+    return !current.isNull();
+}
+
 }

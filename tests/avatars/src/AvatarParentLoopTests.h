@@ -28,6 +28,14 @@ private slots:
     void aParentNotFoundHereIsKept();
     void noParentIsKept();
 
+    // the walk made when an entity's parent is set (reachesAny)
+    void anEntityToItselfReaches();
+    void anEntityToItsChildOrAChainBackReaches();
+    void anEntityThroughMyAvatarBackToItReaches();
+    void anEntityChainPastTheCapReaches();
+    void anEntityChainEndingInNoParentOrNotFoundIsKept();
+    void myAvatarIsNoStopForAnEntity();
+
     // the loop breaker
     void aLoopedAvatarIsClearedWithoutItsOwnSetter();
     void aLoopedEntityIsClearedThroughItsOwnSetter();

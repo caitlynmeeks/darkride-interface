@@ -18,6 +18,7 @@
 #include <functional>
 
 #include <QtCore/QUuid>
+#include <QtCore/QVector>
 
 namespace avatar_parent_loop {
 
@@ -33,6 +34,12 @@ using ParentOf = std::function<QUuid(const QUuid& id, bool& found)>;
 // loop. An id not found here ends the walk with no loop: a seat not loaded yet is kept, as before, and the loop breaker
 // ends a loop it closes later.
 bool wouldLoop(const QUuid& parentID, const QUuid& myID, const ParentOf& parentOf);
+
+// Whether giving a thing this parent would make a parenting loop, for any thing (an entity): the parent is one of
+// `targets` (the thing's own ids), or walking up from it by ids meets one of them, or the walk runs past MAX_PARENT_STEPS
+// steps. Unlike wouldLoop, my avatar is no stop: the walk goes on through my avatar's own parent. No parent never makes
+// a loop; an id not found here ends the walk with no loop. With no targets, only a walk past MAX_PARENT_STEPS refuses.
+bool reachesAny(const QUuid& parentID, const QVector<QUuid>& targets, const ParentOf& parentOf);
 
 }
 

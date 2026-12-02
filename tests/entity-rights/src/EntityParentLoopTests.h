@@ -3,7 +3,9 @@
 //  tests/entity-rights/src
 //
 //  Parenting loops through this computer's own avatar, with real entities: a loop that reaches the tree is broken and
-//  every walk ends, and the walks an entity's parent change makes visit each descendant once.
+//  every walk ends, and the walks an entity's parent change makes visit each descendant once. And an entity may not be
+//  given a parent that would make a parenting loop: Entities.addEntity and Entities.editEntity refuse the whole call
+//  before anything is applied, through avatars too, and say so once per entity.
 //
 //  Copyright 2026 Darkride.
 //
@@ -29,6 +31,7 @@ class EntityParentLoopTests : public QObject {
 private slots:
     void initTestCase();
     void init();
+    void cleanupTestCase();
 
     // the walks a parent change makes on or off an avatar
     void eachDescendantIsFlaggedOnAnAvatarAndClearedOffIt();
@@ -38,6 +41,24 @@ private slots:
 
     // the parent setter's own walk, on a loop already listed both ways
     void theParentSetterEndsOnALoopAlreadyListed();
+
+    // a parent that would make a loop, refused by addEntity and editEntity: nothing applied, the null id returned
+    void anEntityToItselfIsRefused();
+    void anEntityToItsChildIsRefused();
+    void aChainTwoStepsBackIsRefused();
+    void theBoxUnderMyAvatarToMyAvatarIsRefused();
+    void aChainPastTheStepsIsRefused();
+
+    // kept
+    void theBoxToMyAvatarOffItIsKept();
+    void aSeatOnAKartIsKept();
+    void aParentNotFoundHereOrNoParentIsKept();
+    void anAddOnMyAvatarIsKept();
+
+    // how it's said
+    void oneLinePerEntityAndANoticeEachTime();
+    void aWorldsScriptWithoutReachGetsTheReachRefusalFirst();
+    void aWorldsScriptsLoopIsNotedAsTheWorlds();
 
 private:
     std::unique_ptr<EntityEditPacketSender> _packetSender;  // made after the NodeList it needs

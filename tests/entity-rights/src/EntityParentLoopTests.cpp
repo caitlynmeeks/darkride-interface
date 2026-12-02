@@ -18,13 +18,16 @@
 
 #include <AccountManager.h>
 #include <AddressManager.h>
+#include <AvatarParentLoop.h>
 #include <DependencyManager.h>
 #include <EntityEditPacketSender.h>
 #include <EntityItem.h>
 #include <EntityItemProperties.h>
 #include <EntityScriptingInterface.h>
+#include <EntitySizeCheck.h>
 #include <EntityTree.h>
 #include <NodeList.h>
+#include <ScriptCaller.h>
 #include <SharedUtil.h>
 #include <SimulationFlags.h>
 #include <SpatialParentFinder.h>
@@ -81,11 +84,12 @@ private:
 };
 
 // local entities: this test's node has no rights to change the world's, and the parent setter and the loop breaker
-// treat both the same
-EntityItemProperties box(const QString& name, const QUuid& parentID = QUuid()) {
+// treat both the same. The world's own (DOMAIN) only where a world's script must reach them, put straight into the tree
+EntityItemProperties box(const QString& name, const QUuid& parentID = QUuid(),
+                         entity::HostType hostType = entity::HostType::LOCAL) {
     EntityItemProperties properties;
     properties.setType(EntityTypes::Box);
-    properties.setEntityHostType(entity::HostType::LOCAL);
+    properties.setEntityHostType(hostType);
     properties.setName(name);
     properties.setPosition(glm::vec3(0.0f));
     properties.setDimensions(glm::vec3(1.0f));
@@ -124,6 +128,41 @@ bool noBootstrapping(const std::shared_ptr<EntityTree>& tree, const QUuid& id) {
     return entity && (entity->getSpecialFlags() & Simulation::SPECIAL_FLAG_NO_BOOTSTRAPPING);
 }
 
+// an edit of the parent alone, as a script's Entities.editEntity(id, { parentID: ... })
+EntityItemProperties parentOnly(const QUuid& parentID) {
+    EntityItemProperties properties;
+    properties.setParentID(parentID);
+    return properties;
+}
+
+QUuid parentOf(const std::shared_ptr<EntityTree>& tree, const QUuid& id) {
+    auto entity = find(tree, id);
+    return entity ? entity->getParentID() : QUuid();
+}
+
+// `count` boxes, each the parent of the next: returns the last (the deepest)
+QUuid chainOf(const std::shared_ptr<EntityTree>& tree, int count) {
+    QUuid parent;
+    for (int i = 0; i < count; ++i) {
+        parent = addToTree(tree, box(QString("link %1").arg(i), parent));
+    }
+    return parent;
+}
+
+// the log's parent-loop refusal lines, counted
+const char* const LOOP_LINE = "its parent would make a parenting loop";
+std::atomic<int> loopLines { 0 };
+QtMessageHandler previousHandler = nullptr;
+
+void countLoopLines(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+    if (message.contains(LOOP_LINE)) {
+        ++loopLines;
+    }
+    if (previousHandler) {
+        previousHandler(type, context, message);
+    }
+}
+
 } // namespace
 
 void EntityParentLoopTests::initTestCase() {
@@ -140,11 +179,16 @@ void EntityParentLoopTests::initTestCase() {
     _entities->setEntityTree(_tree);
     _packetSender = std::make_unique<EntityEditPacketSender>();
     _entities->setPacketSender(_packetSender.get());
+    previousHandler = qInstallMessageHandler(countLoopLines);
 }
 
 void EntityParentLoopTests::init() {
     finderKnowsMe = true;
     myAvatar()->setParentID(QUuid());  // standing on nothing
+}
+
+void EntityParentLoopTests::cleanupTestCase() {
+    qInstallMessageHandler(previousHandler);
 }
 
 namespace {
@@ -232,4 +276,187 @@ void EntityParentLoopTests::theParentSetterEndsOnALoopAlreadyListed() {
     QVERIFY(boxEntity->getParentID().isNull());
     QVERIFY(!noBootstrapping(_tree, boxID));
     QVERIFY(!myAvatar()->getChildren().contains(boxEntity));
+}
+
+void EntityParentLoopTests::anEntityToItselfIsRefused() {
+    const QUuid a = addToTree(_tree, box("a"));
+    QVERIFY(!a.isNull());
+    QVERIFY(_entities->editEntity(a, parentOnly(a)).isNull());
+    QVERIFY(parentOf(_tree, a).isNull());
+}
+
+void EntityParentLoopTests::anEntityToItsChildIsRefused() {
+    const QUuid a = addToTree(_tree, box("a"));
+    const QUuid child = addToTree(_tree, box("child", a));
+    QCOMPARE(parentOf(_tree, child), a);
+    QVERIFY(_entities->editEntity(a, parentOnly(child)).isNull());
+    QVERIFY(parentOf(_tree, a).isNull());
+    QCOMPARE(parentOf(_tree, child), a);
+}
+
+void EntityParentLoopTests::aChainTwoStepsBackIsRefused() {
+    const QUuid a = addToTree(_tree, box("a"));
+    const QUuid b = addToTree(_tree, box("b", a));
+    const QUuid c = addToTree(_tree, box("c", b));
+    QVERIFY(_entities->editEntity(a, parentOnly(c)).isNull());
+    QVERIFY(parentOf(_tree, a).isNull());
+}
+
+void EntityParentLoopTests::theBoxUnderMyAvatarToMyAvatarIsRefused() {
+    // W2's shape: my avatar sits on the box, then the box is given my avatar as its parent, by either id. Its positive
+    // control is aLoopThroughMyAvatarIsBrokenAndEnds: the same edit put straight into the tree does close the loop
+    const QUuid boxID = addToTree(_tree, box("box"));
+    myAvatar()->setParentID(boxID);
+    QVERIFY(_entities->editEntity(boxID, parentOnly(AVATAR_SELF_ID)).isNull());
+    QVERIFY(_entities->editEntity(boxID, parentOnly(MY_SESSION)).isNull());
+    QVERIFY(parentOf(_tree, boxID).isNull());
+    QCOMPARE(myAvatar()->getParentID(), boxID);
+    // and through a seat on the box
+    const QUuid seat = addToTree(_tree, box("seat", boxID));
+    myAvatar()->setParentID(seat);
+    QVERIFY(_entities->editEntity(boxID, parentOnly(AVATAR_SELF_ID)).isNull());
+    QVERIFY(parentOf(_tree, boxID).isNull());
+    QCOMPARE(myAvatar()->getParentID(), seat);
+}
+
+void EntityParentLoopTests::aChainPastTheStepsIsRefused() {
+    // the engine takes 30 parents above an entity and breaks a longer chain as a loop: the check draws the line there
+    const int steps = avatar_parent_loop::MAX_PARENT_STEPS;
+    const QUuid deepestOfThirty = chainOf(_tree, steps);
+    const QUuid deepestOfMore = chainOf(_tree, steps + 1);
+    QVERIFY(!deepestOfThirty.isNull() && !deepestOfMore.isNull());
+
+    const QUuid edited = addToTree(_tree, box("edited"));
+    QCOMPARE(_entities->editEntity(edited, parentOnly(deepestOfThirty)), edited);
+    QCOMPARE(parentOf(_tree, edited), deepestOfThirty);
+    QVERIFY(_entities->editEntity(edited, parentOnly(deepestOfMore)).isNull());
+    QCOMPARE(parentOf(_tree, edited), deepestOfThirty);  // the whole edit refused: the old parent kept
+
+    // an add: a new entity has no children, so only the steps can refuse it
+    const QUuid added = _entities->addEntity(box("added", deepestOfThirty), QString("local"));
+    QVERIFY(!added.isNull());
+    QCOMPARE(parentOf(_tree, added), deepestOfThirty);
+    QVERIFY(_entities->addEntity(box("refused", deepestOfMore), QString("local")).isNull());
+}
+
+void EntityParentLoopTests::theBoxToMyAvatarOffItIsKept() {
+    // the positive control for theBoxUnderMyAvatarToMyAvatarIsRefused: the same edit with my avatar off the box goes
+    // through, so that row's walk did find my avatar and its parent
+    const QUuid boxID = addToTree(_tree, box("box"));
+    QCOMPARE(_entities->editEntity(boxID, parentOnly(AVATAR_SELF_ID)), boxID);
+    QCOMPARE(parentOf(_tree, boxID), AVATAR_SELF_ID);
+    QCOMPARE(_entities->editEntity(boxID, parentOnly(QUuid())), boxID);
+    QVERIFY(parentOf(_tree, boxID).isNull());
+}
+
+void EntityParentLoopTests::aSeatOnAKartIsKept() {
+    const QUuid kart = addToTree(_tree, box("kart"));
+    const QUuid seat = addToTree(_tree, box("seat"));
+    QCOMPARE(_entities->editEntity(seat, parentOnly(kart)), seat);
+    QCOMPARE(parentOf(_tree, seat), kart);
+    // riding: my avatar on the seat; a cup put on the seat, the seat given its kart again
+    myAvatar()->setParentID(seat);
+    const QUuid cup = addToTree(_tree, box("cup"));
+    QCOMPARE(_entities->editEntity(cup, parentOnly(seat)), cup);
+    QCOMPARE(parentOf(_tree, cup), seat);
+    QCOMPARE(_entities->editEntity(seat, parentOnly(kart)), seat);
+    QCOMPARE(parentOf(_tree, seat), kart);
+    // something worn while riding: its parent is me, my chain goes on through the seat and the kart, no loop
+    const QUuid hat = addToTree(_tree, box("hat"));
+    QCOMPARE(_entities->editEntity(hat, parentOnly(AVATAR_SELF_ID)), hat);
+    QCOMPARE(parentOf(_tree, hat), AVATAR_SELF_ID);
+}
+
+void EntityParentLoopTests::aParentNotFoundHereOrNoParentIsKept() {
+    const QUuid a = addToTree(_tree, box("a"));
+    const QUuid notHere = QUuid::createUuid();
+    QCOMPARE(_entities->editEntity(a, parentOnly(notHere)), a);
+    QCOMPARE(parentOf(_tree, a), notHere);
+    QCOMPARE(_entities->editEntity(a, parentOnly(QUuid())), a);
+    QVERIFY(parentOf(_tree, a).isNull());
+}
+
+void EntityParentLoopTests::anAddOnMyAvatarIsKept() {
+    // a new entity has no children: on my avatar, on an entity, on nothing, it is made
+    const QUuid onMe = _entities->addEntity(box("on me", AVATAR_SELF_ID), QString("local"));
+    QVERIFY(!onMe.isNull());
+    QCOMPARE(parentOf(_tree, onMe), AVATAR_SELF_ID);
+    const QUuid onIt = _entities->addEntity(box("on it", onMe), QString("local"));
+    QVERIFY(!onIt.isNull());
+    QCOMPARE(parentOf(_tree, onIt), onMe);
+    QVERIFY(!_entities->addEntity(box("alone"), QString("local")).isNull());
+}
+
+void EntityParentLoopTests::oneLinePerEntityAndANoticeEachTime() {
+    // security's count (11-29 16:15): one log line per entity however often it is refused, a notice every time
+    QSignalSpy notices(EntitySizeNotices::instance(), &EntitySizeNotices::refused);
+    const QUuid first = addToTree(_tree, box("first"));
+    const QUuid second = addToTree(_tree, box("second"));
+    const int linesBefore = loopLines.load();
+
+    myAvatar()->setParentID(first);
+    QVERIFY(_entities->editEntity(first, parentOnly(AVATAR_SELF_ID)).isNull());
+    QVERIFY(_entities->editEntity(first, parentOnly(AVATAR_SELF_ID)).isNull());
+    QCOMPARE(loopLines.load() - linesBefore, 1);
+    QCOMPARE(notices.count(), 2);
+    myAvatar()->setParentID(second);
+    QVERIFY(_entities->editEntity(second, parentOnly(AVATAR_SELF_ID)).isNull());
+    QCOMPARE(loopLines.load() - linesBefore, 2);  // a new entity gets its own line
+    QCOMPARE(notices.count(), 3);
+
+    const QList<QVariant> notice = notices.first();
+    QCOMPARE(notice.at(0).toUuid(), first);
+    QCOMPARE(notice.at(1).toString(), QString("parentID"));
+    QCOMPARE(notice.at(2).toInt(), 0);
+    QCOMPARE(notice.at(3).toInt(), 0);
+    QCOMPARE(notice.at(4).toString(), EntityScriptingInterface::parentingLoopSentence());
+    QCOMPARE(notice.at(5).toBool(), false);  // the person's own script: Build mode's status line says it
+}
+
+void EntityParentLoopTests::aWorldsScriptWithoutReachGetsTheReachRefusalFirst() {
+    // a world entity and the visitor's own local entity on it; the world's script would put the world entity on the
+    // visitor's: it has no reach there, so the reach refusal comes first and this check says nothing
+    const QUuid world = addToTree(_tree, box("world", QUuid(), entity::HostType::DOMAIN));
+    const QUuid visitors = _entities->addEntity(box("visitor's", world), QString("local"));
+    QVERIFY(!world.isNull() && !visitors.isNull());
+    QCOMPARE(parentOf(_tree, visitors), world);
+    QSignalSpy notices(EntitySizeNotices::instance(), &EntitySizeNotices::refused);
+    const int linesBefore = loopLines.load();
+    {
+        ScriptCaller::WorldScope byWorld(true);
+        QVERIFY(_entities->editEntity(world, parentOnly(visitors)).isNull());
+    }
+    QCOMPARE(notices.count(), 0);
+    QCOMPARE(loopLines.load(), linesBefore);
+    QVERIFY(parentOf(_tree, world).isNull());
+    // the person's own script, which has the reach: this check refuses it
+    QVERIFY(_entities->editEntity(world, parentOnly(visitors)).isNull());
+    QCOMPARE(notices.count(), 1);
+    QCOMPARE(loopLines.load() - linesBefore, 1);
+    QVERIFY(parentOf(_tree, world).isNull());
+}
+
+void EntityParentLoopTests::aWorldsScriptsLoopIsNotedAsTheWorlds() {
+    // between the world's own entities: refused, and the notice says a world's script made it (no status line)
+    const QUuid a = addToTree(_tree, box("a", QUuid(), entity::HostType::DOMAIN));
+    const QUuid b = addToTree(_tree, box("b", a, entity::HostType::DOMAIN));
+    QSignalSpy notices(EntitySizeNotices::instance(), &EntitySizeNotices::refused);
+    {
+        ScriptCaller::WorldScope byWorld(true);
+        QVERIFY(_entities->editEntity(a, parentOnly(b)).isNull());
+    }
+    QVERIFY(parentOf(_tree, a).isNull());
+    QCOMPARE(notices.count(), 1);
+    QCOMPARE(notices.first().at(5).toBool(), true);
+    // the control: the world's script may give its own entity a parent of its own that makes no loop. Both checks let
+    // it through (the id comes back, nothing said); this node has no rights to change the world's entities, so the
+    // edit isn't applied to its own tree and only the call is read here
+    const QUuid c = addToTree(_tree, box("c", QUuid(), entity::HostType::DOMAIN));
+    const int linesBefore = loopLines.load();
+    {
+        ScriptCaller::WorldScope byWorld(true);
+        QCOMPARE(_entities->editEntity(a, parentOnly(c)), a);
+    }
+    QCOMPARE(notices.count(), 1);
+    QCOMPARE(loopLines.load(), linesBefore);
 }
