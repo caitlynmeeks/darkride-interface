@@ -58,6 +58,8 @@ Item {
         }
         QmlSurface.load("./controls/WebView.qml", root, function(newItem) {
             root.item = newItem
+            // a world's page: it hands the app no address, its first one included, so this comes before the url
+            root.item.appTakesLinks = false
             root.item.url = root.url
             root.item.scriptUrl = root.scriptUrl
             root.item.transparentBackground = root.transparentBackground
