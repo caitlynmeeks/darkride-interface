@@ -40,6 +40,7 @@
 
 #include "VKLive.h"
 #include "VKPanelHolds.h"
+#include "VKPanelLevels.h"
 
 #include <gpu/Context.h>
 
@@ -747,9 +748,11 @@ bool VKTexture::recordPanelCopy(VkCommandBuffer commands, void* taken) {
         changeLevels(commands, image, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkImageBlit blit {};
         blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1 };
-        blit.srcOffsets[1] = { std::max(1, w >> (level - 1)), std::max(1, h >> (level - 1)), 1 };
+        // read exactly twice what is written, so each texel is the average of its own two by two (VKPanelLevels.h)
+        const PanelLevelRegions regions = panelLevelRegions(width, height, level);
+        blit.srcOffsets[1] = { regions.readWidth, regions.readHeight, 1 };
         blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1 };
-        blit.dstOffsets[1] = { std::max(1, w >> level), std::max(1, h >> level), 1 };
+        blit.dstOffsets[1] = { regions.writtenWidth, regions.writtenHeight, 1 };
         vkCmdBlitImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                        VK_FILTER_LINEAR);
     }
@@ -798,9 +801,11 @@ bool VKTexture::recordPanelCopy(VkCommandBuffer commands, void* ioSurface) {
         changeLevels(commands, image, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkImageBlit blit {};
         blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1 };
-        blit.srcOffsets[1] = { std::max(1, w >> (level - 1)), std::max(1, h >> (level - 1)), 1 };
+        // read exactly twice what is written, so each texel is the average of its own two by two (VKPanelLevels.h)
+        const PanelLevelRegions regions = panelLevelRegions(width, height, level);
+        blit.srcOffsets[1] = { regions.readWidth, regions.readHeight, 1 };
         blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1 };
-        blit.dstOffsets[1] = { std::max(1, w >> level), std::max(1, h >> level), 1 };
+        blit.dstOffsets[1] = { regions.writtenWidth, regions.writtenHeight, 1 };
         vkCmdBlitImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                        VK_FILTER_LINEAR);
     }
