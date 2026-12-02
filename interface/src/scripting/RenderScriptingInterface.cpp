@@ -24,6 +24,13 @@ namespace {
         }
         return samples >= 8 ? 8 : samples >= 4 ? 4 : samples >= 2 ? 2 : 1;
     }
+
+    // deferred or forward; any other stored number is read as forward, the default (the render tasks' switch draws
+    // nothing for a branch it does not have)
+    int usableRenderMethod(int method) {
+        return RenderScriptingInterface::isValidRenderMethod((RenderScriptingInterface::RenderMethod)method)
+            ? method : (int)render::Args::RenderMethod::FORWARD;
+    }
 }
 
 RenderScriptingInterface* RenderScriptingInterface::getInstance() {
@@ -41,7 +48,8 @@ RenderScriptingInterface::RenderScriptingInterface() {
 
 void RenderScriptingInterface::loadSettings() {
     _renderSettingLock.withReadLock([&] {
-        _renderMethod = (_renderMethodSetting.get());
+        // a stored method that is no method is read as the default, and written back as the default below
+        _renderMethod = usableRenderMethod(_renderMethodSetting.get());
         _shadowsEnabled = (_shadowsEnabledSetting.get());
         _vsyncEnabled = (_vsyncEnabledSetting.get());   // the display plugin applies it when it activates
         _ambientOcclusionEnabled = (_ambientOcclusionEnabledSetting.get());
@@ -90,6 +98,10 @@ void RenderScriptingInterface::setRenderMethod(RenderMethod renderMethod) {
     }
 }
 void RenderScriptingInterface::forceRenderMethod(RenderMethod renderMethod) {
+    // only deferred or forward; anything else changes nothing
+    if (!isValidRenderMethod(renderMethod)) {
+        return;
+    }
     _renderSettingLock.withWriteLock([&] {
         _renderMethod = (int)renderMethod;
         _renderMethodSetting.set((int)renderMethod);

@@ -194,3 +194,23 @@ void ViewRangeTests::buildModesStoredFieldOfViewIsTested() {
     QCOMPARE(source.count(QStringLiteral("_fovBeforeBuild.get()")), 1);
     QCOMPARE(source.count(QStringLiteral("qApp->setFieldOfView(stale)")), 1);
 }
+
+void ViewRangeTests::theStoredRenderMethodIsTested() {
+    // by source, the same load: a stored render method that is neither deferred nor forward is read as the default,
+    // and the force function refuses what is no method before it stores it or sets a task's branch
+    const QString source = appSource(QStringLiteral("interface/src/scripting/RenderScriptingInterface.cpp"));
+    if (source.isEmpty()) {
+        QSKIP("the app's source is not beside this build");
+    }
+    QCOMPARE(source.count(QStringLiteral("_renderMethod = usableRenderMethod(_renderMethodSetting.get());")), 1);
+    QCOMPARE(source.count(QStringLiteral("_renderMethodSetting.get()")), 1);
+    QVERIFY(source.contains(QStringLiteral("? method : (int)render::Args::RenderMethod::FORWARD;")));
+    const int forceAt = source.indexOf(QStringLiteral("void RenderScriptingInterface::forceRenderMethod(RenderMethod renderMethod) {"));
+    const int refuseAt = source.indexOf(QStringLiteral("if (!isValidRenderMethod(renderMethod)) {"));
+    const int storeAt = source.indexOf(QStringLiteral("_renderMethodSetting.set((int)renderMethod);"));
+    const int branchAt = source.indexOf(QStringLiteral("setBranch((int)renderMethod)"));
+    QVERIFY(forceAt >= 0);
+    QVERIFY(refuseAt > forceAt);
+    QVERIFY(storeAt > refuseAt);
+    QVERIFY(branchAt > refuseAt);
+}
