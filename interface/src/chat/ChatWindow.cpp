@@ -235,7 +235,8 @@ static QImage headerPinIcon(int size, qreal pixelRatio) {
     image.fill(Qt::transparent);
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
-    drawMapPin(painter, QPointF(0, 0), size, COLOUR_MUTED, std::max(1.0, size / 12.0));
+    // the stroke is 1.7 on the 24 grid (mary, 12-02)
+    drawMapPin(painter, QPointF(0, 0), size, COLOUR_MUTED, size * 1.7 / 24.0);
     return image;
 }
 
@@ -917,6 +918,9 @@ ChatWindow::ChatWindow(QWidget* parent) : QWidget(parent) {
     _roomTopic = new QLabel(roomHead);
     _roomTopic->setObjectName("ChatRoomTopic");
     _roomTopic->setTextFormat(Qt::PlainText);
+    // 18 px tall, so the layout centres it on the title's line and Local Chat's thin line before it is a short divider,
+    // not the header's full height (mary, 12-02)
+    _roomTopic->setMaximumHeight(18);
     roomHeadLayout->addWidget(_roomTopic, 1);
     // Block or Unblock for a direct message's other person on another server (the Matrix ignore list)
     _roomBlock = new QPushButton(roomHead);
