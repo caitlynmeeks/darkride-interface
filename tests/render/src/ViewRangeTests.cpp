@@ -156,10 +156,11 @@ void ViewRangeTests::theLoadAndTheSettersUseTheTests() {
     }
     QCOMPARE(source.count(QStringLiteral("render::usableFieldOfView(storedFieldOfView, DEFAULT_FIELD_OF_VIEW_DEGREES)")), 1);
     QCOMPARE(source.count(QStringLiteral("render::usableFarClip(storedFarClip, DEFAULT_FAR_CLIP)")), 1);
-    QCOMPARE(source.count(QStringLiteral("render::usableNearClip(storedNearClip, DEFAULT_NEAR_CLIP)")), 1);
+    // the near clip is not taken from the settings file at all: the load starts from the default
+    QCOMPARE(source.count(QStringLiteral("_nearClip = DEFAULT_NEAR_CLIP;")), 1);
+    QCOMPARE(source.count(QStringLiteral("usableNearClip(")), 0);
     QCOMPARE(source.count(QStringLiteral("const float storedFieldOfView = _fieldOfViewSetting.get();")), 1);
     QCOMPARE(source.count(QStringLiteral("const float storedFarClip = _farClipSetting.get();")), 1);
-    QCOMPARE(source.count(QStringLiteral("const float storedNearClip = _nearClipSetting.get();")), 1);
     // no stored value of the three is read any other way
     QCOMPARE(source.count(QStringLiteral("_fieldOfViewSetting.get()")), 1);
     QCOMPARE(source.count(QStringLiteral("_farClipSetting.get()")), 1);
@@ -255,7 +256,7 @@ void ViewRangeTests::theBannersWordsAreTheAgreedOnes() {
         QStringLiteral("Your field of view and draw distance are back to standard, because the saved ones were outside "
                        "what Darkride can use. You can change them in Settings > Graphics."));
     QCOMPARE(QString::fromUtf8(render::VIEW_RESET_LOG_NEAR_CLIP),
-        QStringLiteral("Near clip was outside what Darkride can use, so it's back to standard."));
+        QStringLiteral("A saved near clip isn't kept between sessions, so it's back to standard."));
     // no number, code or file name reaches the visitor
     const char* texts[] = { render::VIEW_RESET_BANNER_FIELD_OF_VIEW, render::VIEW_RESET_BANNER_DRAW_DISTANCE,
         render::VIEW_RESET_BANNER_BOTH };
@@ -277,7 +278,9 @@ void ViewRangeTests::theLoadRecordsWhatItPutBack() {
     }
     QCOMPARE(source.count(QStringLiteral("_viewResetsAtLoad.fieldOfView = !render::isUsableFieldOfView(storedFieldOfView);")), 1);
     QCOMPARE(source.count(QStringLiteral("_viewResetsAtLoad.farClip = !render::isUsableFarClip(storedFarClip);")), 1);
-    QCOMPARE(source.count(QStringLiteral("_viewResetsAtLoad.nearClip = !render::isUsableNearClip(storedNearClip);")), 1);
+    // the near clip's one read of the stored value is a comparison for the log, never the value used
+    QCOMPARE(source.count(QStringLiteral("_viewResetsAtLoad.nearClip = (_nearClipSetting.get() != DEFAULT_NEAR_CLIP);")), 1);
+    QCOMPARE(source.count(QStringLiteral("storedNearClip")), 0);
     QCOMPARE(source.count(QStringLiteral("qCWarning(interfaceapp) << render::VIEW_RESET_LOG_NEAR_CLIP;")), 1);
     const int takeAt = source.indexOf(QStringLiteral("QString RenderScriptingInterface::takeViewResetBannerText() {"));
     const int copyAt = source.indexOf(QStringLiteral("resets = _viewResetsAtLoad;"));

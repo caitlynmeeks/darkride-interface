@@ -10,8 +10,9 @@
 //
 //  What a visitor is told when a stored view setting was outside its range (render/ViewRange.h) and the app went
 //  back to the standard one at its start: which of the three were put back gives one banner text, or none.
-//  The field of view and the draw distance (the far clip) are named to the visitor; the near clip is not a setting
-//  a visitor knows, so it only gets a line in the log.
+//  The field of view and the draw distance (the far clip) are named to the visitor. The near clip is not a setting
+//  a visitor knows and the app has no control for it: it is never taken from the settings file at all, and a stored
+//  one that differs from the default only gets a line in the log.
 //
 
 #pragma once
@@ -42,7 +43,7 @@ constexpr const char* VIEW_RESET_BANNER_BOTH =
     "can use. You can change them in Settings > Graphics.";
 
 constexpr const char* VIEW_RESET_LOG_NEAR_CLIP =
-    "Near clip was outside what Darkride can use, so it's back to standard.";
+    "A saved near clip isn't kept between sessions, so it's back to standard.";
 
 // the banner's text for these resets, or nullptr when no banner is shown (nothing was put back, or only the near
 // clip was)

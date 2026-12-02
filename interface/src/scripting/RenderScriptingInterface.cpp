@@ -72,14 +72,17 @@ void RenderScriptingInterface::loadSettings() {
         // default below, so a settings file never gives a view that cannot be looked through
         const float storedFieldOfView = _fieldOfViewSetting.get();
         const float storedFarClip = _farClipSetting.get();
-        const float storedNearClip = _nearClipSetting.get();
         _fieldOfView = render::usableFieldOfView(storedFieldOfView, DEFAULT_FIELD_OF_VIEW_DEGREES);
         _farClip = render::usableFarClip(storedFarClip, DEFAULT_FAR_CLIP);
-        _nearClip = render::usableNearClip(storedNearClip, DEFAULT_NEAR_CLIP);
+        // the near clip is never taken from the settings file: the app has no control that shows it, so a stored
+        // one is a value nobody could see or put right. Every start begins from the default, which is written back
+        // below; Render.nearClip sets it for the session.
+        _nearClip = DEFAULT_NEAR_CLIP;
         // which of the three were put back, for the one banner the visitor gets after the world's first frame
         _viewResetsAtLoad.fieldOfView = !render::isUsableFieldOfView(storedFieldOfView);
         _viewResetsAtLoad.farClip = !render::isUsableFarClip(storedFarClip);
-        _viewResetsAtLoad.nearClip = !render::isUsableNearClip(storedNearClip);
+        // the stored near clip is read only to say in the log that one was dropped
+        _viewResetsAtLoad.nearClip = (_nearClipSetting.get() != DEFAULT_NEAR_CLIP);
     });
     forceRenderMethod((RenderMethod)_renderMethod);
     forceShadowsEnabled(_shadowsEnabled);

@@ -368,7 +368,8 @@ public slots:
     float getNearClip() const;
 
     /**jsdoc
-     * Sets the desktop camera's near clip distance, 0.01 to 5 m. The depth buffer's precision grows in proportion.
+     * Sets the desktop camera's near clip distance, 0.01 to 5 m, until the app is closed: the next start begins from
+     * the default again. The depth buffer's precision grows in proportion.
      * @function Render.setNearClip
      * @param {number} nearClip - metres
      */
