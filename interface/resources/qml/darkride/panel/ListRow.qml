@@ -29,6 +29,9 @@ Item {
     // the label wraps and the detail is cut to fit beside the controls, rather than the controls going under it
     // (a large row always does; a list of things with long names does too)
     property bool wrapLabel: large
+    // the detail wraps onto more lines rather than being cut, when every word of it matters (Explore's New instance:
+    // what Public, Friends and Private mean)
+    property bool wrapDetail: false
     property url icon: ""          // a small picture left of the label (an avatar menu's control)
     property real iconSize: large ? Theme.largeIconSize : 26 * Theme.unit
     property real iconRadius: large ? Theme.cardRadius : 0   // rounded (a collection's picture), or square as it comes
@@ -271,6 +274,7 @@ Item {
                     color: Theme.secondaryText
                     linkColor: Theme.tint
                     font.pixelSize: Theme.detailSize
+                    wrapMode: row.wrapDetail ? Text.Wrap : Text.NoWrap   // wrapped, no line is cut: no height is set
                     onLinkActivated: row.linkActivated(link)
 
                     MouseArea {

@@ -751,6 +751,7 @@ Page {
             visible: card.open && !!(card.instances && card.instances.canStart) && card.compatible
             label: "New instance"
             detail: "Public: anyone · Friends: your friends · Private: only you"
+            wrapDetail: true
             CardButton { text: "Public"; enabled: explore.hoppingWorld === ""; onPressed: explore.start(card.world, "public") }
             CardButton { text: "Friends"; enabled: explore.hoppingWorld === ""; onPressed: explore.start(card.world, "friends") }
             CardButton { text: "Private"; enabled: explore.hoppingWorld === ""; onPressed: explore.start(card.world, "private") }
