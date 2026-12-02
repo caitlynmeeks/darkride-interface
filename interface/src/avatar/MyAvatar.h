@@ -3271,6 +3271,11 @@ private:
     glm::vec3 _cameraEyesOffset;
     float _cameraHeadClearance { 0.0f };   // the camera's step forward that keeps the hidden head out of view
     float _landingAfterJumpTime { 0.0f };
+
+    // First person, off a headset: the part of the mouse's look not yet turned, in degrees (see takeEasedLook in
+    // MyAvatar.cpp). Kept last in the class: a member added further up moves every member after it.
+    float _lookYawOwed { 0.0f };
+    float _lookPitchOwed { 0.0f };
 };
 
 bool isWearableEntity(const EntityItemPointer& entity);
