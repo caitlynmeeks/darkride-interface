@@ -94,6 +94,7 @@
 #include "avatar/AvatarManager.h"
 #include "avatar/MyAvatar.h"
 #include "EditorCreate.h"
+#include "DropPoint.h"
 #include "ImpostorBakeLine.h"
 #include "graphics/GraphicsBackendChoice.h"
 #include "SizeNoticeLine.h"
@@ -4508,9 +4509,26 @@ namespace {
     QString bareAddress(const QUrl& url) {
         return url.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo).toString();
     }
+
+    // A drop over the view arrives through the main window: the view turns the drag down (it hands it to the app,
+    // which has no answer for it), so Qt offers it to the window, which takes it and passes the drop on in its own
+    // coordinates (MainWindow.cpp). Editor::eventFilter, which knows the window's coordinates, notes here where that
+    // drop is in the view, for handleDrop to place it there; the drop is known by its event and its point, and the
+    // note is used once. Without it a model landed right of and beyond where it was let go, by the width of the
+    // panels on the left and the height of the bars above.
+    struct WindowDrop {
+        const QEvent* event { nullptr };
+        QPoint inWindow;
+        QPoint inView;
+    };
+    WindowDrop windowDrop;
 }
 
 bool Editor::handleDrop(QDropEvent* event) {
+    // where the drop is in the view (see WindowDrop above); the note goes whatever happens next
+    const bool throughWindow = windowDrop.event == event && windowDrop.inWindow == event->pos();
+    const QPoint inView = throughWindow ? windowDrop.inView : event->pos();
+    windowDrop = WindowDrop();
     if (!_active) {
         return false;
     }
@@ -4588,8 +4606,12 @@ bool Editor::handleDrop(QDropEvent* event) {
     if (!editable()) {
         return true;   // ours to refuse: said so on the toolbar
     }
-    QPoint pos = event->pos();
-    glm::vec3 point = placementPoint(&pos);
+    glm::vec3 point = placementPoint(&inView);
+    // the proof line: the drop's own point, where that is in the view, and the place in the world it gives (the new
+    // entity's bottom middle; a model's box keeps it as the model takes its own size)
+    qCDebug(interfaceapp).noquote() << "editor drop point:" << (throughWindow ? "through the window, at" : "in the view, at")
+        << event->pos() << "-> view" << inView
+        << QString("-> world (%1, %2, %3)").arg(point.x, 0, 'f', 2).arg(point.y, 0, 'f', 2).arg(point.z, 0, 'f', 2);
     if (!remote.isEmpty()) {
         // the web address wins over a local copy of the same thing
         for (int i = 0; i < remote.size(); ++i) {
@@ -5148,11 +5170,12 @@ bool Editor::eventFilter(QObject* watched, QEvent* event) {
         QWidget* window = qApp->getWindow();
         QWidget* viewport = qApp->getPrimaryWidget();
         auto drop = static_cast<QDropEvent*>(event);   // the enter and move events are drop events too
-        const bool overViewport = viewport && viewport->isVisible() && viewport->window() == window
-            && QRect(viewport->mapTo(window, QPoint(0, 0)), viewport->size()).contains(drop->pos());
-        if (!overViewport) {
+        if (!droppoint::overView(window, viewport, drop->pos())) {
             drop->ignore();
             return true;
+        }
+        if (type == QEvent::Drop) {
+            windowDrop = { event, drop->pos(), droppoint::inView(window, viewport, drop->pos()) };
         }
         return false;
     }
