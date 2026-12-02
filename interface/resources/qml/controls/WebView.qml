@@ -24,6 +24,7 @@ Item {
     property alias flickable: webroot.interactive
     property alias blurOnCtrlShift: webroot.blurOnCtrlShift
     property alias transparentBackground: webroot.transparentBackground
+    property alias appTakesLinks: webroot.appTakesLinks   // false: the page hands the app nothing (a world's page)
     property alias mediaProblem: webroot.mediaProblem   // why a video on the page can't play (a fixed code)
 
     function stop() {

@@ -44,6 +44,11 @@ Item {
     // The page runs and talks to nothing.
     property bool worldPage: false
 
+    // the app takes this page's first address (a world's, or a file that asks first: libraries/ui PageLinks.h). A
+    // world's page hands it nothing: a Web entity's view (Web3DSurface.qml sets this false before its address) and a
+    // world's tablet page (worldPage). Set once, before the first address; nothing binds to it
+    property bool appTakesLinks: true
+
     // why a video or sound on this page can't play: "" for none, or one of three fixed codes ("mp4", "hls", "aac"),
     // with the file's name after a colon when it is 1 to 40 plain characters ("mp4:intro.mp4"). html/mediaProblems.js,
     // injected below, writes one fixed line to the page's console when the engine refuses a format it carries no
@@ -117,7 +122,7 @@ Item {
             // Required to support clicking on "hifi://" links
             var url = loadRequest.url.toString();
             url = (url.indexOf("?") >= 0) ? url + urlTag : url + "?" + urlTag;
-            if (urlHandler.canHandleUrl(url)) {
+            if (flick.appTakesLinks && !flick.worldPage && urlHandler.canHandleUrl(url)) {
                 if (urlHandler.handleUrl(url)) {
                     webViewCore.stop();
                 }

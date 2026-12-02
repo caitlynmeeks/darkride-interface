@@ -6,6 +6,7 @@
 //  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
 //
 #include "OffscreenQmlSurface.h"
+#include "PageLinks.h"
 #include "ResourceImageProvider.h"
 
 #include <unordered_set>
@@ -129,14 +130,26 @@ class UrlHandler : public QObject {
     Q_OBJECT
 public:
     UrlHandler(QObject* parent = nullptr) : QObject(parent) {}
+    // a page's address: only a world's, or a file that asks the visitor first (PageLinks.h); both calls judge it, so a
+    // caller that skips canHandleUrl gets the same answer
     Q_INVOKABLE bool canHandleUrl(const QString& url) {
         static auto handler = dynamic_cast<AbstractUriHandler*>(qApp);
-        return handler && handler->canAcceptURL(url);
+        if (!handler) {
+            return false;
+        }
+        if (!pagelinks::appTakes(url)) {
+            if (handler->canAcceptURL(url)) {
+                // the proof line: a kind the app opens from a drop, never from a page; the address isn't logged
+                qCDebug(uiLogging) << "page link: an import refused (only world addresses and files that ask)";
+            }
+            return false;
+        }
+        return handler->canAcceptURL(url);
     }
 
     Q_INVOKABLE bool handleUrl(const QString& url) {
         static auto handler = dynamic_cast<AbstractUriHandler*>(qApp);
-        return handler && handler->acceptURL(url);
+        return handler && pagelinks::appTakes(url) && handler->acceptURL(url);
     }
 };
 

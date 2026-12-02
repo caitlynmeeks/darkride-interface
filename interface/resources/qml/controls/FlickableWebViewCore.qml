@@ -17,6 +17,7 @@ Item {
     property string userScriptUrl: ""
     property string mediaProblem: ""   // the web engine twins set it; without a web engine nothing does
     property string urlTag: "noDownload=false";
+    property bool appTakesLinks: true   // the web engine twins read it; without a web engine nothing does
 
     signal newViewRequestedCallback(var request)
     signal loadingChangedCallback(var loadRequest)
