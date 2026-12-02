@@ -113,6 +113,7 @@
 #include "ui/VulkanMenuItem.h"
 #include "ui/FocusClick.h"
 #include "ui/WorldHoverCursor.h"
+#include "ui/ViewResetBanner.h"
 #include "ui/Keyboard.h"
 #include "ui/VrScreen.h"
 #include "Util.h"
@@ -1116,6 +1117,8 @@ void Application::startEntityProcessing() {
     worldhovercursor::install(_glWidget);
     // the click that brings the app to the front only brings it to the front (ui/FocusClick.h)
     focusclick::install(_glWidget);
+    // a stored view setting the start couldn't use is told once, after the first arrival (ui/ViewResetBanner.h)
+    viewresetbanner::install();
 
     // FIXME -- I'm a little concerned about this.
     connect(myAvatar->getSkeletonModel().get(), &SkeletonModel::skeletonLoaded,
