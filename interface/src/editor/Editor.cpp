@@ -3700,7 +3700,6 @@ void Editor::reparent(const QList<QUuid>& ids, const QUuid& parentId) {
     }
     // each change goes in first, and only the ones the app took make the undo step: one turned down (a worn item past
     // the worn limits, a parent the world doesn't allow) changed nothing and sent nothing, so there is nothing to undo
-    auto entities = DependencyManager::get<EntityScriptingInterface>();
     QList<QUuid> taken;
     QVector<EntityItemProperties> takenBefore;
     QVector<EntityItemProperties> takenAfter;
