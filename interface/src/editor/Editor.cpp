@@ -3654,7 +3654,7 @@ void Editor::reparent(const QList<QUuid>& ids, const QUuid& parentId) {
     QVector<EntityItemProperties> before;
     QVector<EntityItemProperties> after;
     auto entities = DependencyManager::get<EntityScriptingInterface>();
-    bool refusedForLoop = false;
+    int refusedForLoop = 0;
     for (const auto& id : ids) {
         // of a family dragged together only its head moves: the rest come along with it, as in Unity
         bool withinDragged = false;
@@ -3672,7 +3672,7 @@ void Editor::reparent(const QList<QUuid>& ids, const QUuid& parentId) {
         // a parent whose chain leads back to it through an avatar (the family check above sees entities only) would be
         // refused by the edit: asked first, so it makes no undo step and changes nothing, and the status line says why
         if (entities && entities->wouldMakeParentingLoop(id, parentId)) {
-            refusedForLoop = true;
+            ++refusedForLoop;
             continue;
         }
         // it stays where it is in the world: the edit carries the world position and rotation, which the engine
@@ -3689,8 +3689,11 @@ void Editor::reparent(const QList<QUuid>& ids, const QUuid& parentId) {
         before << was;
         after << now;
     }
-    if (refusedForLoop) {
-        setStatus(EntityScriptingInterface::parentingLoopSentence(), STATUS_CLEAR_MS * 2);
+    // what couldn't use the parent, and whether the rest did (mary's words, SizeNoticeLine)
+    const QString loopLine = sizenoticeline::forParentLoop(refusedForLoop, moved.size(),
+                                                           EntityScriptingInterface::parentingLoopSentence());
+    if (!loopLine.isEmpty()) {
+        setStatus(loopLine, STATUS_CLEAR_MS * 2);
     }
     if (moved.isEmpty()) {
         return;
