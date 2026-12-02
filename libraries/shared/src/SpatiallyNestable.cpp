@@ -832,6 +832,13 @@ void SpatiallyNestable::breakParentingLoop() const {
         _this->SpatiallyNestable::setParentID(QUuid());
         _this->SpatiallyNestable::setParentJointIndex(INVALID_JOINT_INDEX);
     } else {
+        // an entity's own setter may walk its descendants before it changes the parent; with the loop still in place
+        // that walk would come back round to it through its parent's children. Its parent stops counting it as a child
+        // first, so the walk ends (the base setter counts it again only while it clears the id)
+        if (SpatiallyNestablePointer parent = _parent.lock()) {
+            parent->forgetChild(_this);
+        }
+        _parentKnowsMe = false;
         _this->setParentID(QUuid());
     }
     bool setPositionSuccess;
