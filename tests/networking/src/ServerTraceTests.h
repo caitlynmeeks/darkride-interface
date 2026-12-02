@@ -33,6 +33,11 @@ private slots:
     void notAskedStartsNothing();
     void theWriteHoldsTheTraceAndItsLabels();
     void theWriteNeverReplacesAFile();
+    void theStartCheckLeavesNothing();
+    void aTraceInASharedFolderIsStillPrivate();
+    void aLinkAtTheTargetIsNeitherFollowedNorReplaced();
+    void aWrittenTraceHidesWhereKeysLive();
+    void tracesKeptForAnOutsideReader();
 };
 
 #endif // hifi_ServerTraceTests_h
