@@ -16,6 +16,7 @@
 
 QTEST_GUILESS_MAIN(SizeNoticeLineTests)
 
+using sizenoticeline::forParentLoop;
 using sizenoticeline::forRefusal;
 
 // a world's own script's refusal never reaches the status bar, whatever the notice carries: no line, no tooltip, and
@@ -60,4 +61,21 @@ void SizeNoticeLineTests::testKeys() {
     QCOMPARE(forRefusal(true, QString(), 32767, "a", false).key, forRefusal(true, QString(), 32767, "b", false).key);
     QVERIFY(forRefusal(true, QString(), 32767, "a", false).key != forRefusal(false, QString(), 32767, "a", false).key);
     QVERIFY(forRefusal(false, "userData", 1330, "a", false).key != forRefusal(false, "userData", 1330, "b", false).key);
+}
+
+void SizeNoticeLineTests::testParentLoopLines() {
+    // mary 11-29: one refused alone says the notice's own sentence as given; all of several refused, "each of these";
+    // some refused and the rest moved, how many couldn't, in digits
+    const QString one("one entity's own sentence");
+    QVERIFY(forParentLoop(0, 0, one).isEmpty());
+    QVERIFY(forParentLoop(0, 3, one).isEmpty());
+    QCOMPARE(forParentLoop(1, 0, one), one);
+    QCOMPARE(forParentLoop(3, 0, one),
+             QString("Can't use that parent: it already moves with each of these. Nothing changed."));
+    QCOMPARE(forParentLoop(1, 2, one),
+             QString("Can't use that parent for 1 of these: it already moves with that one. The rest now use it."));
+    QCOMPARE(forParentLoop(2, 5, one),
+             QString("Can't use that parent for 2 of these: it already moves with them. The rest now use it."));
+    QCOMPARE(forParentLoop(12, 1, one),
+             QString("Can't use that parent for 12 of these: it already moves with them. The rest now use it."));
 }

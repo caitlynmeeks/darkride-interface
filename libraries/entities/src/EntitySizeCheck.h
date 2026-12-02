@@ -81,7 +81,9 @@ public:
 signals:
     /// An add (`entityID` null) or edit refused before it was applied. `byWorldScript` when a world's own script made it
     /// (ScriptCaller::isWorld): no message on screen for those, only the log's warning. For a worn item that would hold
-    /// more than an avatar can carry, `property` is empty, `bytes` is 0 and `limit` is the most an avatar carries.
+    /// more than an avatar can carry, `property` is empty, `bytes` is 0 and `limit` is the most an avatar carries. For a
+    /// parent that would make a parenting loop (EntityScriptingInterface::wouldMakeParentingLoop), `property` is
+    /// "parentID", `bytes` and `limit` are 0, and `sentence` is EntityScriptingInterface::parentingLoopSentence.
     void refused(const QUuid& entityID, const QString& property, int bytes, int limit, const QString& sentence,
                  bool byWorldScript);
 };

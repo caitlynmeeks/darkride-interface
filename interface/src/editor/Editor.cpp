@@ -3653,6 +3653,8 @@ void Editor::reparent(const QList<QUuid>& ids, const QUuid& parentId) {
     QList<QUuid> moved;
     QVector<EntityItemProperties> before;
     QVector<EntityItemProperties> after;
+    auto entities = DependencyManager::get<EntityScriptingInterface>();
+    int refusedForLoop = 0;
     for (const auto& id : ids) {
         // of a family dragged together only its head moves: the rest come along with it, as in Unity
         bool withinDragged = false;
@@ -3665,6 +3667,12 @@ void Editor::reparent(const QList<QUuid>& ids, const QUuid& parentId) {
         EntityItemProperties snapshot;
         if (withinDragged || id == parentId || EditorUndo::isLocked(id) || !EditorUndo::snapshot(id, snapshot)
                 || snapshot.getParentID() == parentId || (!parentId.isNull() && _treeModel->isDescendantOf(parentId, id))) {
+            continue;
+        }
+        // a parent whose chain leads back to it through an avatar (the family check above sees entities only) would be
+        // refused by the edit: asked first, so it makes no undo step and changes nothing, and the status line says why
+        if (entities && entities->wouldMakeParentingLoop(id, parentId)) {
+            ++refusedForLoop;
             continue;
         }
         // it stays where it is in the world: the edit carries the world position and rotation, which the engine
@@ -3681,12 +3689,17 @@ void Editor::reparent(const QList<QUuid>& ids, const QUuid& parentId) {
         before << was;
         after << now;
     }
+    // what couldn't use the parent, and whether the rest did (mary's words, SizeNoticeLine)
+    const QString loopLine = sizenoticeline::forParentLoop(refusedForLoop, moved.size(),
+                                                           EntityScriptingInterface::parentingLoopSentence());
+    if (!loopLine.isEmpty()) {
+        setStatus(loopLine, STATUS_CLEAR_MS * 2);
+    }
     if (moved.isEmpty()) {
         return;
     }
     // each change goes in first, and only the ones the app took make the undo step: one turned down (a worn item past
     // the worn limits, a parent the world doesn't allow) changed nothing and sent nothing, so there is nothing to undo
-    auto entities = DependencyManager::get<EntityScriptingInterface>();
     QList<QUuid> taken;
     QVector<EntityItemProperties> takenBefore;
     QVector<EntityItemProperties> takenAfter;

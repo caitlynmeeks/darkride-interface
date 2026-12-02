@@ -18,6 +18,7 @@
 #include "SharedUtil.h"
 #include "StreamUtils.h"
 #include "SharedLogging.h"
+#include "LogHandler.h"
 
 const float defaultAACubeSize = 1.0f;
 const int MAX_PARENTING_CHAIN_SIZE = 30;
@@ -811,9 +812,35 @@ const Transform SpatiallyNestable::getTransform() const {
 
 void SpatiallyNestable::breakParentingLoop() const {
     // someone created a loop.  break it...
-    qCDebug(shared) << "Parenting loop detected: " << getID();
+    // One break at a time: a break reached again while one is under way returns at once. The flag is cleared on every
+    // way out, so a later loop is still broken.
+    thread_local bool breaking = false;
+    if (breaking) {
+        return;
+    }
+    breaking = true;
+    struct ClearOnExit {
+        bool& flag;
+        ~ClearOnExit() { flag = false; }
+    } clearOnExit { breaking };
+
+    HIFI_FCDEBUG(shared(), "Parenting loop detected");
     SpatiallyNestablePointer _this = getThisPointer();
-    _this->setParentID(QUuid());
+    if (getNestableType() == NestableType::Avatar) {
+        // an avatar is cleared with the base setters, which don't walk the parent chain (nor send the avatar's own
+        // parentChanged signal)
+        _this->SpatiallyNestable::setParentID(QUuid());
+        _this->SpatiallyNestable::setParentJointIndex(INVALID_JOINT_INDEX);
+    } else {
+        // an entity's own setter may walk its descendants before it changes the parent; with the loop still in place
+        // that walk would come back round to it through its parent's children. Its parent stops counting it as a child
+        // first, so the walk ends (the base setter counts it again only while it clears the id)
+        if (SpatiallyNestablePointer parent = _parent.lock()) {
+            parent->forgetChild(_this);
+        }
+        _parentKnowsMe = false;
+        _this->setParentID(QUuid());
+    }
     bool setPositionSuccess;
     AACube aaCube = getQueryAACube(setPositionSuccess);
     if (setPositionSuccess) {

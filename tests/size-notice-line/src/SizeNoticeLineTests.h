@@ -20,6 +20,7 @@ private slots:
     void testPropertySentenceAsGiven();
     void testWornItemLines();
     void testKeys();
+    void testParentLoopLines();
 };
 
 #endif // hifi_SizeNoticeLineTests_h

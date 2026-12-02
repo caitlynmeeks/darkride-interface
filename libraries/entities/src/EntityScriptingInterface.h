@@ -192,6 +192,16 @@ public:
 
     QUuid addEntityInternal(const EntityItemProperties& properties, entity::HostType entityHostType);
 
+    // Whether giving the entity `entityID` (null for a new one) the parent `parentID` would make a parenting loop: the
+    // parent is the entity itself, or its chain of parents (through avatars too, my own included) leads back to it, or
+    // runs past avatar_parent_loop::MAX_PARENT_STEPS steps. By ids only, with nothing changed: addEntity and editEntity
+    // refuse such a parent, and Build mode asks before it makes an undo step. Holds no lock when called; it takes and
+    // releases the entity map's and the avatar list's read locks itself. C++ only, not part of any script API.
+    bool wouldMakeParentingLoop(const QUuid& entityID, const QUuid& parentID) const;
+
+    // What a person is told when a parent is refused for making a parenting loop (Build mode's status line).
+    static QString parentingLoopSentence();
+
 public slots:
 
     /**jsdoc

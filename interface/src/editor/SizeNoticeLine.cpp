@@ -39,4 +39,18 @@ Line forRefusal(bool isNew, const QString& property, int limit, const QString& s
     return line;
 }
 
+QString forParentLoop(int refused, int moved, const QString& oneSentence) {
+    if (refused <= 0) {
+        return QString();
+    }
+    // each opens as the one-entity sentence does, so they read as a pair; the count in digits says how many to look for
+    if (moved <= 0) {
+        return refused == 1 ? oneSentence
+                            : QString("Can't use that parent: it already moves with each of these. Nothing changed.");
+    }
+    return refused == 1
+        ? QString("Can't use that parent for 1 of these: it already moves with that one. The rest now use it.")
+        : QString("Can't use that parent for %1 of these: it already moves with them. The rest now use it.").arg(refused);
+}
+
 }
