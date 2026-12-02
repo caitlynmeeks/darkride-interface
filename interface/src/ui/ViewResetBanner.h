@@ -6,7 +6,8 @@
 //  settings' load, render/ViewResetNotice.h), the visitor is told once, in a corner banner: after the world is first
 //  shown, never over the loading screen. A start that reset nothing shows nothing.
 //
-//  Costs nothing per frame: two signal connections until the first arrival, then none.
+//  Not in a headset (a desktop banner the wearer wouldn't see; the log says so). Costs nothing per frame: two signal
+//  connections until the banner's moment, then none.
 //
 //  Copyright 2026 Darkride.
 //

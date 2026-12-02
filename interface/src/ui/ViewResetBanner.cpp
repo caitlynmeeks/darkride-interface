@@ -37,16 +37,37 @@ const int SETTLE_MS = 1000;
 // most 10 s more for the avatar: worldLoading.js, AVATAR_GRACE)
 const int LOADING_HOLD_MS = 30000;
 
-QObject* watch = nullptr;     // the connections and the hold's timer, until the banner's moment; gone after it
+QObject* watch = nullptr;     // the connections and the hold's timer, until the banner is shown; gone after it
 QTimer* holdLimit = nullptr;
 bool worldShown = false;
 bool loadingScreenUp = false;
 bool holdSpent = false;
+bool settling = false;
+
+void check();
 
 void show() {
+    settling = false;
+    if (!watch) {
+        return;
+    }
+    // a hop started during the settle: its loading screen (or its arrival) is waited for as the first one was
+    if (!worldShown || (loadingScreenUp && !holdSpent)) {
+        check();
+        return;
+    }
+    // nothing more to wait for: the connections and the timer go, whatever the banner then does
+    watch->deleteLater();
+    watch = nullptr;
+    holdLimit = nullptr;
     auto window = qApp->getWindow();
     if (qApp->isAboutToQuit() || !window || !window->isVisible()) {
         return;   // nothing said this run; the record isn't taken
+    }
+    if (qApp->isHMDMode()) {
+        // a desktop banner the wearer wouldn't see: the reset stands, the log says it
+        qCDebug(interfaceapp) << "view reset banner: not shown, in a headset";
+        return;
     }
     // taken only now, as the take clears the record (RenderScriptingInterface.h)
     const QString text = RenderScriptingInterface::getInstance()->takeViewResetBannerText();
@@ -58,7 +79,7 @@ void show() {
 }
 
 void check() {
-    if (!watch || !worldShown) {
+    if (!watch || !worldShown || settling) {
         return;
     }
     if (loadingScreenUp && !holdSpent) {
@@ -67,11 +88,8 @@ void check() {
         }
         return;
     }
-    // the moment has come: the connections and the timer go, whatever the banner then does
-    watch->deleteLater();
-    watch = nullptr;
-    holdLimit = nullptr;
-    QTimer::singleShot(SETTLE_MS, qApp, show);
+    settling = true;
+    QTimer::singleShot(SETTLE_MS, watch, show);
 }
 
 }  // namespace
@@ -88,10 +106,16 @@ void install() {
         holdSpent = true;
         check();
     });
-    // the world is shown: the arrival gate itself (physics on), the first time
+    // the world is shown: the arrival gate itself (physics on)
+    // (a hop before the banner's moment: its arrival is waited for, and the hold counts again from it)
     QObject::connect(&qApp->getDomainSession(), &DomainSession::physicsEnabledChanged, watch, [](bool enabled) {
+        if (!watch) {
+            return;   // the banner's moment has passed; the connection goes with the watch
+        }
+        worldShown = enabled;
         if (enabled) {
-            worldShown = true;
+            holdSpent = false;
+            holdLimit->stop();
             check();
         }
     });
