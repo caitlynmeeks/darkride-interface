@@ -16,6 +16,7 @@
 #include <plugins/PluginUtils.h>
 #include <display-plugins/CompositorHelper.h>
 #include <display-plugins/hmd/HmdDisplayPlugin.h>
+#include <render/ViewRange.h>
 #include "scripting/RenderScriptingInterface.h"
 #include "Application.h"
 #include "DialogsManager.h"
@@ -207,8 +208,10 @@ void setupPreferences() {
         auto getter = []() -> float { return qApp->getFieldOfView(); };
         auto setter = [](float value) { qApp->setFieldOfView(value); };
         auto preference = new SpinnerPreference(VIEW_CATEGORY, "Horizontal field of view", getter, setter);
-        preference->setMin(1);
-        preference->setMax(240);
+        // the Settings panel's range, which the app also keeps when it loads the stored value: a value outside it
+        // would not stick
+        preference->setMin(render::FIELD_OF_VIEW_MIN);
+        preference->setMax(render::FIELD_OF_VIEW_MAX);
         preference->setStep(1);
         preferences->addPreference(preference);
     }

@@ -6,12 +6,15 @@
 //  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
 //
 #include "RenderScriptingInterface.h"
+#include "InterfaceLogging.h"
 #include <plugins/DisplayPlugin.h>
 
 #include "LightingModel.h"
 #include "AntialiasingEffect.h"
 #include <Mirrors.h>
 #include <render/ResolutionScale.h>
+#include <render/ViewRange.h>
+#include <render/ViewResetNotice.h>
 #include <gpu/Context.h>
 
 namespace {
@@ -22,6 +25,13 @@ namespace {
             samples = std::min(samples, maxSamples);
         }
         return samples >= 8 ? 8 : samples >= 4 ? 4 : samples >= 2 ? 2 : 1;
+    }
+
+    // deferred or forward; any other stored number is read as forward, the default (the render tasks' switch draws
+    // nothing for a branch it does not have)
+    int usableRenderMethod(int method) {
+        return RenderScriptingInterface::isValidRenderMethod((RenderScriptingInterface::RenderMethod)method)
+            ? method : (int)render::Args::RenderMethod::FORWARD;
     }
 }
 
@@ -40,7 +50,8 @@ RenderScriptingInterface::RenderScriptingInterface() {
 
 void RenderScriptingInterface::loadSettings() {
     _renderSettingLock.withReadLock([&] {
-        _renderMethod = (_renderMethodSetting.get());
+        // a stored method that is no method is read as the default, and written back as the default below
+        _renderMethod = usableRenderMethod(_renderMethodSetting.get());
         _shadowsEnabled = (_shadowsEnabledSetting.get());
         _vsyncEnabled = (_vsyncEnabledSetting.get());   // the display plugin applies it when it activates
         _ambientOcclusionEnabled = (_ambientOcclusionEnabledSetting.get());
@@ -57,9 +68,21 @@ void RenderScriptingInterface::loadSettings() {
         _nametagsEnabled = (_nametagsEnabledSetting.get());
         _nametagsShowSelf = (_nametagsShowSelfSetting.get());
         // _maximumTextureMemory = (_maximumTextureMemorySetting.get()); // handled by gpu::Texture
-        _fieldOfView = (_fieldOfViewSetting.get());
-        _farClip = (_farClipSetting.get());
-        _nearClip = (_nearClipSetting.get());
+        // a stored value outside its range (render/ViewRange.h) is read as the default, and written back as the
+        // default below, so a settings file never gives a view that cannot be looked through
+        const float storedFieldOfView = _fieldOfViewSetting.get();
+        const float storedFarClip = _farClipSetting.get();
+        _fieldOfView = render::usableFieldOfView(storedFieldOfView, DEFAULT_FIELD_OF_VIEW_DEGREES);
+        _farClip = render::usableFarClip(storedFarClip, DEFAULT_FAR_CLIP);
+        // the near clip is never taken from the settings file: the app has no control that shows it, so a stored
+        // one is a value nobody could see or put right. Every start begins from the default, which is written back
+        // below; Render.nearClip sets it for the session.
+        _nearClip = DEFAULT_NEAR_CLIP;
+        // which of the three were put back, for the one banner the visitor gets after the world's first frame
+        _viewResetsAtLoad.fieldOfView = !render::isUsableFieldOfView(storedFieldOfView);
+        _viewResetsAtLoad.farClip = !render::isUsableFarClip(storedFarClip);
+        // the stored near clip is read only to say in the log that one was dropped
+        _viewResetsAtLoad.nearClip = (_nearClipSetting.get() != DEFAULT_NEAR_CLIP);
     });
     forceRenderMethod((RenderMethod)_renderMethod);
     forceShadowsEnabled(_shadowsEnabled);
@@ -73,7 +96,20 @@ void RenderScriptingInterface::loadSettings() {
     forceFieldOfView(_fieldOfView);
     forceFarClip(_farClip);
     forceNearClip(_nearClip);
+    if (_viewResetsAtLoad.nearClip) {
+        qCWarning(interfaceapp) << render::VIEW_RESET_LOG_NEAR_CLIP;
+    }
     emit settingsChanged();   // the menu items that show these follow, whether they were built before or after
+}
+
+QString RenderScriptingInterface::takeViewResetBannerText() {
+    render::ViewResets resets;
+    _renderSettingLock.withWriteLock([&] {
+        resets = _viewResetsAtLoad;
+        _viewResetsAtLoad = render::ViewResets();
+    });
+    const char* text = render::viewResetBannerText(resets);
+    return text ? QString::fromUtf8(text) : QString();
 }
 
 RenderScriptingInterface::RenderMethod RenderScriptingInterface::getRenderMethod() const {
@@ -87,6 +123,10 @@ void RenderScriptingInterface::setRenderMethod(RenderMethod renderMethod) {
     }
 }
 void RenderScriptingInterface::forceRenderMethod(RenderMethod renderMethod) {
+    // only deferred or forward; anything else changes nothing
+    if (!isValidRenderMethod(renderMethod)) {
+        return;
+    }
     _renderSettingLock.withWriteLock([&] {
         _renderMethod = (int)renderMethod;
         _renderMethodSetting.set((int)renderMethod);
@@ -433,6 +473,10 @@ void RenderScriptingInterface::setFieldOfView(float fieldOfView) {
 }
 
 void RenderScriptingInterface::forceFieldOfView(float fieldOfView) {
+    // only a finite number inside the range (render/ViewRange.h); anything else changes nothing
+    if (!render::isUsableFieldOfView(fieldOfView)) {
+        return;
+    }
     _fieldOfView = fieldOfView;
     _fieldOfViewSetting.set(fieldOfView);
     qApp->setFieldOfView(fieldOfView);
@@ -450,6 +494,10 @@ void RenderScriptingInterface::setFarClip(float farClip) {
 }
 
 void RenderScriptingInterface::forceFarClip(float farClip) {
+    // only a finite number inside the range (render/ViewRange.h); anything else changes nothing
+    if (!render::isUsableFarClip(farClip)) {
+        return;
+    }
     _farClip = farClip;
     _farClipSetting.set(farClip);
     qApp->setFarClip(farClip);
@@ -460,7 +508,9 @@ float RenderScriptingInterface::getNearClip() const {
 }
 
 void RenderScriptingInterface::setNearClip(float nearClip) {
-    nearClip = glm::clamp(nearClip, 0.01f, 5.0f);
+    // a number is brought to the nearest edge, as before; what is no number (a NaN passes through a clamp) is
+    // refused in forceNearClip
+    nearClip = glm::clamp(nearClip, render::NEAR_CLIP_MIN, render::NEAR_CLIP_MAX);
     if (_nearClip != nearClip) {
         forceNearClip(nearClip);
         emit settingsChanged();
@@ -468,6 +518,9 @@ void RenderScriptingInterface::setNearClip(float nearClip) {
 }
 
 void RenderScriptingInterface::forceNearClip(float nearClip) {
+    if (!render::isUsableNearClip(nearClip)) {
+        return;
+    }
     _nearClip = nearClip;
     _nearClipSetting.set(nearClip);
     qApp->setNearClip(nearClip);

@@ -14,6 +14,7 @@
 
 #include "RenderForward.h"
 #include "ViewFrustum.h"
+#include <render/ViewResetNotice.h>
 
 /**jsdoc
  * The <code>Render</code> API enables you to configure the graphics engine.
@@ -140,6 +141,11 @@ public:
     // Synchronize the runtime value to the actual setting
     // Need to be called on start up to re-initialize the runtime to the saved setting states
     void loadSettings();
+
+    // The text of the one banner a visitor gets when the load put a stored field of view or draw distance back to
+    // the standard value (render/ViewResetNotice.h), or an empty string. Given once: the call clears it, so a
+    // second call gives an empty string. Not a slot: scripts cannot call it.
+    QString takeViewResetBannerText();
 
 public slots:
     /**jsdoc
@@ -362,7 +368,8 @@ public slots:
     float getNearClip() const;
 
     /**jsdoc
-     * Sets the desktop camera's near clip distance, 0.01 to 5 m. The depth buffer's precision grows in proportion.
+     * Sets the desktop camera's near clip distance, 0.01 to 5 m, until the app is closed: the next start begins from
+     * the default again. The depth buffer's precision grows in proportion.
      * @function Render.setNearClip
      * @param {number} nearClip - metres
      */
@@ -404,6 +411,7 @@ private:
     float _fieldOfView{ DEFAULT_FIELD_OF_VIEW_DEGREES };
     float _farClip { DEFAULT_FAR_CLIP };
     float _nearClip { DEFAULT_NEAR_CLIP };
+    render::ViewResets _viewResetsAtLoad;
 
     // Actual settings saved on disk
     Setting::Handle<int> _renderMethodSetting{ "renderMethod", _renderMethod };
