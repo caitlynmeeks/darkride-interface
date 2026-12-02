@@ -750,7 +750,9 @@ Page {
         ListRow {
             visible: card.open && !!(card.instances && card.instances.canStart) && card.compatible
             label: "New instance"
-            detail: "Public: anyone · Friends: your friends · Private: only you"
+            // the buttons name the three, so the line says only who (mary's words); no-break spaces inside each part and
+            // before each dot, so a narrow card breaks the line only after a " · "
+            detail: "Who\u00A0can\u00A0join:\u00A0anyone\u00A0· your\u00A0friends\u00A0· only\u00A0you"
             wrapDetail: true
             CardButton { text: "Public"; enabled: explore.hoppingWorld === ""; onPressed: explore.start(card.world, "public") }
             CardButton { text: "Friends"; enabled: explore.hoppingWorld === ""; onPressed: explore.start(card.world, "friends") }
