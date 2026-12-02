@@ -42,13 +42,13 @@ void PageLinksTests::testWorldAddresses() {
 // a script, an avatar and an avatar attachment: the app asks the visitor before anything happens
 void PageLinksTests::testFilesThatAsk() {
     expect({ "https://example.com/tools/fly.js", "https://example.com/FLY.JS", "https://example.com/me.fst",
-             "https://example.com/hat.ava.json", "file:///Users/someone/fly.js" }, true);
+             "https://example.com/hat.ava.json", "file:///tmp/fly.js" }, true);
 }
 
 // entities (Build mode and an import as the visitor, no question): never from a page, whatever the form
 void PageLinksTests::testEntityFilesRefused() {
     expect({ "https://example.com/room.json", "https://example.com/ROOM.JSON", "https://example.com/room.json#top",
-             "https://example.com/room.svo", "https://example.com/room.svo.json", "file:///Users/someone/room.json",
+             "https://example.com/room.svo", "https://example.com/room.svo.json", "file:///tmp/room.json",
              "https://example.com/room.js.json", "https://example.com/scripts.js/room.json" }, false);
 }
 
