@@ -43,7 +43,7 @@ constexpr const char* VIEW_RESET_BANNER_BOTH =
     "can use. You can change them in Settings > Graphics.";
 
 constexpr const char* VIEW_RESET_LOG_NEAR_CLIP =
-    "A saved near clip isn't kept between sessions, so it's back to standard.";
+    "Near clip is back to standard: Darkride doesn't keep it between sessions.";
 
 // the banner's text for these resets, or nullptr when no banner is shown (nothing was put back, or only the near
 // clip was)

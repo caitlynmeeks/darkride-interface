@@ -256,7 +256,7 @@ void ViewRangeTests::theBannersWordsAreTheAgreedOnes() {
         QStringLiteral("Your field of view and draw distance are back to standard, because the saved ones were outside "
                        "what Darkride can use. You can change them in Settings > Graphics."));
     QCOMPARE(QString::fromUtf8(render::VIEW_RESET_LOG_NEAR_CLIP),
-        QStringLiteral("A saved near clip isn't kept between sessions, so it's back to standard."));
+        QStringLiteral("Near clip is back to standard: Darkride doesn't keep it between sessions."));
     // no number, code or file name reaches the visitor
     const char* texts[] = { render::VIEW_RESET_BANNER_FIELD_OF_VIEW, render::VIEW_RESET_BANNER_DRAW_DISTANCE,
         render::VIEW_RESET_BANNER_BOTH };
