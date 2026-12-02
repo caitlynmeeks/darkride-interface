@@ -583,6 +583,101 @@ void EntityTree::countRefusedEdit(const SharedNodePointer& senderNode, bool notF
 std::atomic<uint64_t> EntityTree::_editsStampedAhead { 0 };
 std::atomic<uint64_t> EntityTree::_largestStampLeadUsec { 0 };
 std::atomic<uint64_t> EntityTree::_sendBacksSkipped { 0 };
+std::atomic<uint64_t> EntityTree::_lockedUpdatesRefused { 0 };
+std::atomic<uint64_t> EntityTree::_lockedCubesNotHolding { 0 };
+std::atomic<uint64_t> EntityTree::_lockedUpdatesLoggedAt { 0 };
+
+void EntityTree::countLockedUpdateRefused() {
+    _lockedUpdatesRefused++;
+    const quint64 LINE_EVERY = USECS_PER_SECOND;
+    const quint64 now = usecTimestampNow();
+    if (now - _lockedUpdatesLoggedAt >= LINE_EVERY) {
+        _lockedUpdatesLoggedAt = now;
+        qCInfo(entities).noquote() << QString("%1 update(s) of locked entities from the physics server refused so far "
+                                              "(%2 for a query cube that did not hold the entity)")
+                                          .arg((uint64_t)_lockedUpdatesRefused).arg((uint64_t)_lockedCubesNotHolding);
+    }
+}
+
+bool EntityTree::serverRunsCar(const EntityItemPointer& entity) {
+    return !entity->getTrackID().isNull() || entity->isVehicle();
+}
+
+// One walk of the entity's parents, to the top. It reads each link's own parent pointer as it stands
+// (getImmediateParent) and looks nothing up: the caller holds the tree's lock, and a parent that isn't known yet is
+// a chain that can't be walked. Each parent is an entity and gives its children no scale, so a place goes up a link
+// by the parent's place and rotation alone; a child fixed to a joint of a model is not worked out here.
+bool EntityTree::ridesServerCar(const EntityItemPointer& entity, glm::vec3& worldPosition) {
+    const int MOST_LINKS = 30;   // as SpatiallyNestable's own limit; a loop of parents ends here too
+    glm::vec3 place = entity->getLocalPosition();
+    bool rides = false;
+    SpatiallyNestablePointer link = entity;
+    for (int links = 0; ; links++) {
+        const QUuid parentID = link->getParentID();
+        if (parentID.isNull()) {
+            worldPosition = place;
+            return rides;
+        }
+        if (links == MOST_LINKS) {
+            return false;
+        }
+        SpatiallyNestablePointer parent = link->getImmediateParent();
+        if (!parent || parent->getNestableType() != NestableType::Entity || parent->getID() != parentID) {
+            return false;
+        }
+        EntityItemPointer parentEntity = std::static_pointer_cast<EntityItem>(parent);
+        if (link->getParentJointIndex() != INVALID_JOINT_INDEX && parentEntity->getType() == EntityTypes::Model) {
+            return false;
+        }
+        place = parent->getLocalPosition() + parent->getLocalOrientation() * place;
+        rides = rides || serverRunsCar(parentEntity);
+        link = parent;
+    }
+}
+
+// The allow-list of updateEntity's lock rule. Only what is named here is copied into a new update, which replaces
+// the one given: a property the engine gains later is dropped unless it is added here. Never the parent, the
+// parent's joint, the dimensions, a script, the user data, the name or the lock.
+bool EntityTree::keepWhatServerRuns(const EntityItemPointer& entity, EntityItemProperties& properties) {
+    EntityItemProperties kept;
+    bool any = false;
+    if (entity->getType() == EntityTypes::Track) {
+        // the train's state, on an entity that is a Track itself (whatever type the update names)
+        if (properties.trainDistanceChanged()) { kept.setTrainDistance(properties.getTrainDistance()); any = true; }
+        if (properties.trainSpeedChanged()) { kept.setTrainSpeed(properties.getTrainSpeed()); any = true; }
+        if (properties.trainReversedChanged()) { kept.setTrainReversed(properties.getTrainReversed()); any = true; }
+        if (properties.trainDwellChanged()) { kept.setTrainDwell(properties.getTrainDwell()); any = true; }
+        if (properties.trainStationChanged()) { kept.setTrainStation(properties.getTrainStation()); any = true; }
+        if (properties.trainTimeChanged()) { kept.setTrainTime(properties.getTrainTime()); any = true; }
+    } else if (serverRunsCar(entity)) {
+        // a car the physics server takes: where it is, how it moves, who simulates it, and its query cube
+        if (properties.positionChanged()) { kept.setPosition(properties.getPosition()); any = true; }
+        if (properties.rotationChanged()) { kept.setRotation(properties.getRotation()); any = true; }
+        if (properties.velocityChanged()) { kept.setVelocity(properties.getVelocity()); any = true; }
+        if (properties.angularVelocityChanged()) { kept.setAngularVelocity(properties.getAngularVelocity()); any = true; }
+        if (properties.accelerationChanged()) { kept.setAcceleration(properties.getAcceleration()); any = true; }
+        if (properties.simulationOwnerChanged()) { kept.setSimulationOwner(properties.getSimulationOwner()); any = true; }
+        if (properties.queryAACubeChanged()) { kept.setQueryAACube(properties.getQueryAACube()); any = true; }
+    } else if (properties.queryAACubeChanged()) {
+        // anything that rides such a car: its query cube alone, and only a cube that holds the entity where the
+        // walk of its parents puts it
+        glm::vec3 place;
+        if (ridesServerCar(entity, place)) {
+            if (properties.getQueryAACube().contains(place)) {
+                kept.setQueryAACube(properties.getQueryAACube());
+                any = true;
+            } else {
+                _lockedCubesNotHolding++;
+            }
+        }
+    }
+    if (!any) {
+        return false;
+    }
+    kept.setLastEdited(properties.getLastEdited());
+    properties = kept;
+    return true;
+}
 
 namespace {
 // A per-sender budget of send-backs: at most this many a second to one sender, and this many at once. Beyond it a
@@ -737,9 +832,29 @@ bool EntityTree::updateEntity(EntityItemPointer entity, const EntityItemProperti
         return false;
     }
 
+    // A lock stops edits by people and scripts; the world's own physics server still runs a locked train. On the
+    // entity server, from the physics server's node and from no one else, a locked entity takes:
+    //   - a Track: its train's state (distance, speed, direction, dwell, station, time);
+    //   - a car on a track, or a vehicle: its place, rotation, speeds, acceleration, simulator and query cube;
+    //   - anything that rides such a car: its query cube, when the cube holds it.
+    // Everything else such an update carries is dropped here, before anything of it is filed, set, saved or sent on,
+    // and an update left with nothing is refused whole and counted. What is kept then goes the way of an unlocked
+    // entity's update below, simulation rules and all. An update that changes the lock is not one of these: it goes
+    // the unlock-only way, alone. The tests that cost nothing come first: an unlocked entity, and any other sender,
+    // leave at the first two.
+    bool lockHolds = entity->getLocked();
+    if (lockHolds && senderNode && senderNode->getType() == NodeType::PhysicsServer && getIsServer()
+            && !properties.lockedChanged()) {
+        if (!keepWhatServerRuns(entity, properties)) {
+            countLockedUpdateRefused();
+            return false;
+        }
+        lockHolds = false;
+    }
+
     // enforce support for locked entities. If an entity is currently locked, then the only
     // property we allow you to change is the locked property.
-    if (entity->getLocked()) {
+    if (lockHolds) {
         if (properties.lockedChanged()) {
             bool wantsLocked = properties.getLocked();
             if (!wantsLocked) {

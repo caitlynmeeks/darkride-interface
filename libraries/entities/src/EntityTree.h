@@ -197,6 +197,20 @@ public:
     // with its children (unlocked too)
     static bool senderMayChange(const SharedNodePointer& senderNode, const EntityItemPointer& entity);
     static bool senderMayDelete(const SharedNodePointer& senderNode, const EntityItemPointer& entity);
+
+    // A lock stops edits by people and scripts; the world's own physics server still runs a locked train
+    // (updateEntity's lock rule, which has the whole rule).
+    // Whether the physics server takes an entity's simulation, by the entity's own state: a car on a track, a vehicle.
+    static bool serverRunsCar(const EntityItemPointer& entity);
+    // Whether an entity rides such a car (an ancestor is one), with the entity's place in the world worked out in the
+    // same walk of its parents. False, and no place, for a chain that can't be walked to its end.
+    static bool ridesServerCar(const EntityItemPointer& entity, glm::vec3& worldPosition);
+    // What a locked entity takes from the physics server: `properties` is cut to that. False when nothing is left.
+    static bool keepWhatServerRuns(const EntityItemPointer& entity, EntityItemProperties& properties);
+    // the physics server's updates of locked entities refused whole since start, and those of them refused because
+    // the query cube given did not hold the entity
+    static uint64_t lockedUpdatesRefused() { return _lockedUpdatesRefused; }
+    static uint64_t lockedCubesNotHolding() { return _lockedCubesNotHolding; }
     bool shouldEraseEntity(EntityItemID entityID, const SharedNodePointer& sourceNode);
 
 
@@ -458,6 +472,11 @@ private:
     static std::atomic<uint64_t> _editsStampedAhead;
     static std::atomic<uint64_t> _largestStampLeadUsec;
     static std::atomic<uint64_t> _sendBacksSkipped;
+    // counted, with a line at most once a second (no line per update, no values)
+    static void countLockedUpdateRefused();
+    static std::atomic<uint64_t> _lockedUpdatesRefused;
+    static std::atomic<uint64_t> _lockedCubesNotHolding;
+    static std::atomic<uint64_t> _lockedUpdatesLoggedAt;
     std::atomic<int> _refusedAddressesCount { 0 };
     QMutex _refusedAddressesWarnedLock;
     QSet<QString> _refusedAddressesWarned;   // "<entity id>/<property>"
