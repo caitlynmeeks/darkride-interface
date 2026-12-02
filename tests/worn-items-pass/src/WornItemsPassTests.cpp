@@ -872,9 +872,15 @@ std::vector<Kind> kinds() {
         { "a model's animation frame (a property group)", EntityTypes::Model, 7.654321f,
           [](P& p) { p.getAnimation().setCurrentFrame(7.654321f); },
           [](const P& p) { return p.getAnimation().getCurrentFrame(); }, { true, true, true } },
-        { "a particle effect's start radius (NaN = not set)", EntityTypes::ParticleEffect, 0.0123457f,
+        // the item's own setter clamps the start radius to 0 .. TREE_SCALE (ParticleEffectEntityItem::setRadiusStart),
+        // so an infinity read there is held as one of those ends, a finite number the check passes; none named
+        { "a particle effect's start radius (NaN = not set; clamped)", EntityTypes::ParticleEffect, 0.0123457f,
           [](P& p) { p.setRadiusStart(0.0123457f); },
-          [](const P& p) { return p.getRadiusStart(); }, { true, true, false } },
+          [](const P& p) { return p.getRadiusStart(); }, { false, false, false } },
+        // the start colour's setter keeps what it is given: an infinity read there is held, and the check refuses it
+        { "a particle effect's start colour (red) (NaN = not set)", EntityTypes::ParticleEffect, 0.4567891f,
+          [](P& p) { p.setColorStart(glm::vec3(0.4567891f, 0.5f, 0.5f)); },
+          [](const P& p) { return p.getColorStart().x; }, { true, true, false } },
     };
 }
 
@@ -958,8 +964,9 @@ void WornItemsPassTests::aVersionHoldingANumberNotFiniteIsNotBuilt() {
 
 // R10: the check over what the reader keeps, for each kind and +infinity, -infinity and NaN: an item holding a number
 // that isn't finite is refused, and an item the check passes holds only finite numbers there; the ones security named
-// are refused; the particle effect's NaN ("not set") passes. Each kind's bytes as made pass and read back the marker,
-// so no row passes because the value never reached the reader.
+// are refused; the particle effect's NaN ("not set") passes, and an infinity in a "not set" field is refused where the
+// item holds it (the start colour) and held as a finite end where its setter clamps (the start radius). Each kind's
+// bytes as made pass and read back the marker, so no row passes because the value never reached the reader.
 void WornItemsPassTests::theCheckOverWhatTheReaderKeeps() {
     QStringList table;
     for (const auto& kind : kinds()) {
