@@ -17,6 +17,8 @@
 #include <glm/gtx/vector_query.hpp>
 
 #include <AvatarConstants.h>
+#include <AvatarParentLoop.h>
+#include <LogHandler.h>
 #include <shared/QtHelpers.h>
 #include <DeferredLightingEffect.h>
 #include <EntityTreeRenderer.h>
@@ -1890,6 +1892,23 @@ void Avatar::updatePalms() {
 void Avatar::setProperties(const QVariantMap& props) {
     if (!isMyAvatar()) {
         return;
+    }
+    // A parent that would make a parenting loop is refused when it is set, and the whole call with it (a local position
+    // sent with a refused parent would place the avatar wrongly). The walk goes by ids only and comes first, before
+    // anything is set. Locks held here: none of this avatar's. The walk takes, one at a time and each released before
+    // the next, the entity map's and the avatar list's read locks (in findByID) and each thing's own id lock (in
+    // getParentID), so it never waits on them while holding this avatar.
+    if (props.contains("parentID")) {
+        static const avatar_parent_loop::ParentOf parentOf = [](const QUuid& id, bool& found) {
+            found = false;
+            SpatiallyNestablePointer nestable = SpatiallyNestable::findByID(id, found);
+            found = found && nestable;
+            return found ? nestable->getParentID() : QUuid();
+        };
+        if (avatar_parent_loop::wouldLoop(props["parentID"].toUuid(), getID(), parentOf)) {
+            HIFI_FCDEBUG(avatars_renderer(), "my avatar may not have this parent: it would make a parenting loop");
+            return;
+        }
     }
     QUuid initialParentID = getParentID();
     int initialJointIndex = getParentJointIndex();
