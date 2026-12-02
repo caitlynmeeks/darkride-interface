@@ -59,6 +59,9 @@ private slots:
     void oneLinePerEntityAndANoticeEachTime();
     void aWorldsScriptWithoutReachGetsTheReachRefusalFirst();
     void aWorldsScriptsLoopIsNotedAsTheWorlds();
+    // last: they fill the lines' set for the rest of the run
+    void anIdNotHereIsNotWalkedOrLogged();
+    void theLinesStopAtTheirCap();
 
 private:
     std::unique_ptr<EntityEditPacketSender> _packetSender;  // made after the NodeList it needs

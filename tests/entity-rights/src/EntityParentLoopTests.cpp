@@ -460,3 +460,37 @@ void EntityParentLoopTests::aWorldsScriptsLoopIsNotedAsTheWorlds() {
     QCOMPARE(notices.count(), 1);
     QCOMPARE(loopLines.load(), linesBefore);
 }
+
+void EntityParentLoopTests::anIdNotHereIsNotWalkedOrLogged() {
+    // ids this app doesn't have, given a parent past the steps: not walked, so nothing said, as before the check (the
+    // app's own interface then refuses an edit of an entity it doesn't know; this test's sends it on)
+    const QUuid deepestOfMore = chainOf(_tree, avatar_parent_loop::MAX_PARENT_STEPS + 1);
+    QSignalSpy notices(EntitySizeNotices::instance(), &EntitySizeNotices::refused);
+    const int linesBefore = loopLines.load();
+    for (int i = 0; i < 2000; ++i) {
+        _entities->editEntity(QUuid::createUuid(), parentOnly(deepestOfMore));
+    }
+    QCOMPARE(notices.count(), 0);
+    QCOMPARE(loopLines.load(), linesBefore);
+}
+
+void EntityParentLoopTests::theLinesStopAtTheirCap() {
+    // security's count (11-29 22:0x): 2,000 entities refused one after another give at most the cap's lines (1,000,
+    // MAX_PARENT_LOOP_REPORTED), and once it is reached no more, while the notice still goes every time
+    const int CAP = 1000;
+    const QUuid deepestOfMore = chainOf(_tree, avatar_parent_loop::MAX_PARENT_STEPS + 1);
+    QSignalSpy notices(EntitySizeNotices::instance(), &EntitySizeNotices::refused);
+    const int linesBefore = loopLines.load();
+    int linesAfterTheFirstThousand = 0;
+    for (int i = 0; i < 2 * CAP; ++i) {
+        const QUuid refused = addToTree(_tree, box(QString("refused %1").arg(i)));
+        QVERIFY(_entities->editEntity(refused, parentOnly(deepestOfMore)).isNull());
+        if (i == CAP - 1) {
+            linesAfterTheFirstThousand = loopLines.load();
+        }
+    }
+    QVERIFY(loopLines.load() - linesBefore > 0);
+    QVERIFY(loopLines.load() - linesBefore <= CAP);
+    QCOMPARE(loopLines.load(), linesAfterTheFirstThousand);  // the set was full by then: the second thousand said nothing
+    QCOMPARE(notices.count(), 2 * CAP);
+}

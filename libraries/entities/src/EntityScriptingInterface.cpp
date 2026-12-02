@@ -525,8 +525,9 @@ bool pastWornLimits(WornFit fit, WornItemNotices::Reason& reason) {
 }
 
 // The parents refused for making a parenting loop that were logged: one line for each entity, in a set of its own so
-// that the size check's lines and these never fill each other's room. Full: it starts over, so an entity refused later
-// still gets its line. New entities have no id yet: their line comes no more than once in a few seconds.
+// that the size check's lines and these never fill each other's room. Full, it logs no more, as the size check's set
+// does, so no run of refusals writes to the log without end (the notice still goes every time). New entities have no
+// id yet: their line comes no more than once in a few seconds.
 std::mutex parentLoopReportedMutex;
 std::set<QUuid> parentLoopReported;
 const size_t MAX_PARENT_LOOP_REPORTED = 1000;
@@ -546,10 +547,7 @@ void reportParentLoopRefusal(const QUuid& entityID) {
             lastParentLoopAddReported.compare_exchange_strong(last, now);
     } else {
         std::lock_guard<std::mutex> lock(parentLoopReportedMutex);
-        if (parentLoopReported.size() >= MAX_PARENT_LOOP_REPORTED && !parentLoopReported.count(entityID)) {
-            parentLoopReported.clear();
-        }
-        log = parentLoopReported.insert(entityID).second;
+        log = parentLoopReported.size() < MAX_PARENT_LOOP_REPORTED && parentLoopReported.insert(entityID).second;
     }
     if (log) {
         qCWarning(entities).noquote() << (isAdd ? "add of a new entity" : "edit of an entity")
@@ -976,10 +974,15 @@ QUuid EntityScriptingInterface::editEntity(const QUuid& id, const EntityItemProp
     }
     // a parent that would make a parenting loop (the entity itself, a chain back to it through entities or avatars, or a
     // chain past the steps) is refused with the whole edit, after the world's reach and before the tree's write lock.
-    // The walk holds no tree or avatar lock (it takes and releases their read locks itself)
-    if (scriptSideProperties.parentIDChanged() && wouldMakeParentingLoop(id, scriptSideProperties.getParentID())) {
-        reportParentLoopRefusal(id);
-        return QUuid();
+    // Only for an entity this app has: an id it doesn't have takes the no-entity path below, as before. The walk holds
+    // no tree or avatar lock (the lookup's read lock is let go first; each step takes and releases its own)
+    if (scriptSideProperties.parentIDChanged() && _entityTree) {
+        bool knownHere = false;
+        _entityTree->withReadLock([&] { knownHere = _entityTree->findEntityByEntityItemID(id) != nullptr; });
+        if (knownHere && wouldMakeParentingLoop(id, scriptSideProperties.getParentID())) {
+            reportParentLoopRefusal(id);
+            return QUuid();
+        }
     }
 
     _activityTracking.editedEntityCount++;
