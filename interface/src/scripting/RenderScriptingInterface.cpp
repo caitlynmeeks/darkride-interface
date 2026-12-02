@@ -12,6 +12,7 @@
 #include "AntialiasingEffect.h"
 #include <Mirrors.h>
 #include <render/ResolutionScale.h>
+#include <render/ViewRange.h>
 #include <gpu/Context.h>
 
 namespace {
@@ -57,9 +58,11 @@ void RenderScriptingInterface::loadSettings() {
         _nametagsEnabled = (_nametagsEnabledSetting.get());
         _nametagsShowSelf = (_nametagsShowSelfSetting.get());
         // _maximumTextureMemory = (_maximumTextureMemorySetting.get()); // handled by gpu::Texture
-        _fieldOfView = (_fieldOfViewSetting.get());
-        _farClip = (_farClipSetting.get());
-        _nearClip = (_nearClipSetting.get());
+        // a stored value outside its range (render/ViewRange.h) is read as the default, and written back as the
+        // default below, so a settings file never gives a view that cannot be looked through
+        _fieldOfView = render::usableFieldOfView(_fieldOfViewSetting.get(), DEFAULT_FIELD_OF_VIEW_DEGREES);
+        _farClip = render::usableFarClip(_farClipSetting.get(), DEFAULT_FAR_CLIP);
+        _nearClip = render::usableNearClip(_nearClipSetting.get(), DEFAULT_NEAR_CLIP);
     });
     forceRenderMethod((RenderMethod)_renderMethod);
     forceShadowsEnabled(_shadowsEnabled);
@@ -433,6 +436,10 @@ void RenderScriptingInterface::setFieldOfView(float fieldOfView) {
 }
 
 void RenderScriptingInterface::forceFieldOfView(float fieldOfView) {
+    // only a finite number inside the range (render/ViewRange.h); anything else changes nothing
+    if (!render::isUsableFieldOfView(fieldOfView)) {
+        return;
+    }
     _fieldOfView = fieldOfView;
     _fieldOfViewSetting.set(fieldOfView);
     qApp->setFieldOfView(fieldOfView);
@@ -450,6 +457,10 @@ void RenderScriptingInterface::setFarClip(float farClip) {
 }
 
 void RenderScriptingInterface::forceFarClip(float farClip) {
+    // only a finite number inside the range (render/ViewRange.h); anything else changes nothing
+    if (!render::isUsableFarClip(farClip)) {
+        return;
+    }
     _farClip = farClip;
     _farClipSetting.set(farClip);
     qApp->setFarClip(farClip);
@@ -460,7 +471,9 @@ float RenderScriptingInterface::getNearClip() const {
 }
 
 void RenderScriptingInterface::setNearClip(float nearClip) {
-    nearClip = glm::clamp(nearClip, 0.01f, 5.0f);
+    // a number is brought to the nearest edge, as before; what is no number (a NaN passes through a clamp) is
+    // refused in forceNearClip
+    nearClip = glm::clamp(nearClip, render::NEAR_CLIP_MIN, render::NEAR_CLIP_MAX);
     if (_nearClip != nearClip) {
         forceNearClip(nearClip);
         emit settingsChanged();
@@ -468,6 +481,9 @@ void RenderScriptingInterface::setNearClip(float nearClip) {
 }
 
 void RenderScriptingInterface::forceNearClip(float nearClip) {
+    if (!render::isUsableNearClip(nearClip)) {
+        return;
+    }
     _nearClip = nearClip;
     _nearClipSetting.set(nearClip);
     qApp->setNearClip(nearClip);
