@@ -364,7 +364,8 @@ void Editor::setReady() {
         if (render::isUsableFieldOfView(stale)) {
             qApp->setFieldOfView(stale);
         } else {
-            qWarning() << "editor: the field of view stored at Build mode's start is outside the usable range; the view keeps its own";
+            qCWarning(interfaceapp) << "editor: the field of view stored at Build mode's start is outside the usable range;"
+                                       " the view keeps its own" << stale;
         }
         _fovBeforeBuild.set(0.0f);
     }
