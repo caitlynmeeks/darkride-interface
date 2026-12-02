@@ -12,9 +12,11 @@
 #include "EntityItem.h"
 #include "EntityContentAddresses.h"
 
+#include <list>
 #include <mutex>
 
 #include <QtCore/QObject>
+#include <QtCore/QSet>
 #include <QtEndian>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -2104,6 +2106,34 @@ void EntityItem::setPosition(const glm::vec3& value) {
     }
 }
 
+namespace {
+
+// Each descendant of `root` once, in the order forEachDescendant visits them (breadth first). A parenting loop being
+// broken can list a thing again under its own descendants; one met again (`root` included) is skipped with its
+// children, so the walk always ends. Things are told apart by object, not id (my avatar answers to two ids): the work
+// list keeps every one it holds alive until the walk ends, so an address stands for one object throughout. For the
+// walks made only when a parent changes, never per frame.
+void forEachDescendantOnce(const SpatiallyNestable& root, const SpatiallyNestable::ChildLambda& actor) {
+    const QList<SpatiallyNestablePointer> children = root.getChildren();
+    if (children.isEmpty()) {
+        return;  // most parent changes: nothing below, nothing to remember
+    }
+    std::list<SpatiallyNestablePointer> toProcess(children.begin(), children.end());
+    QSet<const SpatiallyNestable*> visited { &root };
+    for (auto next = toProcess.begin(); next != toProcess.end(); ++next) {
+        const SpatiallyNestablePointer& object = *next;
+        if (!object || visited.contains(object.get())) {
+            continue;
+        }
+        visited.insert(object.get());
+        actor(object);
+        const QList<SpatiallyNestablePointer> below = object->getChildren();
+        toProcess.insert(toProcess.end(), below.begin(), below.end());  // std::list: `next` stays valid
+    }
+}
+
+}
+
 void EntityItem::setParentID(const QUuid& value) {
     QUuid oldParentID = getParentID();
     if (oldParentID != value) {
@@ -2140,7 +2170,7 @@ void EntityItem::setParentID(const QUuid& value) {
         if ((bool)(oldParentNoBootstrapping ^ newParentNoBootstrapping)) {
             if ((bool)(newParentNoBootstrapping & Simulation::SPECIAL_FLAG_NO_BOOTSTRAPPING)) {
                 markSpecialFlags(Simulation::SPECIAL_FLAG_NO_BOOTSTRAPPING);
-                forEachDescendant([&](SpatiallyNestablePointer object) {
+                forEachDescendantOnce(*this, [&](const SpatiallyNestablePointer& object) {
                     if (object->getNestableType() == NestableType::Entity) {
                         EntityItemPointer entity = std::static_pointer_cast<EntityItem>(object);
                         entity->markDirtyFlags(Simulation::DIRTY_COLLISION_GROUP);
@@ -2149,7 +2179,7 @@ void EntityItem::setParentID(const QUuid& value) {
                 });
             } else {
                 clearSpecialFlags(Simulation::SPECIAL_FLAG_NO_BOOTSTRAPPING);
-                forEachDescendant([&](SpatiallyNestablePointer object) {
+                forEachDescendantOnce(*this, [&](const SpatiallyNestablePointer& object) {
                     if (object->getNestableType() == NestableType::Entity) {
                         EntityItemPointer entity = std::static_pointer_cast<EntityItem>(object);
                         entity->markDirtyFlags(Simulation::DIRTY_COLLISION_GROUP);
