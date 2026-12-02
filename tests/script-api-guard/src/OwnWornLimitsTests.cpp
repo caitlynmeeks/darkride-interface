@@ -90,7 +90,10 @@ void OwnWornLimitsTests::initTestCase() {
     _tree->createRootElement();
     _tree->setIsServerlessMode(true);
     DependencyManager::set<SpatialParentFinder, TreeParentFinder>(_tree);
-    _entities = DependencyManager::set<EntityScriptingInterface>(false);
+    // the script API as the app makes it (ApplicationServices.cpp): bidding, so a script's new parent for one of the
+    // visitor's own worn items is kept and reaches the limits. Without the bid, a parent change on an item with a
+    // simulation owner (every worn item has one) is dropped before any check, and the edit rows would see no limits
+    _entities = DependencyManager::set<EntityScriptingInterface>(true);
     _entities->setEntityTree(_tree);
     _packetSender = std::make_unique<EntityEditPacketSender>();
     _entities->setPacketSender(_packetSender.get());
