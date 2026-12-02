@@ -29,6 +29,10 @@ private slots:
     void aBroomOfSixteenThenItsTopChanged();
     void anItemBackToItsBuiltVersionIsBuiltAtItsNextChange();
     void aFailedItemIsReadAgainOnlyAtItsNextVersion();
+    void aVersionHoldingANumberNotFiniteIsNotBuilt();
+    void theCheckOverWhatTheReaderKeeps();
+    void stockItemsOfEveryTypePassTheCheck();
+    void theListCoversEveryNumberAReaderCarries();
     void aBuildsTimeBesideSixteenSixtyFourAndAFullOutfit();
 };
 

@@ -23,6 +23,7 @@
 #include <SharedUtil.h>
 
 #include "OtherAvatar.h"
+#include "WornItemNumbers.h"
 
 OtherAvatarWornItems& OtherAvatarWornItems::get() {
     static OtherAvatarWornItems wornItems;
@@ -195,6 +196,11 @@ WornTurn OtherAvatarWornItems::takeTurn(OtherAvatar& avatar, Wearer& wearer, con
     // Andrew Meadows will address this issue
     if (!properties.constructFromBuffer(dataAt, bytesLeftToRead)) {
         return WornTurn::Took;  // properties are corrupt
+    }
+    // another avatar's item is built only with every number in it finite (the entity server's rule for an edit,
+    // tested on the read item's own fields: WornItemNumbers.h)
+    if (!wornItemNumbersFinite(properties)) {
+        return WornTurn::Took;  // a number that isn't finite: this version isn't built, the item keeps the one it has
     }
     if (properties.getParentID() == AVATAR_SELF_ID) {
         properties.setParentID(avatar.getID());

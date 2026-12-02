@@ -24,11 +24,18 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <vector>
 
+#include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QReadWriteLock>
 #include <QtCore/QSet>
 
@@ -48,6 +55,7 @@
 
 #include "OtherAvatarStandIn.h"
 #include "avatar/OtherAvatarWornItems.h"
+#include "avatar/WornItemNumbers.h"
 
 QTEST_GUILESS_MAIN(WornItemsPassTests)
 
@@ -181,7 +189,8 @@ public:
     // with the time of its edit. An item worn on the wearer names the wearer's session id (the sender writes its own for
     // AVATAR_SELF_ID)
     QByteArray pack(const OtherAvatar& wearer, const QUuid& item, const QUuid& parent, int version,
-                    EntityTypes::EntityType type = EntityTypes::Model, bool locked = false) {
+                    EntityTypes::EntityType type = EntityTypes::Model, bool locked = false,
+                    const std::function<void(EntityItemProperties&)>& more = nullptr) {
         lastEdit = std::max(usecTimestampNow(), lastEdit + 1);
         EntityItemProperties properties;
         properties.setType(type);
@@ -194,6 +203,9 @@ public:
         properties.setUserData(QString("{\"look\":\"%1\"}").arg(QString(160, QChar('w'))));
         if (type == EntityTypes::Model) {
             properties.setModelURL("https://example.com/worn/item.fbx");
+        }
+        if (more) {
+            more(properties);
         }
         packing = true;  // the wearer's app is elsewhere: its parents aren't looked up here
         EntityItemPointer entity = EntityTypes::constructEntityItem(type, EntityItemID(item), properties);
@@ -771,6 +783,352 @@ void WornItemsPassTests::aFailedItemIsReadAgainOnlyAtItsNextVersion() {
               .arg(triesEachSecond[2])
               .arg(movingBuilt)
               .arg(3 * FRAMES_A_SECOND));
+}
+
+namespace {
+
+const float NOT_FINITE[] = { std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+                             std::numeric_limits<float>::quiet_NaN() };
+const char* NOT_FINITE_NAMES[] = { "+infinity", "-infinity", "NaN" };
+
+int countOf(const QByteArray& data, float marker) {
+    const QByteArray bytes((const char*)&marker, sizeof(marker));
+    return data.count(bytes);
+}
+
+// the bytes with their one marker float replaced by value (empty if the marker isn't there exactly once): the bytes a
+// changed app could send, whatever the setters on the sending side keep
+QByteArray replaced(QByteArray data, float marker, float value) {
+    if (countOf(data, marker) != 1) {
+        return QByteArray();
+    }
+    const int at = data.indexOf(QByteArray((const char*)&marker, sizeof(marker)));
+    std::memcpy(data.data() + at, &value, sizeof(value));
+    return data;
+}
+
+// an entity's own data, as a wearer's app packs it
+QByteArray dataOf(EntityTypes::EntityType type, const QUuid& id, const EntityItemProperties& properties) {
+    EntityItemPointer entity = EntityTypes::constructEntityItem(type, EntityItemID(id), properties);
+    if (!entity) {
+        return QByteArray();
+    }
+    OctreePacketData packetData(false, AvatarTraits::MAXIMUM_TRAIT_SIZE);
+    EncodeBitstreamParams params;
+    EntityTreeElementExtraEncodeDataPointer extra { nullptr };
+    if (entity->appendEntityData(&packetData, params, extra) != OctreeElement::COMPLETED) {
+        return QByteArray();
+    }
+    return QByteArray((const char*)packetData.getUncompressedData(), packetData.getUncompressedSize());
+}
+
+// what the intake does with an item's bytes before its rule: read them, then the check
+struct Checked {
+    bool read { false };
+    bool finite { false };
+    EntityItemProperties properties;
+};
+Checked check(const QUuid& id, const QByteArray& data) {
+    Checked checked;
+    checked.read = checked.properties.constructFromBuffer(reinterpret_cast<const unsigned char*>(data.constData()),
+                                                          data.size());
+    checked.finite = checked.read && wornItemNumbersFinite(checked.properties);
+    return checked;
+}
+
+bool finite3(const glm::vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+// one float of one entity type, made with a marker value; what the item holds once read; whether security named it as
+// one the check must refuse for each of +infinity, -infinity, NaN (else: refused exactly when the item holds it)
+struct Kind {
+    const char* name;
+    EntityTypes::EntityType type;
+    float marker;
+    std::function<void(EntityItemProperties&)> make;
+    std::function<float(const EntityItemProperties&)> held;
+    bool mustRefuse[3];
+};
+
+std::vector<Kind> kinds() {
+    using P = EntityItemProperties;
+    return {
+        { "place (x)", EntityTypes::Box, 1234.567f,
+          [](P& p) { p.setPosition(glm::vec3(1234.567f, 2.0f, 3.0f)); },
+          [](const P& p) { return p.getPosition().x; }, { true, true, false } },
+        { "registration point (z)", EntityTypes::Box, 0.3141593f,
+          [](P& p) { p.setRegistrationPoint(glm::vec3(0.5f, 0.5f, 0.3141593f)); },
+          [](const P& p) { return p.getRegistrationPoint().z; }, { true, true, true } },
+        { "dimensions (y)", EntityTypes::Box, 0.2718282f,
+          [](P& p) { p.setDimensions(glm::vec3(0.2f, 0.2718282f, 0.2f)); },
+          [](const P& p) { return p.getDimensions().y; }, { true, false, false } },
+        { "a light's intensity", EntityTypes::Light, 3.456789f,
+          [](P& p) { p.setIntensity(3.456789f); },
+          [](const P& p) { return p.getIntensity(); }, { true, true, true } },
+        { "a model's animation fps (a property group)", EntityTypes::Model, 23.45678f,
+          [](P& p) { p.getAnimation().setFPS(23.45678f); },
+          [](const P& p) { return p.getAnimation().getFPS(); }, { true, true, true } },
+        { "a model's animation frame (a property group)", EntityTypes::Model, 7.654321f,
+          [](P& p) { p.getAnimation().setCurrentFrame(7.654321f); },
+          [](const P& p) { return p.getAnimation().getCurrentFrame(); }, { true, true, true } },
+        // the item's own setter clamps the start radius to 0 .. TREE_SCALE (ParticleEffectEntityItem::setRadiusStart),
+        // so an infinity read there is held as one of those ends, a finite number the check passes; none named
+        { "a particle effect's start radius (NaN = not set; clamped)", EntityTypes::ParticleEffect, 0.0123457f,
+          [](P& p) { p.setRadiusStart(0.0123457f); },
+          [](const P& p) { return p.getRadiusStart(); }, { false, false, false } },
+        // the start colour's setter keeps what it is given: an infinity read there is held, and the check refuses it
+        { "a particle effect's start colour (red) (NaN = not set)", EntityTypes::ParticleEffect, 0.4567891f,
+          [](P& p) { p.setColorStart(glm::vec3(0.4567891f, 0.5f, 0.5f)); },
+          [](const P& p) { return p.getColorStart().x; }, { true, true, false } },
+    };
+}
+
+EntityItemProperties wornProperties(EntityTypes::EntityType type) {
+    EntityItemProperties properties;
+    properties.setType(type);
+    properties.setName("worn item");
+    properties.setEntityHostType(entity::HostType::AVATAR);
+    properties.setPosition(glm::vec3(0.1f, 0.2f, 0.3f));
+    properties.setDimensions(glm::vec3(0.2f));
+    properties.setLastEdited(usecTimestampNow());
+    return properties;
+}
+
+const QUuid CHECKED_ID("{e4430000-0000-0000-0000-0000000000c1}");
+
+}  // namespace
+
+// R9: versions of a built item holding a number that isn't finite where the item keeps it (its place as +infinity and
+// -infinity, its registration point as NaN; the bytes a changed app could send) are refused whole at the intake: nothing
+// of them is built and the item stays as its last version left it. A NaN place is dropped by the item's own setter as
+// today (SpatiallyNestable keeps no NaN place), so that version holds only finite numbers and is built. Its next
+// version is built at its own place.
+void WornItemsPassTests::aVersionHoldingANumberNotFiniteIsNotBuilt() {
+    World world;
+    auto wearer = world.arrive(1);
+    const QUuid item = itemID(1, 0);
+    world.send(*wearer, item, AVATAR_SELF_ID, 0);
+    world.settle();
+    QCOMPARE(world.builtCount(*wearer), 1);
+    EntityItemPointer entity = world.entityOf(item);
+    QVERIFY(entity);
+    const glm::vec3 builtPlace(0.0f, 0.1f, 0.0f);  // version 0's place
+    QVERIFY(glm::distance(entity->getLocalPosition(), builtPlace) < 1.0e-5f);
+
+    // its place's x is 0.01 x version (a marker found once in its bytes), or a marker registration point
+    const float REGISTRATION_MARKER = 0.4142136f;
+    struct Bad {
+        const char* name;
+        int version;
+        bool registration;
+        float value;
+    };
+    const Bad bad[] = { { "place +infinity", 37, false, NOT_FINITE[0] },
+                        { "place -infinity", 38, false, NOT_FINITE[1] },
+                        { "registration point NaN", 39, true, NOT_FINITE[2] } };
+    for (const auto& b : bad) {
+        const QByteArray sent = world.pack(*wearer, item, AVATAR_SELF_ID, b.version, EntityTypes::Model, false,
+                                           [&](EntityItemProperties& p) {
+                                               if (b.registration) {
+                                                   p.setRegistrationPoint(glm::vec3(0.5f, 0.5f, REGISTRATION_MARKER));
+                                               }
+                                           });
+        const QByteArray bytes = replaced(sent, b.registration ? REGISTRATION_MARKER : 0.01f * (float)b.version, b.value);
+        QVERIFY2(!bytes.isEmpty(), b.name);
+        world.sendBytes(*wearer, item, AVATAR_SELF_ID, bytes);
+        world.settle();
+        QCOMPARE(world.builtCount(*wearer), 1);
+        QVERIFY(world.entityOf(item) == entity);
+        QVERIFY2(glm::distance(entity->getLocalPosition(), builtPlace) < 1.0e-5f, b.name);
+        QVERIFY2(finite3(entity->getRegistrationPoint()), b.name);
+    }
+
+    // a NaN place: the item's own setter keeps none, so the version is built and holds only finite numbers
+    QByteArray nanPlace = replaced(world.pack(*wearer, item, AVATAR_SELF_ID, 40), 0.01f * (float)40, NOT_FINITE[2]);
+    QVERIFY(!nanPlace.isEmpty());
+    world.sendBytes(*wearer, item, AVATAR_SELF_ID, nanPlace);
+    world.settle();
+    QCOMPARE(world.builtCount(*wearer), 1);
+    QVERIFY(finite3(entity->getLocalPosition()) && finite3(entity->getWorldPosition()));
+
+    // its next version, every number finite, is built at its own place
+    world.send(*wearer, item, AVATAR_SELF_ID, 41);
+    world.settle();
+    QCOMPARE(world.builtCount(*wearer), 1);
+    QVERIFY(glm::distance(entity->getLocalPosition(), glm::vec3(0.01f * (float)41, 0.1f, 0.0f)) < 1.0e-5f);
+    print(QString("R9 a built item's versions with its place +infinity and -infinity and its registration point NaN: "
+                  "none built, the item kept its last place; a NaN place (dropped by the item's own setter) built with "
+                  "finite numbers; its next finite version built at its own place"));
+}
+
+// R10: the check over what the reader keeps, for each kind and +infinity, -infinity and NaN: an item holding a number
+// that isn't finite is refused, and an item the check passes holds only finite numbers there; the ones security named
+// are refused; the particle effect's NaN ("not set") passes, and an infinity in a "not set" field is refused where the
+// item holds it (the start colour) and held as a finite end where its setter clamps (the start radius). Each kind's
+// bytes as made pass and read back the marker, so no row passes because the value never reached the reader.
+void WornItemsPassTests::theCheckOverWhatTheReaderKeeps() {
+    QStringList table;
+    for (const auto& kind : kinds()) {
+        EntityItemProperties properties = wornProperties(kind.type);
+        kind.make(properties);
+        const QByteArray data = dataOf(kind.type, CHECKED_ID, properties);
+        QVERIFY2(countOf(data, kind.marker) == 1, kind.name);
+        const Checked good = check(CHECKED_ID, data);
+        QVERIFY2(good.read && good.finite && kind.held(good.properties) == kind.marker, kind.name);
+        for (int n = 0; n < 3; n++) {
+            const QString row = QString("%1 %2").arg(kind.name).arg(NOT_FINITE_NAMES[n]);
+            const Checked checked = check(CHECKED_ID, replaced(data, kind.marker, NOT_FINITE[n]));
+            QVERIFY2(checked.read, qPrintable(row + ": not read"));
+            const float held = kind.held(checked.properties);
+            const bool unset = kind.type == EntityTypes::ParticleEffect && std::isnan(held);
+            QVERIFY2(checked.finite == (std::isfinite(held) || unset),
+                     qPrintable(row + QString(": check %1, the item holds %2").arg(checked.finite).arg(held)));
+            if (kind.mustRefuse[n]) {
+                QVERIFY2(!checked.finite, qPrintable(row + ": passed"));
+            }
+            table << row + (checked.finite ? QString(": passed, the item holds %1").arg(held) : ": refused");
+        }
+    }
+    print("R10 the check over what the reader keeps: " + table.join("; "));
+}
+
+// R11: an item of every type, with its default values, passes the check (a particle effect's "not set" values
+// included), and so does a model with a long text near the largest worn item; the check's time for a model as the
+// rows send it, a zone and a particle effect
+void WornItemsPassTests::stockItemsOfEveryTypePassTheCheck() {
+    const EntityTypes::EntityType TYPES[] = { EntityTypes::Box, EntityTypes::Sphere, EntityTypes::Shape,
+        EntityTypes::Model, EntityTypes::Text, EntityTypes::Image, EntityTypes::Web, EntityTypes::ParticleEffect,
+        EntityTypes::Line, EntityTypes::PolyLine, EntityTypes::Grid, EntityTypes::Gizmo, EntityTypes::Light,
+        EntityTypes::Zone, EntityTypes::Material, EntityTypes::Terrain, EntityTypes::Track };
+    for (auto type : TYPES) {
+        const QByteArray data = dataOf(type, CHECKED_ID, wornProperties(type));
+        QVERIFY2(!data.isEmpty(), qPrintable(EntityTypes::getEntityTypeName(type)));
+        const Checked checked = check(CHECKED_ID, data);
+        QVERIFY2(checked.read && checked.finite, qPrintable(EntityTypes::getEntityTypeName(type) + ": refused"));
+    }
+    EntityItemProperties big = wornProperties(EntityTypes::Model);
+    big.setUserData(QString("{\"look\":\"%1\"}").arg(QString(30000, QChar('w'))));
+    const QByteArray bigData = dataOf(EntityTypes::Model, CHECKED_ID, big);
+    QVERIFY(bigData.size() > 30000);
+    QVERIFY(check(CHECKED_ID, bigData).finite);
+
+    // the check's time: a model, a zone and a particle effect with their defaults, and the 30 KB model (the most a
+    // pass pays: MAX_WORN_ITEMS_TOUCHED_PER_PASS of these)
+    QStringList times;
+    for (int n = 0; n < 4; n++) {
+        const EntityTypes::EntityType type =
+            n == 1 ? EntityTypes::Zone : n == 2 ? EntityTypes::ParticleEffect : EntityTypes::Model;
+        const QByteArray data = n == 3 ? bigData : dataOf(type, CHECKED_ID, wornProperties(type));
+        const Checked read = check(CHECKED_ID, data);
+        const int RUNS = 1000;
+        int passed = 0;
+        auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < RUNS; i++) {
+            passed += wornItemNumbersFinite(read.properties) ? 1 : 0;
+        }
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / RUNS;
+        QCOMPARE(passed, RUNS);
+        // the read it follows (constructFromBuffer), timed the same way, so the check reads as a multiple of it
+        int readOK = 0;
+        start = std::chrono::steady_clock::now();
+        for (int i = 0; i < RUNS; i++) {
+            EntityItemProperties again;
+            readOK += again.constructFromBuffer(reinterpret_cast<const unsigned char*>(data.constData()), data.size()) ? 1 : 0;
+        }
+        const double readUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / RUNS;
+        QCOMPARE(readOK, RUNS);
+        times << QString("%1 (%2 bytes): check %3 us, read %4 us")
+                     .arg(EntityTypes::getEntityTypeName(type))
+                     .arg(data.size())
+                     .arg(us, 0, 'f', 1)
+                     .arg(readUs, 0, 'f', 1);
+    }
+    print("R11 every type's defaults and a 30 KB model pass the check; its time an item: " + times.join(", "));
+}
+
+// R12: the check's list (WornItemNumbers.h) covers every float-holding property a reader carries: each
+// READ_ENTITY_PROPERTY line in libraries/entities' sources (the entity readers that fill a read item, the edit decoder
+// and the property groups' decoders) whose type holds a float names a property the list has. A property added later
+// without a line in the list fails here. Every line of a .cpp or .h there that names a READ_ENTITY_PROPERTY macro,
+// outside a #define and a // comment line, must be one this reads (a call split over lines or behind other code fails),
+// so no reader line is passed over.
+void WornItemsPassTests::theListCoversEveryNumberAReaderCarries() {
+    const QDir entities(QFileInfo(QStringLiteral(WORN_ITEMS_SOURCE)).absolutePath() + "/../../../libraries/entities/src");
+    QVERIFY2(entities.exists(), qPrintable(entities.path()));
+    QSet<QString> listed;
+    for (const auto& field : wornItemNumberFields()) {
+        listed.insert(QString(field.name));
+    }
+    QCOMPARE(listed.size(), (int)wornItemNumberFields().size());  // no property twice
+    const QRegularExpression macro(
+        R"RX(^\s*READ_ENTITY_PROPERTY(?:_NAN_UNSET|_TO_PROPERTIES|_TO_PROPERTIES_NAN_UNSET|_FROM_EDIT)?\(\s*(PROP_\w+)\s*,\s*([^,]+?)\s*,)RX");
+    const QRegularExpression define(R"RX(^\s*#\s*(?:define|undef)\b)RX");
+    const auto floatHolding = [](QString type) {
+        type.remove(' ');
+        if (type.contains("u8vec")) {
+            return false;
+        }
+        for (const char* part : { "float", "double", "vec2", "vec3", "vec4", "quat", "AACube", "mat" }) {
+            if (type.contains(part)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    int lines = 0;
+    int floatLines = 0;
+    QSet<QString> carried;
+    QStringList missing;
+    QStringList unread;
+    for (const QString& file : entities.entryList({ "*.cpp", "*.h" }, QDir::Files)) {
+        QFile source(entities.filePath(file));
+        QVERIFY2(source.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(file));
+        bool inDefine = false;
+        int lineNumber = 0;
+        for (const QString& text : QString::fromUtf8(source.readAll()).split('\n')) {
+            lineNumber++;
+            if (inDefine || define.match(text).hasMatch()) {
+                inDefine = text.trimmed().endsWith('\\');  // a #define's lines run on while each ends in a backslash
+                continue;
+            }
+            if (!text.contains("READ_ENTITY_PROPERTY") || text.trimmed().startsWith("//")) {
+                continue;
+            }
+            const QRegularExpressionMatch match = macro.match(text);
+            if (!match.hasMatch()) {
+                unread << QString("%1:%2").arg(file).arg(lineNumber);
+                continue;
+            }
+            lines++;
+            if (!floatHolding(match.captured(2))) {
+                continue;
+            }
+            floatLines++;
+            carried.insert(match.captured(1));
+            if (!listed.contains(match.captured(1))) {
+                missing << QString("%1: %2 (%3)").arg(file, match.captured(1), match.captured(2));
+            }
+        }
+    }
+    QVERIFY2(lines > 300, qPrintable(QString("only %1 reader lines found").arg(lines)));  // the scan found the readers
+    QVERIFY2(unread.isEmpty(),
+             qPrintable("lines naming a READ_ENTITY_PROPERTY macro this can't read: " + unread.join(", ")));
+    QVERIFY2(missing.isEmpty(), qPrintable("float-holding properties a reader carries, not in the list: " + missing.join(", ")));
+    QStringList notRead;
+    for (const QString& name : listed) {
+        if (!carried.contains(name)) {
+            notRead << name;
+        }
+    }
+    notRead.sort();
+    print(QString("R12 %1 READ_ENTITY_PROPERTY lines in libraries/entities (.cpp, .h), none it can't read; %2 "
+                  "float-holding, naming %3 properties: all in the list of %4; listed but read by none: %5")
+              .arg(lines)
+              .arg(floatLines)
+              .arg(carried.size())
+              .arg(listed.size())
+              .arg(notRead.isEmpty() ? QString("none") : notRead.join(" ")));
 }
 
 // R8: one build's time (the pass that builds it: decode, rule, tree) on an avatar wearing 16, 64 and a full outfit: an
