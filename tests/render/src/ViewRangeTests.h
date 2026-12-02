@@ -28,6 +28,7 @@ private slots:
     void theFallbackIsTheCallers();
     void anyUsablePairMakesAProjection();
     void theLoadAndTheSettersUseTheTests();
+    void buildModesStoredFieldOfViewIsTested();
 };
 
 #endif // hifi_ViewRangeTests_h

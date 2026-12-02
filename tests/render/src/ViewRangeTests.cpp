@@ -33,11 +33,11 @@ namespace {
     const float LARGEST = std::numeric_limits<float>::max();
     const float SMALLEST = std::numeric_limits<float>::denorm_min();
 
-    // the source of the app's file with the load and the setters, found by walking up from the test's folder
-    QString renderScriptingInterfaceSource() {
+    // the source of one of the app's files, found by walking up from the test's folder
+    QString appSource(const QString& relativePath) {
         QDir dir(QCoreApplication::applicationDirPath());
         for (int depth = 0; depth < 12; ++depth) {
-            const QString path = dir.filePath(QStringLiteral("interface/src/scripting/RenderScriptingInterface.cpp"));
+            const QString path = dir.filePath(relativePath);
             if (QFile::exists(path)) {
                 QFile file(path);
                 if (file.open(QIODevice::ReadOnly)) {
@@ -149,7 +149,7 @@ void ViewRangeTests::anyUsablePairMakesAProjection() {
 void ViewRangeTests::theLoadAndTheSettersUseTheTests() {
     // by source: the load reads each stored value through its test, and each force function refuses what is not
     // usable before it stores or applies anything
-    const QString source = renderScriptingInterfaceSource();
+    const QString source = appSource(QStringLiteral("interface/src/scripting/RenderScriptingInterface.cpp"));
     if (source.isEmpty()) {
         QSKIP("the app's source is not beside this build");
     }
@@ -174,4 +174,23 @@ void ViewRangeTests::theLoadAndTheSettersUseTheTests() {
         QVERIFY2(testAt < storeAt, pair.test);
         QCOMPARE(source.count(QLatin1String(pair.store)), 1);
     }
+}
+
+void ViewRangeTests::buildModesStoredFieldOfViewIsTested() {
+    // by source: the field of view Build mode stored at its start is given back only through the test, and the
+    // stored value is cleared whenever it is not 0
+    const QString source = appSource(QStringLiteral("interface/src/editor/Editor.cpp"));
+    if (source.isEmpty()) {
+        QSKIP("the app's source is not beside this build");
+    }
+    const int readAt = source.indexOf(QStringLiteral("float stale = _fovBeforeBuild.get();"));
+    const int notZeroAt = source.indexOf(QStringLiteral("if (stale != 0.0f) {"));
+    const int testAt = source.indexOf(QStringLiteral("if (render::isUsableFieldOfView(stale)) {"));
+    const int applyAt = source.indexOf(QStringLiteral("qApp->setFieldOfView(stale);"));
+    QVERIFY(readAt >= 0);
+    QVERIFY(notZeroAt > readAt);
+    QVERIFY(testAt > notZeroAt);
+    QVERIFY(applyAt > testAt);
+    QCOMPARE(source.count(QStringLiteral("_fovBeforeBuild.get()")), 1);
+    QCOMPARE(source.count(QStringLiteral("qApp->setFieldOfView(stale)")), 1);
 }

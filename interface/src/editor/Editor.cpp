@@ -83,6 +83,7 @@
 #include <PickFilter.h>
 #include <SimulationFlags.h>
 #include <ViewFrustum.h>
+#include <render/ViewRange.h>
 
 #include <TrackCurve.h>
 #include <TrackEntityItem.h>
@@ -355,10 +356,16 @@ void Editor::setReady() {
             updateRenderMethod();
         }
     });
-    // the client died in build mode last time: give the field of view back
+    // the client died in build mode last time: give the field of view back, when the stored one is a field of view
+    // the app can use (render/ViewRange.h); whatever was stored is cleared, so a value that is no usable one (a
+    // NaN and a negative number are not 0 either) does not stay in the settings file
     float stale = _fovBeforeBuild.get();
-    if (stale > 0.0f) {
-        qApp->setFieldOfView(stale);
+    if (stale != 0.0f) {
+        if (render::isUsableFieldOfView(stale)) {
+            qApp->setFieldOfView(stale);
+        } else {
+            qWarning() << "editor: the field of view stored at Build mode's start is outside the usable range; the view keeps its own";
+        }
         _fovBeforeBuild.set(0.0f);
     }
 }
