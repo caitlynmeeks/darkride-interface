@@ -46,7 +46,7 @@ const QStringList PROTECTED_EXACT { "RunningScripts", "Start-Up Location", "keep
                                     "Audio/mutedDesktop", "Audio/mutedHMD", "Audio/pushToTalkDesktop",
                                     "Audio/pushToTalkHMD", "IgnoreRadiusEnabled", "LimitedNodeList.LocalPort",
                                     "maximumCacheSize",
-                                    // how the app draws, as the person set it in Settings > Graphics or as their
+                                    // how the app draws, as the person set it in Settings > Displays or as their
                                     // computer's preset chose: the method, shadows, sync, smoothing, name tags, the
                                     // view's angle and depth, texture memory, detail levels, the refresh profile, and
                                     // how fast entities stream in (each is read when the app starts)

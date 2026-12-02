@@ -32,15 +32,15 @@ struct ViewResets {
 
 constexpr const char* VIEW_RESET_BANNER_FIELD_OF_VIEW =
     "Your field of view is back to standard, because the saved one was outside what Darkride can use. "
-    "You can change it in Settings > Graphics.";
+    "You can change it in Settings > Displays.";
 
 constexpr const char* VIEW_RESET_BANNER_DRAW_DISTANCE =
     "Your draw distance is back to standard, because the saved one was outside what Darkride can use. "
-    "You can change it in Settings > Graphics.";
+    "You can change it in Settings > Displays.";
 
 constexpr const char* VIEW_RESET_BANNER_BOTH =
     "Your field of view and draw distance are back to standard, because the saved ones were outside what Darkride "
-    "can use. You can change them in Settings > Graphics.";
+    "can use. You can change them in Settings > Displays.";
 
 constexpr const char* VIEW_RESET_LOG_NEAR_CLIP =
     "Near clip is back to standard: Darkride doesn't keep it between sessions.";
