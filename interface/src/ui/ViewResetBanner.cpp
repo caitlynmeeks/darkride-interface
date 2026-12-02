@@ -16,6 +16,7 @@
 #include <QtCore/QVariantMap>
 
 #include <DependencyManager.h>
+#include <MainWindow.h>
 
 #include "Application.h"
 #include "InterfaceLogging.h"
