@@ -248,13 +248,13 @@ void ViewRangeTests::theBannerNamesWhatWasPutBack() {
 void ViewRangeTests::theBannersWordsAreTheAgreedOnes() {
     QCOMPARE(QString::fromUtf8(render::VIEW_RESET_BANNER_FIELD_OF_VIEW),
         QStringLiteral("Your field of view is back to standard, because the saved one was outside what Darkride can use. "
-                       "You can change it in Settings > Graphics."));
+                       "You can change it in Settings > Displays."));
     QCOMPARE(QString::fromUtf8(render::VIEW_RESET_BANNER_DRAW_DISTANCE),
         QStringLiteral("Your draw distance is back to standard, because the saved one was outside what Darkride can use. "
-                       "You can change it in Settings > Graphics."));
+                       "You can change it in Settings > Displays."));
     QCOMPARE(QString::fromUtf8(render::VIEW_RESET_BANNER_BOTH),
         QStringLiteral("Your field of view and draw distance are back to standard, because the saved ones were outside "
-                       "what Darkride can use. You can change them in Settings > Graphics."));
+                       "what Darkride can use. You can change them in Settings > Displays."));
     QCOMPARE(QString::fromUtf8(render::VIEW_RESET_LOG_NEAR_CLIP),
         QStringLiteral("Near clip is back to standard: Darkride doesn't keep it between sessions."));
     // no number, code or file name reaches the visitor
@@ -265,7 +265,7 @@ void ViewRangeTests::theBannersWordsAreTheAgreedOnes() {
         for (const QChar c : words) {
             QVERIFY(!c.isDigit());
         }
-        QVERIFY(words.endsWith(QStringLiteral("Settings > Graphics.")));
+        QVERIFY(words.endsWith(QStringLiteral("Settings > Displays.")));
     }
 }
 
