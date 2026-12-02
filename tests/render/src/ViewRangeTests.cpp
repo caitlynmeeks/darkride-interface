@@ -20,6 +20,7 @@
 
 #include <ViewFrustum.h>
 #include <render/ViewRange.h>
+#include <render/ViewResetNotice.h>
 
 using render::usableFieldOfView;
 using render::usableNearClip;
@@ -153,9 +154,12 @@ void ViewRangeTests::theLoadAndTheSettersUseTheTests() {
     if (source.isEmpty()) {
         QSKIP("the app's source is not beside this build");
     }
-    QCOMPARE(source.count(QStringLiteral("render::usableFieldOfView(_fieldOfViewSetting.get(), DEFAULT_FIELD_OF_VIEW_DEGREES)")), 1);
-    QCOMPARE(source.count(QStringLiteral("render::usableFarClip(_farClipSetting.get(), DEFAULT_FAR_CLIP)")), 1);
-    QCOMPARE(source.count(QStringLiteral("render::usableNearClip(_nearClipSetting.get(), DEFAULT_NEAR_CLIP)")), 1);
+    QCOMPARE(source.count(QStringLiteral("render::usableFieldOfView(storedFieldOfView, DEFAULT_FIELD_OF_VIEW_DEGREES)")), 1);
+    QCOMPARE(source.count(QStringLiteral("render::usableFarClip(storedFarClip, DEFAULT_FAR_CLIP)")), 1);
+    QCOMPARE(source.count(QStringLiteral("render::usableNearClip(storedNearClip, DEFAULT_NEAR_CLIP)")), 1);
+    QCOMPARE(source.count(QStringLiteral("const float storedFieldOfView = _fieldOfViewSetting.get();")), 1);
+    QCOMPARE(source.count(QStringLiteral("const float storedFarClip = _farClipSetting.get();")), 1);
+    QCOMPARE(source.count(QStringLiteral("const float storedNearClip = _nearClipSetting.get();")), 1);
     // no stored value of the three is read any other way
     QCOMPARE(source.count(QStringLiteral("_fieldOfViewSetting.get()")), 1);
     QCOMPARE(source.count(QStringLiteral("_farClipSetting.get()")), 1);
@@ -213,4 +217,75 @@ void ViewRangeTests::theStoredRenderMethodIsTested() {
     QVERIFY(refuseAt > forceAt);
     QVERIFY(storeAt > refuseAt);
     QVERIFY(branchAt > refuseAt);
+}
+
+void ViewRangeTests::theBannerNamesWhatWasPutBack() {
+    using render::ViewResets;
+    using render::viewResetBannerText;
+    ViewResets resets;
+    QVERIFY(!resets.any());
+    QVERIFY(viewResetBannerText(resets) == nullptr);
+
+    // all eight cases: the near clip never changes the banner, and alone it gives none
+    for (int nearClip = 0; nearClip < 2; ++nearClip) {
+        resets = ViewResets();
+        resets.nearClip = (nearClip == 1);
+        QVERIFY(viewResetBannerText(resets) == nullptr);
+        QCOMPARE(resets.any(), nearClip == 1);
+
+        resets.fieldOfView = true;
+        QCOMPARE(viewResetBannerText(resets), render::VIEW_RESET_BANNER_FIELD_OF_VIEW);
+
+        resets.farClip = true;
+        QCOMPARE(viewResetBannerText(resets), render::VIEW_RESET_BANNER_BOTH);
+
+        resets.fieldOfView = false;
+        QCOMPARE(viewResetBannerText(resets), render::VIEW_RESET_BANNER_DRAW_DISTANCE);
+    }
+}
+
+void ViewRangeTests::theBannersWordsAreTheAgreedOnes() {
+    QCOMPARE(QString::fromUtf8(render::VIEW_RESET_BANNER_FIELD_OF_VIEW),
+        QStringLiteral("Your field of view is back to standard, because the saved one was outside what Darkride can use. "
+                       "You can change it in Settings > Graphics."));
+    QCOMPARE(QString::fromUtf8(render::VIEW_RESET_BANNER_DRAW_DISTANCE),
+        QStringLiteral("Your draw distance is back to standard, because the saved one was outside what Darkride can use. "
+                       "You can change it in Settings > Graphics."));
+    QCOMPARE(QString::fromUtf8(render::VIEW_RESET_BANNER_BOTH),
+        QStringLiteral("Your field of view and draw distance are back to standard, because the saved ones were outside "
+                       "what Darkride can use. You can change them in Settings > Graphics."));
+    QCOMPARE(QString::fromUtf8(render::VIEW_RESET_LOG_NEAR_CLIP),
+        QStringLiteral("Near clip was outside what Darkride can use, so it's back to standard."));
+    // no number, code or file name reaches the visitor
+    const char* texts[] = { render::VIEW_RESET_BANNER_FIELD_OF_VIEW, render::VIEW_RESET_BANNER_DRAW_DISTANCE,
+        render::VIEW_RESET_BANNER_BOTH };
+    for (const char* text : texts) {
+        const QString words = QString::fromUtf8(text);
+        for (const QChar c : words) {
+            QVERIFY(!c.isDigit());
+        }
+        QVERIFY(words.endsWith(QStringLiteral("Settings > Graphics.")));
+    }
+}
+
+void ViewRangeTests::theLoadRecordsWhatItPutBack() {
+    // by source: the load marks each of the three by the same test that chose its value, the near clip's line goes
+    // to the log only, and the banner's text is handed out once
+    const QString source = appSource(QStringLiteral("interface/src/scripting/RenderScriptingInterface.cpp"));
+    if (source.isEmpty()) {
+        QSKIP("the app's source is not beside this build");
+    }
+    QCOMPARE(source.count(QStringLiteral("_viewResetsAtLoad.fieldOfView = !render::isUsableFieldOfView(storedFieldOfView);")), 1);
+    QCOMPARE(source.count(QStringLiteral("_viewResetsAtLoad.farClip = !render::isUsableFarClip(storedFarClip);")), 1);
+    QCOMPARE(source.count(QStringLiteral("_viewResetsAtLoad.nearClip = !render::isUsableNearClip(storedNearClip);")), 1);
+    QCOMPARE(source.count(QStringLiteral("qCWarning(interfaceapp) << render::VIEW_RESET_LOG_NEAR_CLIP;")), 1);
+    const int takeAt = source.indexOf(QStringLiteral("QString RenderScriptingInterface::takeViewResetBannerText() {"));
+    const int copyAt = source.indexOf(QStringLiteral("resets = _viewResetsAtLoad;"));
+    const int clearAt = source.indexOf(QStringLiteral("_viewResetsAtLoad = render::ViewResets();"));
+    const int textAt = source.indexOf(QStringLiteral("render::viewResetBannerText(resets)"));
+    QVERIFY(takeAt >= 0);
+    QVERIFY(copyAt > takeAt);
+    QVERIFY(clearAt > copyAt);
+    QVERIFY(textAt > clearAt);
+    QCOMPARE(source.count(QStringLiteral("render::viewResetBannerText(")), 1);
 }

@@ -6,6 +6,7 @@
 //  See the accompanying file LICENSE or http://www.apache.org/licenses/LICENSE-2.0.html
 //
 #include "RenderScriptingInterface.h"
+#include "InterfaceLogging.h"
 #include <plugins/DisplayPlugin.h>
 
 #include "LightingModel.h"
@@ -13,6 +14,7 @@
 #include <Mirrors.h>
 #include <render/ResolutionScale.h>
 #include <render/ViewRange.h>
+#include <render/ViewResetNotice.h>
 #include <gpu/Context.h>
 
 namespace {
@@ -68,9 +70,16 @@ void RenderScriptingInterface::loadSettings() {
         // _maximumTextureMemory = (_maximumTextureMemorySetting.get()); // handled by gpu::Texture
         // a stored value outside its range (render/ViewRange.h) is read as the default, and written back as the
         // default below, so a settings file never gives a view that cannot be looked through
-        _fieldOfView = render::usableFieldOfView(_fieldOfViewSetting.get(), DEFAULT_FIELD_OF_VIEW_DEGREES);
-        _farClip = render::usableFarClip(_farClipSetting.get(), DEFAULT_FAR_CLIP);
-        _nearClip = render::usableNearClip(_nearClipSetting.get(), DEFAULT_NEAR_CLIP);
+        const float storedFieldOfView = _fieldOfViewSetting.get();
+        const float storedFarClip = _farClipSetting.get();
+        const float storedNearClip = _nearClipSetting.get();
+        _fieldOfView = render::usableFieldOfView(storedFieldOfView, DEFAULT_FIELD_OF_VIEW_DEGREES);
+        _farClip = render::usableFarClip(storedFarClip, DEFAULT_FAR_CLIP);
+        _nearClip = render::usableNearClip(storedNearClip, DEFAULT_NEAR_CLIP);
+        // which of the three were put back, for the one banner the visitor gets after the world's first frame
+        _viewResetsAtLoad.fieldOfView = !render::isUsableFieldOfView(storedFieldOfView);
+        _viewResetsAtLoad.farClip = !render::isUsableFarClip(storedFarClip);
+        _viewResetsAtLoad.nearClip = !render::isUsableNearClip(storedNearClip);
     });
     forceRenderMethod((RenderMethod)_renderMethod);
     forceShadowsEnabled(_shadowsEnabled);
@@ -84,7 +93,20 @@ void RenderScriptingInterface::loadSettings() {
     forceFieldOfView(_fieldOfView);
     forceFarClip(_farClip);
     forceNearClip(_nearClip);
+    if (_viewResetsAtLoad.nearClip) {
+        qCWarning(interfaceapp) << render::VIEW_RESET_LOG_NEAR_CLIP;
+    }
     emit settingsChanged();   // the menu items that show these follow, whether they were built before or after
+}
+
+QString RenderScriptingInterface::takeViewResetBannerText() {
+    render::ViewResets resets;
+    _renderSettingLock.withWriteLock([&] {
+        resets = _viewResetsAtLoad;
+        _viewResetsAtLoad = render::ViewResets();
+    });
+    const char* text = render::viewResetBannerText(resets);
+    return text ? QString::fromUtf8(text) : QString();
 }
 
 RenderScriptingInterface::RenderMethod RenderScriptingInterface::getRenderMethod() const {

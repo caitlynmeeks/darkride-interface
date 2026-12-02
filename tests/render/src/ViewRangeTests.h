@@ -30,6 +30,9 @@ private slots:
     void theLoadAndTheSettersUseTheTests();
     void buildModesStoredFieldOfViewIsTested();
     void theStoredRenderMethodIsTested();
+    void theBannerNamesWhatWasPutBack();
+    void theBannersWordsAreTheAgreedOnes();
+    void theLoadRecordsWhatItPutBack();
 };
 
 #endif // hifi_ViewRangeTests_h
