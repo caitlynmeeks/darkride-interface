@@ -1043,7 +1043,9 @@ void WornItemsPassTests::stockItemsOfEveryTypePassTheCheck() {
 // R12: the check's list (WornItemNumbers.h) covers every float-holding property a reader carries: each
 // READ_ENTITY_PROPERTY line in libraries/entities' sources (the entity readers that fill a read item, the edit decoder
 // and the property groups' decoders) whose type holds a float names a property the list has. A property added later
-// without a line in the list fails here.
+// without a line in the list fails here. Every line of a .cpp or .h there that names a READ_ENTITY_PROPERTY macro,
+// outside a #define and a // comment line, must be one this reads (a call split over lines or behind other code fails),
+// so no reader line is passed over.
 void WornItemsPassTests::theListCoversEveryNumberAReaderCarries() {
     const QDir entities(QFileInfo(QStringLiteral(WORN_ITEMS_SOURCE)).absolutePath() + "/../../../libraries/entities/src");
     QVERIFY2(entities.exists(), qPrintable(entities.path()));
@@ -1054,6 +1056,7 @@ void WornItemsPassTests::theListCoversEveryNumberAReaderCarries() {
     QCOMPARE(listed.size(), (int)wornItemNumberFields().size());  // no property twice
     const QRegularExpression macro(
         R"RX(^\s*READ_ENTITY_PROPERTY(?:_NAN_UNSET|_TO_PROPERTIES|_TO_PROPERTIES_NAN_UNSET|_FROM_EDIT)?\(\s*(PROP_\w+)\s*,\s*([^,]+?)\s*,)RX");
+    const QRegularExpression define(R"RX(^\s*#\s*(?:define|undef)\b)RX");
     const auto floatHolding = [](QString type) {
         type.remove(' ');
         if (type.contains("u8vec")) {
@@ -1070,12 +1073,24 @@ void WornItemsPassTests::theListCoversEveryNumberAReaderCarries() {
     int floatLines = 0;
     QSet<QString> carried;
     QStringList missing;
-    for (const QString& file : entities.entryList({ "*.cpp" }, QDir::Files)) {
+    QStringList unread;
+    for (const QString& file : entities.entryList({ "*.cpp", "*.h" }, QDir::Files)) {
         QFile source(entities.filePath(file));
         QVERIFY2(source.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(file));
+        bool inDefine = false;
+        int lineNumber = 0;
         for (const QString& text : QString::fromUtf8(source.readAll()).split('\n')) {
+            lineNumber++;
+            if (inDefine || define.match(text).hasMatch()) {
+                inDefine = text.trimmed().endsWith('\\');  // a #define's lines run on while each ends in a backslash
+                continue;
+            }
+            if (!text.contains("READ_ENTITY_PROPERTY") || text.trimmed().startsWith("//")) {
+                continue;
+            }
             const QRegularExpressionMatch match = macro.match(text);
             if (!match.hasMatch()) {
+                unread << QString("%1:%2").arg(file).arg(lineNumber);
                 continue;
             }
             lines++;
@@ -1090,6 +1105,8 @@ void WornItemsPassTests::theListCoversEveryNumberAReaderCarries() {
         }
     }
     QVERIFY2(lines > 300, qPrintable(QString("only %1 reader lines found").arg(lines)));  // the scan found the readers
+    QVERIFY2(unread.isEmpty(),
+             qPrintable("lines naming a READ_ENTITY_PROPERTY macro this can't read: " + unread.join(", ")));
     QVERIFY2(missing.isEmpty(), qPrintable("float-holding properties a reader carries, not in the list: " + missing.join(", ")));
     QStringList notRead;
     for (const QString& name : listed) {
@@ -1098,8 +1115,8 @@ void WornItemsPassTests::theListCoversEveryNumberAReaderCarries() {
         }
     }
     notRead.sort();
-    print(QString("R12 %1 READ_ENTITY_PROPERTY lines in libraries/entities, %2 float-holding, naming %3 properties: all "
-                  "in the list of %4; listed but read by none: %5")
+    print(QString("R12 %1 READ_ENTITY_PROPERTY lines in libraries/entities (.cpp, .h), none it can't read; %2 "
+                  "float-holding, naming %3 properties: all in the list of %4; listed but read by none: %5")
               .arg(lines)
               .arg(floatLines)
               .arg(carried.size())
