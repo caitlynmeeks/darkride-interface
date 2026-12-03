@@ -40,6 +40,7 @@ private slots:
     void aWornItemSitsOnlyOnItsWearerOrItsOwnItems();
     void aMaterialSitsOnItsWearerOrAWornItemThatIsntAMaterial();
     void theStandInsTimeATurn();
+    void aWornItemOnTheViewerOnAnotherWearersItemOrUnderARefusedOneIsNotBuilt();
 };
 
 #endif // hifi_WornItemsPassTests_h

@@ -1494,3 +1494,40 @@ void WornItemsPassTests::theStandInsTimeATurn() {
     print("R18 a version with 4 KB of userData holding \"frame\" (not a frame), asked whether it plays a physics part "
           "(line: the stand-in's median under 30 us): " + times.join("; "));
 }
+
+// R19: nor is one built on this computer's own avatar (its session id), on another wearer's built item, or under one of
+// the wearer's refused items (a worn Zone); the wearer's item beside them is
+void WornItemsPassTests::aWornItemOnTheViewerOnAnotherWearersItemOrUnderARefusedOneIsNotBuilt() {
+    World world;
+    auto wearer = world.arrive(1);
+    auto otherWearer = world.arrive(2);
+    auto viewer = world.arrive(9);  // this computer's own avatar, found by its session id as the app finds it
+    auto nodeList = DependencyManager::get<NodeList>();
+    const QUuid sessionBefore = nodeList->getSessionUUID();
+    nodeList->setSessionUUID(viewer->getID());
+
+    const QUuid othersItem = itemID(2, 0);
+    world.send(*otherWearer, othersItem, AVATAR_SELF_ID, 0);
+    const QUuid onViewer = itemID(1, 0);
+    const QUuid onOthersItem = itemID(1, 1);
+    const QUuid zone = itemID(1, 2);
+    const QUuid underZone = itemID(1, 3);
+    const QUuid beside = itemID(1, 4);
+    world.send(*wearer, onViewer, viewer->getID(), 0);
+    world.send(*wearer, onOthersItem, othersItem, 0);
+    world.send(*wearer, zone, AVATAR_SELF_ID, 0, EntityTypes::Zone);
+    world.send(*wearer, underZone, zone, 0, EntityTypes::Box);
+    world.send(*wearer, beside, AVATAR_SELF_ID, 0);
+    world.settle();
+    nodeList->setSessionUUID(sessionBefore);
+
+    QVERIFY(world.treeHas(*otherWearer, othersItem));
+    QVERIFY(!world.entityOf(onViewer));
+    QVERIFY(!world.entityOf(onOthersItem));
+    QVERIFY(!world.entityOf(zone));
+    QVERIFY(!world.entityOf(underZone));
+    QVERIFY(world.treeHas(*wearer, beside));
+    QCOMPARE(world.builtCount(*wearer), 1);
+    print("R19 items on this computer's own avatar, on another wearer's built item and under a refused Zone: not "
+          "built; the one beside them on the wearer: built");
+}
