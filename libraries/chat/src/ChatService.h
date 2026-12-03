@@ -20,6 +20,7 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QObject>
+#include <QtCore/QStringList>
 #include <QtCore/QTimer>
 
 #include <DependencyManager.h>
@@ -60,17 +61,33 @@ public:
     QString homeserver() const { return _homeserver; }
     // the sync's state: running, offline (waiting for the server), error, idle, terminated
     QString syncState() const { return _syncState; }
-    // [{id, name, dm, dm_user?, encrypted, invited, unread, notifications, members, avatar?, space?}]
+    // [{id, name, dm, dm_user?, encrypted, invited, inviter?, inviter_name?, creator?, unread, notifications, members,
+    // avatar?, space?}]; inviter: who sent an invite; creator: who made the room
     QJsonArray rooms() const { return _rooms; }
     // what you have missed, as the room list's numbers count it: mentions of you in channels and unread direct
     // messages (a channel's other new messages only make its name bright); 0 when chat isn't ready. For a badge on a
     // closed chat (the bar's Chat button)
     int getUnreadCount() const { return _unreadCount; }
-    // the joined spaces (Darkride's): [{id, name, avatar?}]
+    // the joined spaces (Darkride's): [{id, name, avatar?, alias?}]
     QJsonArray spaces() const { return _spaces; }
     // who you are in chat: the display name and the picture's mxc address, once the server has said
     QString profileName() const { return _profileName; }
     QString profileAvatar() const { return _profileAvatar; }
+
+    // People on other Matrix servers. Anyone on Matrix can message a Darkride account from their own
+    // server under any name they choose, so wherever one appears their server shows beside the name, as a mark a name
+    // can't make; and Block for them is the Matrix ignore list (our homeserver then withholds their messages and invites).
+    // Darkride accounts are blocked in the app (the metaverse's Block), never here.
+    // the server of a Matrix user id (what follows its first colon) when it isn't ours, else empty: ours, not a user
+    // id, or not known yet (chat not signed in). Compared exactly, as Matrix compares server names
+    static QString serverElsewhere(const QString& userId, const QString& ownUserId);
+    QString serverElsewhere(const QString& userId) const { return serverElsewhere(userId, _userId); }
+    // the ignore list (user ids), as the homeserver has it for this account
+    QStringList ignored() const { return _ignored; }
+    bool isIgnored(const QString& userId) const { return !userId.isEmpty() && _ignored.contains(userId); }
+    // Block and Unblock for someone on another server; nothing for an account on ours (the library refuses it too)
+    void ignoreUser(const QString& userId);
+    void unignoreUser(const QString& userId);
 
     void open(const QString& room, int count = 50);
     void close(const QString& room);
@@ -105,6 +122,8 @@ signals:
     void commandDone(const QJsonObject& done);
     void commandFailed(const QString& op, const QString& message);
     void profileChanged();
+    // the ignore list changed (Block or Unblock here, or on another device)
+    void ignoredChanged();
     // path: the file; error: why there is none
     void mediaReady(const QString& key, const QString& path, const QString& error);
 
@@ -162,6 +181,7 @@ private:
     QJsonArray _spaces;
     QString _profileName;
     QString _profileAvatar;
+    QStringList _ignored;
     QTimer _retryTimer;
     QTimer _signOutTimer;
     // chat's data still locked after the library went (another program reading a file): tried again a few times

@@ -241,6 +241,10 @@ void ChatService::freeLibrary() {
     _spaces = QJsonArray();
     _profileName.clear();
     _profileAvatar.clear();
+    if (!_ignored.isEmpty()) {
+        _ignored.clear();
+        emit ignoredChanged();
+    }
 }
 
 void ChatService::receiveEvent(const char* event, void* userData) {
@@ -294,6 +298,15 @@ void ChatService::handleEvent(const QByteArray& json) {
             command({ { "op", "set_display_name" }, { "name", _tokenDisplayName } });
         }
         emit profileChanged();
+    } else if (kind == "ignored") {
+        QStringList ignored;
+        for (const QJsonValue& user : event.value("users").toArray()) {
+            ignored.append(user.toString());
+        }
+        if (ignored != _ignored) {
+            _ignored = ignored;
+            emit ignoredChanged();
+        }
     } else if (kind == "media") {
         emit mediaReady(event.value("key").toString(), event.value("path").toString(), event.value("error").toString());
     } else if (kind == "done") {
@@ -535,6 +548,28 @@ void ChatService::join(const QString& room) {
 void ChatService::leave(const QString& room) {
     if (_state == State::Ready) {
         command({ { "op", "leave" }, { "room", room } });
+    }
+}
+
+QString ChatService::serverElsewhere(const QString& userId, const QString& ownUserId) {
+    int colon = userId.indexOf(':');
+    int ownColon = ownUserId.indexOf(':');
+    if (!userId.startsWith('@') || colon < 0 || ownColon < 0) {
+        return QString();
+    }
+    QString server = userId.mid(colon + 1);
+    return server.isEmpty() || server == ownUserId.mid(ownColon + 1) ? QString() : server;
+}
+
+void ChatService::ignoreUser(const QString& userId) {
+    if (_state == State::Ready && !serverElsewhere(userId).isEmpty()) {
+        command({ { "op", "ignore" }, { "user", userId } });
+    }
+}
+
+void ChatService::unignoreUser(const QString& userId) {
+    if (_state == State::Ready && !serverElsewhere(userId).isEmpty()) {
+        command({ { "op", "unignore" }, { "user", userId } });
     }
 }
 

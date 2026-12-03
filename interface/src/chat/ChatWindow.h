@@ -98,6 +98,24 @@ private:
     // a message's reactions as rich text: one chip per emoji with its count, yours lit, a click toggling yours
     QString reactionsHtml(const QJsonObject& item, const QHash<QString, QString>& names);
 
+    // People on other Matrix servers: their server shows beside their name as a mark (drawn, never
+    // text), and Block for them is the Matrix ignore list. Darkride accounts keep the app's own Block.
+    // the server of a Matrix user id that isn't on ours, else empty
+    QString serverElsewhere(const QString& userId) const;
+    // the mark as rich text for the conversation: a picture of the server's name in an amber box with a globe
+    QString serverMarkHtml(const QString& server, int pixelSize = 11);
+    // an invite's sender by name: the name the invite carries, else their id's first part
+    QString inviterName(const QJsonObject& room) const;
+    // someone elsewhere: their name and server, Block or Unblock, Copy User ID (in place of a Darkride profile); from
+    // their invite, Block declines it too
+    void showPersonMenu(const QString& userId, const QString& name, const QPoint& where, const QString& invite = QString());
+    // Block (asking first) or Unblock someone elsewhere; blocking from an invite declines it too
+    void blockElsewhere(const QString& userId, const QString& name, const QString& invite = QString());
+    // the ignore list changed: what the window shows of those people follows
+    void updateBlocked();
+    // a row of the Friends page's Blocked tab: their id, their server's mark, Unblock
+    void addBlockedRow(const QString& userId);
+
     // the Friends page (FriendsService, the metaverse's friends), as Discord's: Online, All, Pending and Add Friend;
     // the sidebar's first row opens it
     void showFriendsPage();
@@ -159,11 +177,17 @@ private:
     QLabel* _userName { nullptr };
     QLabel* _userStatus { nullptr };
     QLabel* _roomTitle { nullptr };
+    QLabel* _roomPin { nullptr };     // before the title: Local Chat's map pin
     QLabel* _roomTopic { nullptr };   // beside the title: Local Chat's world and who's there
+    QLabel* _roomServer { nullptr };  // beside the title: another Matrix server's mark
+    QPushButton* _roomBlock { nullptr };  // a direct message's person elsewhere: Block or Unblock
     QStackedWidget* _pages { nullptr };
     QLabel* _stateText { nullptr };
     QPushButton* _retryButton { nullptr };
     QLabel* _inviteText { nullptr };
+    QLabel* _inviteServer { nullptr };    // an invite from another Matrix server: its mark, on its own line
+    QLabel* _inviteNote { nullptr };      // ... and "another Matrix server, not Darkride."
+    QPushButton* _inviteBlock { nullptr };
     QTextBrowser* _timeline { nullptr };
     QPlainTextEdit* _composer { nullptr };
     QLabel* _composerNote { nullptr };
@@ -211,6 +235,7 @@ private:
     QHash<QString, QString> _opening;           // media key → the name to open the file under, once it is here
     QVector<QJsonObject> _links;                // chatopen:<n> in the conversation → {media, name}
     QVector<QJsonObject> _reactionLinks;        // chatreact:<n> → {id, key}
+    QVector<QJsonObject> _personLinks;          // chatperson:<n> → {user, name}: a sender on another Matrix server
     QVector<int> _tableItems;                   // the document's top-level tables in order → index in _items (-1: not
                                                 // a message)
     QString _editingId;                         // the message the message box is editing, if any
