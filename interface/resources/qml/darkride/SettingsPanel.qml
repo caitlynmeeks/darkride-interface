@@ -537,14 +537,25 @@ Page {
                 }
             }
             ListRow {
-                // noclip (Caity, 10-25: "should be" in Settings); also the Avatar panel's, and Navigate > Walk Through
-                // Walls with its key
+                id: walkThroughWallsRow
+                // noclip (Caity, 10-25: "should be" in Settings); also Navigate > Walk Through Walls with its key
                 // named as Navigate's, so one setting has one name (mary 11-11); on = no collisions, shown inverted
-                // only: what is kept is still the avatar's own collisionsEnabled, so no one's choice flips
+                // only: what is kept is still the avatar's own collisionsEnabled, so no one's choice flips. It lasts
+                // until you quit (the menu item's tick is never saved), and the line says so in both states (mary)
                 label: "Walk through walls"
                 // the menu's Ctrl is the Command key on a Mac; written as the menus show it (Apple's order: Shift, then
                 // Command)
-                detail: "Shortcut: " + (Qt.platform.os === "osx" ? "⇧⌘N" : "Ctrl+Shift+N")
+                readonly property string keys: Qt.platform.os === "osx" ? "⇧⌘N" : "Ctrl+Shift+N"
+                readonly property string fullDetail: "Turns off when you quit · Shortcut: " + keys
+                // too narrow for the whole line: "Shortcut: " goes first, the keys alone still read (mary); the width
+                // is the one ListRow gives its detail
+                detail: walkThroughWallsDetail.advanceWidth <= width - 2 * Theme.cardPadding - indent
+                    ? fullDetail : "Turns off when you quit · " + keys
+                TextMetrics {
+                    id: walkThroughWallsDetail
+                    font.pixelSize: Theme.detailSize
+                    text: walkThroughWallsRow.fullDetail
+                }
                 Toggle {
                     checked: !general.collisions
                     onToggled: { MyAvatar.collisionsEnabled = !checked; general.refresh(); }
