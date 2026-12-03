@@ -15,8 +15,11 @@
 #include <QSet>
 #include <QMutex>
 #include <atomic>
+#include <deque>
+#include <utility>
 #include <QVector>
 
+#include <NumericalConstants.h>
 #include <Octree.h>
 #include <SpatialParentFinder.h>
 
@@ -290,6 +293,30 @@ public:
     void knowAvatarID(const QUuid& avatarID);
     void forgetAvatarID(const QUuid& avatarID);
     void deleteDescendantsOfAvatar(const QUuid& avatarID);
+    static glm::vec3 placeInsideTheWorld(const EntityItemPointer& entity, const glm::vec3& from);
+    // a world entity set down in the world: no parent, at `place` with `rotation` (world terms), at rest, no simulation
+    // owner, handed over as a change; it and its descendants go on `moveOperator`, which the caller runs. The caller
+    // holds the tree's write lock.
+    void setDownInWorld(const EntityItemPointer& entity, const glm::vec3& place, const glm::quat& rotation,
+                        MovingEntitiesOperator& moveOperator);
+    // the entity server's tombstones: an entity it deleted is remembered for TOMBSTONE_USECS (at most MAX_TOMBSTONES of
+    // them, the oldest forgotten first), so an edit or add naming it as a new parent, sent before its sender heard of
+    // the delete, is refused like one naming a parent at its lifetime's end
+    static constexpr quint64 TOMBSTONE_USECS = 60 * USECS_PER_SECOND;
+    static constexpr size_t MAX_TOMBSTONES = 10000;
+    // whether this server deleted `id` within TOMBSTONE_USECS (always false on a client); the caller holds the tree's lock
+    bool hasTombstone(const QUuid& id) const;
+    // the longest chain of parents a new link or a parent change may make on the entity server, in links (an entity
+    // under one with no parent: 1); the engine's own limit, SpatiallyNestable's MAX_PARENTING_CHAIN_SIZE, is 30
+    static constexpr int MAX_CHAIN_LINKS = 10;
+    // the entity server's end of a lifetime (EntitySimulation::processDeadEntities, under the tree's write lock); returns
+    // the dead entities left for the next frame: a frame sets down at most MAX_SET_DOWNS_PER_FRAME children
+    static constexpr size_t MAX_SET_DOWNS_PER_FRAME = 25;
+    std::vector<EntityItemPointer> deleteDeadEntities(const std::vector<EntityItemPointer>& dead);
+    // the log's counts (children deleteDeadEntities left in place, simulation updates and edits refused for their parent): a line
+    // each at most once a minute (EntityServer's prune timer calls this each second); and the first count so far
+    void logMinuteCounts();
+    uint64_t getOutlivingChildrenCount() const;
     void removeFromChildrenOfAvatars(EntityItemPointer entity);
 
     void addToNeedsParentFixupList(EntityItemPointer entity);
@@ -427,6 +454,32 @@ protected:
     QSet<QUuid> _avatarIDs; // IDs of avatars connected to entity server
     std::mutex _childrenOfAvatarsLock;
     QHash<QUuid, QSet<EntityItemID>> _childrenOfAvatars;  // which entities are children of which avatars
+
+    void countOutlivingChildren(size_t count);
+    void countRefusedParent(bool simulationUpdate, const QUuid& sender);
+    // a parent that takes no new children: at its lifetime's end, or under one (walked up the entity parents)
+    bool isDeadOrHasDeadAncestor(const EntityItemPointer& entity) const;
+    // a new parent an edit or add names that takes no children: one at its lifetime's end (or under one), or one this
+    // server deleted a moment ago (a tombstone)
+    bool parentTakesNoChildren(const QUuid& parentID) const;
+    // a simulator's update that carries `entity` into the moving frame `frame`, its place already in the frame's terms
+    bool isFrameCrossing(const SharedNodePointer& senderNode, const EntityItemPointer& entity,
+                         const EntityItemProperties& properties, const EntityItemPointer& frame) const;
+    // the links in the longest chain through the entity `entityID` (`entity`; null for an add) if it hung under `parentID`
+    int chainLinksUnder(const QUuid& parentID, const EntityItemID& entityID, const EntityItemPointer& entity);
+    // the server's tombstones (hasTombstone), the tree's lock held: by id, and in the order they were made
+    void addTombstone(const QUuid& id, quint64 at);
+    QHash<QUuid, quint64> _tombstones;
+    std::deque<std::pair<quint64, QUuid>> _tombstoneOrder;
+    mutable std::mutex _logCountsLock;
+    uint64_t _outlivingTotal { 0 };       // children left in place so far (deleteDeadEntities)
+    uint64_t _outlivingUnlogged { 0 };    // of those, not yet in a log line
+    quint64 _outlivingLoggedAt { 0 };     // when the last such line was written
+    uint64_t _refusedParentUpdatesUnlogged { 0 };   // simulation updates refused for their parent, not yet in a line
+    quint64 _refusedParentLoggedAt { 0 };
+    uint64_t _refusedParentEditsUnlogged { 0 };     // edits and adds refused for their parent, not yet in a line
+    QUuid _refusedParentEditLastSender;
+    quint64 _refusedParentEditsLoggedAt { 0 };
 
     float _maxTmpEntityLifetime { DEFAULT_MAX_TMP_ENTITY_LIFETIME };
 

@@ -15,6 +15,7 @@
 #ifndef hifi_AvatarMixer_h
 #define hifi_AvatarMixer_h
 
+#include <memory>
 #include <set>
 #include <shared/RateCounter.h>
 #include <PortableHighResolutionClock.h>
@@ -156,6 +157,15 @@ private:
     RateCounter<> _loopRate; // this is the rate that the main thread tight loop runs
 
     AvatarMixerWorkerPool _workerPool;
+    // which worn ids are world entities' ids: the query names new ones, the entity server answers (WornWorldIds.h)
+    std::shared_ptr<worn_world_ids::WornWorldIds> _wornWorldIds;
+    // every id an avatar wears now (WornIdIndex.h), for the avatar parent rule (AvatarMixerClientData::parseData)
+    std::shared_ptr<worn_id_index::WornIdIndex> _wornIds;
+    // the waiting bytes and counts all wearers' worn parents share (WornParents.h)
+    std::shared_ptr<worn_parents::Shared> _wornParents;
+    QJsonObject _entityQuery;   // the zones query, without named ids
+    QVector<QUuid> _namedInQuery;   // the ids the query sent to the entity server names now
+    void updateWornIdQuery();
     WorkerSharedData _workerSharedData;
 };
 

@@ -95,6 +95,15 @@ void EntitySimulation::expireMortalEntities(uint64_t now) {
     }
 }
 
+void EntitySimulation::endLifetimeNow(const EntityItemPointer& entity) {
+    QMutexLocker lock(&_mutex);
+    _mortalEntities.remove(entity);
+    if (!entity->isDead()) {
+        entity->die();
+        prepareEntityForDelete(entity);
+    }
+}
+
 // protected
 void EntitySimulation::callUpdateOnEntitiesThatNeedIt(uint64_t now) {
     PerformanceTimer perfTimer("updatingEntities");
@@ -416,6 +425,7 @@ void EntitySimulation::clearEntities() {
     _changedEntities.clear();
     _allEntities.clear();
     _deadEntitiesToRemoveFromTree.clear();
+    _deadWaiting.clear();
     _entitiesToUpdate.clear();
     _mortalEntities.clear();
     _nextExpiry = std::numeric_limits<uint64_t>::max();
@@ -455,7 +465,20 @@ void EntitySimulation::moveSimpleKinematics(uint64_t now) {
 }
 
 void EntitySimulation::processDeadEntities() {
-    if (_deadEntitiesToRemoveFromTree.empty()) {
+    if (_deadEntitiesToRemoveFromTree.empty() && _deadWaiting.empty()) {
+        return;
+    }
+    if (_entityTree && _entityTree->getIsServer()) {
+        // the entity server: a world entity with no lifetime of its own outlives a parent that goes
+        // (EntityTree::deleteDeadEntities). A frame sets down a limited number: the dead entities it leaves wait, and
+        // go first in the next frame, oldest first, so each one finishes. Everywhere else, as before.
+        // (a waiting one is never among the newly dead: it is dead and out of this simulation's lists, so
+        // prepareEntityForDelete, which wants it simulated, doesn't add it again)
+        std::vector<EntityItemPointer> dead;
+        dead.swap(_deadWaiting);
+        dead.insert(dead.end(), _deadEntitiesToRemoveFromTree.begin(), _deadEntitiesToRemoveFromTree.end());
+        _deadEntitiesToRemoveFromTree.clear();
+        _deadWaiting = _entityTree->deleteDeadEntities(dead);
         return;
     }
     std::vector<EntityItemPointer> entitiesToDeleteImmediately;

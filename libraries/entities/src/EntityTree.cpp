@@ -16,6 +16,9 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QQueue>
 
+#include <algorithm>
+#include <cmath>
+#include <functional>
 #include <mutex>
 #include <set>
 #include <unordered_set>
@@ -199,6 +202,8 @@ void EntityTree::eraseAllOctreeElements(bool createNewRoot) {
                 }
             }
         }
+        _tombstones.clear();
+        _tombstoneOrder.clear();
     });
     localMap.clear();
     Octree::eraseAllOctreeElements(createNewRoot);
@@ -1074,6 +1079,46 @@ bool EntityTree::updateEntity(EntityItemPointer entity, const EntityItemProperti
         }
         // else client accepts what the server says
 
+        // A parent at its lifetime's end takes no new children, from anyone, and nor does anything under it (a timed
+        // child going with it, that child's children): it waits while its children are set down a limited number a
+        // frame (deleteDeadEntities), and children hung back on it, or on something going with it, would keep it
+        // waiting. An edit naming one is refused whole (sent back; a simulation's update is counted instead, as below).
+        // So is one naming a parent this server deleted a moment ago (a tombstone): sent before its sender heard of the
+        // delete, it would hang the entity on a parent no one has.
+        if (getIsServer() && properties.parentIDChanged() && !properties.getParentID().isNull() &&
+                properties.getParentID() != entity->getParentID()) {
+            if (parentTakesNoChildren(properties.getParentID())) {
+                countRefusedParent(isPhysics, senderID);   // a count in the log, not a line each
+                if (!isPhysics && senderNode) {
+                    sendBackRefusedEdit(entity, properties, senderNode);
+                }
+                return false;
+            }
+        }
+
+        // A sender who may change only how a grabbable or equippable entity moves (below) may parent it to its own
+        // avatar, to nothing, or to a moving frame (the physics' frame crossing, PHYSICS.md round 8), or leave its parent
+        // as it is. Any other parent (another avatar, any other entity) refuses the whole edit: the sender is sent the
+        // entity as it is, so its app snaps back (taking only the parent away would apply the edit's local terms as world).
+        bool movesOnly = !(allowAnyRez || entity->isAvatarEntity() || entity->isLocalEntity());
+        if (movesOnly && getIsServer() && senderNode && properties.parentIDChanged()) {
+            const QUuid parentID = properties.getParentID();
+            bool allowed = parentID.isNull() || parentID == senderID || parentID == entity->getParentID();
+            if (!allowed) {
+                EntityItemPointer parentEntity = findEntityByEntityItemID(parentID);
+                allowed = parentEntity && parentEntity->isFrame();
+            }
+            if (!allowed) {
+                // counted, not a line each (a simulation keeps sending its updates, a changed app its edits); a
+                // simulator's update isn't sent back, as with its other refusals
+                countRefusedParent(isPhysics, senderID);
+                if (!isPhysics) {
+                    sendBackRefusedEdit(entity, properties, senderNode);
+                }
+                return false;
+            }
+        }
+
         QString entityScriptBefore = entity->getScriptToRun();
         QString entityServerScriptsBefore = entity->getServerScriptsToRun();
         quint64 entityScriptTimestampBefore = entity->getScriptTimestamp();
@@ -1481,6 +1526,8 @@ void EntityTree::processRemovedEntities(const DeleteEntityOperator& theOperator)
         // checks skip a dead entity
         theEntity->die();
         if (getIsServer()) {
+            // the list of deletes lasts only until every client has been told; a tombstone outlasts it, for late edits
+            addTombstone(theEntity->getEntityItemID(), deletedAt);
             // set up the deleted entities ID
             QWriteLocker recentlyDeletedEntitiesLocker(&_recentlyDeletedEntitiesLock);
             _recentlyDeletedEntityItemIDs.insert(deletedAt, theEntity->getEntityItemID());
@@ -1912,6 +1959,215 @@ void EntityTree::evalEntitiesInFrustum(const ViewFrustum& frustum, PickFilter se
     recurseTreeWithOperation(findInFrustumOperation, &args);
     // swap the two lists of entity pointers instead of copy
     foundEntities.swap(args.entities);
+}
+
+namespace {
+// the longest chain of entity parents walked looking for one at its lifetime's end: the engine's own parenting limit
+// (SpatiallyNestable.cpp's MAX_PARENTING_CHAIN_SIZE), past which a place can't be worked out anyway
+const int MAX_DEAD_ANCESTOR_WALK = 30;
+}
+
+// True: `entity` is at its lifetime's end, or an entity among its ancestors is, so it waits to go (or to be set down)
+// with that one: it takes no new children (updateEntity, processEditPacketData). The walk goes up the entity parents
+// this tree holds; no parent, an avatar or a parent this tree doesn't hold ends it. A chain longer than
+// MAX_DEAD_ANCESTOR_WALK counts as at its end (refused). An outliving child of a dead entity is refused too until it
+// is set down, a few frames: it isn't told apart. The caller holds the tree's lock.
+bool EntityTree::isDeadOrHasDeadAncestor(const EntityItemPointer& entity) const {
+    EntityItemPointer at = entity;
+    for (int depth = 0; at; depth++) {
+        if (at->isDead()) {
+            return true;
+        }
+        const QUuid parentID = at->getParentID();
+        if (parentID.isNull()) {
+            return false;
+        }
+        if (depth >= MAX_DEAD_ANCESTOR_WALK) {
+            return true;   // longer than the engine's parenting limit, or a loop
+        }
+        at = findEntityByID(parentID);   // none for an avatar or a parent this tree doesn't hold
+    }
+    return false;
+}
+
+// True: a new parent an edit or add names takes no children. One this tree holds: at its lifetime's end or under one
+// (isDeadOrHasDeadAncestor). One it doesn't: only if this server deleted it within the tombstones' time; an avatar, or
+// an id it never held, is left to the rules as before. The caller holds the tree's lock.
+bool EntityTree::parentTakesNoChildren(const QUuid& parentID) const {
+    EntityItemPointer namedParent = findEntityByID(parentID);
+    return namedParent ? isDeadOrHasDeadAncestor(namedParent) : hasTombstone(parentID);
+}
+
+namespace {
+
+// the most entities the count looks at below the one it counts for; past it, it counts as past the limit
+const int MAX_CHAIN_LOOKS = 20000;
+
+// The volume an app's simulation counts as inside a moving frame, in the frame's own terms: the frame's own volume
+// when it has one, else its box with 3 m of headroom. The same as EntityMotionState::getFrameVolume (libraries/physics),
+// kept in step with it by hand.
+void frameVolumeOf(const EntityItemPointer& frame, glm::vec3& minCorner, glm::vec3& maxCorner) {
+    if (frame->getFrameVolume(minCorner, maxCorner)) {
+        return;
+    }
+    const glm::vec3 HEADROOM(0.0f, 3.0f, 0.0f);
+    glm::vec3 dimensions = frame->getScaledDimensions();
+    glm::vec3 registration = frame->getRegistrationPoint();
+    minCorner = -registration * dimensions;
+    maxCorner = (glm::vec3(1.0f) - registration) * dimensions + HEADROOM;
+}
+
+} // namespace
+
+// True: the update is the one an app's simulation sends when the entity it simulates enters a moving frame
+// (PhysicalEntitySimulation): the frame named as the parent once, the place already in the frame's terms. Only from
+// whoever simulates the entity, or takes it up in this very update; and only with the place inside the frame's volume,
+// grown by a margin for the time between the crossing and the update's send at speed. The caller holds the tree's
+// lock and has checked the update is a simulation update.
+bool EntityTree::isFrameCrossing(const SharedNodePointer& senderNode, const EntityItemPointer& entity,
+                                 const EntityItemProperties& properties, const EntityItemPointer& frame) const {
+    if (!senderNode || !entity || !frame || !frame->isFrame() || !properties.positionChanged()) {
+        return false;
+    }
+    QUuid sender = senderNode->getUUID();
+    QUuid simulator = entity->getSimulatorID();
+    bool simulates = simulator == sender || (simulator.isNull() && properties.simulationOwnerChanged() &&
+                                             properties.getSimulationOwner().getID() == sender);
+    if (!simulates) {
+        return false;
+    }
+    const float CROSSING_MARGIN = 1.0f;   // m, on every side
+    glm::vec3 minCorner, maxCorner;
+    frameVolumeOf(frame, minCorner, maxCorner);
+    glm::vec3 place = properties.getPosition();
+    // a place that isn't a number compares false: no crossing
+    return glm::all(glm::greaterThanEqual(place, minCorner - glm::vec3(CROSSING_MARGIN))) &&
+        glm::all(glm::lessThanEqual(place, maxCorner + glm::vec3(CROSSING_MARGIN)));
+}
+
+// The links in the longest chain through the entity `entityID` (`entity`; null for an add) if it hung under
+// `parentID`: those above the parent (a lookup in the id map each; a counted walk, so a loop already in the tree ends
+// it), the new link, and the deepest chain below the entity. Below, an entity's children are those linked to it and
+// those the server holds aside for its id (_childrenOfAvatars: an entity whose parent, or an ancestor of it, the
+// server hadn't got when its pass looked), which every app links as soon as it has that parent. On the server each
+// pass empties the fix-up list (fixupNeedsParentFixups: every entry is linked or held aside), and a pass runs at every
+// add (postAddEntity) and every frame (preUpdate), so only parent changes made since the last of those wait in it; a
+// pass runs here first when one does, as an add's would. The count stops once it is over MAX_CHAIN_LINKS, and counts
+// as over it past MAX_CHAIN_LOOKS entities below. The caller holds the tree's lock for writing.
+int EntityTree::chainLinksUnder(const QUuid& parentID, const EntityItemID& entityID, const EntityItemPointer& entity) {
+    int links = 1;
+    EntityItemPointer above = findEntityByID(parentID);
+    while (above && links <= MAX_CHAIN_LINKS) {
+        QUuid next = above->getParentID();
+        if (next.isNull()) {
+            break;
+        }
+        links++;
+        above = findEntityByID(next);
+    }
+    if (links > MAX_CHAIN_LINKS) {
+        return links;
+    }
+    if (getIsServer()) {
+        bool waiting = false;
+        {
+            QReadLocker locker(&_needsParentFixupLock);
+            waiting = !_needsParentFixup.isEmpty();
+        }
+        if (waiting) {
+            fixupNeedsParentFixups();
+        }
+    }
+    // depth first with an explicit stack; each entity once, and a child past the limit ends the walk. A linked child is
+    // the node's own and is taken as it is; an id held aside is looked up. The map held aside is looked in only when it
+    // holds anything (its lock taken and let go per node, never held across the rest)
+    bool anyHeldAside = false;
+    {
+        std::lock_guard<std::mutex> lock(_childrenOfAvatarsLock);
+        anyHeldAside = !_childrenOfAvatars.isEmpty();
+    }
+    struct Visit {
+        QUuid id;
+        SpatiallyNestablePointer node;
+        int depth;
+    };
+    int deepest = 0;
+    int looked = 0;
+    std::unordered_set<QUuid> seen;
+    seen.reserve(64);
+    seen.insert(entityID);
+    std::vector<Visit> toVisit { { entityID, entity, 0 } };
+    std::vector<QUuid> heldAside;
+    while (!toVisit.empty()) {
+        Visit visiting = toVisit.back();
+        toVisit.pop_back();
+        deepest = std::max(deepest, visiting.depth);
+        int childDepth = visiting.depth + 1;
+        bool pastTheLimit = false;
+        if (visiting.node) {
+            visiting.node->forEachChild([&](const SpatiallyNestablePointer& child) {
+                QUuid childID = child->getID();
+                if (pastTheLimit || !seen.insert(childID).second) {
+                    return;
+                }
+                if (links + childDepth > MAX_CHAIN_LINKS || ++looked > MAX_CHAIN_LOOKS) {
+                    pastTheLimit = true;
+                    return;
+                }
+                toVisit.push_back({ childID, child, childDepth });
+            });
+        }
+        if (pastTheLimit) {
+            return MAX_CHAIN_LINKS + 1;
+        }
+        if (!anyHeldAside) {
+            continue;
+        }
+        heldAside.clear();
+        {
+            std::lock_guard<std::mutex> lock(_childrenOfAvatarsLock);
+            auto found = _childrenOfAvatars.constFind(visiting.id);
+            if (found != _childrenOfAvatars.constEnd()) {
+                for (const auto& id : found.value()) {
+                    heldAside.push_back(id);
+                }
+            }
+        }
+        for (const auto& childID : heldAside) {
+            // through the id map: an id it doesn't hold (deleted since), or whose entity names another parent now, is
+            // no child here and is skipped
+            EntityItemPointer child = findEntityByID(childID);
+            if (!child || child->getParentID() != visiting.id || !seen.insert(childID).second) {
+                continue;
+            }
+            if (links + childDepth > MAX_CHAIN_LINKS || ++looked > MAX_CHAIN_LOOKS) {
+                return MAX_CHAIN_LINKS + 1;
+            }
+            toVisit.push_back({ childID, child, childDepth });
+        }
+    }
+    return links + deepest;
+}
+
+bool EntityTree::hasTombstone(const QUuid& id) const {
+    auto found = _tombstones.constFind(id);
+    return found != _tombstones.constEnd() && found.value() + TOMBSTONE_USECS > usecTimestampNow();
+}
+
+// a delete on the server (processRemovedEntities), the tree write-locked: tombstones past their time, and the oldest
+// over the cap, are forgotten first (one past its time but not yet forgotten counts as none: hasTombstone)
+void EntityTree::addTombstone(const QUuid& id, quint64 at) {
+    while (!_tombstoneOrder.empty() && (_tombstoneOrder.size() >= MAX_TOMBSTONES ||
+                                        _tombstoneOrder.front().first + TOMBSTONE_USECS <= at)) {
+        const auto& oldest = _tombstoneOrder.front();
+        auto found = _tombstones.find(oldest.second);
+        if (found != _tombstones.end() && found.value() == oldest.first) {
+            _tombstones.erase(found);   // not a newer one for the same id (deleted, added back, deleted again)
+        }
+        _tombstoneOrder.pop_front();
+    }
+    _tombstones.insert(id, at);
+    _tombstoneOrder.emplace_back(at, id);
 }
 
 EntityItemPointer EntityTree::findEntityByID(const QUuid& id) const {
@@ -2440,10 +2696,45 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
             // may only make temporary ones (a visitor) keeps the rest of an edit (a vehicle's seat, a colour). A clone's
             // properties are the original's, copied here.
             bool suppressScriptsOfVisitor = false;
-            bool suppressParentOfVisitor = false;
             bool suppressActionData = false;
             bool onlyTemporaryRights = !isClone && senderNode && !senderNode->isAllowedEditor() &&
                 !senderNode->getCanRez() && !senderNode->getCanRezCertified();
+
+            // A new parent, whoever sends it: a LOCKED entity takes new children only from whoever may change locks (the
+            // people an edit of it needs; a clone keeps its original's parent, as the builder made it cloneable), and no
+            // chain may pass the engine's limit. The carve-outs come first, so the updates of something moving under the
+            // parent it has cost one compare: the sender's own avatar, the parent the entity already has. A simulator's
+            // update carrying an entity into a moving frame (isFrameCrossing) isn't held to the lock, only to the limit.
+            if (validEditPacket && (isAdd || existingEntity) && properties.parentIDChanged() &&
+                !properties.getParentID().isNull()) {
+                QUuid parentID = properties.getParentID();
+                bool ownAvatarOrSameParent = parentID == AVATAR_SELF_ID || (senderNode && parentID == senderNode->getUUID()) ||
+                    (existingEntity && parentID == existingEntity->getParentID());
+                if (!ownAvatarOrSameParent) {
+                    EntityItemPointer parent = findEntityByID(parentID);
+                    bool lockedParent = parent && parent->getLocked() && !isClone && senderNode &&
+                        !senderNode->isAllowedEditor() &&
+                        !(isPhysics && !isAdd && isFrameCrossing(senderNode, existingEntity, properties, parent));
+                    if (lockedParent ||
+                        chainLinksUnder(parentID, entityItemID, isAdd ? EntityItemPointer() : existingEntity) > MAX_CHAIN_LINKS) {
+                        QUuid senderID = senderNode ? senderNode->getUUID() : QUuid();
+                        if (isAdd) {
+                            qCDebug(entities) << "User [" << senderID << "] may not parent" << entityItemID << "to" << parentID
+                                << "; added without a parent";
+                            properties.setParentID(UNKNOWN_ENTITY_ID);
+                            properties.setParentJointIndex(INVALID_JOINT_INDEX);
+                            bumpTimestamp(properties);
+                        } else {
+                            // refused whole, as the visitor rule below: the place and turn are in the named parent's terms
+                            countRefusedParent(isPhysics, senderID);
+                            if (!isPhysics) {
+                                sendBackRefusedEdit(existingEntity, properties, senderNode);
+                            }
+                            validEditPacket = false;
+                        }
+                    }
+                }
+            }
 
             // a Web entity shows its page (and runs its script) on everyone's screen, and a zone sets the world around
             // them: a visitor neither makes nor changes one
@@ -2480,7 +2771,8 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
                 }
 
                 // a visitor parents only to themselves (their avatar) or to an entity they may change: never to someone
-                // else's avatar or to what isn't theirs to move
+                // else's avatar or to what isn't theirs to move. An edit that names the parent the entity already has
+                // changes no parent and passes (a grabbable child of a table, moved by a visitor).
                 if (properties.parentIDChanged() && !properties.getParentID().isNull()) {
                     QUuid parentID = properties.getParentID();
                     if (parentID == AVATAR_SELF_ID) {
@@ -2488,20 +2780,43 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
                         // it means the sender for everyone, not each viewer
                         properties.setParentID(senderNode->getUUID());
                         bumpTimestamp(properties);
-                    } else if (parentID != senderNode->getUUID()) {
+                    } else if (parentID != senderNode->getUUID() &&
+                               !(existingEntity && parentID == existingEntity->getParentID())) {
                         EntityItemPointer parent = findEntityByID(parentID);
-                        if (!parent || !senderMayChange(senderNode, parent)) {
-                            qCDebug(entities) << "User [" << senderNode->getUUID() << "] may not parent" << entityItemID
-                                << "to" << parentID << (isAdd ? "; added without a parent" : "; kept its parent");
+                        // a simulator's update carrying the entity into a moving frame is taken (isFrameCrossing)
+                        if (!parent || (!senderMayChange(senderNode, parent) &&
+                                        !(isPhysics && !isAdd && isFrameCrossing(senderNode, existingEntity, properties, parent)))) {
                             if (isAdd) {
+                                qCDebug(entities) << "User [" << senderNode->getUUID() << "] may not parent" << entityItemID
+                                    << "to" << parentID << "; added without a parent";
                                 properties.setParentID(UNKNOWN_ENTITY_ID);
                                 properties.setParentJointIndex(INVALID_JOINT_INDEX);
                                 bumpTimestamp(properties);
                             } else {
-                                suppressParentOfVisitor = true;
+                                // the whole edit is refused: its place, turn and speeds are in the named parent's terms,
+                                // so taking only the parent away would apply them in the old parent's (or the world's)
+                                // and throw the entity. Counted, not a line each; a simulator's update isn't sent back,
+                                // as with its other refusals.
+                                countRefusedParent(isPhysics, senderNode->getUUID());
+                                if (!isPhysics) {
+                                    sendBackRefusedEdit(existingEntity, properties, senderNode);
+                                }
+                                validEditPacket = false;
                             }
                         }
                     }
+                }
+            }
+
+            if (validEditPacket && isAdd && !properties.getParentID().isNull()) {
+                // a parent at its lifetime's end, or under one, or deleted a moment ago, takes no new children
+                // (updateEntity): not added, and the sender is told (a clone's properties are its original's here, so a
+                // clone of a child of one too)
+                if (parentTakesNoChildren(properties.getParentID())) {
+                    countRefusedParent(false, senderNode->getUUID());   // a count in the log, not a line each
+                    QWriteLocker locker(&_recentlyDeletedEntitiesLock);
+                    _recentlyDeletedEntityItemIDs.insert(usecTimestampNow(), entityItemID);
+                    validEditPacket = false;
                 }
             }
 
@@ -2634,12 +2949,6 @@ int EntityTree::processEditPacketData(ReceivedMessage& message, const unsigned c
                         properties.setScript(existingEntity->getScript());
                         properties.setScriptTimestamp(existingEntity->getScriptTimestamp());
                         properties.setServerScripts(existingEntity->getServerScripts());
-                    }
-
-                    if (suppressParentOfVisitor) {
-                        bumpTimestamp(properties);
-                        properties.setParentID(existingEntity->getParentID());
-                        properties.setParentJointIndex(existingEntity->getParentJointIndex());
                     }
 
                     if (suppressActionData) {
@@ -2956,21 +3265,338 @@ void EntityTree::forgetAvatarID(const QUuid& avatarID) {
     _avatarIDs -= avatarID;
 }
 
-void EntityTree::deleteDescendantsOfAvatar(const QUuid& avatarID) {
-    std::lock_guard<std::mutex> lock(_childrenOfAvatarsLock);
-    auto itr = _childrenOfAvatars.find(avatarID);
-    if (itr != _childrenOfAvatars.end()) {
-        if (!itr.value().empty()) {
-            std::vector<EntityItemID> ids;
-            ids.reserve(itr.value().size());
-            for (const auto id : itr.value()) {
-                ids.push_back(id);
+namespace {
+
+bool isFinitePlace(const glm::vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+}  // namespace
+
+// A place for an entity inside the world: each axis clamped so that the entity's largest cube (its furthest extent from
+// its registration point, any rotation) stays at least 1 m inside HALF_TREE_SCALE from the world's centre. A place that
+// isn't a finite number, or an entity too big for any place, gets the world's centre.
+glm::vec3 EntityTree::placeInsideTheWorld(const EntityItemPointer& entity, const glm::vec3& from) {
+    glm::vec3 registration = entity->getRegistrationPoint();
+    glm::vec3 maxExtents = entity->getScaledDimensions() * glm::max(registration, glm::vec3(1.0f) - registration);
+    float edge = 2.0f * glm::length(maxExtents);
+    float limit = (float)HALF_TREE_SCALE - edge - 1.0f;
+    if (!isFinitePlace(from) || !std::isfinite(limit) || limit <= 0.0f) {
+        return glm::vec3(0.0f);
+    }
+    return glm::clamp(from, glm::vec3(-limit), glm::vec3(limit));
+}
+
+void EntityTree::setDownInWorld(const EntityItemPointer& entity, const glm::vec3& place, const glm::quat& rotation,
+                                MovingEntitiesOperator& moveOperator) {
+    entity->setParentID(QUuid());
+    entity->setParentJointIndex(INVALID_JOINT_INDEX);
+    entity->setLocalPosition(place);
+    entity->setLocalOrientation(rotation);
+    entity->setLocalVelocity(Vectors::ZERO);
+    entity->setLocalAngularVelocity(Vectors::ZERO);
+    entity->setAcceleration(Vectors::ZERO);
+    entity->clearSimulationOwnership();
+    entity->markDirtyFlags(Simulation::DIRTY_TRANSFORM | Simulation::DIRTY_VELOCITIES | Simulation::DIRTY_SIMULATOR_ID);
+    entity->setLastEdited(usecTimestampNow());
+    entity->markAsChangedOnServer();
+
+    // Everyone connected gets it with the next send, and the next save takes it, as with an edit: a viewer whose view
+    // hasn't moved rescans only elements marked changed, and a set-down that stays in its element is no move at all
+    // to the move operator below (addEntityToMoveList's short cut), so its element is marked here (one walk from the
+    // root, as sendBackRefusedEdit's); the world is marked changed for the save (OctreePersistThread::persist).
+    if (auto element = entity->getElement()) {
+        DirtyOctreeElementOperator op(element);
+        recurseTreeWithOperator(&op);
+    }
+    _isDirty = true;
+
+    // the tree files it, and anything parented to it, by the new place
+    entity->updateQueryAACube();
+    bool newCubeKnown = false;
+    AACube newCube = entity->getQueryAACube(newCubeKnown);
+    if (newCubeKnown) {
+        moveOperator.addEntityToMoveList(entity, newCube);
+    }
+    entity->forEachDescendant([&](const SpatiallyNestablePointer& descendant) {
+        if (descendant && descendant->getNestableType() == NestableType::Entity) {
+            EntityItemPointer child = std::static_pointer_cast<EntityItem>(descendant);
+            child->updateQueryAACube();
+            bool childCubeKnown = false;
+            AACube childCube = child->getQueryAACube(childCubeKnown);
+            if (childCubeKnown) {
+                moveOperator.addEntityToMoveList(child, childCube);
             }
-            bool force = true;
-            bool ignoreWarnings = true;
-            deleteEntitiesByID(ids, force, ignoreWarnings);
+        }
+    });
+    entityChanged(entity);
+}
+
+// The entity server's end of a lifetime, and of a trip out of the world's bounds (EntitySimulation::processDeadEntities,
+// the tree write-locked). The dead entities go, and with them their children, except a world entity that has no
+// lifetime of its own (and isn't dead itself): it outlives its parent, set down where it is (its world place inside the
+// world's bounds, see placeInsideTheWorld, and its world rotation), and its own children stay with it. Where its world
+// place can't be worked out (an ancestor the entity server doesn't hold), its query cube's centre gives it, then the
+// world's centre.
+// A set-down costs about twice a delete, and they would all land in one server frame, so a frame sets down at most
+// MAX_SET_DOWNS_PER_FRAME (performance's line: half a millisecond for a frame's set-downs). A dead entity
+// with more such children than the frame has room for has the first of them set down now and waits, itself and all
+// that goes with it, for the next frame (returned to the caller, which puts the waiting ones first, oldest first, so
+// each finishes); once a frame's set-downs are used up, the dead entities after it wait without being walked. A dead
+// entity with no such children goes at once while there is room, as before.
+// The walk of a dead entity's children stops at the first outliving child past the frame's room: the entity waits
+// anyway and nothing more of that walk is used, so a waiting parent costs about its set-downs a frame, however many
+// children it has. Children that don't outlive it (timed ones, going with it) and come before the outliving ones in
+// the walk are still walked each frame it waits.
+std::vector<EntityItemPointer> EntityTree::deleteDeadEntities(const std::vector<EntityItemPointer>& dead) {
+    struct Outliving {
+        EntityItemPointer entity;
+        QUuid parentID;
+        glm::vec3 place;
+        glm::quat rotation;
+        bool usable;
+    };
+    std::vector<EntityItemPointer> toDelete;
+    std::vector<Outliving> toSetDown;
+    std::vector<EntityItemPointer> deferred;
+    std::unordered_set<EntityItemPointer> seen;          // taken this frame
+    toDelete.reserve(dead.size());
+
+    // where an outliving child is set down: worked out before any change, while every ancestor is still in place
+    auto outlivingFor = [&](const EntityItemPointer& child, const QUuid& parentID) {
+        Outliving outliving { child, parentID, glm::vec3(0.0f), Quaternions::IDENTITY, false };
+        bool placeKnown = false;
+        glm::vec3 from = child->getWorldPosition(placeKnown);
+        outliving.usable = placeKnown && isFinitePlace(from);
+        if (outliving.usable) {
+            bool rotationKnown = false;
+            glm::quat rotation = child->getWorldOrientation(rotationKnown);
+            if (rotationKnown && std::isfinite(rotation.w) && isFinitePlace(glm::vec3(rotation.x, rotation.y, rotation.z))
+                    && glm::length(rotation) > 0.0f) {
+                outliving.rotation = glm::normalize(rotation);
+            }
+        } else {
+            bool cubeKnown = false;
+            AACube cube = child->getQueryAACube(cubeKnown);
+            from = cube.calcCenter();
+            outliving.usable = cubeKnown && isFinitePlace(from) && cube.getScale() > 0.0f;
+        }
+        outliving.place = placeInsideTheWorld(child, outliving.usable ? from : glm::vec3(0.0f));
+        return outliving;
+    };
+
+    // one dead entity's part: what goes, and the children that outlive it (with their parents' ids)
+    std::vector<EntityItemPointer> rootDelete;
+    std::vector<std::pair<EntityItemPointer, QUuid>> rootKept;
+    std::unordered_set<EntityItemPointer> rootSeen;
+    size_t rootRoom = 0;                                  // the frame's set-downs left for this dead entity
+    std::function<void(const EntityItemPointer&)> collectChildren = [&](const EntityItemPointer& parent) {
+        for (const SpatiallyNestablePointer& nestable : parent->getChildren()) {
+            if (rootKept.size() > rootRoom) {
+                return;   // past the room: the entity waits, and the rest of this walk wouldn't be used
+            }
+            if (!nestable || nestable->getNestableType() != NestableType::Entity) {
+                continue;
+            }
+            EntityItemPointer child = std::static_pointer_cast<EntityItem>(nestable);
+            if (seen.count(child) || !rootSeen.insert(child).second) {
+                continue;
+            }
+            if (child->isDomainEntity() && child->isImmortal() && !child->isDead()) {
+                rootKept.emplace_back(child, parent->getID());
+                continue;   // its children stay with it
+            }
+            rootDelete.push_back(child);
+            collectChildren(child);
+        }
+    };
+
+    for (const auto& entity : dead) {
+        if (seen.count(entity)) {
+            continue;   // already taken, under another dead entity
+        }
+        const size_t room = MAX_SET_DOWNS_PER_FRAME - std::min(MAX_SET_DOWNS_PER_FRAME, toSetDown.size());
+        if (room == 0) {
+            deferred.push_back(entity);   // this frame's set-downs are used up: not even walked (the walk has a cost)
+            continue;
+        }
+        rootDelete.clear();
+        rootKept.clear();
+        rootSeen.clear();
+        rootSeen.insert(entity);
+        rootDelete.push_back(entity);
+        rootRoom = room;
+        collectChildren(entity);
+        if (rootKept.size() <= room) {
+            seen.insert(rootSeen.begin(), rootSeen.end());
+            toDelete.insert(toDelete.end(), rootDelete.begin(), rootDelete.end());
+            for (const auto& kept : rootKept) {
+                toSetDown.push_back(outlivingFor(kept.first, kept.second));
+            }
+        } else {
+            // more than the frame has room for: the first of them now; the entity, with the rest and all that goes
+            // with it, waits for a later frame
+            for (size_t i = 0; i < room; i++) {
+                seen.insert(rootKept[i].first);
+                toSetDown.push_back(outlivingFor(rootKept[i].first, rootKept[i].second));
+            }
+            deferred.push_back(entity);
+        }
+    }
+
+    if (!toSetDown.empty()) {
+        MovingEntitiesOperator moveOperator;
+        for (const auto& outliving : toSetDown) {
+            setDownInWorld(outliving.entity, outliving.place, outliving.rotation, moveOperator);
+            if (!outliving.usable) {
+                qCDebug(entities) << "an entity" << outliving.entity->getID() << "outlives its parent" << outliving.parentID
+                                  << "at the world's centre: its place wasn't usable";
+            }
+        }
+        if (moveOperator.hasMovingEntities()) {
+            recurseTreeWithOperator(&moveOperator);
+        }
+        countOutlivingChildren(toSetDown.size());
+    }
+    deleteEntitiesByPointer(toDelete);
+
+    // a deferred one taken after all, under a dead entity that came later in the list, isn't returned
+    deferred.erase(std::remove_if(deferred.begin(), deferred.end(),
+                                  [&](const EntityItemPointer& entity) { return seen.count(entity) > 0; }),
+                   deferred.end());
+    return deferred;
+}
+
+// Counts for the log, each one line at most once a minute when it grew: the children deleteDeadEntities left in place
+// (so a world that grows this way shows in its log; a line per child would flood it), and the simulation updates and
+// the edits or adds refused for the parent they name (a changed app could send many a second). The entity server's prune timer calls logMinuteCounts each second, so a count waits
+// at most a minute for its line.
+void EntityTree::countOutlivingChildren(size_t count) {
+    {
+        std::lock_guard<std::mutex> lock(_logCountsLock);
+        _outlivingTotal += count;
+        _outlivingUnlogged += count;
+    }
+    logMinuteCounts();
+}
+
+void EntityTree::countRefusedParent(bool simulationUpdate, const QUuid& sender) {
+    {
+        std::lock_guard<std::mutex> lock(_logCountsLock);
+        if (simulationUpdate) {
+            _refusedParentUpdatesUnlogged++;
+        } else {
+            _refusedParentEditsUnlogged++;
+            _refusedParentEditLastSender = sender;
+        }
+    }
+    logMinuteCounts();
+}
+
+void EntityTree::logMinuteCounts() {
+    const quint64 LINE_PERIOD = 60 * USECS_PER_SECOND;
+    const quint64 now = usecTimestampNow();
+    uint64_t outliving = 0, outlivingTotal = 0, refused = 0, refusedEdits = 0;
+    QUuid refusedEditLastSender;
+    {
+        std::lock_guard<std::mutex> lock(_logCountsLock);
+        if (_outlivingUnlogged > 0 && (_outlivingLoggedAt == 0 || now - _outlivingLoggedAt >= LINE_PERIOD)) {
+            outliving = _outlivingUnlogged;
+            outlivingTotal = _outlivingTotal;
+            _outlivingUnlogged = 0;
+            _outlivingLoggedAt = now;
+        }
+        if (_refusedParentUpdatesUnlogged > 0 &&
+                (_refusedParentLoggedAt == 0 || now - _refusedParentLoggedAt >= LINE_PERIOD)) {
+            refused = _refusedParentUpdatesUnlogged;
+            _refusedParentUpdatesUnlogged = 0;
+            _refusedParentLoggedAt = now;
+        }
+        if (_refusedParentEditsUnlogged > 0 &&
+                (_refusedParentEditsLoggedAt == 0 || now - _refusedParentEditsLoggedAt >= LINE_PERIOD)) {
+            refusedEdits = _refusedParentEditsUnlogged;
+            refusedEditLastSender = _refusedParentEditLastSender;
+            _refusedParentEditsUnlogged = 0;
+            _refusedParentEditsLoggedAt = now;
+        }
+    }
+    if (outliving > 0) {
+        qCInfo(entities).noquote() << QString("%1 children left in place after their parent's lifetime ended, %2 so far")
+                                          .arg(outliving).arg(outlivingTotal);
+    }
+    if (refused > 0) {
+        qCDebug(entities).noquote() << QString("%1 simulation updates not taken for the parent they name, since the last line")
+                                           .arg(refused);
+    }
+    if (refusedEdits > 0) {
+        qCDebug(entities).noquote() << QString("%1 edits or adds not taken for the parent they name, since the last line "
+                                               "(the last from %2)").arg(refusedEdits).arg(refusedEditLastSender.toString());
+    }
+}
+
+uint64_t EntityTree::getOutlivingChildrenCount() const {
+    std::lock_guard<std::mutex> lock(_logCountsLock);
+    return _outlivingTotal;
+}
+
+// When an avatar leaves (EntityServer::nodeKilled), the entities the entity server knew as its children. Avatar
+// entities go with the avatar. A world entity parented to it (a grabbed or equipped thing) is set down in the world
+// where it last was: the entity server never knows where an avatar is, but the entity's query cube is
+// in world terms and is what the tree filed the entity by (it moves with the edits the server takes a cube from; where
+// none was taken, it is still where the entity was before it was parented). So: its query cube's centre (inside the
+// world, see placeInsideTheWorld; the world's centre if the cube isn't usable), no parent, upright, at rest, no
+// simulation owner, handed to the simulation and to everyone watching as a change.
+void EntityTree::deleteDescendantsOfAvatar(const QUuid& avatarID) {
+    std::vector<EntityItemID> ids;
+    {
+        std::lock_guard<std::mutex> lock(_childrenOfAvatarsLock);
+        auto itr = _childrenOfAvatars.find(avatarID);
+        if (itr == _childrenOfAvatars.end()) {
+            return;
+        }
+        ids.reserve(itr.value().size());
+        for (const auto& id : itr.value()) {
+            ids.push_back(id);
         }
         _childrenOfAvatars.erase(itr);
+    }
+    // outside _childrenOfAvatarsLock from here: a change of parent calls removeFromChildrenOfAvatars, which takes it
+
+    std::vector<EntityItemID> toDelete;
+    withWriteLock([&] {
+        MovingEntitiesOperator moveOperator;
+        for (const auto& id : ids) {
+            EntityItemPointer entity = findEntityByEntityItemID(id);
+            if (!entity) {
+                continue;
+            }
+            if (!entity->isDomainEntity()) {
+                toDelete.push_back(id);
+                continue;
+            }
+            if (entity->getParentID() != avatarID) {
+                continue;   // no longer this avatar's: not ours to move
+            }
+
+            bool cubeKnown = false;
+            AACube cube = entity->getQueryAACube(cubeKnown);
+            glm::vec3 from = cube.calcCenter();
+            bool usable = cubeKnown && isFinitePlace(from) && cube.getScale() > 0.0f;
+            glm::vec3 place = placeInsideTheWorld(entity, usable ? from : glm::vec3(0.0f));
+
+            setDownInWorld(entity, place, Quaternions::IDENTITY, moveOperator);
+            qCInfo(entities) << "an entity" << entity->getID() << "carried by" << avatarID << "stays at" << place
+                             << (usable ? " (where it last was)" : " (the world's centre: its last place wasn't usable)");
+        }
+        if (moveOperator.hasMovingEntities()) {
+            recurseTreeWithOperator(&moveOperator);
+        }
+    });
+
+    if (!toDelete.empty()) {
+        bool force = true;
+        bool ignoreWarnings = true;
+        deleteEntitiesByID(toDelete, force, ignoreWarnings);
     }
 }
 
@@ -3161,6 +3787,10 @@ int EntityTree::processEraseMessage(ReceivedMessage& message, const SharedNodePo
     return message.getPosition();
 }
 
+// how near its lifetime's end an entity's erase ends that lifetime now instead of deleting (processEraseMessageDetails):
+// more than the clock difference between an app and this server
+static const quint64 ERASE_AT_LIFETIME_END_MARGIN = 5 * USECS_PER_SECOND;
+
 // This version skips over the header
 // NOTE: Caller must write-lock the tree before calling this.
 int EntityTree::processEraseMessageDetails(const QByteArray& dataByteArray, const SharedNodePointer& sourceNode) {
@@ -3213,6 +3843,25 @@ int EntityTree::processEraseMessageDetails(const QByteArray& dataByteArray, cons
                 return false;
             }), ids.end());
         }
+
+        // An app's own simulation (and the physics server's, the same class) sends an erase for a world entity whose
+        // lifetime it sees ending (PhysicalEntitySimulation::processDeadEntities): a second delete of what this server
+        // ends by itself (EntitySimulation::expireMortalEntities), and from a sender who may change locks a forced one,
+        // which took every child with it, past this server's set-down of the children that outlive their parent. So
+        // an erase (that passed the rights above) of an entity whose lifetime has ended, or ends within
+        // ERASE_AT_LIFETIME_END_MARGIN (the sender judges by its own clock), ends its lifetime NOW by that same path:
+        // the entity goes this frame or the next, its outliving children set down. Never without effect: a lifetime
+        // kept just ahead by edits doesn't keep the entity from an erase. An erase before that is a delete as ever.
+        const quint64 lifetimeEndsBy = usecTimestampNow() + ERASE_AT_LIFETIME_END_MARGIN;
+        ids.erase(std::remove_if(ids.begin(), ids.end(), [&](const EntityItemID& entityID) {
+            EntityItemPointer entity = findEntityByEntityItemID(entityID);
+            if (entity && _simulation && entity->isMortal() && entity->getExpiry() <= lifetimeEndsBy) {
+                _simulation->endLifetimeNow(entity);
+                return true;
+            }
+            return false;
+        }), ids.end());
+
         bool ignoreWarnings = true;
         deleteEntitiesByID(ids, force, ignoreWarnings);
     }

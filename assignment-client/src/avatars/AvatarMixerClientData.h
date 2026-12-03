@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 #include <queue>
@@ -37,12 +38,15 @@ const QString OUTBOUND_AVATAR_TRAITS_STATS_KEY = "outbound_av_traits_kbps";
 const QString INBOUND_AVATAR_DATA_STATS_KEY = "inbound_av_data_kbps";
 
 struct WorkerSharedData;
+namespace worn_world_ids { class WornIdWaits; }
+namespace worn_id_index { class WornIdIndexEntries; class WornIdContests; }
+namespace worn_parents { class WornParents; }
 
 class AvatarMixerClientData : public NodeData {
     Q_OBJECT
 public:
     AvatarMixerClientData(const QUuid& nodeID, Node::LocalID nodeLocalID);
-    virtual ~AvatarMixerClientData() {}
+    virtual ~AvatarMixerClientData();
     using HRCTime = p_high_resolution_clock::time_point;
     using PerNodeTraitVersions = std::unordered_map<Node::LocalID, AvatarTraits::TraitVersions>;
 
@@ -167,6 +171,42 @@ public:
     void logRefusedData(const QString& what, const QString& reason, const QUuid& sender);
 
 private:
+    // A worn entity isn't passed on: taken away from everyone else as a deleted one, its version kept negative so the
+    // app's next version is judged again; the reason logged once per id (the value only for the log line).
+    void refuseWornEntity(const QUuid& id, AvatarTraits::TraitVersion version, const QString& reason, const QString& value,
+                          const QUuid& sender);
+    // Each frame, on this avatar's worker: worn versions held for an answer about their id are passed on or refused
+    // once it comes, or passed on when none comes in time; ids worn without an answer are asked again; one refused
+    // because a world entity has its id is kept aside and passed on, after the checks a new version gets, once a fresh
+    // "not found" for its id comes (WornIdWaits).
+    void resolveWornWorldIds(quint64 now);
+    // the id's version no longer waits or is kept aside (deleted, or refused for another reason) and is no longer asked
+    // about here
+    void dropWornIdWaits(const QUuid& id);
+    // the avatar's own parent in the mixer's copy is set to none when it is itself, a node, or a worn entity passed on
+    // (avatarParentRefusal); after each AvatarData packet while it is set, and each frame when the worn-id index moved
+    // on since the last judgment (an app sends its parent only when it changes)
+    void judgeAvatarParent(const WorkerSharedData& workerSharedData);
+    // Worn entities' parents (WornParents.h). Passed on: its bytes to everyone else, its version kept, and the wearer's
+    // passed list told. Taken away quietly (a child waiting for its parent): as refuseWornEntity without the log line,
+    // and with what is passed on under it (takeAwayWornEntity); takeAwayOnly leaves its children to the caller's walk.
+    void passOnWornEntity(const QUuid& id, AvatarTraits::TraitVersion version, const QByteArray& data, int type,
+                          const QUuid& parent);
+    void takeAwayWornEntity(const QUuid& id, AvatarTraits::TraitVersion version);
+    void takeAwayOnly(const QUuid& id, AvatarTraits::TraitVersion version);
+    // it waits for its parent: any version of it passed on is taken away first; refused when the bounds are full
+    void waitForWornParent(const QUuid& id, AvatarTraits::TraitVersion version, const QByteArray& data,
+                           const QUuid& parent, quint64 now);
+    // lets go of the children waiting on `parent` (just passed on), each through the hold as a new version (never from
+    // inside WornIdWaits::resolve)
+    void releaseWornChildren(const QUuid& parent, quint64 now);
+    // #393: a version that waited under an id another wearer owned, now this wearer's (handed over): judged in full as a
+    // new version (the rules, the parent gate, the answer about its id), then passed on, held, waits or is refused
+    void admitContestedWornEntity(const QUuid& id, AvatarTraits::TraitVersion version, const QByteArray& data,
+                                  const QUuid& wearer, quint64 now);
+    // at most once a second while any version waits for an id another wearer owns (WornIdContests::poll)
+    void pollWornIdContests(quint64 now);
+
     struct PacketQueue : public std::queue<QSharedPointer<ReceivedMessage>> {
         QWeakPointer<Node> node;
     };
@@ -212,6 +252,19 @@ private:
     // thread, the traits' on a worker)
     std::atomic<quint64> _lastRefusedDataLogUsecs { 0 };
     std::atomic<int> _refusedDataSinceLog { 0 };
+    // worn entities held until the entity server says whether a world entity has their id (WornWorldIds.h); made on
+    // this avatar's first packets, when the worker's shared data gives the mixer's WornWorldIds
+    std::unique_ptr<worn_world_ids::WornIdWaits> _wornIdWaits;
+    // this avatar's worn ids in the mixer's index of every worn id (WornIdIndex.h); made with _wornIdWaits, and its ids
+    // leave the index with it
+    std::unique_ptr<worn_id_index::WornIdIndexEntries> _wornIdEntries;
+    uint64_t _parentJudgedGeneration { 0 };   // the index's generation when the parent was last judged
+    // this avatar's worn entities' parents: what it has passed on, and the children waiting for theirs (WornParents.h);
+    // made with _wornIdWaits
+    std::unique_ptr<worn_parents::WornParents> _wornParents;
+    // #393: this avatar's claims on the ids it wears, and its versions waiting under an id another wearer owns
+    // (WornIdIndex.h); made with _wornParents, and its claims and waits are let go with it
+    std::unique_ptr<worn_id_index::WornIdContests> _wornIdContests;
     // how fast this avatar adds new instance ids (read with the traits, on one worker at a time)
     avatar_mixer_checks::NewInstanceRate _newInstanceRate;
     TraitsCheckTimestamp _lastReceivedTraitsChange;

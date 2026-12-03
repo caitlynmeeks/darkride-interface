@@ -8,7 +8,8 @@
 //  Distributed under the MIT License.
 //
 //  Checks the avatar mixer makes on what an app sends before the shared avatar code reads it: an avatar's skeleton
-//  (the SkeletonData trait) and its identity, and the limits on the instance ids it adds. Each walks the data once, reading only lengths and counts, copies
+//  (the SkeletonData trait) and its identity, and the limits on the instance ids it adds; and, once read, the
+//  avatar's own parent (avatarParentRefusal). Each walks the data once, reading only lengths and counts, copies
 //  nothing and allocates nothing, and returns why the data isn't what an app sends, or an empty string when it is.
 //  The mixer drops data that fails, so nothing past a buffer is read here or relayed to anyone's app.
 //
@@ -117,7 +118,7 @@ struct InstanceLimits {
     int maxLive;
     int maxAll;
 };
-const InstanceLimits AVATAR_ENTITY_LIMITS { 256, 1024 };   // the app wears at most 128 (MAX_NUM_AVATAR_ENTITIES)
+constexpr InstanceLimits AVATAR_ENTITY_LIMITS { 256, 1024 };   // the app wears at most 128 (MAX_NUM_AVATAR_ENTITIES)
 const InstanceLimits GRAB_LIMITS { 64, 1024 };             // two hands and a few far grabs; each grab is a new id, so a
                                                            // very long session can reach it; 4,096 once the relay loop
                                                            // finds ids by hash (security, performance, avatars 11-02)
@@ -166,6 +167,28 @@ private:
     double _available { BURST };
     quint64 _lastUsecs { 0 };
 };
+
+/// Why an avatar's own parent isn't passed on (empty when it is). An app parents its avatar to an entity in the world
+/// (a vehicle's seat: vehicles.js) or to nothing; never to itself or another avatar, nor to anything an avatar wears
+/// (its own items included: avatar, item, avatar is a loop). The mixer sets such a parent to none in its copy, so every
+/// listener gets none (security #381). isNode(id): the mixer knows a node under the id; isWorn(id): an avatar in the
+/// mixer wears an entity under it (WornIdIndex.h). Each is asked only when what comes before it passed.
+template <typename IsNode, typename IsWorn>
+QString avatarParentRefusal(const QUuid& parentID, IsNode&& isNode, IsWorn&& isWorn) {
+    if (parentID.isNull()) {
+        return QString();
+    }
+    if (parentID == AVATAR_SELF_ID) {
+        return QStringLiteral("itself as its parent");
+    }
+    if (isNode(parentID)) {
+        return QStringLiteral("an avatar or a server as its parent");
+    }
+    if (isWorn(parentID)) {
+        return QStringLiteral("a worn entity as its parent");
+    }
+    return QString();
+}
 
 }
 

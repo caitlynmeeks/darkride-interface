@@ -95,9 +95,18 @@ public:
 
 class EntityTree;
 using EntityTreePointer = std::shared_ptr<EntityTree>;
+namespace worn_world_ids { class WornWorldIds; }
+namespace worn_id_index { class WornIdIndex; }
+namespace worn_parents { class Shared; }
 
 struct WorkerSharedData {
     EntityTreePointer entityTree;
+    // which worn ids are world entities' (WornWorldIds.h); the mixer's main thread takes the entity server's answers
+    std::shared_ptr<worn_world_ids::WornWorldIds> wornWorldIds;
+    // every id an avatar wears now, whoever wears it (WornIdIndex.h): an avatar's own parent is never one of them
+    std::shared_ptr<worn_id_index::WornIdIndex> wornIds;
+    // the bytes all wearers' worn children wait with for their parents, and the counts line (WornParents.h)
+    std::shared_ptr<worn_parents::Shared> wornParents;
 };
 
 class AvatarMixerWorker {

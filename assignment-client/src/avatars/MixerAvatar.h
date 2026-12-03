@@ -27,6 +27,14 @@ public:
     bool needsIdentityUpdate() const { return _needsIdentityUpdate; }
     void setNeedsIdentityUpdate(bool value = true) { _needsIdentityUpdate = value; }
 
+    // no parent in the mixer's copy, marked as a change, so every listener's next avatar data says none, also when
+    // the parent came in an earlier packet (AvatarMixerClientData::parseData)
+    void clearParent() {
+        SpatiallyNestable::setParentID(QUuid());
+        SpatiallyNestable::setParentJointIndex(INVALID_JOINT_INDEX);
+        _parentChanged = usecTimestampNow();
+    }
+
 private:
     bool _needsHeroCheck { false };
     bool _needsIdentityUpdate { false };

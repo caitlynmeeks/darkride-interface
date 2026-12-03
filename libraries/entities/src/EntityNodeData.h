@@ -24,6 +24,9 @@ namespace EntityJSONQueryProperties {
     static const QString VEHICLE_PROPERTY = "vehicle";       // "+": a vehicle chassis or wheel (PHYSICS.md round 6)
     static const QString COLLIDABLE_PROPERTY = "collidable"; // "+": collidable with a primitive shape
     static const QString FLAGS_PROPERTY = "flags";
+    // a list of entity ids, read from the avatar mixer's query only (assignment-client NamedEntityIds.h): each is
+    // answered once while it is named, "found" or "not found", as a list of ids
+    static const QString NAMED_IDS_PROPERTY = "ids";
     static const QString INCLUDE_ANCESTORS_PROPERTY = "includeAncestors";
     static const QString INCLUDE_DESCENDANTS_PROPERTY = "includeDescendants";
     // true: the client draws impostor cards, so a carded entity (and the models under it) is sent out to where its

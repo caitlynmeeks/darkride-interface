@@ -36,6 +36,10 @@
 #include <TryLocker.h>
 #include "../AssignmentDynamicFactory.h"
 #include "../entities/AssignmentParentFinder.h"
+#include "WornIdIndex.h"
+#include "WornParents.h"
+#include "WornWorldIds.h"
+#include <EntityNodeData.h>
 #include "AvatarMixerChecks.h"
 #include <model-networking/ModelCache.h>
 #include <hfm/ModelFormatRegistry.h>
@@ -63,6 +67,12 @@ AvatarMixer::AvatarMixer(ReceivedMessage& message) :
     ThreadedAssignment(message),
     _workerPool(&_workerSharedData)
 {
+    _wornWorldIds = std::make_shared<worn_world_ids::WornWorldIds>();
+    _wornIds = std::make_shared<worn_id_index::WornIdIndex>();
+    _wornParents = std::make_shared<worn_parents::Shared>();
+    // the age in use (a test build may shorten it: WornWorldIds::ANSWER_AGE_USECS)
+    qCInfo(avatars) << "Worn ids: an answer about a worn id is asked again after"
+                    << worn_world_ids::WornWorldIds::ANSWER_AGE_USECS / USECS_PER_SECOND << "seconds";
     DependencyManager::registerInheritance<EntityDynamicFactoryInterface, AssignmentDynamicFactory>();
     DependencyManager::set<AssignmentDynamicFactory>();
     DependencyManager::set<ModelFormatRegistry>();
@@ -102,6 +112,14 @@ AvatarMixer::AvatarMixer(ReceivedMessage& message) :
     connect(nodeList.data(), &NodeList::nodeAdded, this, [this](const SharedNodePointer& node) {
         if (node->getType() == NodeType::DownstreamAvatarMixer) {
             getOrCreateClientData(node);
+        }
+        if (node->getType() == NodeType::EntityServer) {
+            _wornWorldIds->entityServerChanged(true);
+        }
+    });
+    connect(nodeList.data(), &NodeList::nodeKilled, this, [this](const SharedNodePointer& node) {
+        if (node->getType() == NodeType::EntityServer) {
+            _wornWorldIds->entityServerChanged(false);
         }
     });
 }
@@ -262,6 +280,7 @@ void AvatarMixer::start() {
 
         // Set our query each frame
         {
+            updateWornIdQuery();
             _entityViewer.queryOctree();
         }
 
@@ -1132,10 +1151,41 @@ void AvatarMixer::setupEntityQuery() {
     priorityZoneQuery["name"] = true; // Handy for debugging.
 
     _entityViewer.getOctreeQuery().setJSONParameters(priorityZoneQuery);
+    _entityQuery = priorityZoneQuery;
     _workerSharedData.entityTree = entityTree;
+    _workerSharedData.wornWorldIds = _wornWorldIds;
+    _workerSharedData.wornIds = _wornIds;
+    _workerSharedData.wornParents = _wornParents;
+}
+
+void AvatarMixer::updateWornIdQuery() {
+    const quint64 now = usecTimestampNow();
+    QVector<QUuid> named;
+    std::vector<QUuid> newlyNamed;
+    _wornWorldIds->namedIds(now, named, newlyNamed);
+    // at most once a minute, while any count isn't zero: counts only (WornWorldIds::countsDue)
+    worn_world_ids::WornWorldIds::Counts counts;
+    if (_wornWorldIds->countsDue(now, counts)) {
+        qCInfo(avatars).noquote() << worn_world_ids::countsLine(counts);
+    }
+    if (!_entityViewer.getTree()) {
+        return;   // no zones query yet (setupEntityQuery)
+    }
+
+    // against what the query names now: an id answered since the last frame has left `named`, and leaves the query
+    // too (named again later, the entity server answers it again)
+    if (named != _namedInQuery) {
+        _namedInQuery = named;
+        _entityViewer.getOctreeQuery().setJSONParameters(worn_world_ids::queryNaming(_entityQuery, named,
+            EntityJSONQueryProperties::NAMED_IDS_PROPERTY, OctreeHeadlessViewer::MAX_QUERY_JSON_BYTES));
+    }
 }
 
 void AvatarMixer::handleOctreePacket(QSharedPointer<ReceivedMessage> message, SharedNodePointer senderNode) {
+    // entity data and erases are taken from the domain's entity server only (its node type, from the connection)
+    if (!senderNode || senderNode->getType() != NodeType::EntityServer) {
+        return;
+    }
     PacketType packetType = message->getType();
 
     switch (packetType) {
@@ -1163,7 +1213,10 @@ void AvatarMixer::handleOctreePacket(QSharedPointer<ReceivedMessage> message, Sh
         break;
 
     case PacketType::EntityErase:
-        _entityViewer.processEraseMessage(*message, senderNode);
+        // an answer about the ids the query names is taken as one and goes no further; an ordinary erase goes to the
+        // tree (WornWorldIds.h, NamedEntityIds.h)
+        worn_world_ids::takeEntityServerErase(message->getMessage(), *_wornWorldIds, usecTimestampNow(),
+                                              [&] { _entityViewer.processEraseMessage(*message, senderNode); });
         break;
 
     default:

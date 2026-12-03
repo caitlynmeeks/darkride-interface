@@ -15,6 +15,7 @@
 #include <atomic>
 #include <limits>
 #include <unordered_set>
+#include <vector>
 
 #include <QtCore/QHash>
 #include <QtCore/QObject>
@@ -112,6 +113,10 @@ public:
     quint64 getParkedMovesNotTaken() const { return _parkedMovesNotTaken.load(std::memory_order_relaxed); }
     quint64 getParkedMovesAnswered() const { return _parkedMovesAnswered.load(std::memory_order_relaxed); }
 
+    // an entity's lifetime ended now, by the same path as its end in expireMortalEntities (its outliving children are
+    // set down, not deleted with it): for an erase of an entity at or near its lifetime's end (EntityTree)
+    void endLifetimeNow(const EntityItemPointer& entity);
+
 protected:
     virtual void addEntityToInternalLists(EntityItemPointer entity);
     virtual void removeEntityFromInternalLists(EntityItemPointer entity);
@@ -171,6 +176,7 @@ protected:
     SetOfEntities _entitiesToSort; // entities moved by simulation (and might need resort in EntityTree)
     SetOfEntities _simpleKinematicEntities; // entities undergoing non-colliding kinematic motion
     SetOfEntities _deadEntitiesToRemoveFromTree;
+    std::vector<EntityItemPointer> _deadWaiting;   // the entity server's dead entities left for a later frame, oldest first
 
 private:
     void moveSimpleKinematics();

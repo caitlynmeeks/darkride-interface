@@ -20,6 +20,10 @@
 class OctreeHeadlessViewer : public OctreeProcessor {
     Q_OBJECT
 public:
+    // the most JSON a query may carry: OctreeQuery::getBroadcastData copies it into the one query packet unchecked,
+    // after the views (one here) and before the flags; a query with more isn't sent (queryOctree)
+    static constexpr int MAX_QUERY_JSON_BYTES = 1024;
+
     OctreeQuery& getOctreeQuery() { return _octreeQuery; }
 
     // The entity server sends a viewer's entity data reliably until the viewer's query asks it to say when the first
@@ -152,6 +156,7 @@ private:
     QUuid _queriedServer;                 // the entity server the last query went to
     bool _initialSceneComplete { false }; // it has reported its first full scene to this viewer
     quint64 _firstQueryTime { 0 };
+    quint64 _lastOversizedQueryLog { 0 }; // the last line for a query not sent because its JSON was too big
 
 
     bool _hasViewFrustum { false };

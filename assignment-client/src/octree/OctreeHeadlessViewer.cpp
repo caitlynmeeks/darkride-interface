@@ -11,6 +11,8 @@
 
 #include "OctreeHeadlessViewer.h"
 
+#include <QtCore/QJsonDocument>
+
 #include <NodeList.h>
 #include <OctreeLogging.h>
 
@@ -35,6 +37,20 @@ void OctreeHeadlessViewer::queryOctree() {
             _initialSceneComplete = false;
             _firstQueryTime = usecTimestampNow();
             _octreeQuery.setReportInitialCompletion(true);
+        }
+        // JSON too big for the packet isn't copied: no query goes this time, and the line says so once a minute
+        const QJsonObject json = _octreeQuery.getJSONParameters();
+        if (!json.isEmpty()) {
+            const int jsonBytes = QJsonDocument(json).toJson(QJsonDocument::Compact).size();
+            if (jsonBytes > MAX_QUERY_JSON_BYTES) {
+                const quint64 now = usecTimestampNow();
+                if (now - _lastOversizedQueryLog > 60 * USECS_PER_SECOND) {
+                    _lastOversizedQueryLog = now;
+                    qCWarning(octree) << "entity query not sent: its JSON is" << jsonBytes << "bytes, more than"
+                                      << MAX_QUERY_JSON_BYTES;
+                }
+                return;
+            }
         }
         auto queryPacket = NLPacket::create(packetType);
 

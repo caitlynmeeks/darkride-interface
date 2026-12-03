@@ -11,6 +11,7 @@
 
 #include "EntityTreeSendThread.h"
 
+#include <atomic>
 #include <functional>
 #include <mutex>
 #include <set>
@@ -23,6 +24,7 @@
 #include <UUID.h>
 
 #include "EntityServer.h"
+#include "NamedEntityIds.h"
 
 EntityTreeSendThread::EntityTreeSendThread(OctreeServer* myServer, const SharedNodePointer& node) :
     OctreeSendThread(myServer, node)
@@ -31,6 +33,14 @@ EntityTreeSendThread::EntityTreeSendThread(OctreeServer* myServer, const SharedN
     // the physics server send filtered queries whose ancestors and descendants are tracked (preDistributionProcessing)
     _tracksFamilies = node && (node->getType() == NodeType::EntityScriptServer || node->getType() == NodeType::AvatarMixer
         || node->getType() == NodeType::PhysicsServer);
+    // the avatar mixer alone has the ids its query names answered (answerNamedIds), and only it is sent answers
+    _mayNameIds = node && named_entity_ids::mayNameIds(node->getType());
+    if (_mayNameIds) {
+        // an entity added under an id the mixer was told "not found" for is answered "found" (NamedEntityIds.h); the
+        // tree emits this for adds only, never for an edit
+        connect(std::static_pointer_cast<EntityTree>(myServer->getOctree()).get(), &EntityTree::addingEntity, this,
+                [this](const EntityItemID& id) { _notFoundIds.added(id); }, Qt::QueuedConnection);
+    }
 
     connect(std::static_pointer_cast<EntityTree>(myServer->getOctree()).get(), &EntityTree::editingEntityPointer, this, &EntityTreeSendThread::editingEntityPointer, Qt::QueuedConnection);
     connect(std::static_pointer_cast<EntityTree>(myServer->getOctree()).get(), &EntityTree::deletingEntityPointer, this, &EntityTreeSendThread::deletingEntityPointer, Qt::QueuedConnection);
@@ -50,6 +60,11 @@ void EntityTreeSendThread::resetState() {
 void EntityTreeSendThread::preDistributionProcessing() {
     auto node = _node.toStrongRef();
     auto nodeData = static_cast<EntityNodeData*>(node->getLinkedData());
+
+    // only the avatar mixer has the ids its query names answered (the constructor)
+    if (node && nodeData && _mayNameIds) {
+        answerNamedIds(node, *nodeData);
+    }
 
     // only the domain's own servers have the ancestors and descendants their query asks for tracked (_tracksFamilies);
     // a visitor's app or an agent gets what its view takes in
@@ -103,6 +118,85 @@ void EntityTreeSendThread::preDistributionProcessing() {
             }
         }
     }
+}
+
+namespace {
+
+// named ids looked up and found, and "found" answers for entities added later: one line a minute while any
+std::atomic<int> namedLookedUp { 0 };
+std::atomic<int> namedFound { 0 };
+std::atomic<int> namedAddedLater { 0 };
+std::atomic<quint64> namedLastLine { 0 };
+
+void countNamed(int lookedUp, int found, int addedLater) {
+    namedLookedUp += lookedUp;
+    namedFound += found;
+    namedAddedLater += addedLater;
+    const quint64 now = usecTimestampNow();
+    quint64 last = namedLastLine.load();
+    if (now - last < 60 * USECS_PER_SECOND || !namedLastLine.compare_exchange_strong(last, now)) {
+        return;
+    }
+    const int sinceLookedUp = namedLookedUp.exchange(0);
+    const int sinceFound = namedFound.exchange(0);
+    const int sinceAddedLater = namedAddedLater.exchange(0);
+    if (sinceLookedUp > 0 || sinceAddedLater > 0) {
+        qCInfo(entities) << "Named ids:" << sinceLookedUp << "looked up," << sinceFound << "found," << sinceAddedLater
+                         << "added later under an id answered 'not found', since the last line";
+    }
+}
+
+}
+
+void EntityTreeSendThread::answerNamedIds(const SharedNodePointer& node, EntityNodeData& nodeData) {
+    // The one place answers are sent from, to the avatar mixer's node only (_mayNameIds: the caller). An answer is a
+    // list of ids (NamedEntityIds.h); no entity is ever sent because it was named.
+    auto nodeList = DependencyManager::get<NodeList>();
+    auto send = [&](const std::vector<QUuid>& ids, OCTREE_PACKET_FLAGS answer) {
+        for (auto& packet : named_entity_ids::answerPackets(ids, answer, nodeData.getSequenceNumber())) {
+            nodeList->sendPacket(std::move(packet), *node);
+        }
+    };
+
+    // entities added since the last pass under ids answered "not found"
+    const std::vector<QUuid> addedLater = _notFoundIds.takeFound();
+    if (!addedLater.empty()) {
+        send(addedLater, named_entity_ids::ANSWER_FOUND);
+    }
+
+    // only the ids new to the list are looked up: a query repeating it costs no lookup and sends nothing
+    const std::vector<QUuid> newIds =
+        _namedIds.update(nodeData.getJSONParameters()[EntityJSONQueryProperties::NAMED_IDS_PROPERTY].toArray());
+    if (newIds.empty()) {
+        if (!addedLater.empty()) {
+            countNamed(0, 0, (int)addedLater.size());
+        }
+        return;
+    }
+
+    // one read-lock take for all of them
+    std::vector<QUuid> found;
+    std::vector<QUuid> notFound;
+    auto tree = std::static_pointer_cast<EntityTree>(_myServer->getOctree());
+    tree->withReadLock([&] {
+        for (const auto& id : newIds) {
+            if (tree->findEntityByID(id)) {
+                found.push_back(id);
+            } else {
+                notFound.push_back(id);
+            }
+        }
+    });
+    // recorded before this thread takes its next queued call, so an add after the lookup is answered "found"
+    _notFoundIds.record(notFound);
+
+    if (!found.empty()) {
+        send(found, named_entity_ids::ANSWER_FOUND);
+    }
+    if (!notFound.empty()) {
+        send(notFound, named_entity_ids::ANSWER_NOT_FOUND);
+    }
+    countNamed((int)newIds.size(), (int)found.size(), (int)addedLater.size());
 }
 
 bool EntityTreeSendThread::traverseTreeAndSendContents(SharedNodePointer node, OctreeQueryNode* nodeData,

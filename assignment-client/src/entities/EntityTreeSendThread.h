@@ -15,6 +15,7 @@
 #include <unordered_set>
 
 #include "../octree/OctreeSendThread.h"
+#include "NamedEntityIds.h"
 
 #include <DiffTraversal.h>
 #include <EntityPriorityQueue.h>
@@ -47,6 +48,9 @@ private:
     bool traverseTreeAndBuildNextPacketPayload(EncodeBitstreamParams& params, const QJsonObject& jsonFilters) override;
 
     void preDistributionProcessing() override;
+    // the avatar mixer may name entity ids in its query (EntityJSONQueryProperties::NAMED_IDS_PROPERTY; NamedEntityIds.h):
+    // each id new to the list is answered once while it stays there, "found" or "not found", as a list of ids
+    void answerNamedIds(const SharedNodePointer& node, EntityNodeData& nodeData);
     bool hasSomethingToSend(OctreeQueryNode* nodeData) override { return !_sendQueue.empty(); }
     bool shouldStartNewTraversal(OctreeQueryNode* nodeData, bool viewFrustumChanged) override { return viewFrustumChanged || _traversal.finished(); }
     size_t queuedEntityCount() const override { return _sendQueue.size(); }
@@ -60,6 +64,9 @@ private:
     // ancestors and descendants flagged since the last traversal start; the next traversal start puts them on the queue
     std::vector<EntityItemPointer> _newExtraEntities;
     bool _tracksFamilies { false };   // the receiver is one of the domain's own servers (the constructor)
+    bool _mayNameIds { false };   // the receiver is the avatar mixer (the constructor)
+    named_entity_ids::NamedEntityIds _namedIds;   // the ids the query names, answered (answerNamedIds)
+    named_entity_ids::NotFoundIds _notFoundIds;   // the ids answered "not found", for adds under them later
     quint64 _diagLastLog { 0 };       // TIVOLI_STREAM_DIAG: the last periodic line's time
     int _diagSentSinceLog { 0 };      // TIVOLI_STREAM_DIAG: entities written out since that line
     int _diagDroppedProperties { 0 }; // TIVOLI_STREAM_DIAG: entities whose last properties were too big to send, so far
