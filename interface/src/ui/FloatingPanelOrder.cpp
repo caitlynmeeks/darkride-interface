@@ -17,6 +17,7 @@
 #include <QtCore/QList>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
+#include <QtWidgets/QApplication>
 #include <QtWidgets/QDockWidget>
 
 namespace {
@@ -36,15 +37,19 @@ void putInFront(QDockWidget* panel) {
 }
 
 // One filter for every panel. It only looks at the panel frame's own events (the page inside is a window of its own
-// on Qt 6, whose events never pass here) and never takes one.
+// on Qt 6, whose events never pass here) and never takes one. A panel made active counts only when it is the app's
+// active window itself: with a style that shares activation between a main window and its tool windows (the
+// SH_Widget_ShareActivation hint), Qt sends WindowActivate to every floating panel whenever the main window becomes
+// active, which says nothing about which panel is in front.
 class Follower : public QObject {
 public:
     using QObject::QObject;
 
     bool eventFilter(QObject* watched, QEvent* event) override {
-        if (event->type() == QEvent::Show || event->type() == QEvent::WindowActivate) {
+        const bool shown = event->type() == QEvent::Show;
+        if (shown || event->type() == QEvent::WindowActivate) {
             auto panel = qobject_cast<QDockWidget*>(watched);
-            if (panel && panel->isFloating()) {
+            if (panel && panel->isFloating() && (shown || QApplication::activeWindow() == panel)) {
                 putInFront(panel);
             }
         }

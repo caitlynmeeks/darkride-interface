@@ -10,6 +10,7 @@
 
 #include "FloatingPanelOrderTests.h"
 
+#include <QtCore/QEvent>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QWindow>
 #include <QtTest/QtTest>
@@ -29,6 +30,7 @@ struct Desk {
     QMainWindow window;
 
     Desk() {
+        window.setObjectName("Main window");
         window.setCentralWidget(new QWidget());
         window.resize(800, 600);
         window.show();
@@ -48,11 +50,28 @@ struct Desk {
     }
 };
 
-// made active through the platform, as a click would, and the app's events handled
-bool makeActive(QWidget* widget) {
-    widget->activateWindow();
-    return QTest::qWaitForWindowActive(widget);
+QString activeName() {
+    QWidget* active = QApplication::activeWindow();
+    return active ? active->objectName() : QStringLiteral("none");
 }
+
+// The window made the app's active window through the platform, as a click would. What the platform still had to
+// say is handled first (the offscreen platform makes every window it shows the focus window). The window is asked
+// directly, and the wait is for the app's own active window: QWidget::activateWindow and QTest::qWaitForWindowActive
+// both count a tool window as active while its main window is, so they can skip the activation altogether.
+bool makeActive(QWidget* widget) {
+    QCoreApplication::processEvents();
+    QWindow* handle = widget->window()->windowHandle();
+    if (!handle) {
+        return false;
+    }
+    handle->requestActivate();
+    return QTest::qWaitFor([widget] { return QApplication::activeWindow() == widget->window(); });
+}
+
+// as a click on the bar does: the main window the active one
+#define BAR_CLICK(desk) QVERIFY2(makeActive(&(desk).window), qPrintable("the main window isn't active: " + activeName()))
+#define USE(panel) QVERIFY2(makeActive(panel), qPrintable((panel)->objectName() + " isn't active: " + activeName()))
 
 }  // namespace
 
@@ -72,11 +91,9 @@ void FloatingPanelOrderTests::testThePanelStaysInFrontWhenTheBarIsClicked() {
     Desk desk;
     QDockWidget* settings = desk.addPanel("Settings");
     settings->show();
-    QVERIFY(makeActive(settings));
+    USE(settings);
     QVERIFY(isFrontmost(settings));
-    // the click on the bar
-    QVERIFY(makeActive(&desk.window));
-    QVERIFY2(!settings->isActiveWindow(), "control: the main window took the activation, as the bar's click does");
+    BAR_CLICK(desk);
     QVERIFY(isFrontmost(settings));
     QVERIFY(!isFrontmost(&desk.window));
 }
@@ -86,16 +103,15 @@ void FloatingPanelOrderTests::testTheLastPanelUsedIsInFront() {
     QDockWidget* people = desk.addPanel("People");
     QDockWidget* settings = desk.addPanel("Settings");
     people->show();
-    QVERIFY(makeActive(people));
+    USE(people);
     settings->show();
-    QVERIFY(makeActive(settings));
-    QVERIFY(makeActive(&desk.window));
-    QVERIFY(!settings->isActiveWindow());
+    USE(settings);
+    BAR_CLICK(desk);
     QVERIFY(isFrontmost(settings));
     QVERIFY(!isFrontmost(people));
     // People's own panel used again: People in front
-    QVERIFY(makeActive(people));
-    QVERIFY(makeActive(&desk.window));
+    USE(people);
+    BAR_CLICK(desk);
     QVERIFY(isFrontmost(people));
     QVERIFY(!isFrontmost(settings));
 }
@@ -105,13 +121,13 @@ void FloatingPanelOrderTests::testClosingThePanelInFrontUncoversTheOneBehind() {
     QDockWidget* people = desk.addPanel("People");
     QDockWidget* settings = desk.addPanel("Settings");
     people->show();
-    QVERIFY(makeActive(people));
+    USE(people);
     settings->show();
-    QVERIFY(makeActive(settings));
-    QVERIFY(makeActive(&desk.window));
+    USE(settings);
+    BAR_CLICK(desk);
     settings->close();
     QVERIFY(!settings->isVisible());
-    QVERIFY2(!people->isActiveWindow(), "control: closing Settings didn't make People the active window");
+    BAR_CLICK(desk);
     QVERIFY(isFrontmost(people));
     QVERIFY(!isFrontmost(settings));
 }
@@ -121,12 +137,11 @@ void FloatingPanelOrderTests::testAPanelOpenedLastIsInFront() {
     QDockWidget* people = desk.addPanel("People");
     QDockWidget* radio = desk.addPanel("Radio");
     people->show();
-    QVERIFY(makeActive(people));
-    QVERIFY(makeActive(&desk.window));
-    // opened without a click on it (a script, say), then the main window active
+    USE(people);
+    BAR_CLICK(desk);
+    // opened without a click on it (a script, say)
     radio->show();
-    QVERIFY(makeActive(&desk.window));
-    QVERIFY(!radio->isActiveWindow());
+    BAR_CLICK(desk);
     QVERIFY(isFrontmost(radio));
     QVERIFY(!isFrontmost(people));
 }
@@ -136,20 +151,20 @@ void FloatingPanelOrderTests::testADockedPanelIsNotCounted() {
     QDockWidget* people = desk.addPanel("People");
     QDockWidget* settings = desk.addPanel("Settings");
     people->show();
-    QVERIFY(makeActive(people));
+    USE(people);
     settings->show();
-    QVERIFY(makeActive(settings));
-    QVERIFY(makeActive(&desk.window));
+    USE(settings);
+    BAR_CLICK(desk);
     settings->setFloating(false);
     QTRY_VERIFY(settings->isVisible());
     QVERIFY(!settings->isFloating());
+    BAR_CLICK(desk);
     QVERIFY(!isFrontmost(settings));
-    QVERIFY(!people->isActiveWindow());
     QVERIFY(isFrontmost(people));
     // floating again: it comes out in front
     settings->setFloating(true);
     QTRY_VERIFY(settings->isVisible());
-    QVERIFY(makeActive(&desk.window));
+    BAR_CLICK(desk);
     QVERIFY(isFrontmost(settings));
     QVERIFY(!isFrontmost(people));
 }
@@ -163,16 +178,36 @@ void FloatingPanelOrderTests::testThePagesOwnWindowCountsForItsPanel() {
     code->setWidget(QWidget::createWindowContainer(page, code));
     code->show();
     settings->show();
-    QVERIFY(makeActive(settings));
-    QVERIFY(makeActive(&desk.window));
+    USE(settings);
+    BAR_CLICK(desk);
     QVERIFY(isFrontmost(settings));
     QVERIFY(!isFrontmost(code));
-    // a click in the page: its own window takes the focus, and the panel holding it becomes the active window
+    // a click in the page: its own window takes the focus, and the panel holding it becomes the app's active window
     QTRY_VERIFY(page->isVisible());
+    QCoreApplication::processEvents();
     page->requestActivate();
-    QTRY_VERIFY(code->isActiveWindow());
-    QVERIFY(makeActive(&desk.window));
-    QVERIFY(!code->isActiveWindow());
+    QVERIFY2(QTest::qWaitFor([code] { return QApplication::activeWindow() == code; }),
+             qPrintable("Code isn't active after its page's window: " + activeName()));
+    BAR_CLICK(desk);
     QVERIFY(isFrontmost(code));
     QVERIFY(!isFrontmost(settings));
+}
+
+void FloatingPanelOrderTests::testSharedActivationChangesNothing() {
+    Desk desk;
+    QDockWidget* people = desk.addPanel("People");
+    QDockWidget* settings = desk.addPanel("Settings");
+    people->show();
+    USE(people);
+    settings->show();
+    USE(settings);
+    BAR_CLICK(desk);
+    QVERIFY(isFrontmost(settings));
+    // what Qt sends each floating panel, People last, when a style shares activation and the main window is active
+    QEvent activate(QEvent::WindowActivate);
+    QCoreApplication::sendEvent(settings, &activate);
+    QCoreApplication::sendEvent(people, &activate);
+    QCOMPARE(QApplication::activeWindow(), static_cast<QWidget*>(&desk.window));
+    QVERIFY(isFrontmost(settings));
+    QVERIFY(!isFrontmost(people));
 }

@@ -17,11 +17,12 @@ class QWidget;
 // Which of the app's floating panels is in front. A floating panel is a tool window: it stays above the main window,
 // and a click in the main window (a button on the bar) makes the main window the active one without changing which
 // panel is in front. So "the panel is the active window" can't tell whether a bar button's second click should close
-// its panel (it raised it again instead); the order in which the floating panels were last shown or used can.
+// its panel (it raised it again instead), and with a style that shares activation every floating panel counts as
+// active then. The order in which the floating panels were last shown or used can tell.
 namespace floatingpanelorder {
 
-// Notes the panel as frontmost whenever it's shown or its window becomes active while floating (from now on; a panel
-// already floating and shown is noted at once). Once per panel; again is harmless.
+// Notes the panel as frontmost whenever it's shown, or becomes the app's active window, while floating (from now on; a
+// panel already floating and shown is noted at once). Once per panel; again is harmless.
 void follow(QDockWidget* panel);
 
 // The panel is floating, shown, and the last one noted among the floating panels still shown. Closed and docked

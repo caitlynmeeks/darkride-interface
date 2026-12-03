@@ -530,12 +530,11 @@ void Panels::change(const QString& name, Change how) {
         }
     }
     // tabbed behind another, a docked panel is still visible to Qt, moved out of sight (QWidgetAnimator). A floating
-    // panel is in front when it's the active window or the floating panel last shown or used: a click on the bar makes
-    // the main window the active one first, so a bar button's second click found its panel never active and raised it
-    // again instead of closing it
+    // panel is in front when it's the floating panel last shown or used (FloatingPanelOrder): a click on the bar makes
+    // the main window the active one first, so "the panel is the active window" made a bar button's second click raise
+    // its panel again instead of closing it (and with a style that shares activation, every floating panel is active)
     const bool inSight = panel->isVisible() && !panel->visibleRegion().isEmpty();
-    const bool inFront = inSight && (!panel->isFloating() || panel->isActiveWindow() ||
-                                     floatingpanelorder::isFrontmost(panel));
+    const bool inFront = inSight && (!panel->isFloating() || floatingpanelorder::isFrontmost(panel));
     // a window coming or going beside the viewer's, or a panel in it, changes the GL view
     gl::ViewChangeGuard guard;
     if (how == Change::Close || (how == Change::Toggle && inFront)) {

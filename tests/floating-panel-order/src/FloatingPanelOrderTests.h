@@ -33,6 +33,9 @@ private slots:
     // the panel's page is a window of its own inside the panel (as the app's panels on Qt 6): that window made active
     // counts for its panel
     void testThePagesOwnWindowCountsForItsPanel();
+    // with a style that shares activation, Qt tells every floating panel it's active when the main window is: that
+    // changes nothing about which panel is in front
+    void testSharedActivationChangesNothing();
 };
 
 #endif  // hifi_FloatingPanelOrderTests_h
