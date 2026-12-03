@@ -34,6 +34,7 @@
 
 #include "Application.h"
 #include "CodeEditor.h"
+#include "FloatingPanelOrder.h"
 #include "ApplicationConstants.h"
 #include "InterfaceLogging.h"
 #include "PanelTheme.h"
@@ -528,9 +529,12 @@ void Panels::change(const QString& name, Change how) {
             return;
         }
     }
-    // tabbed behind another, a docked panel is still visible to Qt, moved out of sight (QWidgetAnimator)
+    // tabbed behind another, a docked panel is still visible to Qt, moved out of sight (QWidgetAnimator). A floating
+    // panel is in front when it's the floating panel last shown or used (FloatingPanelOrder): a click on the bar makes
+    // the main window the active one first, so "the panel is the active window" made a bar button's second click raise
+    // its panel again instead of closing it (and with a style that shares activation, every floating panel is active)
     const bool inSight = panel->isVisible() && !panel->visibleRegion().isEmpty();
-    const bool inFront = inSight && (!panel->isFloating() || panel->isActiveWindow());
+    const bool inFront = inSight && (!panel->isFloating() || floatingpanelorder::isFrontmost(panel));
     // a window coming or going beside the viewer's, or a panel in it, changes the GL view
     gl::ViewChangeGuard guard;
     if (how == Change::Close || (how == Change::Toggle && inFront)) {
@@ -1316,6 +1320,8 @@ void Panels::watch(const QString& name, QDockWidget* dock) {
         return;
     }
     dock->setProperty("panelsWatched", true);
+    // which floating panel is in front, for a bar button's second click (change)
+    floatingpanelorder::follow(dock);
     QPointer<QDockWidget> watched(dock);
     connect(dock, &QDockWidget::visibilityChanged, this, [this, name, watched] {
         if (watched) {
