@@ -10,7 +10,12 @@
 //  Other avatars' worn items, built in this app's tree a few at a time. When an avatar's worn-item data changes, each
 //  item with a new version, and each one taken away, waits its turn (no tree lock, nothing decoded). Each frame, before
 //  the avatars update, one pass takes turns over all avatars (WornChangeTurns.h): at most MAX_WORN_ITEMS_TOUCHED_PER_PASS
-//  items touched, the first change always taken. A change is judged against the items built for that avatar
+//  items touched, the first change always taken. Each version is first judged by the worn-item rules
+//  (AvatarEntityRules.h): one another person's avatar may not wear (its type, its parent, a part physics runs, a type
+//  changed under its id) isn't built, and an earlier version built under its id is removed with the items under it; one
+//  whose parent isn't the avatar, no parent or one of its built items waits for that parent to be built as one of its
+//  items. The log says a refusal at most once a minute per avatar. A change is judged against the items built for that
+//  avatar
 //  (judgeOtherAvatarsWornChange, WornChainDepth.h): one that fits is built as before; one whose parent is another of the
 //  avatar's items not built yet waits for it; one too deep or with too many under one item isn't built (and is removed,
 //  with the items under it, if an earlier version was built), and is judged again when a built item of that avatar is
@@ -70,6 +75,7 @@ private:
         QHash<QUuid, QVector<QUuid>> waitingOn;  // one of its items not built -> the items waiting for it
         QSet<QUuid> refused;                     // too deep, or too many under one item
         quint64 lastLineUsecs { 0 };
+        quint64 lastRefusedLineUsecs { 0 };      // the last line about a version the worn-item rules refuse
     };
     enum class Built { Built, LeftAsItIs, Failed };
 

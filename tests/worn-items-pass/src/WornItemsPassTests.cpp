@@ -1174,3 +1174,270 @@ void WornItemsPassTests::aBuildsTimeBesideSixteenSixtyFourAndAFullOutfit() {
                   .arg(textOf(figuresOf(versions))));
     }
 }
+
+namespace {
+
+// a world entity in the app's tree, as the world's server sends one (a visitor's app adds one only from there; the tree
+// takes it here as a local world's does)
+bool addWorldEntity(World& world, const QUuid& id) {
+    EntityItemProperties box;
+    box.setType(EntityTypes::Box);
+    box.setEntityHostType(entity::HostType::DOMAIN);
+    box.setCreated(usecTimestampNow());
+    box.setDimensions(glm::vec3(1.0f));
+    EntityItemPointer added;
+    world.tree->setIsServerlessMode(true);
+    world.tree->withWriteLock([&] { added = world.tree->addEntity(EntityItemID(id), box); });
+    world.tree->setIsServerlessMode(false);
+    return (bool)added;
+}
+
+}
+
+// R13: another person's avatar wears only the types on the worn-item rules' list (AvatarEntityRules.h): one item of each
+// type, worn on the wearer; the ones on the list are built, the others aren't; the others' versions sent again aren't
+// read again (their intake finds them taken, and the next pass has no one in line)
+void WornItemsPassTests::onlyTypesOnTheListAreBuilt() {
+    World world;
+    auto wearer = world.arrive(1);
+    struct Case {
+        EntityTypes::EntityType type;
+        bool worn;
+    };
+    const Case CASES[] = { { EntityTypes::Box, true },       { EntityTypes::Sphere, true },
+                           { EntityTypes::Shape, true },     { EntityTypes::Model, true },
+                           { EntityTypes::Text, true },      { EntityTypes::Image, true },
+                           { EntityTypes::Web, true },       { EntityTypes::ParticleEffect, true },
+                           { EntityTypes::PolyLine, true },  { EntityTypes::Material, true },
+                           { EntityTypes::Line, false },     { EntityTypes::Grid, false },
+                           { EntityTypes::Gizmo, false },    { EntityTypes::Light, false },
+                           { EntityTypes::Zone, false },     { EntityTypes::Terrain, false },
+                           { EntityTypes::Track, false } };
+    QHash<QUuid, QByteArray> sent;
+    int n = 0;
+    for (const Case& c : CASES) {
+        const QUuid item = itemID(1, n++);
+        const QByteArray bytes = world.send(*wearer, item, AVATAR_SELF_ID, 0, c.type);
+        QVERIFY2(!bytes.isEmpty(), qPrintable(EntityTypes::getEntityTypeName(c.type)));
+        sent.insert(item, bytes);
+    }
+    QVERIFY(world.settle() <= 4000);
+    n = 0;
+    int built = 0;
+    int notBuilt = 0;
+    for (const Case& c : CASES) {
+        const QUuid item = itemID(1, n++);
+        QVERIFY2(world.treeHas(*wearer, item) == c.worn, qPrintable(EntityTypes::getEntityTypeName(c.type)));
+        QVERIFY2(c.worn || !world.entityOf(item), qPrintable(EntityTypes::getEntityTypeName(c.type)));
+        built += c.worn ? 1 : 0;
+        notBuilt += c.worn ? 0 : 1;
+    }
+    QCOMPARE(world.builtCount(*wearer), built);
+
+    n = 0;
+    for (const Case& c : CASES) {
+        const QUuid item = itemID(1, n++);
+        if (!c.worn) {
+            world.sendBytes(*wearer, item, AVATAR_SELF_ID, sent.value(item));
+        }
+    }
+    const Frame intake = world.frame();
+    QCOMPARE((int)intake.intakeUs.size(), 1);
+    const Frame next = world.frame();
+    QVERIFY(next.lineWasEmpty);
+    print(QString("R13 one item of each type on the wearer: %1 on the list built, %2 others not; the others sent again "
+                  "aren't read again")
+              .arg(built)
+              .arg(notBuilt));
+}
+
+// R14: a built Box whose next version is a Sphere (a shape's type follows its shape) is built as the Sphere, in place;
+// one whose next version claims another kind of entity (Text) under its id is removed, with the built item under it
+// (which waits for it), and that version isn't built; its next version, Text again, is built as a new item, and the item
+// under it with it
+void WornItemsPassTests::aBuiltItemWhoseTypeChangesIsRemoved() {
+    World world;
+    auto wearer = world.arrive(1);
+    const QUuid top = itemID(1, 0);
+    const QUuid under = itemID(1, 1);
+    world.send(*wearer, top, AVATAR_SELF_ID, 0, EntityTypes::Box);
+    world.send(*wearer, under, top, 0);
+    world.settle();
+    QVERIFY(world.treeHas(*wearer, top));
+    QVERIFY(world.treeHas(*wearer, under));
+    EntityItemPointer box = world.entityOf(top);
+
+    const QByteArray sphere = world.send(*wearer, top, AVATAR_SELF_ID, 1, EntityTypes::Sphere);
+    world.settle();
+    QCOMPARE(world.builtHash(*wearer, top), hashOfBytes(sphere));
+    QVERIFY(world.entityOf(top) == box);
+    QVERIFY(box->getType() == EntityTypes::Sphere);
+    QVERIFY(world.treeHas(*wearer, under));
+
+    world.send(*wearer, top, AVATAR_SELF_ID, 2, EntityTypes::Text);
+    world.settle();
+    QVERIFY(!world.entityOf(top));
+    QVERIFY(!world.entityOf(under));
+    QCOMPARE(world.builtCount(*wearer), 0);
+
+    world.send(*wearer, top, AVATAR_SELF_ID, 3, EntityTypes::Text);
+    world.settle();
+    EntityItemPointer text = world.entityOf(top);
+    QVERIFY(text && text->isAvatarEntityOf(wearer->getID()));
+    QVERIFY(text->getType() == EntityTypes::Text);
+    QVERIFY(world.treeHas(*wearer, under));
+    QCOMPARE(world.builtCount(*wearer), 2);
+    print("R14 a built Box whose next version is a Sphere: built in place as the Sphere; then Text under its id: removed "
+          "with the item under it; Text's next version is built, and the item under it again");
+}
+
+// R15: a version that would play a part physics runs on this computer isn't built: a vehicle of any kind (one added
+// later too), a wheel, a moving frame (its property or its userData marker), a car on a track. One that only seems to (a
+// vehicle type "none", a userData key that isn't the marker, the marker false) is built. A built item whose next version
+// is an airship is removed
+void WornItemsPassTests::aVehicleAFrameOrATrackCarIsNotBuilt() {
+    World world;
+    auto wearer = world.arrive(1);
+    using Set = std::function<void(EntityItemProperties&)>;
+    struct Case {
+        const char* what;
+        Set set;
+        bool built;
+    };
+    const QUuid TRACK("{7a000000-0000-4000-8000-000000000001}");
+    const std::vector<Case> CASES = {
+        { "a wheeled vehicle", [](EntityItemProperties& p) { p.getVehicle().setType("wheeled"); }, false },
+        { "a wheel", [](EntityItemProperties& p) { p.getVehicle().setType("wheel"); }, false },
+        { "an aircraft", [](EntityItemProperties& p) { p.getVehicle().setType("aircraft"); }, false },
+        { "a vehicle kind added later", [](EntityItemProperties& p) { p.getVehicle().setType("hovercraft"); }, false },
+        { "a moving frame", [](EntityItemProperties& p) { p.setFrame(true); }, false },
+        { "a frame by its userData marker", [](EntityItemProperties& p) { p.setUserData("{\"frame\": true}"); }, false },
+        { "a car on a track", [&TRACK](EntityItemProperties& p) { p.setTrackID(TRACK); }, false },
+        { "vehicle type none", [](EntityItemProperties& p) { p.getVehicle().setType("none"); }, true },
+        { "a userData key that isn't the marker",
+          [](EntityItemProperties& p) { p.setUserData("{\"frameName\": \"deck\"}"); }, true },
+        { "the userData marker false", [](EntityItemProperties& p) { p.setUserData("{\"frame\": false}"); }, true },
+    };
+    int n = 0;
+    for (const Case& c : CASES) {
+        const QUuid item = itemID(1, n++);
+        const QByteArray bytes = world.pack(*wearer, item, AVATAR_SELF_ID, 0, EntityTypes::Model, false, c.set);
+        QVERIFY2(!bytes.isEmpty(), c.what);
+        world.sendBytes(*wearer, item, AVATAR_SELF_ID, bytes);
+    }
+    world.settle();
+    n = 0;
+    QStringList notBuilt;
+    for (const Case& c : CASES) {
+        const QUuid item = itemID(1, n++);
+        QVERIFY2(world.treeHas(*wearer, item) == c.built, c.what);
+        QVERIFY2(c.built || !world.entityOf(item), c.what);
+        if (!c.built) {
+            notBuilt << c.what;
+        }
+    }
+
+    const QUuid later = itemID(1, 0x40);
+    world.send(*wearer, later, AVATAR_SELF_ID, 0);
+    world.settle();
+    QVERIFY(world.treeHas(*wearer, later));
+    world.sendBytes(*wearer, later, AVATAR_SELF_ID,
+                    world.pack(*wearer, later, AVATAR_SELF_ID, 1, EntityTypes::Model, false,
+                               [](EntityItemProperties& p) { p.getVehicle().setType("airship"); }));
+    world.settle();
+    QVERIFY(!world.entityOf(later));
+    print("R15 not built: " + notBuilt.join(", ") + "; built: the three that only seem to; a built item whose next "
+          "version is an airship: removed");
+}
+
+// R16: another person's worn item sits only on its wearer, on no parent or on one of the wearer's own items. One on a
+// world entity, on another avatar or on an id that is nothing here isn't built (it waits for that id to be built as one
+// of the wearer's items, which it never is); one on the wearer, on no parent or on one of its built items is. A refused
+// one moved onto the wearer is built; a built one moved onto the world entity is removed with the item under it, and
+// both are built again when it moves back
+void WornItemsPassTests::aWornItemSitsOnlyOnItsWearerOrItsOwnItems() {
+    World world;
+    auto wearer = world.arrive(1);
+    auto other = world.arrive(2);
+    const QUuid worldEntity("{70000000-0000-4000-8000-000000000001}");
+    QVERIFY(addWorldEntity(world, worldEntity));
+
+    const QUuid onWorld = itemID(1, 0);
+    const QUuid onOther = itemID(1, 1);
+    const QUuid onNothing = itemID(1, 2);
+    const QUuid onWearer = itemID(1, 3);
+    const QUuid onNoParent = itemID(1, 4);
+    const QUuid onOwn = itemID(1, 5);
+    world.send(*wearer, onWorld, worldEntity, 0);
+    world.send(*wearer, onOther, other->getID(), 0);
+    world.send(*wearer, onNothing, QUuid("{70000000-0000-4000-8000-0000000000ff}"), 0);
+    world.send(*wearer, onWearer, AVATAR_SELF_ID, 0);
+    world.send(*wearer, onNoParent, QUuid(), 0);
+    world.send(*wearer, onOwn, onWearer, 0);
+    world.settle();
+    QVERIFY(!world.entityOf(onWorld));
+    QVERIFY(!world.entityOf(onOther));
+    QVERIFY(!world.entityOf(onNothing));
+    QVERIFY(world.treeHas(*wearer, onWearer));
+    QVERIFY(world.treeHas(*wearer, onNoParent));
+    QVERIFY(world.treeHas(*wearer, onOwn));
+    QCOMPARE(world.builtCount(*wearer), 3);
+    // the world entity is the world's still
+    EntityItemPointer worldBox = world.entityOf(worldEntity);
+    QVERIFY(worldBox && !worldBox->isAvatarEntity());
+
+    world.send(*wearer, onWorld, AVATAR_SELF_ID, 1);
+    world.settle();
+    QVERIFY(world.treeHas(*wearer, onWorld));
+
+    world.send(*wearer, onWearer, worldEntity, 1);
+    world.settle();
+    QVERIFY(!world.entityOf(onWearer));
+    QVERIFY(!world.entityOf(onOwn));
+
+    world.send(*wearer, onWearer, AVATAR_SELF_ID, 2);
+    world.settle();
+    QVERIFY(world.treeHas(*wearer, onWearer));
+    QVERIFY(world.treeHas(*wearer, onOwn));
+    QCOMPARE(world.builtCount(*wearer), 4);
+    print("R16 items on a world entity, on another avatar and on an id that is nothing here: not built; on the wearer, "
+          "on no parent and on a built item: built; one moved onto the wearer: built; a built one moved onto the world "
+          "entity: removed with the item under it, both built again when it moves back");
+}
+
+// R17: a Material sits on its wearer or on one of the wearer's built items that isn't a Material: one on no parent or on
+// a built Material isn't built; one on the wearer or on a built Box is. One sent before the Box it sits on (in an earlier
+// frame) waits for it, and is built when the Box is
+void WornItemsPassTests::aMaterialSitsOnItsWearerOrAWornItemThatIsntAMaterial() {
+    World world;
+    auto wearer = world.arrive(1);
+    const QUuid box = itemID(1, 0);
+    const QUuid onNoParent = itemID(1, 1);
+    const QUuid onWearer = itemID(1, 2);
+    const QUuid onBox = itemID(1, 3);
+    const QUuid onMaterial = itemID(1, 4);
+    world.send(*wearer, box, AVATAR_SELF_ID, 0, EntityTypes::Box);
+    world.send(*wearer, onNoParent, QUuid(), 0, EntityTypes::Material);
+    world.send(*wearer, onWearer, AVATAR_SELF_ID, 0, EntityTypes::Material);
+    world.send(*wearer, onBox, box, 0, EntityTypes::Material);
+    world.send(*wearer, onMaterial, onWearer, 0, EntityTypes::Material);
+    world.settle();
+    QVERIFY(world.treeHas(*wearer, box));
+    QVERIFY(!world.entityOf(onNoParent));
+    QVERIFY(world.treeHas(*wearer, onWearer));
+    QVERIFY(world.treeHas(*wearer, onBox));
+    QVERIFY(!world.entityOf(onMaterial));
+
+    const QUuid lateBox = itemID(1, 5);
+    const QUuid early = itemID(1, 6);
+    world.send(*wearer, early, lateBox, 0, EntityTypes::Material);
+    world.settle();  // its intake and its turn: lateBox is nothing here yet
+    QVERIFY(!world.entityOf(early));
+    world.send(*wearer, lateBox, AVATAR_SELF_ID, 0, EntityTypes::Box);
+    world.settle();
+    QVERIFY(world.treeHas(*wearer, lateBox));
+    QVERIFY(world.treeHas(*wearer, early));
+    QCOMPARE(world.builtCount(*wearer), 5);
+    print("R17 Materials: on no parent and on a built Material not built; on the wearer and on a built Box built; one "
+          "sent a frame before its Box waits and is built with it");
+}

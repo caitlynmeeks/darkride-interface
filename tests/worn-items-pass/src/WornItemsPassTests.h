@@ -34,6 +34,11 @@ private slots:
     void stockItemsOfEveryTypePassTheCheck();
     void theListCoversEveryNumberAReaderCarries();
     void aBuildsTimeBesideSixteenSixtyFourAndAFullOutfit();
+    void onlyTypesOnTheListAreBuilt();
+    void aBuiltItemWhoseTypeChangesIsRemoved();
+    void aVehicleAFrameOrATrackCarIsNotBuilt();
+    void aWornItemSitsOnlyOnItsWearerOrItsOwnItems();
+    void aMaterialSitsOnItsWearerOrAWornItemThatIsntAMaterial();
 };
 
 #endif // hifi_WornItemsPassTests_h
