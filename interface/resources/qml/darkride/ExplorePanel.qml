@@ -750,7 +750,11 @@ Page {
         ListRow {
             visible: card.open && !!(card.instances && card.instances.canStart) && card.compatible
             label: "New instance"
-            detail: "Public: anyone · Friends: your friends · Private: only you"
+            // the buttons choose who sees the instance listed in Explore; who may come in is the world's own setting,
+            // and anyone it admits can join by the instance's link. So the line says listed (mary's and docs' word),
+            // with no-break spaces inside each part and before each dot: it breaks only after "for:" or a " · "
+            detail: "Listed\u00A0in\u00A0Explore\u00A0for: everyone\u00A0· your\u00A0friends\u00A0· only\u00A0you"
+            wrapDetail: true
             CardButton { text: "Public"; enabled: explore.hoppingWorld === ""; onPressed: explore.start(card.world, "public") }
             CardButton { text: "Friends"; enabled: explore.hoppingWorld === ""; onPressed: explore.start(card.world, "friends") }
             CardButton { text: "Private"; enabled: explore.hoppingWorld === ""; onPressed: explore.start(card.world, "private") }
