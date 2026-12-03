@@ -41,6 +41,7 @@ private slots:
     void aMaterialSitsOnItsWearerOrAWornItemThatIsntAMaterial();
     void theStandInsTimeATurn();
     void aWornItemOnTheViewerOnAnotherWearersItemOrUnderARefusedOneIsNotBuilt();
+    void anotherAvatarsWornItemsNeverCollide();
 };
 
 #endif // hifi_WornItemsPassTests_h

@@ -358,6 +358,13 @@ OtherAvatarWornItems::Built OtherAvatarWornItems::build(OtherAvatar& avatar, con
         properties.setActionData(QByteArray());
     }
 
+    // nor do they collide or fall on this computer, whatever a version says: each stays where its wearer put it, or
+    // moves as the wearer's updates say
+    if (!avatar.isMyAvatar()) {
+        properties.setCollisionless(true);
+        properties.setDynamic(false);
+    }
+
     // When grabbing avatar entities, they are parented to the joint moving them, then when un-grabbed
     // they go back to the default parent (null uuid).  When un-gripped, others saw the entity disappear.
     // The thinking here is the local position was noticed as changing, but not the parentID (since it is now

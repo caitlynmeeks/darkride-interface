@@ -1531,3 +1531,38 @@ void WornItemsPassTests::aWornItemOnTheViewerOnAnotherWearersItemOrUnderARefused
     print("R19 items on this computer's own avatar, on another wearer's built item and under a refused Zone: not "
           "built; the one beside them on the wearer: built");
 }
+
+// R20: another avatar's worn items never collide or fall on this computer, whatever a version says: a Box sent
+// collidable and dynamic, one on the wearer and one with no parent, is built collisionless and not dynamic; their next
+// versions, collidable and dynamic again, keep them so
+void WornItemsPassTests::anotherAvatarsWornItemsNeverCollide() {
+    World world;
+    auto wearer = world.arrive(1);
+    const auto collidable = [](EntityItemProperties& p) {
+        p.setCollisionless(false);
+        p.setDynamic(true);
+    };
+    const QUuid onWearer = itemID(1, 0);
+    const QUuid noParent = itemID(1, 1);
+    for (int version = 0; version < 2; ++version) {
+        for (const QUuid& item : { onWearer, noParent }) {
+            const QUuid parent = item == onWearer ? AVATAR_SELF_ID : QUuid();
+            const QByteArray bytes = world.pack(*wearer, item, parent, version, EntityTypes::Box, false, collidable);
+            // the bytes say collidable and dynamic
+            EntityItemProperties sent;
+            QVERIFY(sent.constructFromBuffer(reinterpret_cast<const unsigned char*>(bytes.constData()), bytes.size()));
+            QVERIFY(!sent.getCollisionless());
+            QVERIFY(sent.getDynamic());
+            world.sendBytes(*wearer, item, parent, bytes);
+        }
+        world.settle();
+        for (const QUuid& item : { onWearer, noParent }) {
+            EntityItemPointer entity = world.entityOf(item);
+            QVERIFY(entity && entity->isAvatarEntityOf(wearer->getID()));
+            QVERIFY(entity->getCollisionless());
+            QVERIFY(!entity->getDynamic());
+        }
+    }
+    print("R20 a Box sent collidable and dynamic, on the wearer and with no parent, two versions each: built "
+          "collisionless and not dynamic every time");
+}
