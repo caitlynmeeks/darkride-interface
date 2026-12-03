@@ -99,6 +99,19 @@ bool mayHavePhysicsRole(const EntityItemProperties& properties) {
         || !properties.getTrackID().isNull() || properties.getUserData().contains("frame");
 }
 
+namespace {
+
+// one kind of entity (ShapeEntityItem), whose type follows its shape
+bool isShapeType(EntityTypes::EntityType type) {
+    return type == EntityTypes::Box || type == EntityTypes::Sphere || type == EntityTypes::Shape;
+}
+
+}
+
+bool typeChangeAllowed(EntityTypes::EntityType builtType, EntityTypes::EntityType versionType) {
+    return builtType == versionType || (isShapeType(builtType) && isShapeType(versionType));
+}
+
 QString refusalText(Refusal refusal, EntityTypes::EntityType type) {
     switch (refusal) {
         case Refusal::None:

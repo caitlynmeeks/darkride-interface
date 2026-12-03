@@ -216,6 +216,53 @@ void AvatarEntityRulesTests::physicsRole() {
     QVERIFY(!role || mayHave);
 }
 
+// a type change under an id: only within the shape types, whose type follows their shape (ShapeEntityItem::setShape)
+void AvatarEntityRulesTests::typeChange_data() {
+    QTest::addColumn<EntityTypes::EntityType>("built");
+    QTest::addColumn<EntityTypes::EntityType>("version");
+    QTest::addColumn<bool>("allowed");
+
+    QTest::newRow("Model, the same") << EntityTypes::Model << EntityTypes::Model << true;
+    QTest::newRow("Material, the same") << EntityTypes::Material << EntityTypes::Material << true;
+    QTest::newRow("Box to Sphere") << EntityTypes::Box << EntityTypes::Sphere << true;
+    QTest::newRow("Sphere to Shape") << EntityTypes::Sphere << EntityTypes::Shape << true;
+    QTest::newRow("Shape to Box") << EntityTypes::Shape << EntityTypes::Box << true;
+    QTest::newRow("Box to Model") << EntityTypes::Box << EntityTypes::Model << false;
+    QTest::newRow("Model to Box") << EntityTypes::Model << EntityTypes::Box << false;
+    QTest::newRow("Text to Web") << EntityTypes::Text << EntityTypes::Web << false;
+    QTest::newRow("Material to Shape") << EntityTypes::Material << EntityTypes::Shape << false;
+    QTest::newRow("Sphere to Material") << EntityTypes::Sphere << EntityTypes::Material << false;
+    QTest::newRow("Image to Zone") << EntityTypes::Image << EntityTypes::Zone << false;
+    QTest::newRow("Box to a type added later")
+        << EntityTypes::Box << EntityTypes::EntityType(EntityTypes::NUM_TYPES + 1) << false;
+}
+
+void AvatarEntityRulesTests::typeChange() {
+    QFETCH(EntityTypes::EntityType, built);
+    QFETCH(EntityTypes::EntityType, version);
+    QFETCH(bool, allowed);
+    QCOMPARE(typeChangeAllowed(built, version), allowed);
+    QCOMPARE(typeChangeAllowed(version, built), allowed);
+}
+
+// the entity itself: a shape whose shape changes takes the new shape's type, under the same id
+void AvatarEntityRulesTests::aShapesTypeFollowsItsShape() {
+    EntityItemProperties box;
+    box.setType(EntityTypes::Box);
+    EntityItemPointer entity =
+        EntityTypes::constructBaseEntityItem(EntityTypes::Box, EntityItemID(QUuid::createUuid()), box);
+    QVERIFY(entity);
+    QVERIFY(entity->getType() == EntityTypes::Box);
+    EntityItemProperties sphere;
+    sphere.setShape("Sphere");
+    entity->setProperties(sphere);
+    QVERIFY(entity->getType() == EntityTypes::Sphere);
+    EntityItemProperties cylinder;
+    cylinder.setShape("Cylinder");
+    entity->setProperties(cylinder);
+    QVERIFY(entity->getType() == EntityTypes::Shape);
+}
+
 void AvatarEntityRulesTests::refusalTextNamesTheRuleOnly() {
     QCOMPARE(refusalText(Refusal::None, EntityTypes::Model), QString());
     QCOMPARE(refusalText(Refusal::Type, EntityTypes::Zone), QString("Zone"));

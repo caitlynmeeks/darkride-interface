@@ -66,6 +66,12 @@ bool hasPhysicsRole(const EntityItem& entity);
 // builds an entity to ask hasPhysicsRole only then.
 bool mayHavePhysicsRole(const EntityItemProperties& properties);
 
+// Whether a worn entity built as one type may take a version of another type under the same id: the same type, or
+// another of the shape types (Box, Sphere and Shape are one kind of entity whose type follows its shape, so a change of
+// shape changes its type). Any other change of type under an id is refused: an app takes the entity off and wears a new
+// one instead.
+bool typeChangeAllowed(EntityTypes::EntityType builtType, EntityTypes::EntityType versionType);
+
 // The refusal in a few words for the log: the type's name, or the rule. Empty for Refusal::None.
 QString refusalText(Refusal refusal, EntityTypes::EntityType type);
 

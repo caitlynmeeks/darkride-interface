@@ -25,6 +25,9 @@ private slots:
     void aParentAcceptedLaterLetsTheMaterialIn();
     void physicsRole_data();
     void physicsRole();
+    void typeChange_data();
+    void typeChange();
+    void aShapesTypeFollowsItsShape();
     void refusalTextNamesTheRuleOnly();
 };
 
