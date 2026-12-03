@@ -216,6 +216,36 @@ void AvatarEntityRulesTests::physicsRole() {
     QVERIFY(!role || mayHave);
 }
 
+// the same versions as an app asks of them: through a stand-in, built only when the version could play a part; a type
+// no stand-in can be built of counts as playing one
+void AvatarEntityRulesTests::versionRole_data() {
+    physicsRole_data();
+    QTest::newRow("a frame of a type added later")
+        << EntityTypes::EntityType(EntityTypes::NUM_TYPES + 1) << "none" << true << "" << false << true << true;
+}
+
+void AvatarEntityRulesTests::versionRole() {
+    QFETCH(EntityTypes::EntityType, type);
+    QFETCH(QString, vehicleType);
+    QFETCH(bool, frame);
+    QFETCH(QString, userData);
+    QFETCH(bool, onTrack);
+    QFETCH(bool, role);
+    QFETCH(bool, mayHave);
+
+    EntityItemProperties properties;
+    properties.setType(type);
+    properties.setParentID(WORN_MODEL);  // the stand-in has no parent, whatever the version names
+    properties.getVehicle().setType(vehicleType);
+    properties.setFrame(frame);
+    properties.setUserData(userData);
+    if (onTrack) {
+        properties.setTrackID(QUuid("{3d5f7b9a-1c3e-4a50-b7d9-2e4a6c8e0a08}"));
+    }
+    QCOMPARE(mayHavePhysicsRole(properties), mayHave);
+    QCOMPARE(versionHasPhysicsRole(properties), role);
+}
+
 // a type change under an id: only within the shape types, whose type follows their shape (ShapeEntityItem::setShape)
 void AvatarEntityRulesTests::typeChange_data() {
     QTest::addColumn<EntityTypes::EntityType>("built");

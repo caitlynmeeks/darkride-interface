@@ -41,6 +41,7 @@
 
 #include <AccountManager.h>
 #include <AddressManager.h>
+#include <AvatarEntityRules.h>
 #include <AvatarTraits.h>
 #include <EntityItemProperties.h>
 #include <EntitySimulation.h>
@@ -1440,4 +1441,56 @@ void WornItemsPassTests::aMaterialSitsOnItsWearerOrAWornItemThatIsntAMaterial() 
     QCOMPARE(world.builtCount(*wearer), 5);
     print("R17 Materials: on no parent and on a built Material not built; on the wearer and on a built Box built; one "
           "sent a frame before its Box waits and is built with it");
+}
+
+// R18: the stand-in's time in a turn (versionHasPhysicsRole, AvatarEntityRules.h). A version whose userData holds the
+// word "frame" without being a frame (here a keyframe) builds a stand-in for every version. A Model and a Box, each with
+// 4 KB of userData, read from the bytes a wearer's app sends, asked 1,000 times each; beside them the same version
+// without the word (no stand-in) and the version's read (constructFromBuffer), for scale. performance's line: the
+// stand-in's middle under 30 us
+void WornItemsPassTests::theStandInsTimeATurn() {
+    QStringList times;
+    for (const EntityTypes::EntityType type : { EntityTypes::Model, EntityTypes::Box }) {
+        const QString filler(4000, QChar('w'));
+        EntityItemProperties withWord = wornProperties(type);
+        withWord.setUserData(QString("{\"animation\":\"keyframe\",\"look\":\"%1\"}").arg(filler));
+        EntityItemProperties withoutWord = wornProperties(type);
+        withoutWord.setUserData(QString("{\"animation\":\"still\",\"look\":\"%1\"}").arg(filler));
+        const QByteArray data = dataOf(type, CHECKED_ID, withWord);
+        const Checked read = check(CHECKED_ID, data);
+        const Checked plain = check(CHECKED_ID, dataOf(type, CHECKED_ID, withoutWord));
+        QVERIFY(read.read && plain.read);
+        QVERIFY(read.properties.getUserData().size() > 4000);
+        QVERIFY(avatar_entity_rules::mayHavePhysicsRole(read.properties));
+        QVERIFY(!avatar_entity_rules::mayHavePhysicsRole(plain.properties));
+
+        const int RUNS = 1000;
+        std::vector<double> standIns;
+        std::vector<double> noStandIns;
+        std::vector<double> reads;
+        int roles = 0;
+        for (int i = 0; i < RUNS; ++i) {
+            auto start = Clock::now();
+            roles += avatar_entity_rules::versionHasPhysicsRole(read.properties) ? 1 : 0;
+            standIns.push_back(microsecondsSince(start));
+            start = Clock::now();
+            roles += avatar_entity_rules::versionHasPhysicsRole(plain.properties) ? 1 : 0;
+            noStandIns.push_back(microsecondsSince(start));
+            EntityItemProperties again;
+            start = Clock::now();
+            const bool readOK =
+                again.constructFromBuffer(reinterpret_cast<const unsigned char*>(data.constData()), data.size());
+            reads.push_back(microsecondsSince(start));
+            QVERIFY(readOK);
+        }
+        QCOMPARE(roles, 0);
+        times << QString("%1 (%2 bytes): stand-in %3; no stand-in %4; the read %5")
+                     .arg(EntityTypes::getEntityTypeName(type))
+                     .arg(data.size())
+                     .arg(textOf(figuresOf(standIns)))
+                     .arg(textOf(figuresOf(noStandIns)))
+                     .arg(textOf(figuresOf(reads)));
+    }
+    print("R18 a version with 4 KB of userData holding \"frame\" (not a frame), asked whether it plays a physics part "
+          "(line: the stand-in's median under 30 us): " + times.join("; "));
 }

@@ -39,6 +39,7 @@ private slots:
     void aVehicleAFrameOrATrackCarIsNotBuilt();
     void aWornItemSitsOnlyOnItsWearerOrItsOwnItems();
     void aMaterialSitsOnItsWearerOrAWornItemThatIsntAMaterial();
+    void theStandInsTimeATurn();
 };
 
 #endif // hifi_WornItemsPassTests_h

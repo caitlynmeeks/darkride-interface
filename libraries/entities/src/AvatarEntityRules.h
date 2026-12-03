@@ -66,6 +66,12 @@ bool hasPhysicsRole(const EntityItem& entity);
 // builds an entity to ask hasPhysicsRole only then.
 bool mayHavePhysicsRole(const EntityItemProperties& properties);
 
+// Whether a version, as an app reads it, plays such a part: hasPhysicsRole asked of a stand-in built from its
+// properties (its own type, a new id, no parent; never added to a tree), built only when mayHavePhysicsRole says it
+// could. True when no stand-in of its type can be built. "Could" isn't rare: any userData holding the word "frame" (a
+// keyframe, an iframe, a picture frame) builds one for each version.
+bool versionHasPhysicsRole(const EntityItemProperties& properties);
+
 // Whether a worn entity built as one type may take a version of another type under the same id: the same type, or
 // another of the shape types (Box, Sphere and Shape are one kind of entity whose type follows its shape, so a change of
 // shape changes its type). Any other change of type under an id is refused: an app takes the entity off and wears a new

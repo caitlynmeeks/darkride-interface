@@ -99,6 +99,18 @@ bool mayHavePhysicsRole(const EntityItemProperties& properties) {
         || !properties.getTrackID().isNull() || properties.getUserData().contains("frame");
 }
 
+bool versionHasPhysicsRole(const EntityItemProperties& properties) {
+    if (!mayHavePhysicsRole(properties)) {
+        return false;
+    }
+    EntityItemProperties standInProperties = properties;
+    standInProperties.setParentID(QUuid());
+    const EntityItemPointer standIn = EntityTypes::constructBaseEntityItem(properties.getType(),
+                                                                           EntityItemID(QUuid::createUuid()),
+                                                                           standInProperties);
+    return !standIn || hasPhysicsRole(*standIn);
+}
+
 namespace {
 
 // one kind of entity (ShapeEntityItem), whose type follows its shape

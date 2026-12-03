@@ -65,16 +65,10 @@ WornRules judgeByWornRules(const QUuid& wearerID, const QUuid& itemID, const Ent
         return parentID.isNull() ? WornRules::Refused : WornRules::WaitsForParent;
     }
 
-    // nor may it play a part physics runs on this computer (a vehicle, a moving frame, a track car): a stand-in with a
-    // new id and no parent tells, made only when the version could play one, and never added to the tree
-    if (refusal == Refusal::None && mayHavePhysicsRole(properties)) {
-        EntityItemProperties standInProperties = properties;
-        standInProperties.setParentID(QUuid());
-        const EntityItemPointer standIn =
-            EntityTypes::constructBaseEntityItem(type, EntityItemID(QUuid::createUuid()), standInProperties);
-        if (!standIn || hasPhysicsRole(*standIn)) {
-            refusal = Refusal::PhysicsRole;
-        }
+    // nor may it play a part physics runs on this computer (a vehicle, a moving frame, a track car): a stand-in tells,
+    // built only when the version could play one, and never added to the tree
+    if (refusal == Refusal::None && versionHasPhysicsRole(properties)) {
+        refusal = Refusal::PhysicsRole;
     }
     if (refusal != Refusal::None) {
         why = refusalText(refusal, type);
