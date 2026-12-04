@@ -12,6 +12,7 @@
 #include "VKLive.h"
 
 #include "VKBuffer.h"
+#include "VKFileRelease.h"
 #include "VKShader.h"
 #include "VKTexture.h"
 
@@ -102,6 +103,7 @@ static const VkDeviceSize ZEROS_BYTES = 64 * 1024;
 // (the first-contents zero source is a buffer of its own, VKWritten.h's ZERO_SOURCE_BYTES: a copy's source only)
 
 VKBackend::VKBackend(const vkutil::Context* context) : _context(context), _pipelines(new VKPipelineCache(*context)) {
+    armFileRelease(this);   // VKFileRelease.h: the texture cache's open files are let go on its thread while this backend lives
     // Vulkan's clip depth runs 0..1: the engine's reversed depth then stores what OpenGL stores from -1..1 on the Mac
     depthClipZeroToOne = true;
     bool ok = vkutil::createBuffer(*context, SCRATCH_BYTES, ALL_BUFFER_USES, vkutil::BufferAccess::CPU_WRITES, _scratch)
@@ -153,6 +155,7 @@ VKBackend::VKBackend(const vkutil::Context* context) : _context(context), _pipel
 }
 
 VKBackend::~VKBackend() {
+    stopFileRelease(this);   // VKFileRelease.h: first of all, before anything of the device goes; it waits for the thread when this was the last armed backend
     if (!_context) {
         return;
     }
