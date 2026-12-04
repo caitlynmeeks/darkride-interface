@@ -320,8 +320,10 @@ void FileCache::clean() {
         const auto now = Clock::now();
         if (now >= _nextUndeletedRetry) {
             _nextUndeletedRetry = now + UNDELETED_RETRY_INTERVAL;
-            retryUndeletedFiles(UNDELETED_RETRIES_PER_CLEAN);
-            overbudgetAmount = getOverbudgetAmount();
+            // The bytes it frees come off what is over budget, as the eviction below counts them: no second free-space
+            // query (a query can be slow on Windows, and clean() runs under the cache's lock)
+            const size_t freed = retryUndeletedFiles(UNDELETED_RETRIES_PER_CLEAN);
+            overbudgetAmount -= std::min(freed, overbudgetAmount);
             if (0 == overbudgetAmount) {
                 return;
             }
@@ -409,8 +411,9 @@ void FileCache::removeFromDisk(const std::string& filepath, size_t length) {
     }
 }
 
-void FileCache::retryUndeletedFiles(size_t maxTries) {
+size_t FileCache::retryUndeletedFiles(size_t maxTries) {
     size_t tries = std::min(maxTries, _undeletedFiles.size());
+    size_t freed = 0;
     // Go on after the file tried last, so that files that stay undeletable don't keep the others from their turn
     auto it = _undeletedFiles.upper_bound(_lastUndeletedTry);
     while (tries > 0 && !_undeletedFiles.empty()) {
@@ -428,11 +431,13 @@ void FileCache::retryUndeletedFiles(size_t maxTries) {
             }
             _numTotalFiles -= 1;
             _totalFilesSize -= it->second;
+            freed += it->second;
             it = _undeletedFiles.erase(it);
         } else {
             ++it;
         }
     }
+    return freed;
 }
 
 void File::deleter(File* file) {

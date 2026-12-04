@@ -123,8 +123,9 @@ private:
     void eject(FilePointer file);
     // Delete an evicted file's bytes from the disk; a delete that fails keeps the file counted (see _undeletedFiles)
     void removeFromDisk(const std::string& filepath, size_t length);
-    // Try again to delete up to maxTries of the files whose delete failed, going on from where the last try stopped
-    void retryUndeletedFiles(size_t maxTries);
+    // Try again to delete up to maxTries of the files whose delete failed, going on from where the last try stopped;
+    // returns the bytes it freed
+    size_t retryUndeletedFiles(size_t maxTries);
 
     size_t getOverbudgetAmount() const;
 

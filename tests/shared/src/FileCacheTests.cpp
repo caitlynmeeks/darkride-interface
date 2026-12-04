@@ -18,6 +18,7 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QStorageInfo>
 
 #include <shared/FileCache.h>
 #include <shared/Storage.h>
@@ -526,6 +527,17 @@ void FileCacheTests::testAFileHeldOpenStaysCountedUntilItCanBeDeleted() {
     QCOMPARE(directorySize(folder.path()), cache->getSizeTotalFiles());
 }
 
+// The median of five timed rounds of one measure; each round and the median are printed as RETRY<n> <what> ...
+static double printedMedian(size_t count, const char* what, std::vector<double> rounds) {
+    for (size_t i = 0; i < rounds.size(); ++i) {
+        qInfo("RETRY%zu %s round %zu: %.3f ms", count, what, i + 1, rounds[i]);
+    }
+    std::sort(rounds.begin(), rounds.end());
+    const double median = rounds[rounds.size() / 2];
+    qInfo("RETRY%zu %s median: %.3f ms", count, what, median);
+    return median;
+}
+
 void FileCacheTests::testOneRetryOfHeldFilesTakesLittleTime() {
     QTemporaryDir folder;
 
@@ -570,23 +582,40 @@ void FileCacheTests::testOneRetryOfHeldFilesTakesLittleTime() {
     files.clear();
     QCOMPARE(cache->_undeletedFiles.size(), count);
 
-    // Five rounds: a retry due, then one clean over budget, timed whole: the cache's lock and one retry of every held
-    // file, each delete refused (no unused file is left to evict). Under 0.5 ms is fine; over 1 ms asks for fewer retries
-    // per clean. The median says whether a slow round is one round or every round
-    std::vector<double> rounds;
+    // Three measures, five rounds each; each median says whether a slow round is one round or every round.
+    // (a) the free-space query alone, which a clean asks once to learn whether it is over budget
+    std::vector<double> roundsA, roundsB, roundsC;
+    for (int round = 1; round <= 5; ++round) {
+        QElapsedTimer timer;
+        timer.start();
+        const qint64 bytesFree = QStorageInfo(QString::fromStdString(cache->_dirpath)).bytesFree();
+        roundsA.push_back((double)timer.nsecsElapsed() / 1.0e6);
+        QVERIFY(bytesFree > 0);
+    }
+    // (b) one clean over budget with the retry not due: the cache's lock, that query, and no unused file to evict
+    for (int round = 1; round <= 5; ++round) {
+        cache->_nextUndeletedRetry = FileCache::Clock::now() + std::chrono::hours(1);
+        QElapsedTimer timer;
+        timer.start();
+        cache->setMaxSize(ONE_MB / 2);
+        roundsB.push_back((double)timer.nsecsElapsed() / 1.0e6);
+        QCOMPARE(cache->_undeletedFiles.size(), count);
+    }
+    // (c) the same with the retry due: every held file tried once more, each delete refused
     for (int round = 1; round <= 5; ++round) {
         cache->_nextUndeletedRetry = FileCache::Clock::time_point();
         QElapsedTimer timer;
         timer.start();
         cache->setMaxSize(ONE_MB / 2);
-        const double ms = (double)timer.nsecsElapsed() / 1.0e6;
-        rounds.push_back(ms);
-        qInfo("RETRY%zu round %d: %.3f ms", count, round, ms);
+        roundsC.push_back((double)timer.nsecsElapsed() / 1.0e6);
         QCOMPARE(cache->_undeletedFiles.size(), count);
     }
-    std::sort(rounds.begin(), rounds.end());
-    qInfo("RETRY%zu max %.3f ms", count, rounds.back());
-    qInfo("RETRY%zu median %.3f ms", count, rounds[rounds.size() / 2]);
+    const double medianA = printedMedian(count, "(a) free-space query", roundsA);
+    const double medianB = printedMedian(count, "(b) clean, retry not due", roundsB);
+    const double medianC = printedMedian(count, "(c) clean, retry due", roundsC);
+    // What the retry itself costs is (c) minus (b): under 0.5 ms is fine. (a) and (b) are reported: the query is asked
+    // on every clean, over budget or not (it is how clean() learns it), with or without held files
+    qInfo("RETRY%zu (c) minus (b): %.3f ms; (a) %.3f ms; (b) %.3f ms", count, medianC - medianB, medianA, medianB);
 
     // Once they are let go, clearing the cache by hand deletes them all, and the count is the folder's again
     heldOpen.clear();
