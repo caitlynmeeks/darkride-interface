@@ -46,6 +46,10 @@ static const char EXT_SEP = '.';
 const size_t FileCache::DEFAULT_MAX_SIZE { GB_TO_BYTES(10) };
 const size_t FileCache::MAX_MAX_SIZE { GB_TO_BYTES(100) };
 const size_t FileCache::DEFAULT_MIN_FREE_STORAGE_SPACE { GB_TO_BYTES(5) };
+// A file whose delete failed is tried again only when the cache is over its budget, and then at most this many files
+// once a second: each try is one call to the file system.
+const std::chrono::milliseconds FileCache::UNDELETED_RETRY_INTERVAL { 1000 };
+const size_t FileCache::UNDELETED_RETRIES_PER_CLEAN { 16 };
 
 
 std::string getCacheName(const std::string& dirname_str) {
@@ -68,13 +72,19 @@ std::string getCachePath(const std::string& dirname_str) {
 
 void FileCache::setMinFreeSize(size_t size) {
     _minFreeSpaceSize = size;
-    clean();
+    {
+        Lock lock(_mutex);
+        clean();
+    }
     emit dirty();
 }
 
 void FileCache::setMaxSize(size_t maxSize) {
     _maxSize = std::min(maxSize, MAX_MAX_SIZE);
-    clean();
+    {
+        Lock lock(_mutex);
+        clean();
+    }
     emit dirty();
 }
 
@@ -126,6 +136,14 @@ std::unique_ptr<File> FileCache::createFile(Metadata&& metadata, const std::stri
 }
 
 FilePointer FileCache::addFile(Metadata&& metadata, const std::string& filepath) {
+    const auto undeleted = _undeletedFiles.find(filepath);
+    if (undeleted != _undeletedFiles.end()) {
+        // A new file took the path of one the cache couldn't delete: those bytes are gone, and so is their count
+        _numTotalFiles -= 1;
+        _totalFilesSize -= undeleted->second;
+        _undeletedFiles.erase(undeleted);
+    }
+
     File* rawFile = createFile(std::move(metadata), filepath).release();
     FilePointer file(rawFile, std::bind(&File::deleter, rawFile));
     if (file) {
@@ -160,12 +178,15 @@ FilePointer FileCache::writeFile(const char* data, File::Metadata&& metadata, bo
 
     // if file already exists, return it
     file = getFile(metadata.key);
+    FilePointer replaced;
     if (file) {
         if (!overwrite) {
             qCWarning(file_cache, "[%s] Attempted to overwrite %s", _dirname.c_str(), metadata.key.c_str());
             return file;
         } else {
             qCWarning(file_cache, "[%s] Overwriting %s", _dirname.c_str(), metadata.key.c_str());
+            // The old entry stays in the cache until the new bytes are written (below)
+            replaced = file;
             file.reset();
         }
     }
@@ -175,8 +196,17 @@ FilePointer FileCache::writeFile(const char* data, File::Metadata&& metadata, bo
         && saveFile.write(data, metadata.length) == static_cast<qint64>(metadata.length)
         && saveFile.commit()) {
 
+        if (replaced) {
+            // The new bytes took the path: the old entry leaves the cache now, without deleting the path. Left in the
+            // cache, its eviction would later take the new entry's place under the key and delete the new bytes. It
+            // leaves before the new entry comes, so it is the old entry that comes out from under the key
+            eject(replaced);
+            replaced->_shouldPersist = true;
+            replaced.reset();
+        }
         file = addFile(std::move(metadata), filepath);
     } else {
+        // The old entry, if any, stays as it was: its last release puts it back with the unused files
         qCWarning(file_cache, "[%s] Failed to write %s", _dirname.c_str(), metadata.key.c_str());
     }
     assert(!file || (file->_locked && file->_parent.lock()));
@@ -285,6 +315,19 @@ void FileCache::clean() {
         return;
     }
 
+    // Over budget: first the files whose delete failed earlier, as their space is the cheapest to get back
+    if (!_undeletedFiles.empty()) {
+        const auto now = Clock::now();
+        if (now >= _nextUndeletedRetry) {
+            _nextUndeletedRetry = now + UNDELETED_RETRY_INTERVAL;
+            retryUndeletedFiles(UNDELETED_RETRIES_PER_CLEAN);
+            overbudgetAmount = getOverbudgetAmount();
+            if (0 == overbudgetAmount) {
+                return;
+            }
+        }
+    }
+
     using Queue = std::priority_queue<FilePointer, std::vector<FilePointer>, FilePointerComparator>;
     Queue queue;
     for (const auto& file : _unusedFiles) {
@@ -305,6 +348,8 @@ void FileCache::wipe() {
     while (!_unusedFiles.empty()) {
         eject(*_unusedFiles.begin());
     }
+    // Asked for by hand: every file whose delete failed is tried again now
+    retryUndeletedFiles(_undeletedFiles.size());
 }
 
 void FileCache::clear() {
@@ -327,7 +372,66 @@ void FileCache::releaseFile(File* file) {
     if (file->_locked) {
         addUnusedFile(FilePointer(file, std::bind(&File::deleter, file)));
     } else {
+        // An evicted file: the cache deletes its bytes itself once the File object is gone, so that a delete that
+        // fails can keep the file counted
+        const std::string filepath = file->getFilepath();
+        const size_t length = file->getLength();
+        const bool removeBytes = !file->_shouldPersist;
+        file->_shouldPersist = true;
         delete file;
+        if (removeBytes) {
+            removeFromDisk(filepath, length);
+        }
+    }
+}
+
+void FileCache::removeFromDisk(const std::string& filepath, size_t length) {
+    QFile file(QString::fromStdString(filepath));
+    if (!file.exists()) {
+        return;
+    }
+    if (file.remove()) {
+        qCInfo(file_cache, "Unlinked %s", filepath.c_str());
+        return;
+    }
+
+    // The bytes are still on the disk, so they stay in the cache's count and size until a later try deletes them. The
+    // first one waits one interval for its retry; later failures don't push the retry back.
+    const bool firstUndeleted = _undeletedFiles.empty();
+    if (_undeletedFiles.emplace(filepath, length).second) {
+        _numTotalFiles += 1;
+        _totalFilesSize += length;
+        if (firstUndeleted) {
+            _nextUndeletedRetry = Clock::now() + UNDELETED_RETRY_INTERVAL;
+        }
+        qCWarning(file_cache, "[%s] Couldn't delete %s: %s. It still counts toward the cache's size; the cache tries again when it needs the space.",
+                  _dirname.c_str(), qUtf8Printable(QFileInfo(file).fileName()), qUtf8Printable(file.errorString()));
+    }
+}
+
+void FileCache::retryUndeletedFiles(size_t maxTries) {
+    size_t tries = std::min(maxTries, _undeletedFiles.size());
+    // Go on after the file tried last, so that files that stay undeletable don't keep the others from their turn
+    auto it = _undeletedFiles.upper_bound(_lastUndeletedTry);
+    while (tries > 0 && !_undeletedFiles.empty()) {
+        tries -= 1;
+        if (it == _undeletedFiles.end()) {
+            it = _undeletedFiles.begin();
+        }
+        _lastUndeletedTry = it->first;
+        QFile file(QString::fromStdString(it->first));
+        const bool wasThere = file.exists();
+        if (!wasThere || file.remove()) {
+            if (wasThere) {
+                qCInfo(file_cache, "[%s] Unlinked %s (an earlier delete had failed)", _dirname.c_str(),
+                       qUtf8Printable(QFileInfo(file).fileName()));
+            }
+            _numTotalFiles -= 1;
+            _totalFilesSize -= it->second;
+            it = _undeletedFiles.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 
@@ -352,10 +456,15 @@ File::File(Metadata&& metadata, const std::string& filepath) :
 }
 
 File::~File() {
+    // A file its cache let go is deleted by the cache (FileCache::releaseFile); this is for any other unpersisted file
     QFile file(getFilepath().c_str());
     if (file.exists() && !_shouldPersist) {
-        qCInfo(file_cache, "Unlinked %s", getFilepath().c_str());
-        file.remove();
+        if (file.remove()) {
+            qCInfo(file_cache, "Unlinked %s", getFilepath().c_str());
+        } else {
+            qCWarning(file_cache, "Couldn't delete cache file %s: %s", qUtf8Printable(QFileInfo(file).fileName()),
+                      qUtf8Printable(file.errorString()));
+        }
     }
 }
 

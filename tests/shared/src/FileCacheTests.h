@@ -21,6 +21,14 @@ private slots:
     void testFreeSpacePreservation();
     void cleanupTestCase();
     void testWipe();
+    void testAFileWhoseDeleteFailsStaysCounted();
+    void testAnUndeletedFileIsTriedAgainWhenTheCacheNeedsTheSpace();
+    void testANewFileAtTheSamePathTakesTheUndeletedOnesPlace();
+    void testWipeTriesTheUndeletedFilesToo();
+    void testOneCleanEvictsOnlyWhatItNeedsWhenDeletesFail();
+    void testAnOverwriteTakesTheOldEntryOutWithoutDeletingTheNewFile();
+    void testAFailedOverwriteKeepsTheOldBytesCountedUntilTheyGo();
+    void testAFailedOverwriteLeavesASecondHoldersFileAlone();
 
 private:
     size_t getFreeSpace() const;

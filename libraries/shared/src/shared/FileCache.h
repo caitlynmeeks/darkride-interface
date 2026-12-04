@@ -11,6 +11,7 @@
 #define hifi_FileCache_h
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <cstddef>
 #include <map>
@@ -120,6 +121,10 @@ private:
     void clear();
     // Remove a file from the cache
     void eject(FilePointer file);
+    // Delete an evicted file's bytes from the disk; a delete that fails keeps the file counted (see _undeletedFiles)
+    void removeFromDisk(const std::string& filepath, size_t length);
+    // Try again to delete up to maxTries of the files whose delete failed, going on from where the last try stopped
+    void retryUndeletedFiles(size_t maxTries);
 
     size_t getOverbudgetAmount() const;
 
@@ -140,6 +145,17 @@ private:
     Mutex _mutex;
     Map _files;
     Set _unusedFiles;
+
+    // Files the cache evicted but couldn't delete (path -> length). Their bytes still take the disk space, so they stay
+    // in the total count and size until a later try deletes them; a restart finds them as ordinary cache files. clean()
+    // tries them again only when the cache is over its budget, at most UNDELETED_RETRIES_PER_CLEAN files once every
+    // UNDELETED_RETRY_INTERVAL, so a file that stays undeletable costs nothing while the cache is within its budget.
+    using Clock = std::chrono::steady_clock;
+    static const std::chrono::milliseconds UNDELETED_RETRY_INTERVAL;
+    static const size_t UNDELETED_RETRIES_PER_CLEAN;
+    std::map<std::string, size_t> _undeletedFiles;
+    std::string _lastUndeletedTry;
+    Clock::time_point _nextUndeletedRetry;
 };
 
 class File {
