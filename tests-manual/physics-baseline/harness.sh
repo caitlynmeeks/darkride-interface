@@ -488,6 +488,26 @@ _client_start_run() {
             return 1
         fi
     fi
+    # CLIENT_EXTRA_ENV="NAME=value ...": exact pairs from a fixed list go to this one client through open's --env (handed
+    # over below, with open's other --env words), and any other word refuses the start. Checked here, before anything is
+    # made (no wall home, no .started mark). Unset or empty: no change at all. The list:
+    #   MallocStackLogging=lite   macOS's malloc records call stacks in this client, for a test that places memory; it
+    #                             costs the client memory and time, so a timing run never sets it.
+    # Split by a command substitution, as sh and zsh both split those (zsh doesn't split a plain $NAME).
+    # Every word is checked before any is handed over.
+    if [ -n "${CLIENT_EXTRA_ENV:-}" ]; then
+        for _pair in $(printf '%s\n' "$CLIENT_EXTRA_ENV" | tr ' ' '\n'); do
+            case "$_pair" in
+                MallocStackLogging=lite) ;;
+                *) echo "client_start: REFUSED: CLIENT_EXTRA_ENV holds a word not on its list (MallocStackLogging=lite), so no client starts" >&2
+                   return 1 ;;
+            esac
+        done
+        if [ -z "$_app" ] || [ "$(uname)" != Darwin ]; then
+            echo "client_start: REFUSED: CLIENT_EXTRA_ENV is for a Mac .app started through open, so no client starts" >&2
+            return 1
+        fi
+    fi
     [ "$_secrets" = " " ] || echo "client_start: not passed to the client (names only):$_secrets"
     # --noAudioInput: the client opens no microphone, so a rebuilt (ad-hoc signed) build raises no macOS microphone
     # prompt in front of the test; CLIENT_MIC=1 for a test that needs the microphone. Older builds list the option as
@@ -549,6 +569,13 @@ _client_start_run() {
     [ -z "$_wallhome" ] || set -- --env "CFFIXED_USER_HOME=$_wallhome" "$@"
     # the single-instance wall (CLIENT_SINGLE_INSTANCE, above), with open's other --env words, before the app
     [ -z "${CLIENT_SINGLE_INSTANCE:-}" ] || set -- --env "USERNAME=$CLIENT_SINGLE_INSTANCE" "$@"
+    # CLIENT_EXTRA_ENV's pairs (checked before anything was made, above): handed over here, with open's other --env words
+    if [ -n "${CLIENT_EXTRA_ENV:-}" ]; then
+        for _pair in $(printf '%s\n' "$CLIENT_EXTRA_ENV" | tr ' ' '\n'); do
+            set -- --env "$_pair" "$@"
+            echo "client_start: extra environment handed over: ${_pair%%=*} (CLIENT_EXTRA_ENV)"
+        done
+    fi
     # RunningBoard's record of the client's end, and its helpers' lines, as they happen (see client_exit_line): every
     # app's end record goes in, as the client's pid isn't known yet; the file is deleted once read. Started before the
     # launch, and the launch waits (up to 3 s) for its first line, so even a client that quits at once is caught.
