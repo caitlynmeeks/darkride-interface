@@ -29,6 +29,8 @@ private slots:
     void testAnOverwriteTakesTheOldEntryOutWithoutDeletingTheNewFile();
     void testAFailedOverwriteKeepsTheOldBytesCountedUntilTheyGo();
     void testAFailedOverwriteLeavesASecondHoldersFileAlone();
+    void testAnOverwriteWhileTheOldFileIsHeldKeepsTheNewOne();
+    void testAFileHeldOpenStaysCountedUntilItCanBeDeleted();
 
 private:
     size_t getFreeSpace() const;

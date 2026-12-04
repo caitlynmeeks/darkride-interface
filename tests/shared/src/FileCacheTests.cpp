@@ -18,6 +18,7 @@
 #include <QtCore/QRegularExpression>
 
 #include <shared/FileCache.h>
+#include <shared/Storage.h>
 
 QTEST_GUILESS_MAIN(FileCacheTests)
 
@@ -435,6 +436,92 @@ void FileCacheTests::testAFailedOverwriteLeavesASecondHoldersFileAlone() {
     QCOMPARE(cache->_undeletedFiles.size(), (size_t)0);
     QCOMPARE(cache->getNumTotalFiles(), (size_t)1);
     QVERIFY(cache->getFile(key) == holder);
+}
+
+void FileCacheTests::testAnOverwriteWhileTheOldFileIsHeldKeepsTheNewOne() {
+    QTemporaryDir folder;
+    auto cache = makeFileCache(folder.path());
+    cache->setMinFreeSize(0);
+    const auto key = getFileKey(0);
+    auto holder = cache->writeFile(TEST_DATA.data(), FileCache::Metadata(key, TEST_DATA.size()));
+    QVERIFY(holder);
+
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Overwriting 00$"));
+    auto again = cache->writeFile(TEST_DATA.data(), FileCache::Metadata(key, TEST_DATA.size()), true);
+    QVERIFY(again);
+    QVERIFY(again != holder);
+
+    // The old file's holder lets go: the old entry neither comes back under the key nor deletes the path, which now
+    // holds the new bytes
+    holder.reset();
+    QVERIFY(QFile::exists(cacheFilePath(folder.path(), 0)));
+    QCOMPARE(cache->getNumTotalFiles(), (size_t)1);
+    QCOMPARE(cache->getNumCachedFiles(), (size_t)0);
+    QCOMPARE(cache->getSizeTotalFiles(), ONE_MB);
+
+    // and a clean over budget, with a retry due and the new file held, leaves the new file's bytes and entry alone
+    cache->_nextUndeletedRetry = FileCache::Clock::time_point();
+    cache->setMaxSize(ONE_MB / 2);
+    QVERIFY(QFile::exists(cacheFilePath(folder.path(), 0)));
+    QVERIFY(cache->getFile(key) == again);
+    QCOMPARE(cache->_undeletedFiles.size(), (size_t)0);
+    QCOMPARE(cache->getNumTotalFiles(), (size_t)1);
+    QCOMPARE(directorySize(folder.path()), cache->getSizeTotalFiles());
+}
+
+void FileCacheTests::testAFileHeldOpenStaysCountedUntilItCanBeDeleted() {
+    QTemporaryDir folder;
+
+    // The case seen on Windows: a cache file that is still open and mapped elsewhere in the app can't be deleted.
+    // Elsewhere an open file can be deleted, and the row has nothing to show
+    {
+        const QString probePath = QDir(folder.path()).absoluteFilePath("held-probe.check");
+        QFile probe(probePath);
+        QVERIFY(probe.open(QIODevice::WriteOnly));
+        probe.write("x");
+        probe.close();
+        bool deleteRefused = false;
+        {
+            storage::FileStorage probeStorage(probePath);
+            QVERIFY(probeStorage);
+            deleteRefused = !QFile::remove(probePath);
+        }
+        QFile::remove(probePath);
+        if (!deleteRefused) {
+            QSKIP("a file held open can be deleted here (only Windows refuses)");
+        }
+    }
+
+    auto cache = makeFileCache(folder.path());
+    cache->setMinFreeSize(0);
+    std::vector<FilePointer> held;
+    for (int i = 0; i < 3; ++i) {
+        held.push_back(cache->writeFile(TEST_DATA.data(), FileCache::Metadata(getFileKey(i), TEST_DATA.size())));
+        QVERIFY(held.back());
+    }
+    cache->setMaxSize(2 * ONE_MB);
+    QCOMPARE(cache->getNumTotalFiles(), (size_t)3);
+
+    // The first file held open and mapped, then let go by the cache: it is evicted, and its delete fails
+    auto heldOpen = std::make_unique<storage::FileStorage>(QString::fromStdString(held[0]->getFilepath()));
+    QVERIFY(*heldOpen);
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Couldn't delete 00\\.tmp: .*It still counts toward the cache's size"));
+    held[0].reset();
+    QCOMPARE(cache->_undeletedFiles.size(), (size_t)1);
+    QVERIFY(QFile::exists(cacheFilePath(folder.path(), 0)));
+    QCOMPARE(cache->getNumTotalFiles(), (size_t)3);
+    QCOMPARE(cache->getSizeTotalFiles(), 3 * ONE_MB);
+    QCOMPARE(cache->getNumCachedFiles(), (size_t)0);
+
+    // Once it is let go, a due retry over budget deletes it, and the cache's count is the folder's again
+    heldOpen.reset();
+    cache->_nextUndeletedRetry = FileCache::Clock::time_point();
+    cache->setMaxSize(2 * ONE_MB);
+    QVERIFY(!QFile::exists(cacheFilePath(folder.path(), 0)));
+    QCOMPARE(cache->_undeletedFiles.size(), (size_t)0);
+    QCOMPARE(cache->getNumTotalFiles(), (size_t)2);
+    QCOMPARE(cache->getSizeTotalFiles(), 2 * ONE_MB);
+    QCOMPARE(directorySize(folder.path()), cache->getSizeTotalFiles());
 }
 
 
