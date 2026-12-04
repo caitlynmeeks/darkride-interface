@@ -7,6 +7,7 @@
 //
 #include "VKTexture.h"
 #include "VKLive.h"
+#include "VKFileRelease.h"
 
 #include <gpu/Context.h>
 
@@ -609,6 +610,7 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
     // place; the face's bytes are let go before the next is asked for. A face is copied ONLY when its bytes are
     // exactly the size pass 1 planned its place from (security, 11-21): a view of any other size, larger or smaller,
     // is treated as bytes gone, so writeFace never reads or writes past what was planned.
+    StoredMakeScope storedMake;   // VKFileRelease.h: no cache file is let go while this make reads its bytes
     for (size_t at = 0; at < planned.size(); ++at) {
         const PlannedFace& plan = planned[at];
         const Texture::PixelsPointer data = texture.accessStoredMipFaceView(plan.mip, plan.face);
@@ -635,6 +637,7 @@ VKTexture* VKTexture::syncStored(const vkutil::Context& context, const Texture& 
         info.mipLevels = levels;
         break;
     }
+    storedMake.end();   // every view is dropped: the cache files may be let go again
     VKTexture* made = new VKTexture(context);
     if (vkutil::createImageCounted(context.allocator, &info, &allocationInfo, &made->image, &made->allocation, nullptr) != VK_SUCCESS) {
         vkutil::destroyBuffer(context, staging);
