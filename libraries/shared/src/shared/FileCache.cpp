@@ -49,7 +49,7 @@ const size_t FileCache::DEFAULT_MIN_FREE_STORAGE_SPACE { GB_TO_BYTES(5) };
 // A file whose delete failed is tried again only when the cache is over its budget, and then at most this many files
 // once a second: each try is one call to the file system.
 const std::chrono::milliseconds FileCache::UNDELETED_RETRY_INTERVAL { 1000 };
-const size_t FileCache::UNDELETED_RETRIES_PER_CLEAN { 16 };
+const size_t FileCache::UNDELETED_RETRIES_PER_CLEAN { 4 };
 
 
 std::string getCacheName(const std::string& dirname_str) {
