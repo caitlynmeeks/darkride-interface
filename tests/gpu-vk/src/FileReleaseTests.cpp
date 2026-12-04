@@ -306,6 +306,9 @@ void FileReleaseTests::testTheBackendArmsAtItsStartAndStopsFirstAtItsEndBySource
     QCOMPARE(backend.count("stopFileRelease("), 1);
     QCOMPARE(backend.count("armFileRelease("), 1);
     QCOMPARE(backend.count("armFileRelease(this);"), 1);
+    // the arm is the FIRST statement of the constructor that takes the device: no early return can come before it
+    QCOMPARE(backend.count("VKBackend::VKBackend(const vkutil::Context* context) : _context(context), _pipelines(new VKPipelineCache(*context)) {\n"
+                           "armFileRelease(this);\n"), 1);
     const int made = backend.indexOf("VKBackend::VKBackend(const vkutil::Context* context)");
     const int arm = backend.indexOf("armFileRelease(this);");
     const int ended = backend.indexOf("VKBackend::~VKBackend() {");
@@ -507,7 +510,9 @@ void FileReleaseTests::testTheThreadEndsWithTheLastArmedBackend() {
     QCOMPARE(fileReleaseCounts().joins, start.joins + 1);
 
     // an arm right after the last stop: a NEW thread, the old one already waited for; many times over, each
-    // stop returns (an old thread that missed its stop would hang the stop's wait here)
+    // stop returns. (This row arms and stops one after the other on ONE thread, so it cannot meet an arm that
+    // crosses a stop. What rules that crossing out is each thread's OWN stop flag, pinned by source in
+    // testTheThreadWaitsForAMakeIsWaitedForAndHasTheOneCallBySource.)
     for (int round = 0; round < 50; ++round) {
         armFileRelease(&backendB);
         QVERIFY(fileReleaseCounts().running);
