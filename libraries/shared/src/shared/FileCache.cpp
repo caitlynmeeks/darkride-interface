@@ -458,7 +458,7 @@ File::File(Metadata&& metadata, const std::string& filepath) :
 File::~File() {
     // A file its cache let go is deleted by the cache (FileCache::releaseFile); this is for any other unpersisted file
     QFile file(getFilepath().c_str());
-    if (file.exists() && !_shouldPersist) {
+    if (!_shouldPersist && file.exists()) {
         if (file.remove()) {
             qCInfo(file_cache, "Unlinked %s", getFilepath().c_str());
         } else {

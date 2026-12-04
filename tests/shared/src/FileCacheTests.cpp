@@ -10,10 +10,12 @@
 
 #include "FileCacheTests.h"
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QRegularExpression>
 
@@ -522,6 +524,76 @@ void FileCacheTests::testAFileHeldOpenStaysCountedUntilItCanBeDeleted() {
     QCOMPARE(cache->getNumTotalFiles(), (size_t)2);
     QCOMPARE(cache->getSizeTotalFiles(), 2 * ONE_MB);
     QCOMPARE(directorySize(folder.path()), cache->getSizeTotalFiles());
+}
+
+void FileCacheTests::testOneRetryOfHeldFilesTakesLittleTime() {
+    QTemporaryDir folder;
+
+    // A measure for Windows, where a file still open and mapped elsewhere in the app can't be deleted. Elsewhere an
+    // open file can be deleted, and the row has nothing to measure
+    {
+        const QString probePath = QDir(folder.path()).absoluteFilePath("held-probe.check");
+        QFile probe(probePath);
+        QVERIFY(probe.open(QIODevice::WriteOnly));
+        probe.write("x");
+        probe.close();
+        bool deleteRefused = false;
+        {
+            storage::FileStorage probeStorage(probePath);
+            QVERIFY(probeStorage);
+            deleteRefused = !QFile::remove(probePath);
+        }
+        QFile::remove(probePath);
+        if (!deleteRefused) {
+            QSKIP("a file held open can be deleted here (only Windows refuses)");
+        }
+    }
+
+    // As many files as one retry tries, each written, held open and mapped, then let go by the cache: each is evicted
+    // and its delete fails
+    const size_t count = FileCache::UNDELETED_RETRIES_PER_CLEAN;
+    auto cache = makeFileCache(folder.path());
+    cache->setMinFreeSize(0);
+    cache->setMaxSize(2 * count * ONE_MB);
+    std::vector<FilePointer> files;
+    std::vector<std::unique_ptr<storage::FileStorage>> heldOpen;
+    for (size_t i = 0; i < count; ++i) {
+        files.push_back(cache->writeFile(TEST_DATA.data(), FileCache::Metadata(getFileKey((int)i), TEST_DATA.size())));
+        QVERIFY(files.back());
+        heldOpen.push_back(std::make_unique<storage::FileStorage>(QString::fromStdString(files.back()->getFilepath())));
+        QVERIFY(*heldOpen.back());
+    }
+    cache->setMaxSize(ONE_MB / 2);
+    for (size_t i = 0; i < count; ++i) {
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Couldn't delete [0-9a-f]{2}\\.tmp: .*It still counts toward the cache's size"));
+    }
+    files.clear();
+    QCOMPARE(cache->_undeletedFiles.size(), count);
+
+    // Five rounds: a retry due, then one clean over budget, timed whole: the cache's lock and one retry of every held
+    // file, each delete refused (no unused file is left to evict). Under 0.5 ms is fine; over 1 ms asks for fewer retries
+    // per clean. The median says whether a slow round is one round or every round
+    std::vector<double> rounds;
+    for (int round = 1; round <= 5; ++round) {
+        cache->_nextUndeletedRetry = FileCache::Clock::time_point();
+        QElapsedTimer timer;
+        timer.start();
+        cache->setMaxSize(ONE_MB / 2);
+        const double ms = (double)timer.nsecsElapsed() / 1.0e6;
+        rounds.push_back(ms);
+        qInfo("RETRY%zu round %d: %.3f ms", count, round, ms);
+        QCOMPARE(cache->_undeletedFiles.size(), count);
+    }
+    std::sort(rounds.begin(), rounds.end());
+    qInfo("RETRY%zu max %.3f ms", count, rounds.back());
+    qInfo("RETRY%zu median %.3f ms", count, rounds[rounds.size() / 2]);
+
+    // Once they are let go, clearing the cache by hand deletes them all, and the count is the folder's again
+    heldOpen.clear();
+    cache->wipe();
+    QCOMPARE(cache->_undeletedFiles.size(), (size_t)0);
+    QCOMPARE(cache->getNumTotalFiles(), (size_t)0);
+    QCOMPARE(directorySize(folder.path()), (size_t)0);
 }
 
 

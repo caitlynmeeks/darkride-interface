@@ -31,6 +31,7 @@ private slots:
     void testAFailedOverwriteLeavesASecondHoldersFileAlone();
     void testAnOverwriteWhileTheOldFileIsHeldKeepsTheNewOne();
     void testAFileHeldOpenStaysCountedUntilItCanBeDeleted();
+    void testOneRetryOfHeldFilesTakesLittleTime();
 
 private:
     size_t getFreeSpace() const;
