@@ -12,6 +12,7 @@
 
 #include <vector>
 
+#include <AvatarEntityRules.h>
 #include <AvatarLogging.h>
 #include <EntityContentAddresses.h>
 #include <EntityItemID.h>
@@ -28,6 +29,62 @@
 OtherAvatarWornItems& OtherAvatarWornItems::get() {
     static OtherAvatarWornItems wornItems;
     return wornItems;
+}
+
+namespace {
+
+enum class WornRules {
+    Wears,           // the worn-item rules allow it: the stacking rule judges it next
+    WaitsForParent,  // its parent isn't one it may sit on now: it waits for that parent to be built as one of the
+                     // wearer's items, and is judged again then
+    Refused          // not built, and not read again until the item changes
+};
+
+// How the worn-item rules (AvatarEntityRules.h) judge this version of another person's worn item. properties as read,
+// with AVATAR_SELF_ID made the wearer's id; built: the wearer's items built here. why: a few words for the log, for any
+// answer but Wears. Under the tree's lock.
+WornRules judgeByWornRules(const QUuid& wearerID, const QUuid& itemID, const EntityItemProperties& properties,
+                           const WornBuiltItems& built, const EntityTreePointer& tree, QString& why) {
+    using namespace avatar_entity_rules;
+    const EntityTypes::EntityType type = properties.getType();
+    const QUuid parentID = properties.getParentID();
+
+    // its parent: the wearer, no parent (not for a Material), or one of the wearer's items built here
+    const AcceptedWornType builtType = [&](const QUuid& id) {
+        if (!built.contains(id)) {
+            return EntityTypes::Unknown;
+        }
+        const EntityItemPointer parent = tree->findEntityByEntityItemID(EntityItemID(id));
+        return parent && parent->isAvatarEntityOf(wearerID) ? parent->getType() : EntityTypes::Unknown;
+    };
+    Refusal refusal = refusalFor(type, parentID, wearerID, builtType);
+    if (refusal == Refusal::Parent || refusal == Refusal::MaterialParent) {
+        why = refusalText(refusal, type);
+        // a parent that may yet be built as one of the wearer's items (one not here yet, or not built yet) is waited
+        // for; no parent never is
+        return parentID.isNull() ? WornRules::Refused : WornRules::WaitsForParent;
+    }
+
+    // nor may it play a part physics runs on this computer (a vehicle, a moving frame, a track car): a stand-in tells,
+    // built only when the version could play one, and never added to the tree
+    if (refusal == Refusal::None && versionHasPhysicsRole(properties)) {
+        refusal = Refusal::PhysicsRole;
+    }
+    if (refusal != Refusal::None) {
+        why = refusalText(refusal, type);
+        return WornRules::Refused;
+    }
+
+    // an app changes a worn item's type under its id only within the shape types, whose type follows their shape;
+    // for any other type it takes the item off and wears a new one
+    const EntityItemPointer entity = tree->findEntityByEntityItemID(EntityItemID(itemID));
+    if (entity && entity->isAvatarEntityOf(wearerID) && !typeChangeAllowed(entity->getType(), type)) {
+        why = QStringLiteral("its type changed");
+        return WornRules::Refused;
+    }
+    return WornRules::Wears;
+}
+
 }
 
 void OtherAvatarWornItems::intake(OtherAvatar& avatar) {
@@ -208,6 +265,29 @@ WornTurn OtherAvatarWornItems::takeTurn(OtherAvatar& avatar, Wearer& wearer, con
     const QUuid parentID = properties.getParentID();
     item.parentID = parentID;
 
+    // another person's avatar wears only what the worn-item rules allow, judged on every version: one it may not wear
+    // isn't built, an earlier version built under its id is removed with the built items under it (they wait for it),
+    // and this version isn't read again until the item changes, or (one whose parent it may not sit on now) until that
+    // parent is built as one of the wearer's items
+    QString why;
+    const WornRules rules = judgeByWornRules(avatar.getID(), itemID, properties, wearer.built, tree, why);
+    if (rules != WornRules::Wears) {
+        if (isBuilt) {
+            removeBuilt(avatar, wearer, tree, itemID);
+        }
+        if (rules == WornRules::WaitsForParent) {
+            hold(wearer, itemID, item, Held::Waits);
+        }
+        // waiting for one of the wearer's items that isn't built yet is no refusal: it is built with that item
+        const bool waitsForOwnItem = rules == WornRules::WaitsForParent && !wearer.built.contains(parentID) &&
+                                     wearer.items.contains(parentID);
+        if (!waitsForOwnItem && wornLineDue(wearer.lastRefusedLineUsecs, usecTimestampNow())) {
+            qCWarning(avatars).noquote() << QString("Worn item %1 of %2 isn't shown: %3.")
+                                                 .arg(itemID.toString(), avatar.getID().toString(), why);
+        }
+        return WornTurn::Took;
+    }
+
     // a new version under the parent it is built on needs no judging; any other change is judged against the built items
     QUuid builtParentID;
     const bool sameParent = isBuilt && wearer.built.parentOf(itemID, builtParentID) && builtParentID == parentID;
@@ -276,6 +356,13 @@ OtherAvatarWornItems::Built OtherAvatarWornItems::build(OtherAvatar& avatar, con
     // arrives in its updates, as with the script above
     if (!avatar.isMyAvatar() && !properties.getActionData().isEmpty()) {
         properties.setActionData(QByteArray());
+    }
+
+    // nor do they collide or fall on this computer, whatever a version says: each stays where its wearer put it, or
+    // moves as the wearer's updates say
+    if (!avatar.isMyAvatar()) {
+        properties.setCollisionless(true);
+        properties.setDynamic(false);
     }
 
     // When grabbing avatar entities, they are parented to the joint moving them, then when un-grabbed
