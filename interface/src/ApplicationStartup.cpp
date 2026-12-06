@@ -734,7 +734,10 @@ void Application::connectServices() {
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [] { StartupProfiler::instant("connected to a domain"); });
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [this] { getRefreshRateManager().noteArrival(); });   // the governor's arrival grace (entry 28)
     // the software updater's gate (updater/Updater.h, P1): an arrival's load begins here (not on a reconnect that keeps
-    // the world presented) and ends when the world is presented (the gate's lambda above) or the arrival is given up
+    // the world presented) and ends when the world is presented (the gate's lambda above) or the arrival is given up.
+    // Accepted (performance 02:13 12-06): in the seconds between a world change's gate close and this signal, a
+    // download started BY HAND can begin (on the Mac it then runs through that one load, as R2 allows). No second
+    // 'loading' at the gate close: a flag left on by an ordering slip would silently stop every automatic update.
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [this] {
         if (!_domainSession.isPhysicsEnabled()) {
             DependencyManager::get<Updater>()->setLoading(true);
