@@ -114,6 +114,7 @@
 #include "ui/ToolbarScriptingInterface.h"
 #include "make/MakeLink.h"
 #include "make/MakeDock.h"
+#include "updater/Updater.h"
 
 // the controller's state names (Application's state device reads them too)
 const QString STATE_IN_HMD = "InHMD";
@@ -362,6 +363,7 @@ void registerApplicationServices(int listenPort, const QString& defaultScriptsOv
     DependencyManager::set<CodeEditor>();          // the Code panel's document (ui/CodeEditor.h), after Build mode's
     DependencyManager::set<MakeDock>();            // the Make dock's one object (make/MakeDock.h), after MakeLink's
     DependencyManager::set<VrScreen>();            // the VR screen's headset side (ui/VrScreen.h)
+    DependencyManager::set<Updater>();             // software updates (updater/Updater.h); idle until start()
     PanelTheme::registerWithQml();
 
 

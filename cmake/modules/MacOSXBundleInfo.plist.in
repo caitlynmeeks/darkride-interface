@@ -34,7 +34,7 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>${MACOSX_BUNDLE_COPYRIGHT}</string>
-${MACOSX_BUNDLE_URL_TYPES}	<key>LSEnvironment</key>
+${MACOSX_BUNDLE_URL_TYPES}${MACOSX_BUNDLE_SPARKLE_KEYS}	<key>LSEnvironment</key>
 	<dict>
 		<!-- Launches from Finder/Dock use the production metaverse; a terminal launch can still override it. -->
 		<key>HIFI_METAVERSE_URL</key>

@@ -116,6 +116,7 @@
 #include "ui/ViewResetBanner.h"
 #include "ui/Keyboard.h"
 #include "ui/VrScreen.h"
+#include "updater/Updater.h"
 #include "Util.h"
 #include <GPUIdent.h>
 #include <PickManager.h>
@@ -721,10 +722,30 @@ void Application::connectServices() {
         graphics::buildAheadWorldPresented(physicsEnabled);
         // and the Vulkan start's watch: its timer ends at the first arrival (with OpenGL, and later: one pointer test)
         graphics::startWatchWorldPresented(physicsEnabled);
+        // and the software updater's gate (updater/Updater.h, performance's P1): the world shown follows the gate both
+        // ways, and the load that began at connectedToDomain (below) ends when the world is presented
+        auto updater = DependencyManager::get<Updater>();
+        updater->setWorldShown(physicsEnabled);
+        if (physicsEnabled) {
+            updater->setLoading(false);
+        }
     });
     connect(&domainHandler, &DomainHandler::connectedToDomain, &_display, &Display::updateWindowTitle);
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [] { StartupProfiler::instant("connected to a domain"); });
     connect(&domainHandler, &DomainHandler::connectedToDomain, this, [this] { getRefreshRateManager().noteArrival(); });   // the governor's arrival grace (entry 28)
+    // the software updater's gate (updater/Updater.h, P1): an arrival's load begins here (not on a reconnect that keeps
+    // the world presented) and ends when the world is presented (the gate's lambda above) or the arrival is given up.
+    // Accepted (performance 02:13 12-06): in the seconds between a world change's gate close and this signal, a
+    // download started BY HAND can begin (on the Mac it then runs through that one load, as R2 allows). No second
+    // 'loading' at the gate close: a flag left on by an ordering slip would silently stop every automatic update.
+    connect(&domainHandler, &DomainHandler::connectedToDomain, this, [this] {
+        if (!_domainSession.isPhysicsEnabled()) {
+            DependencyManager::get<Updater>()->setLoading(true);
+        }
+    });
+    connect(&domainHandler, &DomainHandler::disconnectedFromDomain, this, [] {
+        DependencyManager::get<Updater>()->setLoading(false);
+    });
     connect(&domainHandler, &DomainHandler::disconnectedFromDomain, &_display, &Display::updateWindowTitle);
     connect(&domainHandler, &DomainHandler::disconnectedFromDomain, this, [this]() {
         auto entityScriptingInterface = DependencyManager::get<EntityScriptingInterface>();
@@ -934,6 +955,9 @@ void Application::openWindow() {
     // where it is is logged once it has been shown and a little later, and a shrunk window is put back
     QTimer::singleShot(0, _window, [this] { _window->checkStartGeometry(); });
     QTimer::singleShot(3000, _window, [this] { _window->checkStartGeometry(); });
+    // the software updater's daily timer starts once the window is up: no network before it, none at launch (P2, P6);
+    // the first check still waits for a world shown 60 s with no ride (stub builds: does nothing)
+    DependencyManager::get<Updater>()->start();
 
     _glWidget->setFocusPolicy(Qt::StrongFocus);
     _glWidget->setFocus();
@@ -2202,6 +2226,10 @@ void Application::initializeRenderEngine() {
         // pipeline build-ahead (GraphicsBackendChoice.h): the main view's job marked and the ride-in-view timer
         // started, only where the backend builds ahead (with OpenGL: one test)
         graphics::startBuildAhead([]() -> bool { return qApp->isRideInView(); });
+        // the software updater reads the same fact (performance's P1): at the moments automatic work would start and,
+        // while a download or verify runs, from a timer of 1 s or slower; never per frame. isRideInView is FROZEN: called
+        // here, never changed
+        DependencyManager::get<Updater>()->setRidingSource([]() -> bool { return qApp->isRideInView(); });
         DependencyManager::get<Keyboard>()->registerKeyboardHighlighting();
     });
 }
