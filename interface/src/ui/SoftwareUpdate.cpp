@@ -1,0 +1,58 @@
+//
+//  SoftwareUpdate.cpp
+//  interface/src/ui
+//
+//  Settings > General > Software Update's own helper (SoftwareUpdate.h).
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//  See the accompanying file LICENSE-MIT or https://opensource.org/licenses/MIT
+//
+
+#include "SoftwareUpdate.h"
+
+#include <QtQml/QQmlEngine>
+
+#include <AddressManager.h>
+#include <DependencyManager.h>
+
+#include "Application.h"
+#include "InterfaceLogging.h"
+#include "ui/CrashStart.h"
+#include "ui/QmlDock.h"
+#include "updater/Updater.h"
+
+SoftwareUpdate::SoftwareUpdate(QObject* parent) : QObject(parent) {
+}
+
+void SoftwareUpdate::restartToUpdate() {
+    auto updater = DependencyManager::get<Updater>();
+    if (!updater || updater->state() != Updater::State::Ready) {
+        return;
+    }
+    if (qApp->isHMDMode()) {
+        qCDebug(interfaceapp) << "software update: Restart to Update isn't offered in a headset; it installs at quit";
+        return;
+    }
+    // the live address (the world and the spot), never AddressManager's saved setting, which a world's script can write;
+    // no world joined (Explore with none): no marker, the next start goes as usual
+    auto addressManager = DependencyManager::get<AddressManager>();
+    const bool inAWorld = addressManager && addressManager->isConnected();
+    crashstart::markUpdateReturn(inAWorld ? addressManager->currentAddress().toString() : QString());
+    updater->restartToUpdate();
+}
+
+void SoftwareUpdate::addTo(QmlDock* dock) {
+    if (!dock) {
+        return;
+    }
+    static bool registered = false;
+    if (!registered) {
+        registered = true;
+        qmlRegisterUncreatableType<Updater>("DarkrideUpdater", 1, 0, "UpdaterState",
+                                            QStringLiteral("the app's own Updater; its state names only"));
+    }
+    dock->setContextObject(QStringLiteral("Updater"), DependencyManager::get<Updater>().data());
+    dock->setContextObject(QStringLiteral("SoftwareUpdate"), new SoftwareUpdate(dock));
+}

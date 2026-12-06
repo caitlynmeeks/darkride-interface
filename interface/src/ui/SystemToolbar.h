@@ -31,6 +31,9 @@ class SystemToolbar : public QToolBar {
     Q_OBJECT
     Q_PROPERTY(QString place READ getPlace WRITE setPlace NOTIFY placeChanged)
     Q_PROPERTY(bool docked READ isDocked NOTIFY placeChanged)
+    // an update is ready (Settings > General > Software Update): the bars' quiet dot on Settings. A plain yes/no from the
+    // Updater's readyChanged, never the Updater itself (the floating bar's QML reads it: BarButton.qml)
+    Q_PROPERTY(bool updateReady READ isUpdateReady NOTIFY updateReadyChanged)
 
 public:
     static SystemToolbar* instance();
@@ -41,6 +44,7 @@ public:
     QString getPlace() const;
     void setPlace(const QString& place);
     bool isDocked() const { return getPlace() != "floating"; }
+    bool isUpdateReady() const { return _updateReady; }
 
     /// the sign-in gate's say: a bar may show (false on the sign-in screen)
     void setAllowed(bool allowed);
@@ -58,6 +62,7 @@ public:
 
 signals:
     void placeChanged();
+    void updateReadyChanged();
 
 protected:
     bool event(QEvent* event) override;   // a drag by the handle let go: remember the side it went to
@@ -75,6 +80,7 @@ private:
     void fitCells();   // every button the size of the largest
     void updateVisibility();
     void rememberArea();
+    void setUpdateReady(bool ready);
     QPixmap buttonPicture(const QVariantMap& properties, bool active) const;
 
     QPointer<QMainWindow> _window;
@@ -85,6 +91,7 @@ private:
     bool _allowed { false };
     bool _wanted { false };   // updateVisibility's word, which setVisible keeps to
     bool _skinned { false };  // a skin's style sheet draws the bar: the icons take its text colour
+    bool _updateReady { false };
 };
 
 #endif // hifi_SystemToolbar_h

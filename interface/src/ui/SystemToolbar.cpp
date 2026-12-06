@@ -32,6 +32,7 @@
 
 #include "ChatButton.h"
 #include "InterfaceLogging.h"
+#include "updater/Updater.h"
 
 namespace {
     const QString QML_TOOLBAR = "com.highfidelity.interface.toolbar.system";   // the floating bar (hifi/Desktop.qml)
@@ -43,6 +44,12 @@ namespace {
     const QSize SIDE_CELL(68, 58);      // in a column, on the left or the right
     const QSize ROW_CELL(64, 58);       // in a row, along the top or the bottom
     const qreal BADGE = 15.0;           // the count's red capsule, at the icon's top right (Chat, People)
+    // an update ready: a plain cyan dot on Settings, smaller than the count on purpose (ready, not "needs you": mary's
+    // SOFTWARE-UPDATE-WORDS.md), with a thin ring in the bar's colour so it reads against the icon
+    const qreal DOT = 8.0;
+    const qreal DOT_RING = 1.5;
+    const QString SETTINGS_BUTTON = "Settings";
+    const QColor BAR_COLOR("#171b2d");
     const QColor ICON_COLOR("#f4f6f8");
     const QColor OPEN_COLOR("#00afff");      // Darkride cyan
     const QColor MUTED_COLOR("#ff5555");
@@ -182,8 +189,21 @@ void SystemToolbar::attach(QMainWindow* window, TabletProxy* tablet) {
     connect(tablet, &TabletProxy::toolbarModeChanged, this, [this]() {
         QTimer::singleShot(0, this, &SystemToolbar::updateVisibility);
     });
+    // the bars' dot: the Updater's plain yes/no, sent only when it changes (never polled)
+    if (auto updater = DependencyManager::get<Updater>()) {
+        connect(updater.data(), &Updater::readyChanged, this, &SystemToolbar::setUpdateReady);
+        _updateReady = updater->state() == Updater::State::Ready;
+    }
     rebuild();
     updateVisibility();
+}
+
+void SystemToolbar::setUpdateReady(bool ready) {
+    if (ready == _updateReady) {
+        return;
+    }
+    _updateReady = ready;
+    emit updateReadyChanged();   // each button's picture again (rebuild's connections), and the floating bar's dot
 }
 
 QString SystemToolbar::getPlace() const {
@@ -293,6 +313,11 @@ void SystemToolbar::rebuild() {
                 refresh(button, weak);
             }
         });
+        connect(this, &SystemToolbar::updateReadyChanged, button, [this, button, weak]() {
+            if (weak) {
+                refresh(button, weak);
+            }
+        });
         refresh(button, proxy);
         addWidget(button);
     }
@@ -386,6 +411,14 @@ QPixmap SystemToolbar::buttonPicture(const QVariantMap& properties, bool active)
         painter.drawRoundedRect(capsule, BADGE / 2, BADGE / 2);
         painter.setPen(Qt::white);
         painter.drawText(capsule, Qt::AlignCenter, number);
+    } else if (_updateReady && properties.value("text").toString() == SETTINGS_BUTTON) {
+        // where the count's capsule starts, at the icon's top right; never in a headset (no docked bar there)
+        // the pen is centred on the edge: the cyan fill is DOT across, the ring outside it
+        const qreal across = DOT + DOT_RING;
+        const QRectF dot(std::min<qreal>(ICON.right() - 4, ICON_AREA.width() - across - DOT_RING), DOT_RING, across, across);
+        painter.setBrush(OPEN_COLOR);
+        painter.setPen(QPen(_skinned ? palette().color(QPalette::Window) : BAR_COLOR, DOT_RING));
+        painter.drawEllipse(dot);
     }
     return pixmap;
 }
