@@ -136,9 +136,14 @@ public:
     //     assembly in view in the last second, or another avatar riding in view). That function is FROZEN: the Updater
     //     only calls it, never changes it, and the hand-over line is not in ApplicationFrame.cpp (frozen-files.sh and
     //     physics' word on the commit).
-    // When riding is read: (a) once at each moment automatic work would start (the daily check coming due, a download or
-    // verify about to begin); (b) while a download or verify runs, by one main-thread timer of 1 s or slower that exists
-    // only for that time, to pause and resume; (c) never per frame, no timer while idle.
+    // When riding is read, ALWAYS on the main thread (physics' T1: isRideInView reads main-thread state; a worker asks
+    // through a queued call): (a) once at each moment automatic work would start (the daily check coming due, a download
+    // or verify about to begin); (b) on Windows, while a download or verify runs, by one main-thread timer of 1 s or
+    // slower that exists only for that time, to pause and resume (T2: never faster); on the Mac by the 60 s settle timer
+    // only, while a found update waits; (c) never per frame, no timer while idle.
+    // physics' T3 (heavy steps off the main thread at low priority, pausing for a ride): Windows' fetch, verify and unpack
+    // pause while a ride is in view. The Mac can't pause Sparkle once its download starts (performance's R2 accepts it):
+    // the start waits for the gate open 60 s, and M2 times an unpack that lands inside a ride.
     // Automatic work (the daily check, a download's start, verify, unpack) runs only when the world is shown, nothing is
     // loading and no ride is in view. By-hand work waits only for no load and no ride. The Updater logs each check,
     // download start, pause, resume and verify with a time (P8).
