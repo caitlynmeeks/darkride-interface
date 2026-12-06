@@ -23,6 +23,7 @@ Rectangle {
 
     property string title: ""
     property var tabs: []          // the tabs' names; none or one: no tab bar
+    property int dotTab: -1        // a tab with a quiet dot after its name (Settings' General while an update is ready)
     property int currentTab: 0
     default property alias content: column.data
     property alias header: headerColumn.data
@@ -152,7 +153,9 @@ Rectangle {
             visible: page.tabs.length > 1
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 10 * Theme.unit
-            model: page.tabs.map(function (name, index) { return { text: name, value: index }; })
+            model: page.tabs.map(function (name, index) {
+                return { text: name, value: index, dot: index === page.dotTab };
+            })
             current: page.currentTab
             onChosen: {
                 page.currentTab = value;

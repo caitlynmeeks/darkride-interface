@@ -32,8 +32,12 @@ public:
     // the button is hidden there, as a restart always comes back on the desktop (mary)
     Q_INVOKABLE void restartToUpdate();
 
-    // the Settings dock (Panels.cpp), before its page is made: the Updater and this helper on its own context, and the
-    // Updater's state names for its QML ("import DarkrideUpdater 1.0": UpdaterState.Ready; the type can't be made there)
+    // once, at start-up before any QML is made (ApplicationUi.cpp): the Updater's state names for QML ("import
+    // DarkrideUpdater 1.0": UpdaterState.Ready), the names only (no object can be made, nothing reaches the Updater).
+    // At start-up, not with the dock: the tablet loads SettingsPanel.qml too, which imports it
+    static void registerTypes();
+
+    // the Settings dock (Panels.cpp), before its page is made: the Updater and this helper on its own context
     static void addTo(QmlDock* dock);
 };
 

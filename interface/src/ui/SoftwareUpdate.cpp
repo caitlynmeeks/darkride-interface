@@ -43,15 +43,19 @@ void SoftwareUpdate::restartToUpdate() {
     updater->restartToUpdate();
 }
 
+void SoftwareUpdate::registerTypes() {
+    static bool registered = false;
+    if (registered) {
+        return;
+    }
+    registered = true;
+    qmlRegisterUncreatableType<Updater>("DarkrideUpdater", 1, 0, "UpdaterState",
+                                        QStringLiteral("the app's own Updater; its state names only"));
+}
+
 void SoftwareUpdate::addTo(QmlDock* dock) {
     if (!dock) {
         return;
-    }
-    static bool registered = false;
-    if (!registered) {
-        registered = true;
-        qmlRegisterUncreatableType<Updater>("DarkrideUpdater", 1, 0, "UpdaterState",
-                                            QStringLiteral("the app's own Updater; its state names only"));
     }
     dock->setContextObject(QStringLiteral("Updater"), DependencyManager::get<Updater>().data());
     dock->setContextObject(QStringLiteral("SoftwareUpdate"), new SoftwareUpdate(dock));

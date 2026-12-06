@@ -21,6 +21,7 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
 import DarkridePanels 1.0
+import DarkrideUpdater 1.0
 import "panel"
 
 Page {
@@ -52,6 +53,13 @@ Page {
     readonly property real defaultFieldOfView: 120
     readonly property real defaultFarClip: 16384
     readonly property bool inHeadset: HMD.active
+
+    // Software Update (General's first section): the Updater and its helper are on the Settings dock's own context alone
+    // (ui/SoftwareUpdate.h); on the tablet in a headset there's neither, and the section isn't shown. General's quiet dot
+    // while an update is ready, as the bar's Settings button has; never in a headset
+    readonly property var updater: typeof Updater !== "undefined" ? Updater : null
+    readonly property var updateHelper: typeof SoftwareUpdate !== "undefined" ? SoftwareUpdate : null
+    dotTab: updater && updater.state === UpdaterState.Ready && !inHeadset ? 0 : -1
 
     // ==== General ====================================================================================================
 
@@ -87,6 +95,13 @@ Page {
 
     Tab {
         visible: root.currentTab === 0
+
+        // first, where macOS puts it
+        SoftwareUpdateSection {
+            updater: root.updater
+            helper: root.updateHelper
+            inHeadset: root.inHeadset
+        }
 
         Section {
             title: "Start-up"

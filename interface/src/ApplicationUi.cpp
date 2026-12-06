@@ -46,6 +46,7 @@
 #include "scripting/HMDScriptingInterface.h"
 #include "scripting/TTSScriptingInterface.h"
 #include "ui/Skins.h"
+#include "ui/SoftwareUpdate.h"
 #include "ui/SystemToolbar.h"
 #include "ui/ResourceImageItem.h"
 #include "ui/AddressBarDialog.h"
@@ -133,6 +134,7 @@ void Application::initializeUi() {
     qmlRegisterType<ResourceImageItem>("Hifi", 1, 0, "ResourceImageItem");
     qmlRegisterType<Preference>("Hifi", 1, 0, "Preference");
     qmlRegisterType<WebBrowserSuggestionsEngine>("HifiWeb", 1, 0, "WebBrowserSuggestionsEngine");
+    SoftwareUpdate::registerTypes();   // Settings' Software Update: the Updater's state names (SettingsPanel.qml imports them)
 
     {
         StartupProfiler::Scope step("initializeUi: the system tablet");
