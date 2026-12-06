@@ -313,9 +313,17 @@ void SystemToolbar::rebuild() {
                 refresh(button, weak);
             }
         });
+        // an update ready or gone: the Settings button's picture only, nothing else (it can come during a ride: no
+        // polish, no cell change, and the button's fixed size asks no layout of the window)
         connect(this, &SystemToolbar::updateReadyChanged, button, [this, button, weak]() {
-            if (weak) {
-                refresh(button, weak);
+            if (weak && weak->getProperties().value("text").toString() == SETTINGS_BUTTON) {
+                const QVariantMap properties = weak->getProperties();
+                const QPixmap picture = buttonPicture(properties, properties.value("isActive").toBool());
+                QIcon icon;
+                for (auto mode : { QIcon::Normal, QIcon::Active, QIcon::Selected }) {
+                    icon.addPixmap(picture, mode);
+                }
+                button->setIcon(icon);
             }
         });
         refresh(button, proxy);

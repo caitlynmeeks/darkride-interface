@@ -46,7 +46,7 @@ namespace crashstart {
 // how many starts in a row found the last run closed unexpectedly: the title says "again" from the second. private/:
 // no world's script can read or change it
 static const QString IN_A_ROW_SETTING = "private/crashStart/inARow";
-// the software update's come-back marker (markUpdateReturn): private/, so no world's script can read or write it
+// the software update's come-back marker (markUpdateReturn): private/, so no world's script can write it
 static const QString UPDATE_RETURN_ADDRESS_SETTING = "private/softwareUpdate/returnAddress";
 static const QString UPDATE_RETURN_TIME_SETTING = "private/softwareUpdate/returnTime";
 // the loading screen's channel (scripts/system/worldLoading.js): "noWorld" lifts the start's screen

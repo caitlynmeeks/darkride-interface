@@ -127,6 +127,16 @@ Section {
     readonly property bool checkGreyed: phase === UpdaterState.Checking || phase === UpdaterState.Downloading
                                         || phase === UpdaterState.CannotUpdateHere
 
+    // the restart didn't happen (the unsaved-work question at quit answered Cancel): the button comes back. The
+    // Updater's signal for it comes in release's next header; until then nothing arrives here
+    Connections {
+        target: section.updater
+        ignoreUnknownSignals: true
+        function onRestartCancelled() {
+            section.restarting = false;
+        }
+    }
+
     // the "checked ... ago" words, once a minute while they show
     Timer {
         interval: 60000
