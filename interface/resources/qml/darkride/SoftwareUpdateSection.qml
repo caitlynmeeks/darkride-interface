@@ -97,6 +97,11 @@ Section {
             var when = updater.lastChecked;
             return when && !isNaN(when.getTime()) ? "Up to date · checked " + ago(when) : "Up to date";
         }
+        case UpdaterState.Available:
+            // found, waiting for a quiet moment before its download starts (mary's draft 5): no "Download Now", that
+            // would undo the rule that keeps rides smooth
+            return (version !== "" ? "Darkride " + version : "An update") + " is available. "
+                + "It downloads when it won't slow anything down.";
         case UpdaterState.Downloading:
             return "Downloading " + named(false) + "… " + updater.progress + "%";
         case UpdaterState.Ready:
@@ -123,12 +128,13 @@ Section {
     }
 
     readonly property bool restartShown: phase === UpdaterState.Ready
-    // a check can't help while one runs, while it downloads, or where it can't update from
-    readonly property bool checkGreyed: phase === UpdaterState.Checking || phase === UpdaterState.Downloading
+    // a check can't help while one runs, once an update is found or downloading, or where it can't update from
+    readonly property bool checkGreyed: phase === UpdaterState.Checking || phase === UpdaterState.Available
+                                        || phase === UpdaterState.Downloading
                                         || phase === UpdaterState.CannotUpdateHere
 
-    // the restart didn't happen (the unsaved-work question at quit answered Cancel): the button comes back. The
-    // Updater's signal for it comes in release's next header; until then nothing arrives here
+    // the restart didn't happen (the unsaved-work question at quit answered Cancel): the button comes back
+    // (Updater::restartCancelled; ignoreUnknownSignals keeps a stand-in without it quiet)
     Connections {
         target: section.updater
         ignoreUnknownSignals: true
