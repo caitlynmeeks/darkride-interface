@@ -45,6 +45,12 @@ Start startingPlace(const QString& link);
 // there is no arrival to wait for. False again once any world is asked for.
 bool startsWithNoWorld();
 
+// Settings' Restart to Update (ui/SoftwareUpdate.cpp), just before the Updater quits: the address the app is at now
+// (AddressManager's live address, never its saved setting) and the time, under private/ where no world's script can
+// write. The next start goes there once if it comes within 10 minutes and nothing else wins (CrashStartDecision.h);
+// it clears the marker whatever it decides. An empty address clears it.
+void markUpdateReturn(const QString& address);
+
 }   // namespace crashstart
 
 #endif // hifi_CrashStart_h
