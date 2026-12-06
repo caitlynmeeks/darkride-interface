@@ -52,6 +52,10 @@ class Updater : public QObject, public Dependency {
     // never a key a script can write). The version line then says "Darkride 1.1.5.3 · test updates" (mary's words).
     // Never changes while the app runs.
     Q_PROPERTY(bool testChannel READ testChannel CONSTANT)
+    // #514: true only in CannotUpdateHere when the reason is a folder this account can't write (on the Mac: e.g. a
+    // Standard account, and Darkride put in Applications by an administrator). Settings then shows the can't-write line
+    // instead of "drag it into Applications", which wouldn't help. False in every other state and on other platforms.
+    Q_PROPERTY(bool cannotWriteHere READ cannotWriteHere NOTIFY stateChanged)
 
     // The version the current state is about, e.g. "1.1.5.4": the one found, downloading, ready, refused or that failed
     // to download or install. Empty when there is none, or when the feed gave none (mary's words without a version).
@@ -124,6 +128,7 @@ public:
     int progress() const;
     QString currentVersion() const;
     bool testChannel() const;
+    bool cannotWriteHere() const;
     QString updateVersion() const;
     QUrl notesUrl() const;
     QDateTime lastChecked() const;

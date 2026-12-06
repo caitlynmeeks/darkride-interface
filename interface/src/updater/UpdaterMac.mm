@@ -77,6 +77,7 @@ struct MacUpdaterState {
     FailureKind failure { FailureKind::None };
     int progress { 0 };
     bool testChannel { false };
+    bool cannotWriteHere { false };   // #514: CannotUpdateHere because this account can't write the app's folder
     QString updateVersion;
     QUrl notesUrl;
     QDateTime lastChecked;
@@ -408,17 +409,16 @@ Updater::Updater() : _d(new Private) {
     NSString* parent = [bundlePath stringByDeletingLastPathComponent];
     // the log says which KIND only, never the path: a folder under the home folder names the person's account, and
     // logs get shared (security's n1, 02:13 12-06)
-    const char* cannotUpdateKind = nullptr;
-    if ([bundlePath hasPrefix:@"/Volumes/"]) {
-        cannotUpdateKind = "a disk image or another volume";
-    } else if ([bundlePath containsString:@"/AppTranslocation/"]) {
-        cannotUpdateKind = "translocated (still where it was downloaded)";
-    } else if (![[NSFileManager defaultManager] isWritableFileAtPath:parent]) {
-        cannotUpdateKind = "a folder this account can't write";
-    }
-    if (cannotUpdateKind) {
+    const UpdaterCommon::MacPlace place = UpdaterCommon::macPlace(QString::fromNSString(bundlePath),
+                                                                  [[NSFileManager defaultManager] isWritableFileAtPath:parent]);
+    if (place != UpdaterCommon::MacPlace::CanUpdate) {
         _d->state = State::CannotUpdateHere;
-        qCInfo(updaterLog) << "can't update from here:" << cannotUpdateKind;
+        // #514: Settings tells the can't-write kind apart (dragging into Applications doesn't help there)
+        _d->cannotWriteHere = (place == UpdaterCommon::MacPlace::NoWriteAccess);
+        qCInfo(updaterLog) << "can't update from here:"
+                           << ([bundlePath hasPrefix:@"/Volumes/"] ? "a disk image or another volume"
+                               : place == UpdaterCommon::MacPlace::NotInApplications ? "translocated (still where it was downloaded)"
+                               : "a folder this account can't write");
         return;
     }
     // the last run quit with an update ready: did it install?
@@ -508,6 +508,7 @@ Updater::FailureKind Updater::failureKind() const { return _d->failure; }
 int Updater::progress() const { return _d->progress; }
 QString Updater::currentVersion() const { return BuildInfo::VERSION; }
 bool Updater::testChannel() const { return _d->testChannel; }
+bool Updater::cannotWriteHere() const { return _d->cannotWriteHere; }
 QString Updater::updateVersion() const { return _d->updateVersion; }
 QUrl Updater::notesUrl() const { return _d->notesUrl; }
 QDateTime Updater::lastChecked() const { return _d->lastChecked; }
