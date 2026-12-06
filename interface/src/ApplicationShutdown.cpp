@@ -15,6 +15,7 @@
 
 #include "make/MakeDock.h"
 #include "make/MakeLink.h"
+#include "updater/Updater.h"
 #include "Application.h"
 #include "ApplicationConstants.h"
 #include "graphics/GraphicsBackendChoice.h"
@@ -274,6 +275,7 @@ void Application::cleanupBeforeQuit() {
     DependencyManager::destroy<OffscreenUi>();
 
     DependencyManager::destroy<OffscreenQmlSurfaceCache>();
+    DependencyManager::destroy<Updater>();  // after every QML surface: the Settings section and the bars read it
 
     // destroy Audio so it and its threads have a chance to go down safely
     // this must happen after QML, as there are unexplained audio crashes originating in qtwebengine
