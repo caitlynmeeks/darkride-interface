@@ -109,6 +109,11 @@ public:
     // any other state.
     void restartToUpdate();
 
+    // Called by the app's quit check (QuitCheck) when the person keeps Darkride open at its unsaved-work question
+    // (Cancel). If a restartToUpdate() was under way, the update stays Ready and restartCancelled() is sent; a later
+    // restartToUpdate() asks the installer again. Does nothing otherwise.
+    void quitWasCancelled();
+
     State state() const;
     FailureKind failureKind() const;
     int progress() const;
@@ -146,6 +151,9 @@ signals:
     void progressChanged();
     // For the bars' dot (security's MUST (g)): true while state is Ready, false otherwise. Sent only when it changes.
     void readyChanged(bool ready);
+    // After restartToUpdate(), the quit was cancelled (see quitWasCancelled()): Darkride stays open, still Ready. The
+    // Settings section puts Restart to Update back and its helper clears the come-back marker.
+    void restartCancelled();
 
 protected:
     Updater();

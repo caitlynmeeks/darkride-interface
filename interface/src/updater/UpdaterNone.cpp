@@ -32,6 +32,9 @@ void Updater::check(bool byHand) {
 void Updater::restartToUpdate() {
 }
 
+void Updater::quitWasCancelled() {
+}
+
 Updater::State Updater::state() const {
     return State::Unavailable;
 }
