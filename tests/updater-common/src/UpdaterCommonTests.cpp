@@ -168,8 +168,8 @@ void UpdaterCommonTests::testMacPlace_data() {
     const int can = int(MacPlace::CanUpdate), move = int(MacPlace::NotInApplications), noWrite = int(MacPlace::NoWriteAccess);
     QTest::newRow("Applications, writable") << QStringLiteral("/Applications/Darkride.app") << true << can;
     QTest::newRow("Applications, not writable (#514)") << QStringLiteral("/Applications/Darkride.app") << false << noWrite;
-    QTest::newRow("own Applications, writable") << QStringLiteral("/Users/someone/Applications/Darkride.app") << true << can;
-    QTest::newRow("a folder, not writable") << QStringLiteral("/Users/Shared/Apps/Darkride.app") << false << noWrite;
+    QTest::newRow("own Applications, writable") << QStringLiteral("~/Applications/Darkride.app") << true << can;
+    QTest::newRow("a folder, not writable") << QStringLiteral("/opt/apps/Darkride.app") << false << noWrite;
     QTest::newRow("disk image") << QStringLiteral("/Volumes/Darkride/Darkride.app") << false << move;
     QTest::newRow("another volume, writable") << QStringLiteral("/Volumes/External/Apps/Darkride.app") << true << move;
     QTest::newRow("translocated") << QStringLiteral("/private/var/folders/ab/xyz/T/AppTranslocation/0A1B/d/Darkride.app")
