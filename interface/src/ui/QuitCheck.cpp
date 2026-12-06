@@ -31,6 +31,7 @@
 #include "Popup.h"
 #include "editor/Editor.h"
 #include "graphics/GraphicsBackendChoice.h"
+#include "updater/Updater.h"
 
 namespace quitcheck {
 
@@ -157,6 +158,12 @@ bool ask(const QStringList& scripts, const QString& terrainReason) {
     alert.exec();
     const bool discard = alert.answer() == 1;
     qCDebug(interfaceapp) << "QuitCheck: answered" << (discard ? "Discard Changes" : "Cancel");
+    if (!discard) {
+        // Darkride stays open: a Restart to Update under way is called off, the update stays ready (updater/Updater.h)
+        if (auto updater = DependencyManager::get<Updater>()) {
+            updater->quitWasCancelled();
+        }
+    }
     return discard;
 }
 

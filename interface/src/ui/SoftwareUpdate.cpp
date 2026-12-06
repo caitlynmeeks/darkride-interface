@@ -24,6 +24,13 @@
 #include "updater/Updater.h"
 
 SoftwareUpdate::SoftwareUpdate(QObject* parent) : QObject(parent) {
+    // the restart was called off (Cancel at the unsaved-work question): the come-back marker goes, so a normal quit
+    // later in these 10 minutes starts as Start in says, not back where Restart to Update was pressed (security)
+    if (auto updater = DependencyManager::get<Updater>()) {
+        connect(updater.data(), &Updater::restartCancelled, this, [] {
+            crashstart::markUpdateReturn(QString());
+        });
+    }
 }
 
 void SoftwareUpdate::restartToUpdate() {
