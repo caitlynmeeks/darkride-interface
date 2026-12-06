@@ -140,8 +140,9 @@ public:
     // When riding is read, ALWAYS on the main thread (physics' T1: isRideInView reads main-thread state; a worker asks
     // through a queued call): (a) once at each moment automatic work would start (the daily check coming due, a download
     // or verify about to begin); (b) on Windows, while a download or verify runs, by one main-thread timer of 1 s or
-    // slower that exists only for that time, to pause and resume (T2: never faster); on the Mac by the 60 s settle timer
-    // only, while a found update waits; (c) never per frame, no timer while idle.
+    // slower that exists only for that time, to pause and resume (T2: never faster); on the Mac only when the 60 s settle
+    // timer fires (before the daily check or an automatic download; performance's S1), and for a by-hand update at a
+    // gate edge and when it's found (physics' wording, 10:30 12-06); (c) never per frame, no timer while idle.
     // physics' T3 (heavy steps off the main thread at low priority, pausing for a ride): Windows' fetch, verify and unpack
     // pause while a ride is in view. The Mac can't pause Sparkle once its download starts (performance's R2 accepts it):
     // the start waits for the gate open 60 s, and M2 times an unpack that lands inside a ride.
