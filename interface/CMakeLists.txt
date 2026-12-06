@@ -323,7 +323,7 @@ if (DARKRIDE_VULKAN_BACKEND)
 endif()
 
 # The software updater (the top CMakeLists' DARKRIDE_UPDATER option). Off: src/updater/UpdaterNone.cpp, the stub. On,
-# on the Mac: src/updater/UpdaterMac.mm with Sparkle 2, linked, and embedded in Contents/Frameworks by ditto (links and
+# on the Mac: src/updater/UpdaterMac.mm with Sparkle 2, linked, and embedded in Contents/Frameworks by cp -RP (links and
 # signatures kept) without its XPC services: those are only for sandboxed apps, and Darkride isn't one, so they would
 # be helpers that never run but still need signing. The Info.plist keys are set above. Windows (Velopack) follows.
 if (DARKRIDE_UPDATER)
@@ -336,10 +336,17 @@ if (DARKRIDE_UPDATER)
     target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_UPDATER_BACKEND DARKRIDE_UPDATER_SPARKLE)
     target_compile_options(${TARGET_NAME} PRIVATE "-F${DARKRIDE_SPARKLE_DIR}")
     target_link_libraries(${TARGET_NAME} "${SPARKLE_FRAMEWORK}")
-    set(SPARKLE_EMBEDDED "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Frameworks/Sparkle.framework")
+    # The release folder stays read-only (security's rule), and the copy must not carry its modes (ditto did, 12-06): an
+    # old copy is made writable and removed, the new one is copied by cp -RP (links stay links; BSD cp writes into the
+    # folders it makes), then the COPY ONLY is made writable (chmod -R doesn't follow links) and its XPC services go.
+    # Nothing here ever writes to DARKRIDE_SPARKLE_DIR.
+    set(SPARKLE_FRAMEWORKS_DIR "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Frameworks")
+    set(SPARKLE_EMBEDDED "${SPARKLE_FRAMEWORKS_DIR}/Sparkle.framework")
     add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-      COMMAND rm -rf "${SPARKLE_EMBEDDED}"
-      COMMAND ditto "${SPARKLE_FRAMEWORK}" "${SPARKLE_EMBEDDED}"
+      COMMAND sh -c "[ ! -e \"$1\" ] || { chmod -R u+w \"$1\" && rm -rf \"$1\"; }" sh "${SPARKLE_EMBEDDED}"
+      COMMAND mkdir -p "${SPARKLE_FRAMEWORKS_DIR}"
+      COMMAND cp -RP "${SPARKLE_FRAMEWORK}" "${SPARKLE_EMBEDDED}"
+      COMMAND chmod -R u+w "${SPARKLE_EMBEDDED}"
       COMMAND rm -rf "${SPARKLE_EMBEDDED}/Versions/B/XPCServices" "${SPARKLE_EMBEDDED}/XPCServices"
       VERBATIM)
   else ()
