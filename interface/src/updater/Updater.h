@@ -72,6 +72,10 @@ public:
         NotChecked,       // no check yet in this run and none on record
         Checking,
         UpToDate,         // also after a signed stop entry, and after an expired feed (quiet; security 01:25:43)
+        Available,        // an update was found (updateVersion) and waits for the gate below before its download starts
+                          // (automatic: a shown world settled 60 s, nothing loading, no ride in view; by hand: nothing
+                          // loading, no ride). check() does nothing. Becomes Downloading when the download really
+                          // starts (mary's wait line, her draft 5).
         Downloading,      // see progress
         Ready,            // installs at restartToUpdate() or at the next quit
         Failed            // see failureKind
@@ -99,7 +103,7 @@ public:
     // Check now. byHand = the person pressed Check for Updates: the check (one small file) runs at once, even when the
     // daily check isn't due and no world is shown; a download it starts isn't held to the 1 MB/s cap (P4) but still waits
     // while a load or a ride is under way (the gate below). Does nothing in Unavailable, CannotUpdateHere, Checking,
-    // Downloading or Ready. byHand = false is for tests; the daily check is the Updater's own.
+    // Available, Downloading or Ready. byHand = false is for tests; the daily check is the Updater's own.
     Q_INVOKABLE void check(bool byHand);
 
     // C++ only.
