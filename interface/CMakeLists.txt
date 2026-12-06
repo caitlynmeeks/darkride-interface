@@ -148,6 +148,41 @@ if (APPLE)
     set(MACOSX_BUNDLE_URL_TYPES "")
   endif ()
 
+  # The software updater's Sparkle keys (the top CMakeLists' DARKRIDE_UPDATER; Sparkle itself is embedded below).
+  # security's (b): the feed's public key, a signed feed required, the archive checked before it is unpacked. Sparkle's
+  # own scheduled checks, automatic installs and system profile off: the Updater decides when to check (P2/P6) and
+  # sends nothing about the Mac (c). No SUFeedURL: the address comes only from the Updater's code (a). Empty otherwise.
+  if (DARKRIDE_UPDATER)
+    string(LENGTH "${DARKRIDE_SPARKLE_PUBLIC_ED_KEY}" SPARKLE_KEY_LENGTH)
+    if (NOT DARKRIDE_SPARKLE_PUBLIC_ED_KEY MATCHES "^[A-Za-z0-9+/]+=$" OR NOT SPARKLE_KEY_LENGTH EQUAL 44)
+      message(FATAL_ERROR "DARKRIDE_UPDATER=ON needs DARKRIDE_SPARKLE_PUBLIC_ED_KEY, the Mac feed's Ed25519 public key "
+                          "(44 base64 characters, from the key sitting). Give it, or turn the updater off.")
+    endif ()
+    # the compile tests' stand-in (43 'A's: 32 zero bytes, a degenerate key some verifiers mishandle; security 02:08)
+    # never reaches a download; the publish script also checks the key against the real one
+    if (PRODUCTION_BUILD AND DARKRIDE_SPARKLE_PUBLIC_ED_KEY MATCHES "^A+=$")
+      message(FATAL_ERROR "DARKRIDE_SPARKLE_PUBLIC_ED_KEY is the compile tests' stand-in, not the Mac feed's key: a "
+                          "PRODUCTION build can't carry it. Give the real public key.")
+    endif ()
+    set(MACOSX_BUNDLE_SPARKLE_KEYS "\t<key>SUPublicEDKey</key>
+\t<string>${DARKRIDE_SPARKLE_PUBLIC_ED_KEY}</string>
+\t<key>SURequireSignedFeed</key>
+\t<true/>
+\t<key>SUVerifyUpdateBeforeExtraction</key>
+\t<true/>
+\t<key>SUEnableAutomaticChecks</key>
+\t<false/>
+\t<key>SUAllowsAutomaticUpdates</key>
+\t<false/>
+\t<key>SUAutomaticallyUpdate</key>
+\t<false/>
+\t<key>SUEnableSystemProfiling</key>
+\t<false/>
+")
+  else ()
+    set(MACOSX_BUNDLE_SPARKLE_KEYS "")
+  endif ()
+
   # set where in the bundle to put the resources file
   set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/icon/${INTERFACE_ICON_FILENAME} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 
@@ -286,6 +321,31 @@ if (DARKRIDE_VULKAN_BACKEND)
     link_hifi_libraries(vk gpu-vk display-plugins-vk)
     target_vulkan()
 endif()
+
+# The software updater (the top CMakeLists' DARKRIDE_UPDATER option). Off: src/updater/UpdaterNone.cpp, the stub. On,
+# on the Mac: src/updater/UpdaterMac.mm with Sparkle 2, linked, and embedded in Contents/Frameworks by ditto (links and
+# signatures kept) without its XPC services: those are only for sandboxed apps, and Darkride isn't one, so they would
+# be helpers that never run but still need signing. The Info.plist keys are set above. Windows (Velopack) follows.
+if (DARKRIDE_UPDATER)
+  if (APPLE)
+    set(SPARKLE_FRAMEWORK "${DARKRIDE_SPARKLE_DIR}/Sparkle.framework")
+    if (NOT EXISTS "${SPARKLE_FRAMEWORK}/Versions/B/Sparkle" OR NOT EXISTS "${SPARKLE_FRAMEWORK}/Versions/B/Autoupdate")
+      message(FATAL_ERROR "DARKRIDE_UPDATER=ON needs DARKRIDE_SPARKLE_DIR, the folder holding Sparkle.framework 2.10.1 "
+                          "('${DARKRIDE_SPARKLE_DIR}' holds none). Give it, or turn the updater off.")
+    endif ()
+    target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_UPDATER_BACKEND DARKRIDE_UPDATER_SPARKLE)
+    target_compile_options(${TARGET_NAME} PRIVATE "-F${DARKRIDE_SPARKLE_DIR}")
+    target_link_libraries(${TARGET_NAME} "${SPARKLE_FRAMEWORK}")
+    set(SPARKLE_EMBEDDED "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Frameworks/Sparkle.framework")
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+      COMMAND rm -rf "${SPARKLE_EMBEDDED}"
+      COMMAND ditto "${SPARKLE_FRAMEWORK}" "${SPARKLE_EMBEDDED}"
+      COMMAND rm -rf "${SPARKLE_EMBEDDED}/Versions/B/XPCServices" "${SPARKLE_EMBEDDED}/XPCServices"
+      VERBATIM)
+  else ()
+    message(FATAL_ERROR "DARKRIDE_UPDATER=ON: only the Mac half is built so far; Windows' Velopack half follows.")
+  endif ()
+endif ()
 
 # include the binary directory of render-utils for shader includes
 target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_BINARY_DIR}/libraries/render-utils")
