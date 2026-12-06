@@ -71,7 +71,8 @@ public:
                           // check() does nothing; nothing downloads.
         NotChecked,       // no check yet in this run and none on record
         Checking,
-        UpToDate,         // also after a signed stop entry, and after an expired feed (quiet; security 01:25:43)
+        UpToDate,         // also after a signed stop entry, an expired feed (quiet; security 01:25:43), and a feed whose
+                          // version isn't higher than this one: equal, or our own rollback (security's M1, 02:17:48)
         Available,        // an update was found (updateVersion) and waits for the gate below before its download starts
                           // (automatic: a shown world settled 60 s, nothing loading, no ride in view; by hand: nothing
                           // loading, no ride). check() does nothing. Becomes Downloading when the download really
@@ -89,9 +90,9 @@ public:
         DownloadOffline,  // "Couldn't download Darkride <updateVersion>: no internet connection."
         DownloadServer,   // "Couldn't download Darkride <updateVersion>: Darkride's update server didn't answer."
         Refused,          // "Couldn't install Darkride <updateVersion>: it didn't pass its safety check, ..." (bad
-                          // signature or hash, a version not higher than this one, an older feed than one seen before,
-                          // a package whose own version isn't the signed one, a redirect to another host). Never shown
-                          // as up to date. The log line says which check.
+                          // signature or hash, an older feed than one seen before, a feed for another channel, a
+                          // package whose own version isn't the signed one, a file the feed doesn't name, a redirect
+                          // to another host). Never shown as up to date. The log line says which check.
         InstallFailed     // "Couldn't install Darkride <updateVersion>, so nothing changed." Set at start when the last
                           // run quit with <updateVersion> ready and this run is still older; or when restartToUpdate()
                           // can't hand over to the installer.
