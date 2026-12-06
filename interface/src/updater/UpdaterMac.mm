@@ -395,10 +395,19 @@ Updater::Updater() : _d(new Private) {
     // can't update from here: the disk image, a translocated copy, or a folder we can't write (Sparkle would refuse)
     NSString* bundlePath = [[NSBundle mainBundle] bundlePath];
     NSString* parent = [bundlePath stringByDeletingLastPathComponent];
-    if ([bundlePath hasPrefix:@"/Volumes/"] || [bundlePath containsString:@"/AppTranslocation/"] ||
-        ![[NSFileManager defaultManager] isWritableFileAtPath:parent]) {
+    // the log says which KIND only, never the path: a folder under the home folder names the person's account, and
+    // logs get shared (security's n1, 02:13 12-06)
+    const char* cannotUpdateKind = nullptr;
+    if ([bundlePath hasPrefix:@"/Volumes/"]) {
+        cannotUpdateKind = "a disk image or another volume";
+    } else if ([bundlePath containsString:@"/AppTranslocation/"]) {
+        cannotUpdateKind = "translocated (still where it was downloaded)";
+    } else if (![[NSFileManager defaultManager] isWritableFileAtPath:parent]) {
+        cannotUpdateKind = "a folder this account can't write";
+    }
+    if (cannotUpdateKind) {
         _d->state = State::CannotUpdateHere;
-        qCInfo(updaterLog) << "can't update from here:" << QString::fromNSString(bundlePath);
+        qCInfo(updaterLog) << "can't update from here:" << cannotUpdateKind;
         return;
     }
     // the last run quit with an update ready: did it install?
@@ -443,7 +452,8 @@ void Updater::start() {
     _d->sparkle.userAgentString = [NSString stringWithFormat:@"Darkride/%@", BuildInfo::VERSION.toNSString()];
     NSError* error = nil;
     if (![_d->sparkle startUpdater:&error]) {
-        qCWarning(updaterLog) << "Sparkle didn't start:" << QString::fromNSString(error.localizedDescription);
+        // domain and code only: Sparkle's own words can hold a path (security's n1)
+        qCWarning(updaterLog) << "Sparkle didn't start:" << QString::fromNSString(error.domain) << error.code;
         _d->setState(State::Unavailable);
         return;
     }
