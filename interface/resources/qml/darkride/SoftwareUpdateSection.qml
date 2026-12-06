@@ -86,9 +86,15 @@ Section {
     readonly property string statusLine: {
         switch (phase) {
         case UpdaterState.CannotUpdateHere:
-            return Qt.platform.os === "osx"
-                ? "To get updates, quit Darkride, drag it into Applications, and open it from there."
-                : "To get updates, install Darkride with the installer from darkride.ai.";
+            if (Qt.platform.os !== "osx") {
+                return "To get updates, install Darkride with the installer from darkride.ai.";
+            }
+            // a folder this account can't write (a Standard account, Darkride put in Applications by an
+            // administrator): moving it wouldn't help, so the line names who can (mary's draft 8). Run from the disk
+            // image or still where it was downloaded: drag it into Applications
+            return updater.cannotWriteHere
+                ? "To get updates, ask an administrator of this Mac to update Darkride."
+                : "To get updates, quit Darkride, drag it into Applications, and open it from there.";
         case UpdaterState.NotChecked:
             return "Darkride checks for updates by itself every day.";
         case UpdaterState.Checking:
@@ -118,7 +124,9 @@ Section {
             case UpdaterState.Refused:
                 return "Couldn't install " + named(false) + ": it didn't pass its safety check, so nothing changed.";
             case UpdaterState.InstallFailed:
-                return "Couldn't install " + named(false) + ", so nothing changed.";
+                // the daily check runs after a failure too, so it is found and tried again (mary's draft 8); the corner
+                // banner at the start says the same words (ui/UpdateFailedBanner.h, tests/update-failed-banner)
+                return "Couldn't install " + named(false) + ", so nothing changed. Darkride will try again by itself.";
             default:
                 return "Couldn't check for updates: Darkride's update server didn't answer.";
             }

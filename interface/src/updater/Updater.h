@@ -97,7 +97,8 @@ public:
                           // signature or hash, an older feed than one seen before, a feed for another channel, a
                           // package whose own version isn't the signed one, a file the feed doesn't name, a redirect
                           // to another host). Never shown as up to date. The log line says which check.
-        InstallFailed     // "Couldn't install Darkride <updateVersion>, so nothing changed." Set at start when the last
+        InstallFailed     // "Couldn't install Darkride <updateVersion>, so nothing changed. Darkride will try again
+                          // by itself." Set at start when the last
                           // run quit with <updateVersion> ready and this run is still older; or when restartToUpdate()
                           // can't hand over to the installer.
     };
