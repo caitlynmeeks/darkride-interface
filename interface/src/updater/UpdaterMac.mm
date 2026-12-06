@@ -87,7 +87,8 @@ struct MacUpdaterState {
     bool loading { false };
     std::function<bool()> rideInView;
     QTimer dailyTimer;    // single shot, armed for the next due check; idle otherwise
-    QTimer settleTimer;   // single shot, 60 s, armed only while a found update waits for its download to start
+    QTimer settleTimer;   // single shot, 60 s, armed only while an automatic step waits for the gate to settle: the daily
+                          // check (performance's S1) or a found update's download start (R1)
 
     bool checkRunning { false };
     bool byHand { false };
@@ -146,23 +147,20 @@ struct MacUpdaterState {
             [sparkle checkForUpdatesInBackground];
         }
     }
-    // Called on every gate edge and when a timer fires: starts what is due, and nothing else.
-    // Called on every gate edge and when a timer fires: starts what is due, and nothing else. A daily check that comes
-    // due while the gate is closed isn't made then: a load or a gone world waits for the next edge; a ride in view
-    // (no edge when it ends) is looked at again by the same 60 s settle timer. No shorter retry timer (performance).
-    void gateChanged() {
-        if (!dailyTimer.isActive() && !checkRunning && worldShown && !loading &&
-            (state == State::NotChecked || state == State::UpToDate || state == State::Failed)) {
-            // a day after the last try, answered or failed (docs' Q4: no retry loop while offline)
-            const bool due = lastTryMs() == 0 || QDateTime::currentMSecsSinceEpoch() - lastTryMs() >= DAY_MS;
-            if (due) {
-                if (!(rideInView && rideInView())) {   // the ride fact, read once at this moment
-                    runCheck(false);
-                } else if (!settleTimer.isActive()) {
-                    settleTimer.start(SETTLE_MS);
-                }
-            }
+    // A day after the last try, answered or failed (docs' Q4: no retry loop while offline), with nothing else under way.
+    bool dailyCheckDue() const {
+        if (dailyTimer.isActive() || checkRunning ||
+            !(state == State::NotChecked || state == State::UpToDate || state == State::Failed)) {
+            return false;
         }
+        return lastTryMs() == 0 || QDateTime::currentMSecsSinceEpoch() - lastTryMs() >= DAY_MS;
+    }
+    // Called on every gate edge and when the daily timer fires: starts what is due, and nothing else. An automatic step
+    // (the daily check, a found update's download) waits for the gate to be open 60 s unbroken (R1; performance's S1:
+    // never in an arrival's busiest second): a load or a gone world stops the 60 s and the next edge starts it again;
+    // the ride fact is read when the settle timer fires (no edge when a ride ends), and a ride in view arms it once
+    // more. By hand: a found update downloads at once when nothing loads and no ride is in view. No shorter timer.
+    void gateChanged() {
         if (foundReply) {
             if (loading || (!byHand && !worldShown)) {
                 settleTimer.stop();   // the 60 s must be unbroken (R1)
@@ -171,6 +169,12 @@ struct MacUpdaterState {
             } else if (!settleTimer.isActive()) {
                 settleTimer.start(SETTLE_MS);   // the ride fact is read when it fires
             }
+            return;
+        }
+        if (loading || !worldShown) {
+            settleTimer.stop();       // the daily check's 60 s must be unbroken too
+        } else if (dailyCheckDue() && !settleTimer.isActive()) {
+            settleTimer.start(SETTLE_MS);
         }
     }
     void startDownload() {
@@ -382,7 +386,14 @@ Updater::Updater() : _d(new Private) {
     QObject::connect(&_d->dailyTimer, &QTimer::timeout, this, [this] { _d->gateChanged(); });
     QObject::connect(&_d->settleTimer, &QTimer::timeout, this, [this] {
         if (!_d->foundReply) {
-            _d->gateChanged();   // a daily check that waited for a ride to end
+            // the daily check, once the gate has been open 60 s unbroken (S1); a ride in view: look again in 60 s
+            if (_d->worldShown && !_d->loading && _d->dailyCheckDue()) {
+                if (!(_d->rideInView && _d->rideInView())) {   // the ride fact, read once at this moment
+                    _d->runCheck(false);
+                } else {
+                    _d->settleTimer.start(SETTLE_MS);
+                }
+            }
             return;
         }
         if (_d->gateOpen(_d->byHand)) {
