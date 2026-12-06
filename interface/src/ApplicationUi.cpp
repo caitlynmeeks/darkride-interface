@@ -48,6 +48,7 @@
 #include "ui/Skins.h"
 #include "ui/SoftwareUpdate.h"
 #include "ui/SystemToolbar.h"
+#include "ui/UpdateFailedBanner.h"
 #include "ui/ResourceImageItem.h"
 #include "ui/AddressBarDialog.h"
 #include "ui/DialogsManager.h"
@@ -135,6 +136,9 @@ void Application::initializeUi() {
     qmlRegisterType<Preference>("Hifi", 1, 0, "Preference");
     qmlRegisterType<WebBrowserSuggestionsEngine>("HifiWeb", 1, 0, "WebBrowserSuggestionsEngine");
     SoftwareUpdate::registerTypes();   // Settings' Software Update: the Updater's state names (SettingsPanel.qml imports them)
+    // an update that didn't install is told once, in a corner banner after the first arrival (ui/UpdateFailedBanner.h);
+    // a start with nothing to say makes no connection
+    updatefailedbanner::install();
 
     {
         StartupProfiler::Scope step("initializeUi: the system tablet");

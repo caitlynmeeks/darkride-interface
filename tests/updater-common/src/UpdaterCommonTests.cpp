@@ -159,3 +159,28 @@ void UpdaterCommonTests::testPackageVersion() {
     QFETCH(QString, package);
     QCOMPARE(packageVersion(version), package);
 }
+
+// #514: the can't-write kind is told apart from the two that dragging into Applications fixes
+void UpdaterCommonTests::testMacPlace_data() {
+    QTest::addColumn<QString>("bundlePath");
+    QTest::addColumn<bool>("parentWritable");
+    QTest::addColumn<int>("place");
+    const int can = int(MacPlace::CanUpdate), move = int(MacPlace::NotInApplications), noWrite = int(MacPlace::NoWriteAccess);
+    QTest::newRow("Applications, writable") << QStringLiteral("/Applications/Darkride.app") << true << can;
+    QTest::newRow("Applications, not writable (#514)") << QStringLiteral("/Applications/Darkride.app") << false << noWrite;
+    QTest::newRow("own Applications, writable") << QStringLiteral("~/Applications/Darkride.app") << true << can;
+    QTest::newRow("a folder, not writable") << QStringLiteral("/opt/apps/Darkride.app") << false << noWrite;
+    QTest::newRow("disk image") << QStringLiteral("/Volumes/Darkride/Darkride.app") << false << move;
+    QTest::newRow("another volume, writable") << QStringLiteral("/Volumes/External/Apps/Darkride.app") << true << move;
+    QTest::newRow("translocated") << QStringLiteral("/private/var/folders/ab/xyz/T/AppTranslocation/0A1B/d/Darkride.app")
+                                  << false << move;
+    QTest::newRow("translocated, writable") << QStringLiteral("/private/var/folders/ab/xyz/T/AppTranslocation/0A1B/d/Darkride.app")
+                                            << true << move;
+}
+
+void UpdaterCommonTests::testMacPlace() {
+    QFETCH(QString, bundlePath);
+    QFETCH(bool, parentWritable);
+    QFETCH(int, place);
+    QCOMPARE(int(macPlace(bundlePath, parentWritable)), place);
+}

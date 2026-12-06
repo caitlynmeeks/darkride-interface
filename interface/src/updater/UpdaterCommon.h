@@ -48,4 +48,11 @@ bool versionLess(const QString& a, const QString& b);
 // is 100 or more (qa's note: the mapping breaks there). Never a SemVer pre-release or build suffix.
 QString packageVersion(const QString& version);
 
+// #514: where a Mac Darkride sits, for the updater. It can update itself only when its .app is on this Mac's own disk
+// (not a disk image or another volume under /Volumes/), not translocated (still where it was downloaded, run in place),
+// and in a folder this account can write. The kinds are told apart because the advice differs: dragging into
+// Applications helps the first two, not the third (an administrator put it there, and this account can't change it).
+enum class MacPlace { CanUpdate, NotInApplications, NoWriteAccess };
+MacPlace macPlace(const QString& bundlePath, bool parentWritable);
+
 } // namespace UpdaterCommon

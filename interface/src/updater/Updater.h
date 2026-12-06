@@ -52,6 +52,10 @@ class Updater : public QObject, public Dependency {
     // never a key a script can write). The version line then says "Darkride 1.1.5.3 · test updates" (mary's words).
     // Never changes while the app runs.
     Q_PROPERTY(bool testChannel READ testChannel CONSTANT)
+    // #514: true only in CannotUpdateHere when the reason is a folder this account can't write (on the Mac: e.g. a
+    // Standard account, and Darkride put in Applications by an administrator). Settings then shows the can't-write line
+    // instead of "drag it into Applications", which wouldn't help. False in every other state and on other platforms.
+    Q_PROPERTY(bool cannotWriteHere READ cannotWriteHere NOTIFY stateChanged)
 
     // The version the current state is about, e.g. "1.1.5.4": the one found, downloading, ready, refused or that failed
     // to download or install. Empty when there is none, or when the feed gave none (mary's words without a version).
@@ -93,7 +97,8 @@ public:
                           // signature or hash, an older feed than one seen before, a feed for another channel, a
                           // package whose own version isn't the signed one, a file the feed doesn't name, a redirect
                           // to another host). Never shown as up to date. The log line says which check.
-        InstallFailed     // "Couldn't install Darkride <updateVersion>, so nothing changed." Set at start when the last
+        InstallFailed     // "Couldn't install Darkride <updateVersion>, so nothing changed. Darkride will try again
+                          // by itself." Set at start when the last
                           // run quit with <updateVersion> ready and this run is still older; or when restartToUpdate()
                           // can't hand over to the installer.
     };
@@ -124,6 +129,7 @@ public:
     int progress() const;
     QString currentVersion() const;
     bool testChannel() const;
+    bool cannotWriteHere() const;
     QString updateVersion() const;
     QUrl notesUrl() const;
     QDateTime lastChecked() const;

@@ -55,6 +55,10 @@ bool Updater::testChannel() const {
     return false;
 }
 
+bool Updater::cannotWriteHere() const {
+    return false;
+}
+
 QString Updater::updateVersion() const {
     return QString();
 }

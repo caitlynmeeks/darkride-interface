@@ -30,6 +30,9 @@ private slots:
     // the package number both platforms compare (D6)
     void testPackageVersion_data();
     void testPackageVersion();
+
+    void testMacPlace_data();   // #514
+    void testMacPlace();
 };
 
 #endif // hifi_UpdaterCommonTests_h

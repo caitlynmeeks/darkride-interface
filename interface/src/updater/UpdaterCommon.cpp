@@ -116,6 +116,15 @@ QString packageVersion(const QString& version) {
     return QStringLiteral("%1.%2.%3").arg(n[0]).arg(n[1]).arg(n[2] * 100 + n[3]);
 }
 
+MacPlace macPlace(const QString& bundlePath, bool parentWritable) {
+    // the same order as before #514: a disk image (or another volume) and a translocated copy come first, since
+    // moving the app into Applications fixes both whatever their folder's write access says
+    if (bundlePath.startsWith(QLatin1String("/Volumes/")) || bundlePath.contains(QLatin1String("/AppTranslocation/"))) {
+        return MacPlace::NotInApplications;
+    }
+    return parentWritable ? MacPlace::CanUpdate : MacPlace::NoWriteAccess;
+}
+
 } // namespace UpdaterCommon
 
 // The build option DARKRIDE_UPDATER, written into the program file in BOTH states (as GraphicsBackendChoice.cpp does
