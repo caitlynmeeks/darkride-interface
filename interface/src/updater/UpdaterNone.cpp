@@ -7,13 +7,13 @@
 //  Distributed under the MIT License.
 //
 
-// The Updater for builds that don't update themselves: Linux, developer and PR builds, and every build until the Mac
-// (Sparkle) and Windows (Velopack) halves land. State stays Unavailable: no timer, no network, no files, no cost. The
-// Settings section shows only the version line.
+// The Updater for builds that don't update themselves: every build made without the DARKRIDE_UPDATER option (Linux,
+// developer and PR builds, and Windows until its Velopack half lands). State stays Unavailable: no timer, no network,
+// no files, no cost. The Settings section shows only the version line.
 
 #include "Updater.h"
 
-#ifndef DARKRIDE_UPDATER_BACKEND // set by CMake only in builds made to update (a later commit); else this stub
+#ifndef DARKRIDE_UPDATER_BACKEND // set by CMake only in builds made to update (DARKRIDE_UPDATER); else this stub
 
 #include <BuildInfo.h>
 
