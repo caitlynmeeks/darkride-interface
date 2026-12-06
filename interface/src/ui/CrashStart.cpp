@@ -14,8 +14,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <limits>
 #include <memory>
 
+#include <QtCore/QDateTime>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 
@@ -44,6 +46,9 @@ namespace crashstart {
 // how many starts in a row found the last run closed unexpectedly: the title says "again" from the second. private/:
 // no world's script can read or change it
 static const QString IN_A_ROW_SETTING = "private/crashStart/inARow";
+// the software update's come-back marker (markUpdateReturn): private/, so no world's script can write it
+static const QString UPDATE_RETURN_ADDRESS_SETTING = "private/softwareUpdate/returnAddress";
+static const QString UPDATE_RETURN_TIME_SETTING = "private/softwareUpdate/returnTime";
 // the loading screen's channel (scripts/system/worldLoading.js): "noWorld" lifts the start's screen
 static const QString LOADING_CHANNEL = "Darkride-Hop";
 
@@ -78,6 +83,7 @@ static QString sentence(Form form) {
             return QStringLiteral("To be safe, Darkride is opening Home instead of the link.");
         case Form::LinkToExplore:
             return QStringLiteral("To be safe, Darkride is opening Explore instead of the link.");
+        case Form::UpdateReturn:
         case Form::None:
             break;
     }
@@ -94,6 +100,7 @@ static QString secondButton(Form form) {
         case Form::LinkToHome:
         case Form::LinkToExplore:
             return QStringLiteral("Open Link");
+        case Form::UpdateReturn:
         case Form::None:
             break;
     }
@@ -114,9 +121,44 @@ static const char* formName(Form form) {
         case Form::HomeToExplore: return "Explore instead of Home";
         case Form::LinkToHome: return "Home instead of the link";
         case Form::LinkToExplore: return "Explore instead of the link";
+        case Form::UpdateReturn: return "back where Restart to Update was pressed";
         case Form::None: break;
     }
     return "no change";
+}
+
+// the crash forms have a dialog; the software update's way back has none
+static bool hasDialog(Form form) {
+    return form != Form::None && form != Form::UpdateReturn;
+}
+
+// the come-back marker, read once and cleared whatever this start decides (a second start never follows it)
+static void takeUpdateReturn(Inputs& in) {
+    Setting::Handle<QString> address(UPDATE_RETURN_ADDRESS_SETTING, QString());
+    Setting::Handle<qint64> time(UPDATE_RETURN_TIME_SETTING, 0);
+    const QString marked = address.get();
+    const qint64 when = time.get();
+    address.remove();
+    time.remove();
+    if (marked.isEmpty() || when <= 0) {
+        return;
+    }
+    const qint64 age = QDateTime::currentSecsSinceEpoch() - when;
+    in.updateReturn = marked;
+    in.updateReturnAge = age < 0 ? -1 : (int)std::min<qint64>(age, std::numeric_limits<int>::max());
+}
+
+void markUpdateReturn(const QString& address) {
+    Setting::Handle<QString> marked(UPDATE_RETURN_ADDRESS_SETTING, QString());
+    Setting::Handle<qint64> time(UPDATE_RETURN_TIME_SETTING, 0);
+    if (address.trimmed().isEmpty()) {
+        marked.remove();
+        time.remove();
+        return;
+    }
+    marked.set(address);
+    time.set(QDateTime::currentSecsSinceEpoch());
+    qCDebug(interfaceapp) << "software update: the way back marked for the next start";   // never the address
 }
 
 // what the way back goes to, for the start's fallback when it goes there: the last place and Home fall back to the
@@ -180,14 +222,19 @@ void prepare() {
     in.home = DependencyManager::get<LocationBookmarks>()->addressForBookmark(LocationBookmarks::HOME_BOOKMARK);
     countInARow();
     in.inARow = state.inARow;
+    takeUpdateReturn(in);
     state.decision = decide(in);
+    if (!in.updateReturn.isEmpty()) {
+        qCDebug(interfaceapp) << "software update: a way-back marker" << in.updateReturnAge << "s old;" <<
+            formName(state.decision.form);
+    }
     if (in.crashed) {
         qCDebug(interfaceapp) << "crash start:" << formName(state.decision.form) <<
             (in.skip ? "(test run or second copy)" : in.firstRun ? "(first run)" : in.typedUrl ? "(typed --url)" : "") <<
             "; in a row:" << state.inARow;
     }
 #if DARKRIDE_VULKAN_SETTING
-    if (state.decision.form != Form::None) {
+    if (hasDialog(state.decision.form)) {
         // one dialog: a Vulkan notice this start will show carries the sentence and the way back
         const QString kept = state.decision.kept;
         state.joined = graphics::joinStartNotice(joinedParagraph(state.decision), secondButton(state.decision.form),
@@ -244,6 +291,16 @@ Start startingPlace(const QString& link) {
     }
 
     Start start;
+    if (decision.form == Form::UpdateReturn) {
+        // through AddressManager's normal lookup and checks (DomainSession's loadSettings), no dialog; a saved world
+        // that doesn't answer falls back as at any start
+        qCDebug(interfaceapp) << "software update: going back where Restart to Update was pressed";
+        start.goTo = decision.goTo;
+        start.fallback = in.home.trimmed().isEmpty() ? QStringLiteral("last") : QStringLiteral("home");
+        start.why = QStringLiteral("back where Restart to Update was pressed (software update)");
+        return start;
+    }
+
     if (!state.chosenEarly.isEmpty()) {
         // the visitor chose the way back in the joined dialog before the start acted: there, as asked (a link the Mac
         // brought in after that answer isn't followed: the way back named the place it opens)

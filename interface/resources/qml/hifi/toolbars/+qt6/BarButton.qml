@@ -163,6 +163,20 @@ Item {
         }
     }
 
+    // an update ready (Settings > General > Software Update): a quiet cyan dot on Settings where the count would sit,
+    // as the docked bar draws it (ui/SystemToolbar.cpp); SystemToolbar's plain yes/no, never the Updater
+    Rectangle {
+        visible: button.badge <= 0 && button.text === "Settings" && SystemToolbar.updateReady === true && !HMD.active
+        x: Math.min(iconBox.x + 20, button.width - width - 1)
+        y: 4
+        width: 8 + 2 * border.width
+        height: width
+        radius: width / 2
+        color: "#00afff" // Darkride cyan
+        border.width: 1.5
+        border.color: "#171b2d" // the bar's colour: a thin ring so it reads against the icon
+    }
+
     Text {
         id: caption
         anchors.horizontalCenter: parent.horizontalCenter

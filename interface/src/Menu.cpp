@@ -69,6 +69,7 @@
 #include "ui/WindowLayout.h"
 #include "ui/StandAloneJSConsole.h"
 #include "ui/KeysOnScreen.h"
+#include "updater/Updater.h"
 #include "ui/VulkanMenuItem.h"
 #include "ui/WalkThroughWallsItem.h"
 #include "InterfaceLogging.h"
@@ -197,6 +198,23 @@ Menu::Menu() {
     QAction* quitAction = addActionToQMenuAndActionHash(fileMenu, MenuOption::Quit, Qt::CTRL | Qt::Key_Q, nullptr, nullptr,
                                                         QAction::QuitRole);
     connect(quitAction, &QAction::triggered, qApp, [] { quitcheck::askThenQuit(); });
+
+#if defined(Q_OS_MACOS)
+    // Darkride > Check for Updates\u2026, where Mac apps put it: Settings at General's Software Update, and a check now.
+    // A plain action, NOT in the table of named options, so no world's script can press it (Menu.triggerOption)
+    {
+        QAction* checkForUpdates = fileMenu->newAction();
+        checkForUpdates->setText(QString::fromUtf8("Check for Updates\u2026"));
+        checkForUpdates->setMenuRole(QAction::ApplicationSpecificRole);
+        connect(checkForUpdates, &QAction::triggered, qApp, [] {
+            openSettingsTab(SETTINGS_TAB_GENERAL);
+            if (auto updater = DependencyManager::get<Updater>()) {
+                updater->check(true);
+            }
+        });
+        fileMenu->addAction(checkForUpdates);
+    }
+#endif
 
 
     // Edit menu ----------------------------------

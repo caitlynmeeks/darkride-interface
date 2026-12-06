@@ -8,6 +8,9 @@
 //  where the start would have gone.
 //  A first run (nothing saved to go back to) and a typed --url (a launcher's or a kit's; a web page can't type one)
 //  start as usual. A clicked link is not a typed --url (ClientOptions::urlFromLink).
+//  It also takes the software update's come-back marker: after Restart to Update (Settings > General > Software
+//  Update), the start goes back once to the address the app was at, unless Darkride closed unexpectedly, a link was
+//  clicked, --url was typed or the marker is over 10 minutes old.
 //
 //  Copyright 2026 Darkride.
 //
@@ -31,8 +34,13 @@ enum class Form {
     LastPlaceToExplore,   // no Home saved: "... opening Explore instead of your last place." / Open Last Place
     HomeToExplore,        // it closed AT Home: "... opening Explore instead of Home." / Open Home
     LinkToHome,           // a clicked link: "... opening Home instead of the link." / Open Link
-    LinkToExplore         // a clicked link and Home is no safe place: "... opening Explore instead of the link."
+    LinkToExplore,        // a clicked link and Home is no safe place: "... opening Explore instead of the link."
+    UpdateReturn          // no dialog: back to where Restart to Update was pressed (Settings' Software Update), once
 };
+
+// how long the software update's come-back marker counts: a restart that takes longer (an install left waiting, a
+// computer put to sleep) starts as usual
+const int UPDATE_RETURN_FRESH_SECONDS = 600;
 
 struct Inputs {
     bool crashed { false };       // Interface.running was left behind by the last run
@@ -46,6 +54,10 @@ struct Inputs {
     QString lastPlace;            // the saved last place
     QString home;                 // the Home bookmark; empty when none is saved
     int inARow { 0 };             // starts in a row that found the last run closed unexpectedly, this one included
+    // the software update's come-back marker (private/: no world's script can write it), read once and cleared at this
+    // start: the address the app was at when Restart to Update was pressed, and how many seconds ago that was (-1: none)
+    QString updateReturn;
+    int updateReturnAge { -1 };
 };
 
 struct Decision {
@@ -90,11 +102,27 @@ inline bool sameWorld(const QString& a, const QString& b) {
     return first.host().compare(second.host(), Qt::CaseInsensitive) == 0 && first.port() == second.port();
 }
 
+// a marker written under 10 minutes ago (a clock set back since gives a negative age: not fresh)
+inline bool freshUpdateReturn(const Inputs& in) {
+    return !in.updateReturn.trimmed().isEmpty() && in.updateReturnAge >= 0 &&
+           in.updateReturnAge <= UPDATE_RETURN_FRESH_SECONDS;
+}
+
 inline Decision decide(const Inputs& in) {
     Decision out;
-    if (!in.crashed || in.skip || in.firstRun || in.typedUrl) {
+    if (in.skip || in.firstRun || in.typedUrl) {
         return out;
     }
+    if (!in.crashed) {
+        // after Restart to Update: back to the marker's own address, never the saved last place (a world's script can
+        // write that one), whatever Start in says. A clicked link wins, as a typed --url does
+        if (!in.link && freshUpdateReturn(in)) {
+            out.form = Form::UpdateReturn;
+            out.goTo = in.updateReturn.trimmed();
+        }
+        return out;
+    }
+    // an unexpected close wins over the marker: the crash-safe start's rules below
     const bool hasHome = !in.home.trimmed().isEmpty();
     // From the second unexpected close in a row, no world at all: a place where Darkride closes within seconds is never
     // saved as the last place (that is saved 5 s after a world connects), and Home or the last place may name one place

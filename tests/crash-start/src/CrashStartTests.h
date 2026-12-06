@@ -27,6 +27,8 @@ private slots:
     void testALinkCannotSwitchItOff();
     void testALinkIsNotATypedUrl();
     void testTypedOptions();
+    void testUpdateReturn();
+    void testUpdateReturnGivesWay();
 };
 
 #endif // hifi_CrashStartTests_h

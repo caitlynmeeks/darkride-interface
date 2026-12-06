@@ -41,6 +41,7 @@
 #include "QmlDock.h"
 #include "ScreenHome.h"
 #include "ScreenHooks.h"
+#include "SoftwareUpdate.h"
 #include "StandAloneJSConsole.h"
 #include "WindowLayout.h"
 #include "chat/ChatWindow.h"
@@ -333,6 +334,10 @@ QDockWidget* Panels::dock(const QString& name) {
         }
         gl::ViewChangeGuard guard;
         auto made = new QmlDock(panel.name, QUrl(panel.source), window);
+        if (name == QStringLiteral("Settings")) {
+            // Software Update (General's first section): the Updater and its helper on this dock's own context alone
+            SoftwareUpdate::addTo(made);
+        }
         if (name == CODE) {
             made->setContextObject("CodeEditor", DependencyManager::get<CodeEditor>().data());
         }

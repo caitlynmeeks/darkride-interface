@@ -83,6 +83,20 @@ Rectangle {
                     font.weight: selected ? Font.DemiBold : Font.Normal
                 }
 
+                // a quiet dot at the name's top right (a model entry with dot: true; Settings' General while an update
+                // is ready): the accent, a thin ring in the segment's own colour, never animated
+                Rectangle {
+                    visible: modelData.dot === true
+                    x: label.x + label.width + 1 * Theme.unit
+                    y: label.y - 1 * Theme.unit
+                    width: 8 * Theme.unit + 2 * border.width
+                    height: width
+                    radius: width / 2
+                    color: Theme.tint
+                    border.width: 1.5 * Theme.unit
+                    border.color: selected ? Theme.segmentThumb : Theme.fill
+                }
+
                 MouseArea {
                     anchors.fill: parent
                     // a press on a segment stays the segment's: a page that scrolls by a drag (the VR screen, where a

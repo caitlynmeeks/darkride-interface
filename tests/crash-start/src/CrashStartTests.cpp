@@ -204,3 +204,96 @@ void CrashStartTests::testTypedOptions() {
     QVERIFY(!in.skip && !in.typedUrl && !in.link);
     QCOMPARE((int)decide(in).form, (int)Form::LastPlaceToHome);
 }
+
+// the software update's come-back marker (Settings' Restart to Update): a fresh one goes back to its own address once,
+// whatever Start in says (Start in is not an input) and whatever the saved last place says (security's row: a world's
+// script can write AddressManager/address through Settings.setValue; the marker is under private/)
+void CrashStartTests::testUpdateReturn() {
+    const QString marked = "hifi://ridingworld/5,6,7/0,0,0,1";
+    Inputs in;
+    in.lastPlace = LAST_PLACE;
+    in.home = HOME;
+    in.updateReturn = marked;
+    in.updateReturnAge = 30;
+    Decision decision = decide(in);
+    QCOMPARE((int)decision.form, (int)Form::UpdateReturn);
+    QCOMPARE(decision.goTo, marked);
+    QVERIFY(!decision.explore);
+    QVERIFY(decision.kept.isEmpty());
+
+    in.lastPlace = "hifi://somewhereelse/0,0,0";   // written by a script after the marker
+    decision = decide(in);
+    QCOMPARE((int)decision.form, (int)Form::UpdateReturn);
+    QCOMPARE(decision.goTo, marked);
+
+    in.home.clear();   // no Home saved
+    QCOMPARE(decide(in).goTo, marked);
+
+    in.updateReturn = "  " + marked + " ";
+    QCOMPARE(decide(in).goTo, marked);
+
+    in.updateReturnAge = UPDATE_RETURN_FRESH_SECONDS;   // the last second that counts
+    QCOMPARE((int)decide(in).form, (int)Form::UpdateReturn);
+    in.updateReturnAge = 0;
+    QCOMPARE((int)decide(in).form, (int)Form::UpdateReturn);
+}
+
+// what wins over the marker: a stale one, an unexpected close, a clicked link, a typed --url, a test run, a first run
+void CrashStartTests::testUpdateReturnGivesWay() {
+    const QString marked = "hifi://ridingworld/5,6,7/0,0,0,1";
+    Inputs fresh;
+    fresh.lastPlace = LAST_PLACE;
+    fresh.home = HOME;
+    fresh.updateReturn = marked;
+    fresh.updateReturnAge = 30;
+
+    Inputs in = fresh;
+    in.updateReturnAge = UPDATE_RETURN_FRESH_SECONDS + 1;   // stale
+    QCOMPARE((int)decide(in).form, (int)Form::None);
+    QVERIFY(decide(in).goTo.isEmpty());
+
+    in = fresh;
+    in.updateReturnAge = -1;   // none, or the clock set back since
+    QCOMPARE((int)decide(in).form, (int)Form::None);
+
+    in = fresh;
+    in.updateReturn.clear();
+    QCOMPARE((int)decide(in).form, (int)Form::None);
+    in.updateReturn = "   ";
+    QCOMPARE((int)decide(in).form, (int)Form::None);
+
+    in = fresh;   // an unexpected close: the crash-safe start's own answer, never the marker
+    in.crashed = true;
+    in.inARow = 1;
+    Decision decision = decide(in);
+    QCOMPARE((int)decision.form, (int)Form::LastPlaceToHome);
+    QCOMPARE(decision.goTo, HOME);
+
+    in = fresh;   // a clicked link
+    in.link = true;
+    in.linkAddress = "darkride://linkedworld";
+    QCOMPARE((int)decide(in).form, (int)Form::None);
+
+    in = fresh;   // the link as the parser takes it
+    takeOptions(in, parsed({ "--", "darkride://linkedworld" }), APP_SCHEME);
+    QVERIFY(in.link);
+    QCOMPARE((int)decide(in).form, (int)Form::None);
+
+    in = fresh;   // a typed --url
+    takeOptions(in, parsed({ "--url", "hifi://typed" }), APP_SCHEME);
+    QVERIFY(in.typedUrl);
+    QCOMPARE((int)decide(in).form, (int)Form::None);
+
+    in = fresh;   // a test run or a second copy
+    takeOptions(in, parsed({ "--testScript", "t.js" }), APP_SCHEME);
+    QVERIFY(in.skip);
+    QCOMPARE((int)decide(in).form, (int)Form::None);
+
+    in = fresh;
+    in.firstRun = true;
+    QCOMPARE((int)decide(in).form, (int)Form::None);
+
+    in = fresh;   // nothing typed: the marker
+    takeOptions(in, parsed({}), APP_SCHEME);
+    QCOMPARE((int)decide(in).form, (int)Form::UpdateReturn);
+}
