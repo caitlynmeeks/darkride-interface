@@ -154,8 +154,10 @@ Section {
     ListRow {
         objectName: "softwareUpdateVersion"
         label: section.versionLine
-        detail: section.updater && section.updater.notesUrl.toString() !== "" ? "<a href=\"notes\">What's New</a>" : ""
-        detailFormat: Text.StyledText
+        // the library's text button (mary's .dr-button.is-text): the accent, no underline, as Explore's byline links
+        detail: section.updater && section.updater.notesUrl.toString() !== ""
+            ? "<style>a { color: " + Theme.tint + "; text-decoration: none; }</style><a href=\"notes\">What's New</a>" : ""
+        detailFormat: Text.RichText
         // opened in the browser, as Settings' other outside links are; the Updater keeps only https links on our own
         // hosts and gives an empty one otherwise
         onLinkActivated: Qt.openUrlExternally(section.updater.notesUrl)
@@ -167,7 +169,8 @@ Section {
         label: section.statusLine
         wrapLabel: true
 
-        // Check for Updates, or Restart to Update once ready (hidden in a headset: a restart comes back on the desktop)
+        // Check for Updates (the plain button), or Restart to Update once ready: the default button, the one thing to do
+        // (mary's .dr-button.is-default). Hidden in a headset: a restart comes back on the desktop
         Rectangle {
             id: button
             objectName: "softwareUpdateButton"
@@ -175,11 +178,25 @@ Section {
             readonly property string text: !section.restartShown ? "Check for Updates"
                                            : section.restarting ? "Restarting…" : "Restart to Update"
             readonly property bool greyed: section.restartShown ? section.restarting : section.checkGreyed
-            implicitWidth: buttonLabel.implicitWidth + 18 * Theme.unit
+            // Restart to Update and Restarting... share the wider label's width, so the line beside doesn't reflow
+            // under the pointer on the press (mary)
+            implicitWidth: (section.restartShown ? Math.ceil(Math.max(restartWords.advanceWidth, restartingWords.advanceWidth))
+                                                 : buttonLabel.implicitWidth) + 18 * Theme.unit
             implicitHeight: 26 * Theme.unit
             radius: 7 * Theme.unit
-            color: Theme.fill
+            color: section.restartShown ? Theme.tintFill : Theme.fill
             opacity: greyed ? 0.4 : 1
+
+            TextMetrics {
+                id: restartWords
+                font: buttonLabel.font
+                text: "Restart to Update"
+            }
+            TextMetrics {
+                id: restartingWords
+                font: buttonLabel.font
+                text: "Restarting…"
+            }
 
             function press() {
                 if (greyed || !visible) {
@@ -201,8 +218,9 @@ Section {
                 anchors.centerIn: parent
                 text: button.text
                 textFormat: Text.PlainText
-                color: Theme.tint
+                color: section.restartShown ? Theme.tintText : Theme.tint
                 font.pixelSize: Theme.controlTextSize
+                font.weight: section.restartShown ? Theme.strongWeight : Font.Normal
             }
             MouseArea {
                 anchors.fill: parent
