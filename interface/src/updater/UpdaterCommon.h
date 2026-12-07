@@ -23,6 +23,9 @@ namespace UpdaterCommon {
 inline constexpr const char* TEST_CHANNEL_KEY = "private/updater/testChannel";
 inline constexpr const char* LAST_CHECKED_KEY = "private/updater/lastCheckedMs";
 inline constexpr const char* PENDING_INSTALL_KEY = "private/updater/pendingInstallVersion";
+// Windows: a staged update the quit refused to hand over ("Expired|<version>" or "Refused|<version>"), so the next start
+// says once why (security's read 2, Q2); read, checked and removed at start
+inline constexpr const char* NOT_INSTALLED_KEY = "private/updater/notInstalledAtQuit";
 
 // security's MUST (e) and its n1: the update's notes link, kept only when it is an https link with no user, password or
 // port, on darkride.ai, updates.darkride.ai or the engine's GitHub releases, and with no dot segments in its path,

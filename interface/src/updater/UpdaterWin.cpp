@@ -29,6 +29,7 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QLoggingCategory>
 #include <QtCore/QPointer>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QThread>
 #include <QtCore/QTimeZone>
 #include <QtCore/QTimer>
@@ -57,6 +58,7 @@ const int GATE_LOOK_MS = 1000;                 // physics' T2 and N-a: the coars
 Setting::Handle<bool> testChannelSetting(UpdaterCommon::TEST_CHANNEL_KEY, false);
 Setting::Handle<qint64> lastCheckedSetting(UpdaterCommon::LAST_CHECKED_KEY, 0);
 Setting::Handle<QString> pendingInstallSetting(UpdaterCommon::PENDING_INSTALL_KEY, QString());
+Setting::Handle<QString> notInstalledSetting(UpdaterCommon::NOT_INSTALLED_KEY, QString());   // security's read 2, Q2
 
 QString newestSeenKey(const QString& channel) {
     return QStringLiteral("private/updater/newestSeen/") + channel;
@@ -114,6 +116,8 @@ struct Updater::Private {
     bool newestSeenDirty { false };
     bool lastCheckedDirty { false };
     bool restarting { false };            // restartToUpdate() asked; the quit hasn't happened yet
+    bool prechecking { false };           // restartToUpdate()'s check of the staged update is running (security's Q2)
+    bool quitStarted { false };           // atQuit() has run: restartApproved() is never sent after it (editor-ui's read)
 
     std::vector<QPointer<QThread>> helpers;
 
@@ -307,22 +311,35 @@ struct Updater::Private {
             markChecked();
             qCInfo(updaterLog) << "the staged update is still the signed one:" << updateVersion << now();
         } else {
+            // the staged files go first; the state moves on only once they are gone, so a download (a by-hand one
+            // included) never writes into the folder while it is being cleared (security's code read 2, i1). Until
+            // then Ready stays: a quit in between hands over nothing usable (the staging hash refuses it)
             const QString where = folder;
-            offMain<bool>([where] { UpdaterWinPlace::clearFolder(where); return true; }, [](const bool&) {});
+            const UpdaterFeed::Result next = r;
             markChecked();
-            if (r.verdict == UpdaterFeed::Verdict::Update) {
-                qCInfo(updaterLog) << "a newer update" << r.version << "replaces the staged" << updateVersion << now();
-                found = r;
-                updateVersion = r.version;
-                notesUrl = r.notesUrl;
-                byHand = false;
-                setState(State::Available);   // its own download, when the gate is open 60 s
-            } else {
-                qCInfo(updaterLog).noquote() << "the staged update" << updateVersion << "was withdrawn:" << r.why << now();
-                updateVersion.clear();
-                notesUrl.clear();
-                setState(State::UpToDate);
-            }
+            offMain<bool>([where] { UpdaterWinPlace::clearFolder(where); return true; }, [this, next](const bool&) {
+                if (state != State::Ready) {   // the quit came first
+                    return;
+                }
+                if (next.verdict == UpdaterFeed::Verdict::Update) {
+                    qCInfo(updaterLog) << "a newer update" << next.version << "replaces the staged" << updateVersion
+                                       << now();
+                    found = next;
+                    updateVersion = next.version;
+                    notesUrl = next.notesUrl;
+                    byHand = false;
+                    setState(State::Available);   // its own download, when the gate is open 60 s
+                } else {
+                    qCInfo(updaterLog).noquote() << "the staged update" << updateVersion << "was withdrawn:" << next.why
+                                                 << now();
+                    updateVersion.clear();
+                    notesUrl.clear();
+                    setState(State::UpToDate);
+                }
+                writeIfGateOpen();
+                gateChanged();
+            });
+            return;
         }
         writeIfGateOpen();
         gateChanged();
@@ -500,6 +517,7 @@ struct Updater::Private {
     // before Application's constructor connects its own quit work), so it runs before the app saves its settings for
     // the last time (ApplicationShutdown.cpp, cleanupBeforeQuit). Only a quit that QuitCheck let through gets here.
     void atQuit() {
+        quitStarted = true;
         if (job) {   // a check or a file under way: stopped (its half-written file goes with it)
             delete job;
             job = nullptr;
@@ -537,10 +555,12 @@ struct Updater::Private {
         if (expired) {
             qCWarning(updaterLog) << "the update" << updateVersion << "expired before it installed: not handed over;"
                                   << "its files are removed; the next check finds what is current" << how << now();
+            notInstalledSetting.set(QStringLiteral("Expired|") + updateVersion);   // the next start says once why
         } else if (result == HandOver::FilesChanged) {
             qCWarning(updaterLog) << "the safety check refused the hand-over of" << updateVersion
                                   << ": a staged file changed since it was checked; its files are removed;"
                                   << "the next check downloads it again" << how << now();
+            notInstalledSetting.set(QStringLiteral("Refused|") + updateVersion);
         } else if (result == HandOver::NotStarted) {
             qCWarning(updaterLog) << "the installer didn't start; the update" << updateVersion
                                   << "stays downloaded for the next quit" << how << now();
@@ -619,6 +639,21 @@ void Updater::start() {
                     qCWarning(updaterLog) << "the update to" << pending << "didn't install; still" << BuildInfo::VERSION;
                 }
             }
+            // the last quit refused to hand a staged update over: said once, here (security's read 2, Q2). The value is
+            // read as data: a kind this code wrote and a plain version, else it is dropped unshown
+            const QString refused = notInstalledSetting.get();
+            if (!refused.isEmpty()) {
+                notInstalledSetting.remove();
+                const QString kind = refused.section(QLatin1Char('|'), 0, 0);
+                const QString version = refused.section(QLatin1Char('|'), 1);
+                static const QRegularExpression plainVersion(QStringLiteral("^[0-9]{1,4}(\\.[0-9]{1,6}){1,3}$"));
+                if ((kind == QLatin1String("Expired") || kind == QLatin1String("Refused")) &&
+                    plainVersion.match(version).hasMatch() && _d->state != State::Failed) {
+                    _d->updateVersion = version;
+                    _d->setState(State::Failed, kind == QLatin1String("Expired") ? FailureKind::Expired : FailureKind::Refused);
+                    qCInfo(updaterLog) << "the last quit didn't install" << version << "(" << kind << ")";
+                }
+            }
             qCInfo(updaterLog) << "started" << BuildInfo::VERSION << (_d->testChannel ? "(test feed)" : "");
             _d->armDailyTimer();
             _d->gateChanged();
@@ -629,14 +664,48 @@ void Updater::check(bool byHand) {
     _d->runCheck(byHand);
 }
 
-// Ready only. Marks the restart; the app's normal quit is then asked by editor-ui's helper (SoftwareUpdate), through
-// QuitCheck, which may still keep Darkride open (quitWasCancelled). The hand-over happens at the quit itself (atQuit).
+// Ready only. First the staged update is checked off the main thread (security's read 2, Q2): not past its feed's
+// expiry, its files unchanged (a full hash, 1-3 s). Passed: the restart is marked and restartApproved() asks editor-ui's
+// helper (SoftwareUpdate) for the app's normal quit, through QuitCheck, which may still keep Darkride open
+// (quitWasCancelled); the hand-over happens at the quit itself (atQuit). Refused: its files are removed, Failed (Expired
+// or Refused) says why in one line, and Darkride stays open; nothing is ever shown as up to date.
 void Updater::restartToUpdate() {
-    if (_d->state != State::Ready || _d->restarting) {
+    if (_d->state != State::Ready || _d->restarting || _d->prechecking) {
         return;
     }
-    _d->restarting = true;
-    qCInfo(updaterLog) << "restart to update" << _d->updateVersion << now();
+    _d->prechecking = true;
+    qCInfo(updaterLog) << "restart to update" << _d->updateVersion << ": checking the staged update first" << now();
+    const QString where = _d->folder;
+    const UpdaterFeed::Result what = _d->found;
+    _d->offMain<QString>(
+        [where, what] {
+            if (!what.expires.isValid() || QDateTime::currentDateTimeUtc() > what.expires) {
+                return QStringLiteral("Expired");
+            }
+            QString why;
+            return UpdaterWinPlace::stagedFilesUnchanged(where, what, &why) ? QString() : QStringLiteral("Refused: ") + why;
+        },
+        [this](const QString& refused) {
+            _d->prechecking = false;
+            if (_d->quitStarted || _d->state != State::Ready) {   // the quit, or a check that replaced the update, came first
+                return;
+            }
+            const bool expired = !_d->found.expires.isValid() || QDateTime::currentDateTimeUtc() > _d->found.expires;
+            if (refused.isEmpty() && !expired) {
+                _d->restarting = true;
+                qCInfo(updaterLog) << "the staged update" << _d->updateVersion << "still checks: asking the quit" << now();
+                emit restartApproved();
+                return;
+            }
+            const bool isExpired = expired || refused == QLatin1String("Expired");
+            qCWarning(updaterLog).noquote() << "restart to update" << _d->updateVersion << "refused:"
+                                            << (isExpired ? QStringLiteral("past its feed's expiry") : refused)
+                                            << "; its files are removed; Darkride stays open" << now();
+            const QString where = _d->folder;
+            _d->offMain<bool>([where] { UpdaterWinPlace::clearFolder(where); return true; }, [](const bool&) {});
+            _d->setState(State::Failed, isExpired ? FailureKind::Expired : FailureKind::Refused);
+            _d->armDailyTimer();
+        });
 }
 
 bool Updater::quitsByItself() const {
