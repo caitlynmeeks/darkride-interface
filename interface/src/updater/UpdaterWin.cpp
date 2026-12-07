@@ -1,0 +1,591 @@
+//
+//  UpdaterWin.cpp
+//  interface/src/updater
+//
+//  Copyright 2026 Darkride.
+//
+//  Distributed under the MIT License.
+//
+
+// The Windows updater (1.1.5.3): the state machine of UpdaterMac.mm (the same states, failure kinds and gate; the 60 s
+// settle before automatic work; one check a day, no retry loop while offline), with our own network and checks
+// (UpdaterFetch, UpdaterFeed) and Velopack only applying a local folder of verified files (UpdaterWinPlace). Design:
+// team/release/drafts/updater/WINDOWS-UPDATER-DESIGN-2.md (042bc126, read FINE by physics, performance and security).
+//
+// The main thread changes states, reads the three gate facts (the ride fact only at the moments below, never per
+// frame) and writes the settings. Everything that touches the network or a file runs on a low-priority thread of its
+// own: UpdaterFetch's jobs, and offMain() for the install place, the private folder, the package checks and the
+// hand-over; each result comes back queued.
+
+#include "Updater.h"
+
+#ifdef DARKRIDE_UPDATER_VELOPACK
+
+#include <algorithm>
+#include <limits>
+#include <vector>
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
+#include <QtCore/QLoggingCategory>
+#include <QtCore/QPointer>
+#include <QtCore/QThread>
+#include <QtCore/QTimeZone>
+#include <QtCore/QTimer>
+
+#include <BuildInfo.h>
+#include <SettingHandle.h>
+
+#include "UpdaterCommon.h"
+#include "UpdaterFeed.h"
+#include "UpdaterFetch.h"
+#include "UpdaterWinPlace.h"
+
+#ifndef DARKRIDE_WIN_PUBLIC_ED_KEY
+#error "DARKRIDE_UPDATER_VELOPACK needs DARKRIDE_WIN_PUBLIC_ED_KEY, the Windows feed's Ed25519 public key (CMake)"
+#endif
+
+Q_LOGGING_CATEGORY(updaterLog, "darkride.updater")
+
+namespace {
+const int SETTLE_MS = 60 * 1000;               // R1, S1: the gate open this long, unbroken, before automatic work
+const qint64 DAY_MS = 24LL * 60 * 60 * 1000;   // P6: one check a day
+const int GATE_LOOK_MS = 1000;                 // physics' T2 and N-a: the coarse look while a download runs, never faster
+
+// The Updater's own state, under private/ (world scripts can't write private/: SettingsScriptingInterface.cpp; they can
+// read it, so nothing secret is kept here: a known limit security named).
+Setting::Handle<bool> testChannelSetting(UpdaterCommon::TEST_CHANNEL_KEY, false);
+Setting::Handle<qint64> lastCheckedSetting(UpdaterCommon::LAST_CHECKED_KEY, 0);
+Setting::Handle<QString> pendingInstallSetting(UpdaterCommon::PENDING_INSTALL_KEY, QString());
+
+QString newestSeenKey(const QString& channel) {
+    return QStringLiteral("private/updater/newestSeen/") + channel;
+}
+
+// The Windows feed's key, compiled in (CMake refuses an all-zero key and the compile tests' stand-in).
+QByteArray windowsKey() {
+    return QByteArray::fromBase64(QByteArrayLiteral(DARKRIDE_WIN_PUBLIC_ED_KEY));
+}
+
+QString now() {
+    return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+}
+} // namespace
+
+struct Updater::Private {
+    Updater* q { nullptr };
+    bool started { false };   // start() ran
+    bool ready { false };     // the install place is known and right: checks may run
+
+    State state { State::NotChecked };
+    FailureKind failure { FailureKind::None };
+    int progress { 0 };
+    bool testChannel { false };
+    bool cannotWriteHere { false };
+    QString updateVersion;
+    QUrl notesUrl;
+    QDateTime lastChecked;
+    qint64 lastAttemptMs { 0 };   // when the last check began, answered or not: the next automatic one waits a day
+
+    // the gate (P1): two edges from Application, and the ride fact read only at the moments below
+    bool worldShown { false };
+    bool loading { false };
+    std::function<bool()> rideInView;
+    QTimer dailyTimer;    // single shot, armed for the next due check; idle otherwise
+    QTimer settleTimer;   // single shot, 60 s, only while automatic work waits for the gate to settle
+    QTimer gateLook;      // 1 s, only while a download or its staging waits or runs (T2)
+
+    bool checkRunning { false };
+    bool byHand { false };
+    UpdaterFetch::Job* job { nullptr };   // the check or the file being fetched
+    UpdaterFeed::Result found;            // the update, from Available to Ready
+    QString root;                         // the install folder (findInstallPlace)
+    QString folder;                       // the private folder, once made
+    bool downloading { false };           // from the download's start to Ready or a failure
+    int fileIndex { 0 };
+    qint64 doneBytes { 0 };
+    qint64 totalBytes { 0 };
+    bool stageWaiting { false };          // both files in; the staging waits for the gate
+
+    // security's S4: the newest published time is held here from the moment checks 1-3 pass; the settings get it at
+    // the next gate-open moment (max of this and the stored one), or at the quit
+    QDateTime newestSeen;
+    bool newestSeenDirty { false };
+    bool lastCheckedDirty { false };
+    bool restarting { false };            // restartToUpdate() asked; the quit hasn't happened yet
+
+    std::vector<QPointer<QThread>> helpers;
+
+    QString channel() const { return testChannel ? QStringLiteral("test") : QStringLiteral("stable"); }
+
+    // read on the main thread only, at the moments the comments name (physics' T1)
+    bool rideNow() const { return rideInView && rideInView(); }
+    bool gateOpen(bool forByHand) const {
+        if (loading || (!forByHand && !worldShown)) {
+            return false;
+        }
+        return !rideNow();
+    }
+
+    // Work that blocks on files, on a low-priority thread made for it; done() runs on the main thread. The Updater's
+    // destructor waits for any still running, so a result never reaches a gone Updater.
+    template <typename Result>
+    void offMain(std::function<Result()> work, std::function<void(const Result&)> done) {
+        Updater* context = q;
+        QThread* thread = QThread::create([context, work, done] {
+            const Result result = work();
+            QMetaObject::invokeMethod(context, [done, result] { done(result); }, Qt::QueuedConnection);
+        });
+        thread->setObjectName(QStringLiteral("Updater files"));
+        QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+        helpers.erase(std::remove_if(helpers.begin(), helpers.end(), [](const QPointer<QThread>& t) { return !t; }),
+                      helpers.end());
+        helpers.emplace_back(thread);
+        thread->start(QThread::LowPriority);
+    }
+
+    void setState(State s, FailureKind f = FailureKind::None) {
+        const bool wasReady = state == State::Ready;
+        state = s;
+        failure = f;
+        if (s != State::Downloading) {
+            progress = 0;
+        }
+        emit q->stateChanged();
+        if (wasReady != (s == State::Ready)) {
+            emit q->readyChanged(s == State::Ready);
+        }
+    }
+
+    // ---- settings: one value per finished check, written only while nothing loads and no ride is in view ----
+
+    void markChecked() {
+        lastChecked = QDateTime::currentDateTimeUtc();
+        lastCheckedDirty = true;
+        armDailyTimer();
+    }
+    void writeIfGateOpen() {
+        if ((lastCheckedDirty || newestSeenDirty) && !loading && !rideNow()) {
+            writeNow();
+        }
+    }
+    void writeNow() {
+        if (lastCheckedDirty) {
+            lastCheckedSetting.set(lastChecked.toMSecsSinceEpoch());
+            lastCheckedDirty = false;
+        }
+        if (newestSeenDirty) {   // only when a newer feed was published: rare
+            Setting::Handle<qint64> stored(newestSeenKey(channel()), 0);
+            stored.set(std::max(stored.get(), newestSeen.toMSecsSinceEpoch()));
+            newestSeenDirty = false;
+        }
+    }
+
+    // ---- the daily check ----
+
+    qint64 lastTryMs() const { return qMax(lastAttemptMs, lastChecked.isValid() ? lastChecked.toMSecsSinceEpoch() : 0); }
+    void armDailyTimer() {
+        const qint64 due = lastTryMs() > 0 ? lastTryMs() + DAY_MS : 0;
+        const qint64 wait = due - QDateTime::currentMSecsSinceEpoch();
+        dailyTimer.start(int(std::clamp<qint64>(wait, 0, std::numeric_limits<int>::max())));
+    }
+    bool dailyCheckDue() const {
+        if (dailyTimer.isActive() || checkRunning ||
+            !(state == State::NotChecked || state == State::UpToDate || state == State::Failed)) {
+            return false;
+        }
+        return lastTryMs() == 0 || QDateTime::currentMSecsSinceEpoch() - lastTryMs() >= DAY_MS;
+    }
+
+    void runCheck(bool hand) {
+        if (!ready || checkRunning || downloading || state == State::Unavailable || state == State::CannotUpdateHere ||
+            state == State::Available || state == State::Downloading || state == State::Ready) {
+            return;
+        }
+        checkRunning = true;
+        byHand = hand;
+        lastAttemptMs = QDateTime::currentMSecsSinceEpoch();
+        qCInfo(updaterLog) << "check" << (hand ? "(by hand)" : "(daily)") << now();
+        setState(State::Checking);
+        UpdaterFetch::CheckRequest request;
+        request.testChannel = testChannel;
+        request.runningVersion = BuildInfo::VERSION;
+        request.publicKey = windowsKey();
+        request.channel = channel();
+        request.newestSeen = newestSeen;   // S4: the value in memory, never only the stored one
+        request.byHand = hand;
+        job = new UpdaterFetch::Job(q);
+        job->onFinished = [this](const UpdaterFetch::Outcome& outcome) { checkDone(outcome); };
+        job->startCheck(request);
+    }
+
+    void checkDone(const UpdaterFetch::Outcome& outcome) {
+        job->deleteLater();
+        job = nullptr;
+        checkRunning = false;
+        const UpdaterFeed::Result& r = outcome.feed;
+        if (outcome.failure == UpdaterFetch::Failure::None && r.published.isValid() &&
+            (!newestSeen.isValid() || r.published > newestSeen)) {
+            newestSeen = r.published;   // S4: in memory now, whatever the verdict
+            newestSeenDirty = true;
+        }
+        if (outcome.failure != UpdaterFetch::Failure::None) {
+            const FailureKind kind = outcome.failure == UpdaterFetch::Failure::Offline ? FailureKind::CheckOffline
+                                     : outcome.failure == UpdaterFetch::Failure::Refused ? FailureKind::Refused
+                                                                                          : FailureKind::CheckServer;
+            qCWarning(updaterLog).noquote() << "check failed:" << int(kind) << outcome.why << now();
+            updateVersion.clear();
+            notesUrl.clear();
+            setState(State::Failed, kind);
+            armDailyTimer();
+        } else if (r.verdict == UpdaterFeed::Verdict::Update) {
+            found = r;
+            updateVersion = r.version;
+            notesUrl = r.notesUrl;
+            markChecked();
+            qCInfo(updaterLog) << "found" << updateVersion << now();
+            setState(State::Available);   // waits for the gate; startDownload() makes it Downloading
+        } else if (r.verdict == UpdaterFeed::Verdict::Refused) {
+            qCWarning(updaterLog).noquote() << "the feed didn't pass its safety check:" << r.why << now();
+            updateVersion = r.version;
+            notesUrl.clear();
+            setState(State::Failed, FailureKind::Refused);
+            armDailyTimer();
+        } else {   // up to date, expired, a stop entry: quiet (security 01:25:43)
+            updateVersion.clear();
+            notesUrl.clear();
+            markChecked();
+            qCInfo(updaterLog).noquote() << "up to date:" << r.why << now();
+            setState(State::UpToDate);
+        }
+        writeIfGateOpen();   // the ride fact, read once now
+        gateChanged();
+    }
+
+    // ---- the gate ----
+
+    // Every gate edge and every timer that fires comes here: it starts what is due and nothing else. Automatic work
+    // (the daily check, a found update's download) waits for the gate open 60 s unbroken (R1, S1); a ride in view when
+    // the 60 s end arms them once more. By hand: a found update downloads as soon as nothing loads and no ride is in
+    // view. While a download runs, the flag is set here at once on every edge, and the 1 s look covers a ride's start,
+    // which is no edge (physics' N-a).
+    void gateChanged() {
+        writeIfGateOpen();
+        if (downloading) {
+            lookWhileDownloading();
+            return;
+        }
+        if (state == State::Available) {
+            if (loading || (!byHand && !worldShown)) {
+                settleTimer.stop();   // the 60 s must be unbroken
+            } else if (byHand && gateOpen(true)) {
+                startDownload();
+            } else if (!settleTimer.isActive()) {
+                settleTimer.start(SETTLE_MS);   // the ride fact is read when it fires
+            }
+            return;
+        }
+        if (loading || !worldShown) {
+            settleTimer.stop();
+        } else if (dailyCheckDue() && !settleTimer.isActive()) {
+            settleTimer.start(SETTLE_MS);
+        }
+    }
+
+    void settleFired() {
+        writeIfGateOpen();
+        if (state == State::Available && !downloading) {
+            if (gateOpen(byHand)) {
+                startDownload();
+            } else if (!loading && (byHand || worldShown)) {
+                settleTimer.start(SETTLE_MS);   // a ride is in view: look again in 60 s
+            }
+            return;
+        }
+        if (worldShown && !loading && dailyCheckDue()) {
+            if (!rideNow()) {
+                runCheck(false);
+            } else {
+                settleTimer.start(SETTLE_MS);
+            }
+        }
+    }
+
+    // ---- the download: the private folder, then each signed file, then the staging ----
+
+    void startDownload() {
+        settleTimer.stop();
+        downloading = true;
+        fileIndex = 0;
+        doneBytes = 0;
+        totalBytes = 0;
+        for (const UpdaterFeed::File& f : found.files) {
+            totalBytes += f.size;
+        }
+        qCInfo(updaterLog) << "download start" << updateVersion << (byHand ? "(by hand)" : "(gate open 60 s)") << now();
+        setState(State::Downloading);
+        gateLook.start();
+        offMain<UpdaterWinPlace::Folder>([] { return UpdaterWinPlace::makePrivateFolder(); },
+                                         [this](const UpdaterWinPlace::Folder& f) {
+                                             if (!downloading) {
+                                                 return;
+                                             }
+                                             if (!f.ok) {
+                                                 return downloadFailed(f.refused ? UpdaterFetch::Failure::Refused
+                                                                                 : UpdaterFetch::Failure::NoSpace,
+                                                                       QStringLiteral("folder: ") + f.why);
+                                             }
+                                             folder = f.path;
+                                             startFile();
+                                         });
+    }
+
+    void startFile() {
+        UpdaterFetch::DownloadRequest request;
+        request.testChannel = testChannel;
+        request.runningVersion = BuildInfo::VERSION;
+        request.version = found.version;
+        request.file = found.files[fileIndex];
+        request.folder = folder;
+        request.byHand = byHand;
+        job = new UpdaterFetch::Job(q);
+        job->onProgress = [this](qint64 bytes) { setProgress(doneBytes + bytes); };
+        job->onFinished = [this](const UpdaterFetch::Outcome& outcome) { fileDone(outcome); };
+        job->setPaused(!gateOpen(byHand));   // the ride fact, read as a download begins; the first byte waits too
+        job->startDownload(request);
+    }
+
+    void setProgress(qint64 bytes) {
+        const int p = totalBytes > 0 ? int(std::min<qint64>(100, bytes * 100 / totalBytes)) : 0;
+        if (p != progress) {
+            progress = p;
+            emit q->progressChanged();
+        }
+    }
+
+    void lookWhileDownloading() {
+        const bool open = gateOpen(byHand);   // the one read of this look
+        if (job) {
+            job->setPaused(!open);
+        }
+        if (stageWaiting && open) {
+            startStaging();
+        }
+    }
+
+    void fileDone(const UpdaterFetch::Outcome& outcome) {
+        job->deleteLater();
+        job = nullptr;
+        if (outcome.failure != UpdaterFetch::Failure::None) {
+            return downloadFailed(outcome.failure, outcome.why);
+        }
+        doneBytes += found.files[fileIndex].size;
+        setProgress(doneBytes);
+        if (++fileIndex < found.files.size()) {
+            return startFile();
+        }
+        stageWaiting = true;   // automatic work: the staging starts when the gate is open
+        lookWhileDownloading();
+    }
+
+    void startStaging() {
+        stageWaiting = false;
+        qCInfo(updaterLog) << "verify" << updateVersion << now();
+        const QString where = folder;
+        const UpdaterFeed::Result what = found;
+        offMain<UpdaterWinPlace::Staged>([where, what] { return UpdaterWinPlace::stage(where, what); },
+                                         [this](const UpdaterWinPlace::Staged& s) {
+                                             if (!downloading) {
+                                                 return;
+                                             }
+                                             if (!s.ok) {
+                                                 return downloadFailed(UpdaterFetch::Failure::Refused, s.why);
+                                             }
+                                             downloading = false;
+                                             gateLook.stop();
+                                             qCInfo(updaterLog) << "ready" << updateVersion << now();
+                                             setState(State::Ready);
+                                         });
+    }
+
+    void downloadFailed(UpdaterFetch::Failure f, const QString& why) {
+        downloading = false;
+        stageWaiting = false;
+        gateLook.stop();
+        const FailureKind kind = f == UpdaterFetch::Failure::Offline   ? FailureKind::DownloadOffline
+                                 : f == UpdaterFetch::Failure::Refused ? FailureKind::Refused
+                                                                       : FailureKind::DownloadServer;
+        if (f == UpdaterFetch::Failure::NoSpace) {
+            qCWarning(updaterLog).noquote() << "download failed: no space or can't write:" << why << now();   // own line
+        } else {
+            qCWarning(updaterLog).noquote() << "download failed:" << int(kind) << why << now();
+        }
+        if (!folder.isEmpty()) {
+            const QString where = folder;
+            offMain<bool>([where] { UpdaterWinPlace::clearFolder(where); return true; }, [](const bool&) {});
+        }
+        setState(State::Failed, kind);   // the next check starts again from byte 0
+        armDailyTimer();
+    }
+
+    // ---- the quit ----
+
+    // Runs at QCoreApplication::aboutToQuit, which is connected here (the Updater is made among the app's services,
+    // before Application's constructor connects its own quit work), so it runs before the app saves its settings for
+    // the last time (ApplicationShutdown.cpp, cleanupBeforeQuit). Only a quit that QuitCheck let through gets here.
+    void atQuit() {
+        if (job) {   // a check or a file under way: stopped (its half-written file goes with it)
+            delete job;
+            job = nullptr;
+        }
+        downloading = false;
+        gateLook.stop();
+        settleTimer.stop();
+        dailyTimer.stop();
+        writeNow();   // S4: a write still pending is made now, whatever the gate
+        if (state != State::Ready) {
+            return;
+        }
+        // installs at restartToUpdate() (relaunch) or at any other quit: hashed again and handed over on a thread of
+        // its own, waited for here (the app is quitting; nothing else runs)
+        bool handedOver = false;
+        const QString where = folder;
+        const QString place = root;
+        const UpdaterFeed::Result what = found;
+        const bool relaunch = restarting;
+        QThread* thread = QThread::create([&handedOver, place, where, what, relaunch] {
+            handedOver = UpdaterWinPlace::handOver(place, where, what, relaunch);
+        });
+        thread->start(QThread::LowPriority);
+        thread->wait();
+        delete thread;
+        qCInfo(updaterLog) << (handedOver ? "handed to the installer" : "the installer didn't start") << updateVersion
+                           << (relaunch ? "(restart)" : "(at quit)") << now();
+        if (handedOver) {
+            pendingInstallSetting.set(updateVersion);   // the next start checks that it installed
+        }
+    }
+};
+
+Updater::Updater() : _d(new Private) {
+    _d->q = this;
+    _d->testChannel = testChannelSetting.get();   // the one setting read here (MUST (f), performance's N2)
+    _d->dailyTimer.setSingleShot(true);
+    _d->settleTimer.setSingleShot(true);
+    _d->gateLook.setInterval(GATE_LOOK_MS);
+    _d->gateLook.setTimerType(Qt::VeryCoarseTimer);
+    QObject::connect(&_d->dailyTimer, &QTimer::timeout, this, [this] { _d->gateChanged(); });
+    QObject::connect(&_d->settleTimer, &QTimer::timeout, this, [this] { _d->settleFired(); });
+    QObject::connect(&_d->gateLook, &QTimer::timeout, this, [this] {
+        _d->writeIfGateOpen();
+        _d->lookWhileDownloading();
+    });
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { _d->atQuit(); });
+}
+
+Updater::~Updater() {
+    delete _d->job;   // normally gone at the quit already
+    for (const QPointer<QThread>& thread : _d->helpers) {
+        if (thread) {
+            thread->wait();
+        }
+    }
+    delete _d;
+}
+
+void Updater::start() {
+    if (_d->started) {
+        return;
+    }
+    _d->started = true;
+    const qint64 last = lastCheckedSetting.get();
+    if (last > 0) {
+        _d->lastChecked = QDateTime::fromMSecsSinceEpoch(last, QTimeZone::UTC);
+    }
+    const qint64 seen = Setting::Handle<qint64>(newestSeenKey(_d->channel()), 0).get();
+    if (seen > 0) {
+        _d->newestSeen = QDateTime::fromMSecsSinceEpoch(seen, QTimeZone::UTC);
+    }
+    const QString exe = QCoreApplication::applicationFilePath();
+    _d->offMain<UpdaterWinPlace::InstallPlace>(
+        [exe] { return UpdaterWinPlace::findInstallPlace(exe); },
+        [this](const UpdaterWinPlace::InstallPlace& place) {
+            if (place.place != UpdaterWinPlace::Place::CanUpdate) {
+                // the kind only, never the path (security's n1)
+                _d->cannotWriteHere = place.place == UpdaterWinPlace::Place::NoWriteAccess;
+                qCInfo(updaterLog) << "can't update from here:"
+                                   << (_d->cannotWriteHere ? "a folder this account can't write"
+                                                           : "not an installed Darkride (a copied folder, a zip, a build)");
+                _d->setState(State::CannotUpdateHere);
+                return;
+            }
+            _d->root = place.root;
+            _d->ready = true;
+            // the last run handed an update to the installer: did it install?
+            const QString pending = pendingInstallSetting.get();
+            if (!pending.isEmpty()) {
+                pendingInstallSetting.remove();
+                if (UpdaterCommon::versionLess(BuildInfo::VERSION, pending)) {
+                    _d->updateVersion = pending;
+                    _d->setState(State::Failed, FailureKind::InstallFailed);
+                    qCWarning(updaterLog) << "the update to" << pending << "didn't install; still" << BuildInfo::VERSION;
+                }
+            }
+            qCInfo(updaterLog) << "started" << BuildInfo::VERSION << (_d->testChannel ? "(test feed)" : "");
+            _d->armDailyTimer();
+            _d->gateChanged();
+        });
+}
+
+void Updater::check(bool byHand) {
+    _d->runCheck(byHand);
+}
+
+// Ready only. Marks the restart; the app's normal quit is then asked by editor-ui's helper (SoftwareUpdate), through
+// QuitCheck, which may still keep Darkride open (quitWasCancelled). The hand-over happens at the quit itself (atQuit).
+void Updater::restartToUpdate() {
+    if (_d->state != State::Ready || _d->restarting) {
+        return;
+    }
+    _d->restarting = true;
+    qCInfo(updaterLog) << "restart to update" << _d->updateVersion << now();
+}
+
+void Updater::quitWasCancelled() {
+    if (!_d->restarting) {
+        return;
+    }
+    _d->restarting = false;
+    qCInfo(updaterLog) << "restart cancelled at the quit check" << now();
+    emit restartCancelled();
+}
+
+Updater::State Updater::state() const { return _d->state; }
+Updater::FailureKind Updater::failureKind() const { return _d->failure; }
+int Updater::progress() const { return _d->progress; }
+QString Updater::currentVersion() const { return BuildInfo::VERSION; }
+bool Updater::testChannel() const { return _d->testChannel; }
+bool Updater::cannotWriteHere() const { return _d->cannotWriteHere; }
+QString Updater::updateVersion() const { return _d->updateVersion; }
+QUrl Updater::notesUrl() const { return _d->notesUrl; }
+QDateTime Updater::lastChecked() const { return _d->lastChecked; }
+
+void Updater::setWorldShown(bool shown) {
+    if (_d->worldShown != shown) {
+        _d->worldShown = shown;
+        _d->gateChanged();
+    }
+}
+
+void Updater::setLoading(bool loading) {
+    if (_d->loading != loading) {
+        _d->loading = loading;
+        _d->gateChanged();
+    }
+}
+
+void Updater::setRidingSource(std::function<bool()> rideInView) {
+    _d->rideInView = std::move(rideInView);
+}
+
+#endif // DARKRIDE_UPDATER_VELOPACK
