@@ -66,6 +66,35 @@ macro(TARGET_DARKRIDE_CHAT)
         if (DEFINED ENV{CARGO_HOME})
             corrosion_set_env_vars(darkride_chat "CARGO_HOME=$ENV{CARGO_HOME}")
         endif()
+        # reproducible builds: the paths rustc writes into the library (panic locations, debug info) start at ~,
+        # darkride or darkride-build, for this crate and every crate it uses (RUSTFLAGS, through Corrosion). rustc
+        # applies the LAST prefix that matches, so the widest comes first: the home folder (cargo's and rustup's folders
+        # are inside it), then this checkout, then its build tree (which may sit inside the checkout). RUSTFLAGS is
+        # split at spaces, so a folder whose name holds one is left as it is (and said so).
+        if (WIN32)
+            set(DARKRIDE_CHAT_HOME "$ENV{USERPROFILE}")
+        else()
+            set(DARKRIDE_CHAT_HOME "$ENV{HOME}")
+        endif()
+        set(DARKRIDE_CHAT_REMAP "")
+        foreach(DARKRIDE_CHAT_PAIR IN ITEMS "${DARKRIDE_CHAT_HOME}|~" "${CMAKE_SOURCE_DIR}|darkride"
+                                            "${CMAKE_BINARY_DIR}|darkride-build")
+            string(REPLACE "|" ";" DARKRIDE_CHAT_PAIR "${DARKRIDE_CHAT_PAIR}")
+            list(GET DARKRIDE_CHAT_PAIR 0 DARKRIDE_CHAT_FROM)
+            list(GET DARKRIDE_CHAT_PAIR 1 DARKRIDE_CHAT_TO)
+            if (DARKRIDE_CHAT_FROM STREQUAL "")
+                continue()
+            endif()
+            file(TO_NATIVE_PATH "${DARKRIDE_CHAT_FROM}" DARKRIDE_CHAT_FROM)
+            if (DARKRIDE_CHAT_FROM MATCHES " ")
+                message(STATUS "Chat's library keeps the paths under ${DARKRIDE_CHAT_FROM} (a space in the name)")
+            else()
+                list(APPEND DARKRIDE_CHAT_REMAP "--remap-path-prefix=${DARKRIDE_CHAT_FROM}=${DARKRIDE_CHAT_TO}")
+            endif()
+        endforeach()
+        if (DARKRIDE_CHAT_REMAP)
+            corrosion_add_target_rustflags(darkride_chat ${DARKRIDE_CHAT_REMAP})
+        endif()
 
         target_include_directories(darkride_chat INTERFACE "${DARKRIDE_CHAT_NATIVE_DIR}/ffi/include")
         # what the library needs from the system beyond what Corrosion found for any Rust static library
