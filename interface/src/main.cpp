@@ -9,6 +9,7 @@
 //
 
 #include <atomic>
+#include <cstring>
 #include <memory>
 #include <thread>
 
@@ -117,9 +118,34 @@ void joinTlsWarmup() {
     StartupProfiler::end(step);
     join.waitMs = timer.elapsed();
 }
+
+#ifdef Q_OS_WIN
+// Velopack's installer (the Windows install and its updates) runs the app's program with one hook word and a version
+// while it installs, updates (the old program before the swap, the new one after) and uninstalls, waits up to 15 s for
+// it to end, then kills it. Darkride has nothing to do at any of them, so such a run ends at once: no window, no
+// settings, no log, no running marker (a killed run would read as a crash at the next start).
+bool isVelopackHook(int argc, const char* argv[]) {
+    if (argc < 2 || !argv[1]) {
+        return false;
+    }
+    static const char* const HOOKS[] = { "--veloapp-install", "--veloapp-updated", "--veloapp-obsolete",
+                                         "--veloapp-uninstall" };
+    for (const char* hook : HOOKS) {
+        if (std::strcmp(argv[1], hook) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 }
 
 int main(int argc, const char* argv[]) {
+#ifdef Q_OS_WIN
+    if (isVelopackHook(argc, argv)) {   // before anything at all: it only reads the command line
+        return 0;
+    }
+#endif
     // FIRST, before any thread, child process or Qt object: a build that can run Vulkan removes the VK_ and MVK_
     // environment variables (graphics/GraphicsBackendChoice.h); nothing in a build that cannot
     graphics::clearVulkanEnvironment();
