@@ -127,6 +127,10 @@ Section {
                 // the daily check runs after a failure too, so it is found and tried again (mary's draft 8); the corner
                 // banner at the start says the same words (ui/UpdateFailedBanner.h, tests/update-failed-banner)
                 return "Couldn't install " + named(false) + ", so nothing changed. Darkride will try again by itself.";
+            case UpdaterState.Expired:
+                // Windows: the staged update passed its feed's expiry before it could install (mary's draft 9); the
+                // corner banner at the start says the same words after a quit that couldn't install it
+                return "Couldn't install " + named(false) + ": the download expired, so nothing changed. Darkride will try again by itself.";
             default:
                 return "Couldn't check for updates: Darkride's update server didn't answer.";
             }

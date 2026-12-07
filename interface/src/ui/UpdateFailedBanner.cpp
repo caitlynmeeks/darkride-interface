@@ -38,18 +38,40 @@ const int SETTLE_MS = 1000;
 const int LOADING_HOLD_MS = 30000;
 
 QObject* watch = nullptr;     // the connections and the hold's timer, until the banner's moment; gone after it
+Kind startKind = Kind::InstallFailed;   // what the Updater said at the start; the banner says only that
 QTimer* holdLimit = nullptr;
 bool worldShown = false;
 bool loadingScreenUp = false;
 bool holdSpent = false;
 bool settling = false;
 
-// the Updater says now what it said at the start: this run is still the older version after a failed install. A
-// Check for Updates pressed before the banner's moment moves it on, and the banner would then be out of date
-bool stillFailed() {
+// the failure the Updater reports now, when it is one the banner speaks for: an install that didn't happen
+// (InstallFailed), or on Windows an update a quit found expired or changed (Expired, Refused; set at the start)
+bool failedNow(Kind* kind) {
     auto updater = DependencyManager::get<Updater>();
-    return updater && updater->state() == Updater::State::Failed
-        && updater->failureKind() == Updater::FailureKind::InstallFailed;
+    if (!updater || updater->state() != Updater::State::Failed) {
+        return false;
+    }
+    switch (updater->failureKind()) {
+        case Updater::FailureKind::InstallFailed:
+            *kind = Kind::InstallFailed;
+            return true;
+        case Updater::FailureKind::Expired:
+            *kind = Kind::Expired;
+            return true;
+        case Updater::FailureKind::Refused:
+            *kind = Kind::Refused;
+            return true;
+        default:
+            return false;
+    }
+}
+
+// the Updater says now what it said at the start. A Check for Updates pressed before the banner's moment moves it on,
+// and the banner would then be out of date
+bool stillFailed() {
+    Kind now = Kind::InstallFailed;
+    return failedNow(&now) && now == startKind;
 }
 
 void check();
@@ -83,7 +105,7 @@ void show() {
     }
     auto updater = DependencyManager::get<Updater>();
     qCDebug(interfaceapp) << "update failed banner: shown";
-    new popup::Banner(popup::appIcon(), QString(), words(updater->updateVersion()), window, SHOWN_MS);
+    new popup::Banner(popup::appIcon(), QString(), words(startKind, updater->updateVersion()), window, SHOWN_MS);
 }
 
 void check() {
@@ -107,7 +129,7 @@ void install() {
         return;
     }
     // nothing to say this start (the usual case): no connection is made
-    if (!stillFailed()) {
+    if (!failedNow(&startKind)) {
         return;
     }
     qCDebug(interfaceapp) << "update failed banner: waiting for the first arrival";
