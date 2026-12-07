@@ -107,11 +107,13 @@ endif()
 # The software updater (interface/src/updater, from 1.1.5.3). Off by default: the app compiles the stub
 # (UpdaterNone.cpp: the version line only, no timer, no network). On, for the downloads release makes: on the Mac the app
 # embeds Sparkle 2 from DARKRIDE_SPARKLE_DIR (the folder holding the Sparkle.framework release unpacked and checked) and
-# carries the Mac feed's public key; Windows (Velopack) follows. The program file carries the option's state either way;
-# the package step reads it.
-option(DARKRIDE_UPDATER "Build the software updater (Sparkle 2 on the Mac)" OFF)
+# carries the Mac feed's public key; on Windows the app carries the Windows feed's public key and hands a verified
+# package to Velopack's Update.exe, which its installer (Setup.exe) puts beside it. The program file carries the
+# option's state either way; the package step reads it.
+option(DARKRIDE_UPDATER "Build the software updater (Sparkle 2 on the Mac, Velopack's Update.exe on Windows)" OFF)
 set(DARKRIDE_SPARKLE_DIR "" CACHE PATH "The folder holding Sparkle.framework (2.10.1), for DARKRIDE_UPDATER on the Mac")
 set(DARKRIDE_SPARKLE_PUBLIC_ED_KEY "" CACHE STRING "The Mac feed's Ed25519 public key (base64), for DARKRIDE_UPDATER")
+set(DARKRIDE_WIN_PUBLIC_ED_KEY "" CACHE STRING "The Windows feed's Ed25519 public key (base64), for DARKRIDE_UPDATER")
 
 # ensure prebuild.py doesnt download qt if it's unneccesary
 if (DEFINED QT_CMAKE_PREFIX_PATH)

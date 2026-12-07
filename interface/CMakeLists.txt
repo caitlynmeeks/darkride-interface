@@ -325,7 +325,7 @@ endif()
 # The software updater (the top CMakeLists' DARKRIDE_UPDATER option). Off: src/updater/UpdaterNone.cpp, the stub. On,
 # on the Mac: src/updater/UpdaterMac.mm with Sparkle 2, linked, and embedded in Contents/Frameworks by cp -RP (links and
 # signatures kept) without its XPC services: those are only for sandboxed apps, and Darkride isn't one, so they would
-# be helpers that never run but still need signing. The Info.plist keys are set above. Windows (Velopack) follows.
+# be helpers that never run but still need signing. The Info.plist keys are set above. On Windows: below.
 if (DARKRIDE_UPDATER)
   if (APPLE)
     set(SPARKLE_FRAMEWORK "${DARKRIDE_SPARKLE_DIR}/Sparkle.framework")
@@ -349,8 +349,28 @@ if (DARKRIDE_UPDATER)
       COMMAND chmod -R u+w "${SPARKLE_EMBEDDED}"
       COMMAND rm -rf "${SPARKLE_EMBEDDED}/Versions/B/XPCServices" "${SPARKLE_EMBEDDED}/XPCServices"
       VERBATIM)
+  elseif (WIN32)
+    # Windows: src/updater/UpdaterWin.cpp with our own network and checks (UpdaterFetch, UpdaterFeed, UpdaterWinPlace;
+    # OpenSSL for the feed's signature, below; QuaZip to read the package's manifest). Nothing of Velopack's is linked:
+    # its Update.exe, which the installer (Setup.exe, made by vpk) puts beside the app, is started at the quit. The
+    # Windows feed's public key is compiled in; the all-zero key (the compile tests' stand-in) is refused in any build.
+    if (NOT QT_VERSION_MAJOR EQUAL 6)
+      message(FATAL_ERROR "DARKRIDE_UPDATER=ON on Windows needs the Qt 6 client.")
+    endif ()
+    string(LENGTH "${DARKRIDE_WIN_PUBLIC_ED_KEY}" WIN_KEY_LENGTH)
+    if (NOT DARKRIDE_WIN_PUBLIC_ED_KEY MATCHES "^[A-Za-z0-9+/]+=$" OR NOT WIN_KEY_LENGTH EQUAL 44)
+      message(FATAL_ERROR "DARKRIDE_UPDATER=ON needs DARKRIDE_WIN_PUBLIC_ED_KEY, the Windows feed's Ed25519 public key "
+                          "(44 base64 characters). Give it, or turn the updater off.")
+    endif ()
+    if (DARKRIDE_WIN_PUBLIC_ED_KEY MATCHES "^A+=$")
+      message(FATAL_ERROR "DARKRIDE_WIN_PUBLIC_ED_KEY is the all-zero key (the compile tests' stand-in), not a feed's "
+                          "key: no build carries it. Give a real public key.")
+    endif ()
+    target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_UPDATER_BACKEND DARKRIDE_UPDATER_VELOPACK
+                               DARKRIDE_UPDATER_FEED "DARKRIDE_WIN_PUBLIC_ED_KEY=\"${DARKRIDE_WIN_PUBLIC_ED_KEY}\"")
+    target_quazip()
   else ()
-    message(FATAL_ERROR "DARKRIDE_UPDATER=ON: only the Mac half is built so far; Windows' Velopack half follows.")
+    message(FATAL_ERROR "DARKRIDE_UPDATER=ON: the updater is built for the Mac and Windows only.")
   endif ()
 endif ()
 
