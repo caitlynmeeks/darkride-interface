@@ -448,7 +448,7 @@ const char* makeOwnerOnlyAgain(const QString& folder, PSID user, const QString& 
     LocalFree(current);
     if (!owned) {
         CloseHandle(h);
-        return "folder: the updates folder belongs to another account";
+        return "folder: the updates folder belongs to another account (removing it may need an administrator)";
     }
     if (!removeLeftovers(folder)) {
         CloseHandle(h);
