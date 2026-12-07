@@ -98,6 +98,15 @@ list(APPEND TFLITE_DEPENDENCY_OPTIONS "-DFETCHCONTENT_SOURCE_DIR_EIGEN=${eigen_P
 string(APPEND VCPKG_C_FLAGS " -DTFL_STATIC_LIBRARY_BUILD")
 string(APPEND VCPKG_CXX_FLAGS " -DTFL_STATIC_LIBRARY_BUILD")
 
+# Reproducible builds: __FILE__ in the library's check messages (TF_LITE_ENSURE and friends, mostly in the kernels)
+# starts at tensorflow-lite/ instead of this port's build tree (the sources, XNNPACK and the other dependencies all sit
+# in that build tree). Only __FILE__ changes: the compiled code is the same. MSVC has no such switch, so Windows builds
+# are unchanged.
+if (NOT VCPKG_TARGET_IS_WINDOWS)
+    string(APPEND VCPKG_C_FLAGS " -fmacro-prefix-map=${CURRENT_BUILDTREES_DIR}=tensorflow-lite")
+    string(APPEND VCPKG_CXX_FLAGS " -fmacro-prefix-map=${CURRENT_BUILDTREES_DIR}=tensorflow-lite")
+endif()
+
 # XNNPACK's configure writes its list of kernels with a Python script (tools/update-microkernels.py). vcpkg builds
 # with a cleaned PATH, so on Windows no Python is found unless it is given: vcpkg's own (python.org's embeddable one).
 # The Mac finds its own python3.
