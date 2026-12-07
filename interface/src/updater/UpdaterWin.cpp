@@ -15,7 +15,8 @@
 // The main thread changes states, reads the three gate facts (the ride fact only at the moments below, never per
 // frame) and writes the settings. Everything that touches the network or a file runs on a low-priority thread of its
 // own: UpdaterFetch's jobs, and offMain() for the install place, the private folder, the package checks and the
-// hand-over; each result comes back queued.
+// hand-over's checks; each result comes back queued. Update.exe itself is started at the very end of the quit
+// (ApplicationShutdown.cpp calls UpdaterWinPlace::startPreparedHandOver), after the Updater is gone.
 
 #include "Updater.h"
 
@@ -530,21 +531,26 @@ struct Updater::Private {
         if (state != State::Ready) {
             return;
         }
-        // installs at restartToUpdate() (relaunch) or at any other quit: hashed again and handed over on a thread of
-        // its own, waited for here (the app is quitting; nothing else runs). Never after the feed's expiry (code read
-        // 1, item 1); a staged file that changed is refused (item 4). Either way its files are removed.
+        // installs at restartToUpdate() (relaunch) or at any other quit. Here, on a thread of its own waited for (the
+        // app is quitting; nothing else runs), every check is made and the installer's line prepared; Update.exe itself
+        // starts at the very end of the quit, after the settings' last save (ApplicationShutdown.cpp,
+        // startPreparedHandOver), since Velopack waits only 60 s for Darkride to end and then applies anyway. Never after
+        // the feed's expiry (code read 1, item 1); a staged file or folder that changed is refused (items 4, 6); an
+        // install folder this account can't write any more is never handed over (Update.exe would ask for administrator
+        // rights: security's read 2, Q4). In those three cases its files are removed.
         using UpdaterWinPlace::HandOver;
         HandOver result = HandOver::NotStarted;
+        QString why;
         const QString where = folder;
         const QString place = root;
         const UpdaterFeed::Result what = found;
         const bool relaunch = restarting;
         const bool expired = !found.expires.isValid() || QDateTime::currentDateTimeUtc() > found.expires;
-        QThread* thread = QThread::create([&result, place, where, what, relaunch, expired] {
+        QThread* thread = QThread::create([&result, &why, place, where, what, relaunch, expired] {
             if (!expired) {
-                result = UpdaterWinPlace::handOver(place, where, what, relaunch);
+                result = UpdaterWinPlace::prepareHandOver(place, where, what, relaunch, &why);
             }
-            if (expired || result == HandOver::FilesChanged) {
+            if (expired || result == HandOver::FilesChanged || result == HandOver::CannotWriteHere) {
                 UpdaterWinPlace::clearFolder(where);
             }
         });
@@ -557,15 +563,22 @@ struct Updater::Private {
                                   << "its files are removed; the next check finds what is current" << how << now();
             notInstalledSetting.set(QStringLiteral("Expired|") + updateVersion);   // the next start says once why
         } else if (result == HandOver::FilesChanged) {
-            qCWarning(updaterLog) << "the safety check refused the hand-over of" << updateVersion
-                                  << ": a staged file changed since it was checked; its files are removed;"
-                                  << "the next check downloads it again" << how << now();
+            qCWarning(updaterLog).noquote() << "the safety check refused the hand-over of" << updateVersion << ":" << why
+                                            << "; its files are removed; the next check downloads it again" << how
+                                            << now();
             notInstalledSetting.set(QStringLiteral("Refused|") + updateVersion);
+        } else if (result == HandOver::CannotWriteHere) {
+            // no marker: the next start finds the folder it can't write and says so itself (CannotUpdateHere)
+            qCWarning(updaterLog).noquote() << "not handed over:" << why << "(the installer would ask for administrator"
+                                            << "rights); the update" << updateVersion << "is removed" << how << now();
         } else if (result == HandOver::NotStarted) {
-            qCWarning(updaterLog) << "the installer didn't start; the update" << updateVersion
-                                  << "stays downloaded for the next quit" << how << now();
+            qCWarning(updaterLog).noquote() << "the installer can't be prepared:" << why << "; the update"
+                                            << updateVersion << "didn't install; the next check downloads it again"
+                                            << how << now();
+            pendingInstallSetting.set(updateVersion);   // the next start says it didn't install (InstallFailed)
         } else {
-            qCInfo(updaterLog) << "handed to the installer" << updateVersion << how << now();
+            qCInfo(updaterLog).noquote() << "the installer's checks passed for" << updateVersion << ":" << why
+                                         << "; it starts at the very end of the quit" << how << now();
             pendingInstallSetting.set(updateVersion);   // the next start checks that it installed
         }
     }
@@ -615,8 +628,16 @@ void Updater::start() {
         _d->newestSeen = QDateTime::fromMSecsSinceEpoch(seen, QTimeZone::UTC);
     }
     const QString exe = QCoreApplication::applicationFilePath();
+    // the last run handed an update to the installer: its staged package (as big as the app) isn't needed any more,
+    // installed or not (Ready never lasts across starts), so it goes first, before any check can start a download
+    const bool handedOver = !pendingInstallSetting.get().isEmpty();
     _d->offMain<UpdaterWinPlace::InstallPlace>(
-        [exe] { return UpdaterWinPlace::findInstallPlace(exe); },
+        [exe, handedOver] {
+            if (handedOver) {
+                UpdaterWinPlace::clearPrivateFolder();
+            }
+            return UpdaterWinPlace::findInstallPlace(exe);
+        },
         [this](const UpdaterWinPlace::InstallPlace& place) {
             if (place.place != UpdaterWinPlace::Place::CanUpdate) {
                 // the kind only, never the path (security's n1)

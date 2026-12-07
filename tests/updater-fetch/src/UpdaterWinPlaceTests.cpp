@@ -61,11 +61,12 @@ QByteArray readFile(const QString& file) {
     return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
 }
 
-QByteArray nuspec(const QString& version) {
+// extra: more lines inside <metadata> (the runtime rows)
+QByteArray nuspec(const QString& version, const QByteArray& extra = QByteArray()) {
     return "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
            "<package xmlns=\"http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd\">\n"
            "  <metadata>\n    <id>Darkride</id>\n    <version>" + version.toUtf8() + "</version>\n"
-           "    <title>Darkride</title>\n  </metadata>\n</package>\n";
+           "    <title>Darkride</title>\n" + extra + "  </metadata>\n</package>\n";
 }
 
 // A zip with the named entries.
@@ -97,8 +98,8 @@ QByteArray listOf(const QJsonArray& assets) {
 }
 
 // The folder as UpdaterFetch leaves it after both downloads: the package and its list. Returns the signed Result.
-UpdaterFeed::Result stagedFolder(const QString& manifestVersion = PACKAGE) {
-    makeZip(path(NUPKG), { { "Darkride.nuspec", nuspec(manifestVersion) }, { "lib/app/Darkride.exe", "MZ..." } });
+UpdaterFeed::Result stagedFolder(const QString& manifestVersion = PACKAGE, const QByteArray& extra = QByteArray()) {
+    makeZip(path(NUPKG), { { "Darkride.nuspec", nuspec(manifestVersion, extra) }, { "lib/app/Darkride.exe", "MZ..." } });
     const QByteArray nupkg = readFile(path(NUPKG));
     const QByteArray list = listOf(QJsonArray{ asset(NUPKG, PACKAGE, nupkg.size(), sha256(nupkg)) });
     writeFile(path(RELEASES), list);
@@ -268,6 +269,32 @@ void UpdaterWinPlaceTests::testStageRefusals() {
     }
 }
 
+// a package that names runtimes to install first is refused: Update.exe would download and run their installers
+// itself, unchecked (security's read 2, Q4); an empty list is fine
+void UpdaterWinPlaceTests::testStageRuntimes() {
+    {   // the control: an empty list, and a self-closed one
+        UpdaterFeed::Result r = stagedFolder(PACKAGE, "    <runtimeDependencies></runtimeDependencies>\n");
+        Staged s = stage(g_dir->path(), r);
+        QVERIFY2(s.ok, qPrintable(s.why));
+        r = stagedFolder(PACKAGE, "    <runtimeDependencies />\n");
+        s = stage(g_dir->path(), r);
+        QVERIFY2(s.ok, qPrintable(s.why));
+    }
+    {   // a runtime named
+        const UpdaterFeed::Result r = stagedFolder(PACKAGE, "    <runtimeDependencies>vcredist143-x64</runtimeDependencies>\n");
+        const Staged s = stage(g_dir->path(), r);
+        QVERIFY(!s.ok);
+        QCOMPARE(s.why, QStringLiteral("package: it names runtimes to install first"));
+    }
+    {   // in another case, inside a child element
+        const UpdaterFeed::Result r =
+            stagedFolder(PACKAGE, "    <RuntimeDependencies><x>net8-x64-desktop</x></RuntimeDependencies>\n");
+        const Staged s = stage(g_dir->path(), r);
+        QVERIFY(!s.ok);
+        QCOMPARE(s.why, QStringLiteral("package: it names runtimes to install first"));
+    }
+}
+
 // the hand-over's re-hash (security's M5; code read 1, item 4): each staged file as checked, or which one changed
 void UpdaterWinPlaceTests::testStagedFilesUnchanged() {
     const UpdaterFeed::Result r = stagedFolder();
@@ -306,4 +333,48 @@ void UpdaterWinPlaceTests::testClearFolderKeepsWhatLinksName() {
     QCOMPARE(QDir(g_dir->path()).entryList(QDir::Files | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot), QStringList());
     QVERIFY(QDir(g_dir->path()).exists("sub"));   // folders are never walked into
     QCOMPARE(readFile(kept), QByteArray("not the updater's"));   // a link is removed, never what it names
+}
+
+// the hand-over's checks that run off Windows, in their order (nothing is ever started here); on Windows, any folder but
+// the private one is refused before a file is hashed (code read 1, item 6)
+void UpdaterWinPlaceTests::testPrepareHandOverChecks() {
+    QTemporaryDir install;
+    QVERIFY(install.isValid());
+    const UpdaterFeed::Result r = stagedFolder();
+    QString why;
+    QCOMPARE(prepareHandOver(QString(), g_dir->path(), r, false, &why), HandOver::NotStarted);
+    QCOMPARE(why, QStringLiteral("nothing staged"));
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), UpdaterFeed::Result(), false, &why), HandOver::NotStarted);
+    QCOMPARE(why, QStringLiteral("nothing staged"));
+    QVERIFY(rootWritable(install.path()));
+    QCOMPARE(QDir(install.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot),
+             QStringList());   // the probe is gone
+    QString none = QStringLiteral("x");
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), r, false, &why), HandOver::NotStarted);
+    QCOMPARE(why, QStringLiteral("the installer (Update.exe) isn't in the install folder"));
+    QVERIFY(writeFile(QDir(install.path()).filePath("Update.exe"), "MZ"));
+#ifdef Q_OS_WIN
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), r, false, &why), HandOver::FilesChanged);
+    QCOMPARE(why, QStringLiteral("folder: not the private folder"));
+#else
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), r, true, &why), HandOver::NotStarted);
+    QCOMPARE(why, QStringLiteral("Windows only"));   // every check passed
+    // a staged file changed
+    const QByteArray nupkg = readFile(path(NUPKG));
+    QByteArray changed = nupkg;
+    changed[0] = char(changed.at(0) ^ 0x01);
+    QVERIFY(writeFile(path(NUPKG), changed));
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), r, false, &why), HandOver::FilesChanged);
+    QCOMPARE(why, QStringLiteral("the staged package changed since it was checked"));
+    // the install folder no longer writable: refused before the files are looked at
+    QFile::setPermissions(install.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+    const bool writable = rootWritable(install.path());
+    const HandOver locked = prepareHandOver(install.path(), g_dir->path(), r, false, &why);
+    QFile::setPermissions(install.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    QVERIFY(!writable);
+    QCOMPARE(locked, HandOver::CannotWriteHere);
+    QCOMPARE(why, QStringLiteral("this account can't write the install folder any more"));
+#endif
+    QVERIFY(!startPreparedHandOver(&none));   // nothing was prepared
+    QVERIFY(none.isEmpty());
 }

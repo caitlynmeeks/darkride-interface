@@ -22,8 +22,10 @@ private slots:
     void testInstallPlace();        // <root>\current\<exe> with <root>\Update.exe; write access
     void testStageGood();           // the control: the two verified files, the list and the manifest agree
     void testStageRefusals();       // another file, a folder, the manifest's version, two manifests, not a zip
+    void testStageRuntimes();       // a package naming runtimes to install first is refused; an empty list isn't
     void testStagedFilesUnchanged();   // the hand-over's re-hash: which staged file changed (code read 1, item 4)
     void testClearFolderKeepsWhatLinksName();
+    void testPrepareHandOverChecks();  // the hand-over's checks in order; nothing ever starts off Windows
 };
 
 #endif // hifi_UpdaterWinPlaceTests_h

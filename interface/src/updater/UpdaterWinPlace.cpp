@@ -27,6 +27,7 @@
 #include "UpdaterFetch.h"
 
 #ifdef Q_OS_WIN
+#include <string>
 #include <vector>
 
 #include <windows.h>
@@ -43,8 +44,10 @@ const qint64 MAX_RELEASES_LIST_BYTES = 1024 * 1024;   // Velopack's list for one
 const qint64 MAX_NUSPEC_BYTES = 256 * 1024;
 
 // The package's own version: the <version> in <metadata> of its one .nuspec at the zip's top level. Empty when there
-// isn't exactly one, it's too big, or it doesn't read. Called only after the package's size and SHA-256 matched the
-// signed ones (security's M5: nothing in an unverified package is opened).
+// isn't exactly one, it's too big, it doesn't read, or its <metadata> names runtimes to install first (a
+// <runtimeDependencies> with anything in it: Update.exe would download and run their installers, unchecked; security's
+// read 2, Q4). Called only after the package's size and SHA-256 matched the signed ones (security's M5: nothing in an
+// unverified package is opened).
 QString nuspecVersion(const QString& nupkgPath, QString* why) {
     QuaZip zip(nupkgPath);
     if (!zip.open(QuaZip::mdUnzip)) {
@@ -89,6 +92,14 @@ QString nuspecVersion(const QString& nupkgPath, QString* why) {
                 }
                 version = reader.readElementText().trimmed();
                 --depth;   // readElementText ends on the end element
+            } else if (depth == 3 && inMetadata &&
+                       reader.name().compare(QLatin1String("runtimeDependencies"), Qt::CaseInsensitive) == 0) {
+                // any text in it, its children's included, is a runtime to install: refused (empty is fine)
+                if (!reader.readElementText(QXmlStreamReader::IncludeChildElements).trimmed().isEmpty()) {
+                    *why = QStringLiteral("package: it names runtimes to install first");
+                    return QString();
+                }
+                --depth;
             }
         } else if (reader.isEndElement()) {
             if (depth == 2) {
@@ -122,14 +133,21 @@ InstallPlace findInstallPlace(const QString& exePath) {
         return result;
     }
     result.root = root.absolutePath();
-    QTemporaryFile probe(root.filePath(QStringLiteral("darkride-write-check-XXXXXX")));
-    if (!probe.open()) {
-        result.place = Place::NoWriteAccess;   // #514's kind: ask whoever installed it
-        return result;
-    }
-    probe.close();   // removed with the object
-    result.place = Place::CanUpdate;
+    result.place = rootWritable(result.root) ? Place::CanUpdate
+                                             : Place::NoWriteAccess;   // #514's kind: ask whoever installed it
     return result;
+}
+
+bool rootWritable(const QString& root) {
+    if (root.isEmpty()) {
+        return false;
+    }
+    QTemporaryFile probe(QDir(root).filePath(QStringLiteral("darkride-write-check-XXXXXX")));
+    if (!probe.open()) {
+        return false;
+    }
+    probe.close();
+    return probe.remove();   // made and removed, as Velopack tests it
 }
 
 void clearFolder(const QString& folder) {
@@ -248,26 +266,62 @@ bool stagedFilesUnchanged(const QString& folder, const UpdaterFeed::Result& foun
     return true;
 }
 
-HandOver handOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch) {
-    // security's M5: Ready can last days, so both staged files are hashed again right before
-    QString why;
-    if (!stagedFilesUnchanged(folder, found, &why)) {
-        return HandOver::FilesChanged;
-    }
-    // NOT WRITTEN YET: Velopack's apply of a local folder (Update.exe by the full path root\Update.exe, its arguments
-    // compiled constants and the staged folder's path; security's S6), waiting for windowsLab's facts on its command
-    // line. Until then nothing is started, and the update stays Ready.
-    Q_UNUSED(root);
-    Q_UNUSED(relaunch);
-    return HandOver::NotStarted;
-}
-
 #ifdef Q_OS_WIN
 
 namespace {
 
 std::wstring native(const QString& path) {
     return QDir::toNativeSeparators(path).toStdWString();
+}
+
+const char* const REMOVE_IT_YOURSELF =
+    "; remove the updates folder in Darkride's folder in the local app data folder, then check for updates again";
+
+// What prepareHandOver() made, for startPreparedHandOver() at the very end of the quit. Written on the quit's helper
+// thread, read on the main thread after that thread was waited for. The held handles stay open until the process ends.
+struct Prepared {
+    bool ready { false };
+    std::wstring program;         // <root>\Update.exe
+    std::wstring commandLine;     // the whole line, the program's path first, as CreateProcessW wants it
+    std::wstring workingFolder;   // <root>
+    std::vector<HANDLE> held;     // the private folder and both staged files: no write, no delete, no rename
+
+    void release() {
+        for (HANDLE h : held) {
+            CloseHandle(h);
+        }
+        held.clear();
+        ready = false;
+        program.clear();
+        commandLine.clear();
+        workingFolder.clear();
+    }
+};
+Prepared& prepared() {
+    static Prepared p;
+    return p;
+}
+
+// Opened without following a link and checked by its handle (a plain file, or a plain folder), with no write or delete
+// sharing: from here until the handle closes nothing else can write, delete or rename it, and an open for writing
+// somewhere else makes this fail. nullptr when it can't be held so.
+HANDLE holdOpen(const QString& path, bool folder) {
+    // a folder: listing rights, so its sharing counts (an attributes-only handle shares everything)
+    const DWORD access = folder ? (FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES) : GENERIC_READ;
+    const DWORD share = folder ? (FILE_SHARE_READ | FILE_SHARE_WRITE) : FILE_SHARE_READ;
+    const DWORD flags = FILE_FLAG_OPEN_REPARSE_POINT | (folder ? FILE_FLAG_BACKUP_SEMANTICS : FILE_ATTRIBUTE_NORMAL);
+    HANDLE h = CreateFileW(native(path).c_str(), access, share, nullptr, OPEN_EXISTING, flags, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return nullptr;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    const bool plain = GetFileInformationByHandle(h, &info) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                       ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) == folder;
+    if (!plain) {
+        CloseHandle(h);
+        return nullptr;
+    }
+    return h;
 }
 
 QString localAppData() {
@@ -356,6 +410,89 @@ bool ownerOnly(const QString& path, PSID user) {
     return good;
 }
 
+// An earlier run's leftovers: plain files and links go (a link itself, never what it names: clearFolder), then each
+// folder entry left: RemoveDirectoryW takes an empty folder, a junction or a folder link itself, never what it names,
+// and leaves a folder that still holds something. Nothing is ever looked into. false when something is still there.
+bool removeLeftovers(const QString& folder) {
+    clearFolder(folder);
+    const QDir::Filters all = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
+    for (const QFileInfo& entry : QDir(folder).entryInfoList(all)) {
+        RemoveDirectoryW(native(entry.absoluteFilePath()).c_str());   // fails, harmlessly, on anything else
+    }
+    return QDir(folder).entryInfoList(all).isEmpty();
+}
+
+// security's code read 1, item 5: an existing updates folder whose descriptor isn't the owner-only one (a profile
+// restored from a backup, a tool that reset it). It is opened without following a link and held so it can't be renamed
+// meanwhile, checked by its handle to be a plain folder this account owns, emptied (so no new descriptor is passed down
+// to anything), and given the owner-only protected DACL through that handle; the caller reads it back. nullptr when
+// done, else the log line's reason.
+const char* makeOwnerOnlyAgain(const QString& folder, PSID user, const QString& sid) {
+    HANDLE h = CreateFileW(native(folder).c_str(), READ_CONTROL | WRITE_DAC | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return "folder: the updates folder's permissions aren't Darkride's and can't be set again";
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        CloseHandle(h);
+        return "folder: the updates folder isn't a plain folder";
+    }
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR current = nullptr;
+    const bool owned = GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr,
+                                       &current) == ERROR_SUCCESS &&
+                       owner && EqualSid(owner, user);
+    LocalFree(current);
+    if (!owned) {
+        CloseHandle(h);
+        return "folder: the updates folder belongs to another account";
+    }
+    if (!removeLeftovers(folder)) {
+        CloseHandle(h);
+        return "folder: something inside the updates folder can't be removed";
+    }
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    BOOL present = FALSE;
+    BOOL defaulted = FALSE;
+    PACL dacl = nullptr;
+    const QString sddl = QStringLiteral("D:P(A;OICI;FA;;;%1)").arg(sid);
+    const bool set =
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(native(sddl).c_str(), SDDL_REVISION_1, &sd, nullptr) &&
+        GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) && present && dacl &&
+        SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
+                        nullptr, dacl, nullptr) == ERROR_SUCCESS;
+    LocalFree(sd);
+    CloseHandle(h);
+    return set ? nullptr : "folder: the updates folder's permissions aren't Darkride's and can't be set again";
+}
+
+// At the hand-over (security's code read 1, item 6): the folder is still the private one makePrivateFolder made: the
+// same path, no folder on the way a reparse point, the owner-only descriptor.
+bool folderStillPrivate(const QString& folder, QString* why) {
+    const QString base = localAppData();
+    const QString darkride = base + QStringLiteral("/Darkride");
+    const QString updates = darkride + QStringLiteral("/updates");
+    if (base.isEmpty() || QDir::cleanPath(folder).compare(QDir::cleanPath(updates), Qt::CaseInsensitive) != 0) {
+        *why = QStringLiteral("folder: not the private folder");
+        return false;
+    }
+    if (look(darkride) != Look::PlainFolder || look(updates) != Look::PlainFolder) {
+        *why = QStringLiteral("folder: a folder on the way isn't a plain folder any more");
+        return false;
+    }
+    PSID user = nullptr;
+    const bool good = !userSid(&user).isEmpty() && user && ownerOnly(updates, user);
+    LocalFree(user);
+    if (!good) {
+        *why = QStringLiteral("folder: not the owner-only descriptor any more");
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 Folder makePrivateFolder() {
@@ -421,14 +558,127 @@ Folder makePrivateFolder() {
     if (look(updates) != Look::PlainFolder) {
         return refuse("folder: the updates folder isn't a plain folder");
     }
+    // a refusal the person can clear: the reason, then what to do (mary's error guidelines; security's item 5)
+    auto refuseWithStep = [&](const char* why) {
+        refuse(why);
+        result.why += QLatin1String(REMOVE_IT_YOURSELF);
+        return result;
+    };
     if (!ownerOnly(updates, user)) {
-        return refuse("folder: not the owner-only descriptor");
+        if (const char* problem = makeOwnerOnlyAgain(updates, user, sid)) {
+            return refuseWithStep(problem);
+        }
+        if (!ownerOnly(updates, user)) {
+            return refuseWithStep("folder: the updates folder's permissions didn't read back as Darkride's");
+        }
+    }
+    if (!removeLeftovers(updates)) {   // an earlier run's
+        return refuseWithStep("folder: something inside the updates folder can't be removed");
     }
     LocalFree(user);
-    clearFolder(updates);   // an earlier run's leftovers
     result.ok = true;
     result.path = updates;
     return result;
+}
+
+void clearPrivateFolder() {
+    const QString base = localAppData();
+    if (base.isEmpty()) {
+        return;
+    }
+    const QString darkride = base + QStringLiteral("/Darkride");
+    const QString updates = darkride + QStringLiteral("/updates");
+    if (look(darkride) == Look::PlainFolder && look(updates) == Look::PlainFolder) {
+        clearFolder(updates);   // plain files and links only, never through one
+    }
+}
+
+HandOver prepareHandOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch,
+                         QString* why) {
+    Prepared& p = prepared();
+    p.release();   // only one hand-over a run; a leftover never starts
+    if (root.isEmpty() || folder.isEmpty() || found.files.size() != 2) {
+        *why = QStringLiteral("nothing staged");
+        return HandOver::NotStarted;
+    }
+    const QString program = QDir(root).filePath(QStringLiteral("Update.exe"));
+    const QFileInfo programInfo(program);
+    if (!programInfo.isFile() || programInfo.isSymLink()) {
+        *why = QStringLiteral("the installer (Update.exe) isn't in the install folder");
+        return HandOver::NotStarted;
+    }
+    if (!rootWritable(root)) {
+        *why = QStringLiteral("this account can't write the install folder any more");
+        return HandOver::CannotWriteHere;
+    }
+    // held from here until the process ends: the folder first, so it can't be renamed with the files in it
+    HANDLE folderHandle = holdOpen(folder, true);
+    if (!folderHandle) {
+        *why = QStringLiteral("folder: the private folder can't be held");
+        return HandOver::FilesChanged;
+    }
+    p.held.push_back(folderHandle);
+    for (int i = 0; i < found.files.size(); ++i) {
+        HANDLE file = holdOpen(QDir(folder).filePath(found.files[i].name), false);
+        if (!file) {
+            p.release();
+            *why = i == 0 ? QStringLiteral("the staged package can't be held (gone, a link, or open for writing)")
+                          : QStringLiteral("the staged releases list can't be held (gone, a link, or open for writing)");
+            return HandOver::FilesChanged;
+        }
+        p.held.push_back(file);
+    }
+    // now that nothing can change them: the folder is still the private one, and both files hash as signed
+    if (!folderStillPrivate(folder, why) || !stagedFilesUnchanged(folder, found, why)) {
+        p.release();
+        return HandOver::FilesChanged;
+    }
+    const QString package = QDir(folder).filePath(found.files[0].name);
+    if (program.contains(QLatin1Char('"')) || package.contains(QLatin1Char('"'))) {   // Windows paths can't hold one
+        p.release();
+        *why = QStringLiteral("a path with a quote in it");
+        return HandOver::NotStarted;
+    }
+    // windowsLab's line (VELOPACK-APPLY-FACTS-1207.md): --silent, so a failure shows none of Velopack's own boxes (the
+    // next start says it didn't install, in our words); always --package, since apply never reads the feed and would
+    // otherwise pick the newest package it finds; --norestart unless the person pressed Restart to Update
+    p.program = native(program);
+    p.commandLine = L"\"" + p.program + L"\" apply --silent --waitPid " + std::to_wstring(GetCurrentProcessId()) +
+                    L" --package \"" + native(package) + L"\"" + (relaunch ? L"" : L" --norestart");
+    p.workingFolder = native(root);
+    p.ready = true;
+    *why = relaunch ? QStringLiteral("prepared; Darkride opens again after it installs")
+                    : QStringLiteral("prepared; it installs after Darkride closes");
+    return HandOver::Prepared;
+}
+
+bool startPreparedHandOver(QString* why) {
+    Prepared& p = prepared();
+    if (!p.ready) {
+        why->clear();
+        return false;
+    }
+    p.ready = false;   // once
+    STARTUPINFOW startup;
+    ZeroMemory(&startup, sizeof(startup));
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process;
+    ZeroMemory(&process, sizeof(process));
+    std::vector<wchar_t> line(p.commandLine.begin(), p.commandLine.end());
+    line.push_back(L'\0');   // CreateProcessW may write into the line
+    // the program by its full path (no search), no shell, no handle passed on (the held ones close with this process),
+    // no console window, this process's environment, and <root> as its folder: never current\, which it renames
+    const BOOL started = CreateProcessW(p.program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                                        nullptr, p.workingFolder.c_str(), &startup, &process);
+    if (!started) {
+        const DWORD error = GetLastError();
+        *why = QStringLiteral("Update.exe didn't start (Windows error %1)").arg(error);
+        return false;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    *why = QStringLiteral("Update.exe started");
+    return true;
 }
 
 #else
@@ -437,6 +687,38 @@ Folder makePrivateFolder() {
     Folder result;
     result.why = QStringLiteral("folder: Windows only");
     return result;
+}
+
+void clearPrivateFolder() {
+}
+
+// The checks that aren't Windows API, in the same order, for the unit tests; nothing is ever started.
+HandOver prepareHandOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch,
+                         QString* why) {
+    Q_UNUSED(relaunch);
+    if (root.isEmpty() || folder.isEmpty() || found.files.size() != 2) {
+        *why = QStringLiteral("nothing staged");
+        return HandOver::NotStarted;
+    }
+    const QFileInfo programInfo(QDir(root).filePath(QStringLiteral("Update.exe")));
+    if (!programInfo.isFile() || programInfo.isSymLink()) {
+        *why = QStringLiteral("the installer (Update.exe) isn't in the install folder");
+        return HandOver::NotStarted;
+    }
+    if (!rootWritable(root)) {
+        *why = QStringLiteral("this account can't write the install folder any more");
+        return HandOver::CannotWriteHere;
+    }
+    if (!stagedFilesUnchanged(folder, found, why)) {
+        return HandOver::FilesChanged;
+    }
+    *why = QStringLiteral("Windows only");
+    return HandOver::NotStarted;
+}
+
+bool startPreparedHandOver(QString* why) {
+    why->clear();
+    return false;
 }
 
 #endif // Q_OS_WIN
