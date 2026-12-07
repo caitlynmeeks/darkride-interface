@@ -378,9 +378,13 @@ struct Updater::Private : MacUpdaterState {};
 Updater::Updater() : _d(new Private) {
     _d->q = this;
     _d->testChannel = testChannelSetting.get();
+    // a stored time later than now (a clock set back, or an edited setting) would hold the daily check until then: read
+    // as never checked (security's code read 1 of the Windows updater, item 3: the same here)
     const qint64 last = lastCheckedSetting.get();
-    if (last > 0) {
+    if (last > 0 && last <= QDateTime::currentMSecsSinceEpoch()) {
         _d->lastChecked = QDateTime::fromMSecsSinceEpoch(last, QTimeZone::UTC);
+    } else if (last > 0) {
+        qCInfo(updaterLog) << "a stored last check later than now was ignored";
     }
     _d->dailyTimer.setSingleShot(true);
     _d->settleTimer.setSingleShot(true);

@@ -172,7 +172,9 @@ bool releasesListMatches(const QByteArray& json, const QString& nupkgName, const
         return false;
     }
     const QJsonValue sizeValue = a.value(QLatin1String("Size"));
-    if (!sizeValue.isDouble() || qint64(sizeValue.toDouble()) != size || double(size) != sizeValue.toDouble()) {
+    // compared as doubles, never converted to an integer first (security's code read 1, item 7: an out-of-range
+    // double to qint64 is undefined); the signed size is at most MAX_PACKAGE_BYTES, which a double holds exactly
+    if (!sizeValue.isDouble() || sizeValue.toDouble() != double(size)) {
         *why = QStringLiteral("releases list: another size");
         return false;
     }
@@ -229,19 +231,35 @@ Staged stage(const QString& folder, const UpdaterFeed::Result& found) {
     return result;
 }
 
-bool handOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch) {
-    // security's M5: Ready can last days, so both staged files are hashed again right before
-    for (const UpdaterFeed::File& f : found.files) {
+bool stagedFilesUnchanged(const QString& folder, const UpdaterFeed::Result& found, QString* why) {
+    if (found.files.size() != 2) {
+        *why = QStringLiteral("not two files");
+        return false;
+    }
+    for (int i = 0; i < found.files.size(); ++i) {
+        const UpdaterFeed::File& f = found.files[i];
         if (!UpdaterFetch::fileMatches(QDir(folder).filePath(f.name), f.size, f.sha256)) {
+            *why = i == 0 ? QStringLiteral("the staged package changed since it was checked")
+                          : QStringLiteral("the staged releases list changed since it was checked");
             return false;
         }
+    }
+    *why = QStringLiteral("unchanged");
+    return true;
+}
+
+HandOver handOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch) {
+    // security's M5: Ready can last days, so both staged files are hashed again right before
+    QString why;
+    if (!stagedFilesUnchanged(folder, found, &why)) {
+        return HandOver::FilesChanged;
     }
     // NOT WRITTEN YET: Velopack's apply of a local folder (Update.exe by the full path root\Update.exe, its arguments
     // compiled constants and the staged folder's path; security's S6), waiting for windowsLab's facts on its command
     // line. Until then nothing is started, and the update stays Ready.
     Q_UNUSED(root);
     Q_UNUSED(relaunch);
-    return false;
+    return HandOver::NotStarted;
 }
 
 #ifdef Q_OS_WIN

@@ -153,6 +153,7 @@ Result readFeed(const QByteArray& feed, const QByteArray& publicKey, const QStri
     }
     Result r;
     r.published = published;
+    r.expires = expires;
 
     // 4. expired: quiet
     if (now > expires) {

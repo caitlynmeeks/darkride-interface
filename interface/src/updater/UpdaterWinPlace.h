@@ -67,10 +67,20 @@ Staged stage(const QString& folder, const UpdaterFeed::Result& found);
 bool releasesListMatches(const QByteArray& json, const QString& nupkgName, const QString& package, qint64 size,
                          const QByteArray& sha256, QString* why);
 
-// The hand-over, at the app's quit: both staged files hashed again (security's M5: Ready can last days), then
-// Velopack's Update.exe, started by the full path findInstallPlace found (never a search, never a shell), applies the
-// folder once Darkride has quit, and opens the new version only when relaunch. Its arguments are compiled constants
-// and the staged folder's path; nothing from the feed reaches it (security's M6, S6). false: nothing was started.
-bool handOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch);
+// Both staged files hashed again, each its signed size and SHA-256 (security's M5: Ready can last days). Unit-tested on
+// the Mac. false: why says which file changed (its kind, never a path).
+bool stagedFilesUnchanged(const QString& folder, const UpdaterFeed::Result& found, QString* why);
+
+enum class HandOver {
+    Started,        // Update.exe is running: it applies the package once Darkride has quit
+    FilesChanged,   // a staged file isn't what was checked: nothing started; the caller clears the folder (code read 1, item 4)
+    NotStarted      // nothing started (Update.exe couldn't start); the update stays staged for the next quit
+};
+
+// The hand-over, at the app's quit: stagedFilesUnchanged, then Velopack's Update.exe, started by the full path
+// findInstallPlace found (never a search, never a shell), applies the package once Darkride has quit, and opens the new
+// version only when relaunch. Its arguments are compiled constants and the staged folder's path; nothing from the feed
+// reaches it (security's M6, S6).
+HandOver handOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch);
 
 } // namespace UpdaterWinPlace

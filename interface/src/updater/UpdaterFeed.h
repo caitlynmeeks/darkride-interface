@@ -45,6 +45,8 @@ struct Result {
     QString why;           // the check that decided, for the log line only (never shown, never holds a path)
     QDateTime published;   // valid once checks 1-3 passed, whatever came after: store it as this channel's newest seen
                            // (security M2: so a signed stop entry can't be undone by replaying an older feed)
+    QDateTime expires;     // valid with published: a found update is never handed over after it (security's code
+                           // read 1, item 1: Ready can last days)
     QString version;       // the feed's version and package number, once check 6 read them
     QString package;
     QUrl notesUrl;         // UpdaterCommon::filteredNotesUrl's answer (may be empty)

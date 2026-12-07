@@ -96,6 +96,7 @@ struct Updater::Private {
     QTimer gateLook;      // 1 s, only while a download or its staging waits or runs (T2)
 
     bool checkRunning { false };
+    bool rechecking { false };   // the running check began in Ready: the state stays Ready while it runs (code read 1, item 1)
     bool byHand { false };
     UpdaterFetch::Job* job { nullptr };   // the check or the file being fetched
     UpdaterFeed::Result found;            // the update, from Available to Ready
@@ -174,6 +175,9 @@ struct Updater::Private {
             lastCheckedSetting.set(lastChecked.toMSecsSinceEpoch());
             lastCheckedDirty = false;
         }
+        writeNewestSeen();
+    }
+    void writeNewestSeen() {
         if (newestSeenDirty) {   // only when a newer feed was published: rare
             Setting::Handle<qint64> stored(newestSeenKey(channel()), 0);
             stored.set(std::max(stored.get(), newestSeen.toMSecsSinceEpoch()));
@@ -190,23 +194,26 @@ struct Updater::Private {
         dailyTimer.start(int(std::clamp<qint64>(wait, 0, std::numeric_limits<int>::max())));
     }
     bool dailyCheckDue() const {
-        if (dailyTimer.isActive() || checkRunning ||
-            !(state == State::NotChecked || state == State::UpToDate || state == State::Failed)) {
-            return false;
+        if (dailyTimer.isActive() || checkRunning || restarting ||
+            !(state == State::NotChecked || state == State::UpToDate || state == State::Failed || state == State::Ready)) {
+            return false;   // Ready too: the staged update is checked against the feed each day (code read 1, item 1)
         }
         return lastTryMs() == 0 || QDateTime::currentMSecsSinceEpoch() - lastTryMs() >= DAY_MS;
     }
 
     void runCheck(bool hand) {
-        if (!ready || checkRunning || downloading || state == State::Unavailable || state == State::CannotUpdateHere ||
-            state == State::Available || state == State::Downloading || state == State::Ready) {
+        if (!ready || checkRunning || downloading || restarting || state == State::Unavailable ||
+            state == State::CannotUpdateHere || state == State::Available || state == State::Downloading) {
             return;
         }
         checkRunning = true;
+        rechecking = state == State::Ready;   // Ready stays on screen (Restart to Update stays) while it runs
         byHand = hand;
         lastAttemptMs = QDateTime::currentMSecsSinceEpoch();
-        qCInfo(updaterLog) << "check" << (hand ? "(by hand)" : "(daily)") << now();
-        setState(State::Checking);
+        qCInfo(updaterLog) << "check" << (hand ? "(by hand)" : "(daily)") << (rechecking ? "(staged update)" : "") << now();
+        if (!rechecking) {
+            setState(State::Checking);
+        }
         UpdaterFetch::CheckRequest request;
         request.testChannel = testChannel;
         request.runningVersion = BuildInfo::VERSION;
@@ -228,6 +235,12 @@ struct Updater::Private {
             (!newestSeen.isValid() || r.published > newestSeen)) {
             newestSeen = r.published;   // S4: in memory now, whatever the verdict
             newestSeenDirty = true;
+            writeNewestSeen();          // and stored at once (code read 1, item 2): a crash before the next gate-open
+                                        // moment must not let an older signed feed in again. Rare: a newer feed only.
+        }
+        if (rechecking) {
+            rechecking = false;
+            return recheckDone(outcome);
         }
         if (outcome.failure != UpdaterFetch::Failure::None) {
             const FailureKind kind = outcome.failure == UpdaterFetch::Failure::Offline ? FailureKind::CheckOffline
@@ -259,6 +272,59 @@ struct Updater::Private {
             setState(State::UpToDate);
         }
         writeIfGateOpen();   // the ride fact, read once now
+        gateChanged();
+    }
+
+    // The daily check while Ready (security's code read 1, item 1): the staged update stays only while the feed still
+    // signs that same update. Another update replaces it (a new download, through the gate); a stop entry, an expired
+    // feed or no newer version withdraws it; a failed or refused check leaves it (its files passed every check against a
+    // feed that passed every check, and are hashed again at the hand-over), and the next try waits a day.
+    static bool sameUpdate(const UpdaterFeed::Result& a, const UpdaterFeed::Result& b) {
+        if (a.version != b.version || a.package != b.package || a.files.size() != b.files.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.files.size(); ++i) {
+            if (a.files[i].name != b.files[i].name || a.files[i].size != b.files[i].size ||
+                a.files[i].sha256 != b.files[i].sha256) {
+                return false;
+            }
+        }
+        return true;
+    }
+    void recheckDone(const UpdaterFetch::Outcome& outcome) {
+        const UpdaterFeed::Result& r = outcome.feed;
+        if (state != State::Ready) {   // (Ready only ends at the quit; kept for safety)
+            armDailyTimer();
+        } else if (outcome.failure != UpdaterFetch::Failure::None || r.verdict == UpdaterFeed::Verdict::Refused) {
+            qCWarning(updaterLog).noquote() << "check while an update is staged: no answer or not passed; the staged"
+                                            << updateVersion << "stays:" << (outcome.why.isEmpty() ? r.why : outcome.why)
+                                            << now();
+            armDailyTimer();
+        } else if (r.verdict == UpdaterFeed::Verdict::Update && sameUpdate(r, found)) {
+            found.expires = r.expires;   // a re-signed feed may give it longer
+            found.published = r.published;
+            notesUrl = r.notesUrl;
+            markChecked();
+            qCInfo(updaterLog) << "the staged update is still the signed one:" << updateVersion << now();
+        } else {
+            const QString where = folder;
+            offMain<bool>([where] { UpdaterWinPlace::clearFolder(where); return true; }, [](const bool&) {});
+            markChecked();
+            if (r.verdict == UpdaterFeed::Verdict::Update) {
+                qCInfo(updaterLog) << "a newer update" << r.version << "replaces the staged" << updateVersion << now();
+                found = r;
+                updateVersion = r.version;
+                notesUrl = r.notesUrl;
+                byHand = false;
+                setState(State::Available);   // its own download, when the gate is open 60 s
+            } else {
+                qCInfo(updaterLog).noquote() << "the staged update" << updateVersion << "was withdrawn:" << r.why << now();
+                updateVersion.clear();
+                notesUrl.clear();
+                setState(State::UpToDate);
+            }
+        }
+        writeIfGateOpen();
         gateChanged();
     }
 
@@ -447,21 +513,39 @@ struct Updater::Private {
             return;
         }
         // installs at restartToUpdate() (relaunch) or at any other quit: hashed again and handed over on a thread of
-        // its own, waited for here (the app is quitting; nothing else runs)
-        bool handedOver = false;
+        // its own, waited for here (the app is quitting; nothing else runs). Never after the feed's expiry (code read
+        // 1, item 1); a staged file that changed is refused (item 4). Either way its files are removed.
+        using UpdaterWinPlace::HandOver;
+        HandOver result = HandOver::NotStarted;
         const QString where = folder;
         const QString place = root;
         const UpdaterFeed::Result what = found;
         const bool relaunch = restarting;
-        QThread* thread = QThread::create([&handedOver, place, where, what, relaunch] {
-            handedOver = UpdaterWinPlace::handOver(place, where, what, relaunch);
+        const bool expired = !found.expires.isValid() || QDateTime::currentDateTimeUtc() > found.expires;
+        QThread* thread = QThread::create([&result, place, where, what, relaunch, expired] {
+            if (!expired) {
+                result = UpdaterWinPlace::handOver(place, where, what, relaunch);
+            }
+            if (expired || result == HandOver::FilesChanged) {
+                UpdaterWinPlace::clearFolder(where);
+            }
         });
         thread->start(QThread::LowPriority);
         thread->wait();
         delete thread;
-        qCInfo(updaterLog) << (handedOver ? "handed to the installer" : "the installer didn't start") << updateVersion
-                           << (relaunch ? "(restart)" : "(at quit)") << now();
-        if (handedOver) {
+        const char* how = relaunch ? "(restart)" : "(at quit)";
+        if (expired) {
+            qCWarning(updaterLog) << "the update" << updateVersion << "expired before it installed: not handed over;"
+                                  << "its files are removed; the next check finds what is current" << how << now();
+        } else if (result == HandOver::FilesChanged) {
+            qCWarning(updaterLog) << "the safety check refused the hand-over of" << updateVersion
+                                  << ": a staged file changed since it was checked; its files are removed;"
+                                  << "the next check downloads it again" << how << now();
+        } else if (result == HandOver::NotStarted) {
+            qCWarning(updaterLog) << "the installer didn't start; the update" << updateVersion
+                                  << "stays downloaded for the next quit" << how << now();
+        } else {
+            qCInfo(updaterLog) << "handed to the installer" << updateVersion << how << now();
             pendingInstallSetting.set(updateVersion);   // the next start checks that it installed
         }
     }
@@ -498,9 +582,13 @@ void Updater::start() {
         return;
     }
     _d->started = true;
+    // a stored time later than now (a clock set back, or an edited setting) would hold the daily check until then: read
+    // as never checked (security's code read 1, item 3)
     const qint64 last = lastCheckedSetting.get();
-    if (last > 0) {
+    if (last > 0 && last <= QDateTime::currentMSecsSinceEpoch()) {
         _d->lastChecked = QDateTime::fromMSecsSinceEpoch(last, QTimeZone::UTC);
+    } else if (last > 0) {
+        qCInfo(updaterLog) << "a stored last check later than now was ignored";
     }
     const qint64 seen = Setting::Handle<qint64>(newestSeenKey(_d->channel()), 0).get();
     if (seen > 0) {

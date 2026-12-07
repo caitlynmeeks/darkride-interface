@@ -120,6 +120,7 @@ void UpdaterFeedTests::testGoodFeedIsAnUpdate() {
     QCOMPARE(r.version, QStringLiteral("1.1.5.4"));
     QCOMPARE(r.package, QStringLiteral("1.1.504"));
     QCOMPARE(r.published, QDateTime::fromString(QStringLiteral("2026-12-06T12:00:00Z"), Qt::ISODate));
+    QCOMPARE(r.expires, QDateTime::fromString(QStringLiteral("2027-03-06T12:00:00Z"), Qt::ISODate));   // code read 1, item 1
     QCOMPARE(r.files.size(), 2);
     QCOMPARE(r.files[0].name, QStringLiteral("Darkride-1.1.504-full.nupkg"));
     QCOMPARE(r.files[0].size, qint64(212345678));

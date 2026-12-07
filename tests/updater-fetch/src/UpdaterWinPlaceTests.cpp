@@ -153,6 +153,13 @@ void UpdaterWinPlaceTests::testReleasesList() {
     QJsonObject badHex = asset(NUPKG, PACKAGE, size, hash);
     badHex.insert("SHA256", "zz");
     QVERIFY(!releasesListMatches(listOf(QJsonArray{ badHex }), NUPKG, PACKAGE, size, hash, &why));
+    // sizes no qint64 holds, and a fraction: refused as another size, compared as doubles (code read 1, item 7)
+    for (const double odd : { 1e30, -1e30, double(size) + 0.5 }) {
+        QJsonObject oddSize = asset(NUPKG, PACKAGE, size, hash);
+        oddSize.insert("Size", odd);
+        QVERIFY(!releasesListMatches(listOf(QJsonArray{ oddSize }), NUPKG, PACKAGE, size, hash, &why));
+        QCOMPARE(why, QStringLiteral("releases list: another size"));
+    }
 }
 
 void UpdaterWinPlaceTests::testInstallPlace() {
@@ -259,6 +266,27 @@ void UpdaterWinPlaceTests::testStageRefusals() {
         QVERIFY(!s.ok);
         QCOMPARE(s.why, QStringLiteral("releases list: another version"));
     }
+}
+
+// the hand-over's re-hash (security's M5; code read 1, item 4): each staged file as checked, or which one changed
+void UpdaterWinPlaceTests::testStagedFilesUnchanged() {
+    const UpdaterFeed::Result r = stagedFolder();
+    QString why;
+    QVERIFY2(stagedFilesUnchanged(g_dir->path(), r, &why), qPrintable(why));
+    QCOMPARE(why, QStringLiteral("unchanged"));
+    const QByteArray nupkg = readFile(path(NUPKG));
+    QByteArray changed = nupkg;
+    changed[changed.size() - 1] = char(changed.at(changed.size() - 1) ^ 0x01);   // one bit, the same size
+    QVERIFY(writeFile(path(NUPKG), changed));
+    QVERIFY(!stagedFilesUnchanged(g_dir->path(), r, &why));
+    QCOMPARE(why, QStringLiteral("the staged package changed since it was checked"));
+    QVERIFY(writeFile(path(NUPKG), nupkg));
+    QVERIFY(writeFile(path(RELEASES), readFile(path(RELEASES)) + " "));
+    QVERIFY(!stagedFilesUnchanged(g_dir->path(), r, &why));
+    QCOMPARE(why, QStringLiteral("the staged releases list changed since it was checked"));
+    QVERIFY(QFile::remove(path(RELEASES)));
+    QVERIFY(!stagedFilesUnchanged(g_dir->path(), r, &why));   // gone
+    QCOMPARE(why, QStringLiteral("the staged releases list changed since it was checked"));
 }
 
 void UpdaterWinPlaceTests::testClearFolderKeepsWhatLinksName() {
