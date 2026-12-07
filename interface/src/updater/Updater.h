@@ -119,6 +119,12 @@ public:
     // any other state.
     void restartToUpdate();
 
+    // True where restartToUpdate() itself makes the app quit (macOS: Sparkle sends the app a quit event, which QuitCheck
+    // asks about as the Dock's Quit); false where the caller must ask for the quit (Windows: restartToUpdate() only
+    // marks the restart, and the hand-over to the installer happens at the quit itself). editor-ui's SoftwareUpdate
+    // reads it, so it never needs to know which updater it has.
+    bool quitsByItself() const;
+
     // Called by the app's quit check (QuitCheck) when the person keeps Darkride open at its unsaved-work question
     // (Cancel). If a restartToUpdate() was under way, the update stays Ready and restartCancelled() is sent; a later
     // restartToUpdate() asks the installer again. Does nothing otherwise.

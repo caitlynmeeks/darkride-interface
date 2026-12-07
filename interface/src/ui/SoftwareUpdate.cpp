@@ -21,6 +21,7 @@
 #include "InterfaceLogging.h"
 #include "ui/CrashStart.h"
 #include "ui/QmlDock.h"
+#include "ui/QuitCheck.h"
 #include "updater/Updater.h"
 
 SoftwareUpdate::SoftwareUpdate(QObject* parent) : QObject(parent) {
@@ -48,6 +49,11 @@ void SoftwareUpdate::restartToUpdate() {
     const bool inAWorld = addressManager && addressManager->isConnected();
     crashstart::markUpdateReturn(inAWorld ? addressManager->currentAddress().toString() : QString());
     updater->restartToUpdate();
+    // where the updater doesn't end the app itself (Windows: no Sparkle quit event), the quit is asked here, as File > Quit
+    // asks it; Cancel keeps Darkride open and QuitCheck calls the restart off (Updater::quitWasCancelled)
+    if (!updater->quitsByItself()) {
+        quitcheck::askThenQuit();
+    }
 }
 
 void SoftwareUpdate::registerTypes() {

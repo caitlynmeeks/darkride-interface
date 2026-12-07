@@ -32,6 +32,10 @@ void Updater::check(bool byHand) {
 void Updater::restartToUpdate() {
 }
 
+bool Updater::quitsByItself() const {
+    return false;   // never Ready here, so never asked
+}
+
 void Updater::quitWasCancelled() {
 }
 

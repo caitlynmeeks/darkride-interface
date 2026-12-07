@@ -551,6 +551,10 @@ void Updater::restartToUpdate() {
     qCInfo(updaterLog) << "restart to update" << _d->updateVersion << now();
 }
 
+bool Updater::quitsByItself() const {
+    return false;   // the caller asks for the quit (SoftwareUpdate, through QuitCheck)
+}
+
 void Updater::quitWasCancelled() {
     if (!_d->restarting) {
         return;

@@ -494,6 +494,10 @@ void Updater::restartToUpdate() {
     }
 }
 
+bool Updater::quitsByItself() const {
+    return true;   // Sparkle's quit event (restartToUpdate's reply), which QuitCheck sees as an outside request
+}
+
 void Updater::quitWasCancelled() {
     if (!_d->restarting) {
         return;
