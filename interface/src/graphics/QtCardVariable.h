@@ -14,14 +14,18 @@
 //
 //  The variable is the process's, and child processes copy it. So what the launch had for it is SAVED before the
 //  write and PUT BACK when this launch stops being a Vulkan one (the view could not start and the launch goes on
-//  with OpenGL). The app never restarts itself: a launch either goes on in this process or ends.
+//  with OpenGL). The app never restarts itself, but the Windows updater's installer can open it again after a quit
+//  (Restart to Update), and that installer copies this process's environment: so the pin is also PUT BACK at the end
+//  of ~Application, right before the hand-over (ApplicationShutdown.cpp), and the next launch chooses its card as one
+//  started by hand does.
 //
 //  Nothing here is Windows' own code, so the no-GPU unit test runs it everywhere; only Windows' start calls it.
 //  Called from the main thread only. THAT IS NOT THE WHOLE OF IT, a named limit: the environment is the process's,
 //  and Qt's lock covers Qt's own readers and writers only. The pin is written before the application object, with
 //  the TLS warm-up joined first (main.cpp), so no other thread of ours runs then UNLESS that join gave up after its
-//  15 s and the warm-up thread is still alive. The put-back runs in a live app with many threads. A thread reading
-//  the environment through the C runtime at that instant is the risk: narrow, a crash at worst, never a wrong card.
+//  15 s and the warm-up thread is still alive. The put-back runs in a live app with many threads. The updater's
+//  put-back runs at the end of the quit, when few are left. A thread reading the environment through the C runtime
+//  at that instant is the risk: narrow, a crash at worst, never a wrong card.
 //
 //  On Windows a variable cannot be set and empty (the C runtime's write of an empty text removes it), so a launch
 //  that "had an empty text" reads there as a launch that had none, and is put back as none. Qt reads both the same.
