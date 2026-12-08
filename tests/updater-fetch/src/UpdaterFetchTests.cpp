@@ -279,12 +279,21 @@ struct Scenario {
     // After the last byte: Now = one close_notify try, then close (every row but two); KeepOpen = wait for the
     // client to close first; HalfClose = close_notify + FIN, then wait for the client to close.
     enum class Close { Now, KeepOpen, HalfClose } close { Close::Now };
+    // Resume rows: honour "Range: bytes=N-" with a 206 (otherwise the whole file again, 200); drop only on the first
+    // dropConnections connections (0: every one; dropAfter counts each connection's own body bytes); an ETag on every
+    // answer (etagAfterFirst: another one after the first connection, a file that changed); one lie in a 206.
+    bool honourRange { false };
+    int dropConnections { 0 };
+    QByteArray etag;
+    QByteArray etagAfterFirst;
+    enum class Lie { None, WrongStart, WrongTotal, LongerLength, Encoding, Multipart, Redirect } lie { Lie::None };
 };
 
 // How the server ended its last connection (names the side that ended a download early).
 struct ServerEnd {
     qint64 sent { 0 };              // body bytes written on this connection
     qint64 of { 0 };                // body bytes the scenario meant to write
+    qint64 from { 0 };              // the Range start this connection answered (0: the whole file)
     QByteArray how { "not served" };
     int sslError { 0 };             // SSL_get_error of the call that failed (0: none failed)
     unsigned long err { 0 };        // ERR_peek_last_error then
@@ -301,6 +310,9 @@ struct ServerEnd {
         }
         QByteArray d = how + ", sent " + QByteArray::number(sent) + " of " + QByteArray::number(of) +
                        " body bytes in " + QByteArray::number(ms) + " ms";
+        if (from > 0) {
+            d += ", a 206 from " + QByteArray::number(from);
+        }
         if (sslError != 0) {
             d += ", SSL_get_error " + QByteArray::number(sslError) + ", socket error " +
                  QByteArray::number(socketError) + ", ERR " + (err != 0 ? QByteArray(text) : QByteArray("none"));
@@ -539,9 +551,48 @@ private:
         ++_requests;
 
         const Scenario& s = _scenario;
-        QByteArray head = "HTTP/1.1 " + s.status + "\r\n";
-        if (s.sendLength) {
-            head += "Content-Length: " + QByteArray::number(s.body.size()) + "\r\n";
+        const int connection = _connections;   // this one's number, from 1
+        const qint64 size = s.body.size();
+        qint64 from = 0;
+        if (s.honourRange) {
+            for (const QByteArray& line : request.split('\n')) {
+                const QByteArray l = line.trimmed().toLower();
+                if (l.startsWith("range: bytes=") && l.endsWith('-')) {
+                    bool ok = false;
+                    const qint64 n = l.mid(13, l.size() - 14).toLongLong(&ok);
+                    if (ok && n > 0 && n < size) {
+                        from = n;
+                    }
+                }
+            }
+        }
+        e.from = from;
+        const bool redirect = from > 0 && s.lie == Scenario::Lie::Redirect;
+        QByteArray head;
+        if (redirect) {
+            head = "HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1/elsewhere\r\nContent-Length: 0\r\n";
+        } else if (from > 0) {
+            const qint64 length = size - from + (s.lie == Scenario::Lie::LongerLength ? 1 : 0);
+            const qint64 start = s.lie == Scenario::Lie::WrongStart ? from - 1 : from;
+            const qint64 total = s.lie == Scenario::Lie::WrongTotal ? size + 1 : size;
+            head = "HTTP/1.1 206 Partial Content\r\nContent-Length: " + QByteArray::number(length) +
+                   "\r\nContent-Range: bytes " + QByteArray::number(start) + "-" + QByteArray::number(size - 1) + "/" +
+                   QByteArray::number(total) + "\r\n";
+            if (s.lie == Scenario::Lie::Encoding) {
+                head += "Content-Encoding: gzip\r\n";
+            }
+            if (s.lie == Scenario::Lie::Multipart) {
+                head += "Content-Type: multipart/byteranges; boundary=x\r\n";
+            }
+        } else {
+            head = "HTTP/1.1 " + s.status + "\r\n";
+            if (s.sendLength) {
+                head += "Content-Length: " + QByteArray::number(size) + "\r\n";
+            }
+        }
+        const QByteArray etag = connection > 1 && !s.etagAfterFirst.isEmpty() ? s.etagAfterFirst : s.etag;
+        if (!etag.isEmpty()) {
+            head += "ETag: " + etag + "\r\n";
         }
         for (const QByteArray& line : s.headers) {
             head += line + "\r\n";
@@ -550,7 +601,10 @@ private:
         const bool headGood = writeAll(ssl, head);
         bool good = headGood;
 
-        const qint64 end = s.dropAfter >= 0 ? std::min<qint64>(s.dropAfter, s.body.size()) : s.body.size();
+        const char* const data = s.body.constData() + from;
+        const bool drops = s.dropAfter >= 0 && (s.dropConnections == 0 || connection <= s.dropConnections);
+        const qint64 rest = redirect ? 0 : size - from;
+        const qint64 end = drops ? std::min<qint64>(s.dropAfter, rest) : rest;
         e.of = end;
         qint64 offset = 0;
         int pending = 0;   // a write that must be repeated with the same length
@@ -573,7 +627,7 @@ private:
                 n = int(std::min<qint64>(16 * KiB, limit - offset));
             }
             ERR_clear_error();
-            result = SSL_write(ssl, s.body.constData() + offset, n);
+            result = SSL_write(ssl, data + offset, n);
             if (result > 0) {
                 offset += result;
                 _sent += result;
@@ -592,10 +646,10 @@ private:
             how = _stop ? "stopped while writing" : "body write failed";
         } else if (stoppedHolding) {
             how = "stopped while holding";
-        } else if (s.dropAfter >= 0) {
+        } else if (drops) {
             how = "dropped by the scenario";
         }
-        if (good && s.dropAfter < 0) {
+        if (good && !drops) {
             if (s.close == Scenario::Close::KeepOpen) {
                 e.clientEnd = waitForClientClose(ssl);
             } else {
@@ -694,7 +748,7 @@ struct Run {
     QByteArray describe() const {
         static const char* const NAMES[] = { "None", "Offline", "Server", "NoSpace", "Refused" };
         return QByteArray(NAMES[int(outcome.failure)]) + " (" + outcome.why.toUtf8() + "), " +
-               QByteArray::number(outcome.bytes) + " bytes";
+               QByteArray::number(outcome.bytes) + " bytes, " + QByteArray::number(outcome.resumes) + " resume(s)";
     }
 };
 
@@ -1050,6 +1104,8 @@ void cappedDownload(Scenario::Close close) {
     Scenario s;
     s.body = data;
     s.close = close;
+    s.honourRange = true;   // as our updates host: a close before every byte was handed over is resumed
+    s.etag = "\"capped-1\"";
     TlsServer server(g_server, s);
     QVERIFY(server.listening());
     Run run;
@@ -1240,6 +1296,159 @@ void UpdaterFetchTests::testDroppedDownloadFails() {
     QVERIFY2(run.outcome.failure == Failure::Server, run.describe().constData());
     QVERIFY2(run.outcome.why.contains(QStringLiteral("thrown away")), run.describe().constData());   // N4
     QVERIFY(filesInFolder().isEmpty());
+}
+
+// ---- resumes ----
+
+namespace {
+
+// The Range start the client asked for in `request` (-1: none).
+qint64 rangeStart(const QByteArray& request) {
+    const QByteArray lower = request.toLower();
+    const QByteArray key = "\nrange: bytes=";
+    const qsizetype at = lower.indexOf(key);
+    if (at < 0) {
+        return -1;
+    }
+    const qsizetype dash = lower.indexOf('-', at + key.size());
+    return dash < 0 ? -1 : lower.mid(at + key.size(), dash - at - key.size()).toLongLong();
+}
+
+// The server closes once after 3.5 MiB of 4 (no TLS goodbye), then answers the Range request with a good 206.
+void resumeAfterClose(bool byHand) {
+    const QByteArray data = content(4 * MiB, 21);
+    const qint64 dropAt = 3 * MiB + 512 * KiB;
+    Scenario s;
+    s.body = data;
+    s.dropAfter = dropAt;
+    s.dropConnections = 1;
+    s.honourRange = true;
+    s.etag = "\"resume-1\"";
+    TlsServer server(g_server, s);
+    QVERIFY(server.listening());
+    Run run;
+    run.job->startDownload(downloadRequest(server, data, byHand));
+    QVERIFY(run.wait(30000));
+    const bool served = QTest::qWaitFor([&server] { return server.served() >= 2; }, 10000);
+    const QByteArray serverEnd = served ? server.end().describe() : QByteArray("the resume not served");
+    const qint64 from = rangeStart(server.lastRequest());
+    qInfo() << "client end:" << run.describe().constData() << "after" << run.outcome.runningMs << "ms";
+    qInfo() << "server end (the resume):" << serverEnd.constData();
+    qInfo() << "resumed from" << from << "with" << dropAt << "sent before the close";
+    QVERIFY2(run.outcome.failure == Failure::None, (run.describe() + "; server end: " + serverEnd).constData());
+    QCOMPARE(run.outcome.resumes, 1);
+    QCOMPARE(server.requests(), 2);
+    QVERIFY(fileMatches(QDir(folder()).filePath(NUPKG), data.size(), sha256(data)));
+    QCOMPARE(filesInFolder(), QStringList{ NUPKG });
+    QVERIFY(server.lastRequest().toLower().contains("\nif-range: \"resume-1\""));
+    QVERIFY(from > 0 && from <= dropAt);
+    // What the reply held at the close was taken first: every byte sent before it (Secure Transport and OpenSSL hand
+    // them all over; Windows' schannel can lose what it still held, which is what the resume is for).
+    if (QSslSocket::activeBackend() != QStringLiteral("schannel")) {
+        QCOMPARE(from, dropAt);
+    }
+}
+
+// One download whose server closes once after 256 KiB of 1 MiB, then answers the resume as `s` says; it must fail
+// as `failure` with `why` in its reason, after exactly 2 requests, leaving no file.
+void resumeMustFail(Scenario s, Failure failure, const QString& why, const QByteArray& label) {
+    const QByteArray data = content(1 * MiB, 23);
+    s.body = data;
+    s.dropAfter = 256 * KiB;
+    s.dropConnections = 1;
+    TlsServer server(g_server, s);
+    QVERIFY2(server.listening(), label.constData());
+    Run run;
+    run.job->startDownload(downloadRequest(server, data, true));
+    QVERIFY2(run.wait(20000), label.constData());
+    const QByteArray d = label + ": " + run.describe();
+    qInfo() << d.constData();
+    QVERIFY2(run.outcome.failure == failure, d.constData());
+    QVERIFY2(run.outcome.why.contains(why), d.constData());
+    QVERIFY2(run.outcome.resumes == 1, d.constData());
+    QVERIFY2(server.requests() == 2, d.constData());
+    QVERIFY2(rangeStart(server.lastRequest()) > 0, d.constData());
+    QVERIFY2(filesInFolder().isEmpty(), d.constData());
+}
+
+} // namespace
+
+void UpdaterFetchTests::testResumeAfterCloseCapped() {
+    resumeAfterClose(false);
+}
+
+void UpdaterFetchTests::testResumeAfterCloseByHand() {
+    resumeAfterClose(true);
+}
+
+void UpdaterFetchTests::testResumeRefusedWith200EndsSafely() {
+    Scenario s;   // honourRange off: the Range request gets the whole file again (200), never taken
+    resumeMustFail(s, Failure::Server, QStringLiteral("would not resume"), "200 to Range");
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    resumeMustFail(s, Failure::Server, QStringLiteral("thrown away"), "200 to Range (N4)");
+}
+
+void UpdaterFetchTests::testResumeLiesAreRefused() {
+    const QList<QPair<QByteArray, Scenario::Lie>> lies{
+        { "wrong start", Scenario::Lie::WrongStart },   { "wrong total", Scenario::Lie::WrongTotal },
+        { "longer length", Scenario::Lie::LongerLength }, { "gzip", Scenario::Lie::Encoding },
+        { "multipart", Scenario::Lie::Multipart },      { "redirect", Scenario::Lie::Redirect },
+    };
+    for (const auto& lie : lies) {
+        Scenario s;
+        s.honourRange = true;
+        s.lie = lie.second;
+        resumeMustFail(s, Failure::Refused, QString(), lie.first);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+    }
+}
+
+void UpdaterFetchTests::testResumeChangedFileFails() {
+    Scenario s;
+    s.honourRange = true;
+    s.etag = "\"v1\"";
+    s.etagAfterFirst = "\"v2\"";   // the same bytes, but the host says it is another file: never joined
+    resumeMustFail(s, Failure::Server, QStringLiteral("changed between connections"), "another ETag");
+}
+
+void UpdaterFetchTests::testFourthCloseFails() {
+    const QByteArray data = content(2 * MiB, 25);
+    Scenario s;
+    s.body = data;
+    s.dropAfter = 256 * KiB;   // every connection closes after 256 KiB of its own
+    s.honourRange = true;
+    TlsServer server(g_server, s);
+    QVERIFY(server.listening());
+    Run run;
+    run.job->startDownload(downloadRequest(server, data, true));
+    QVERIFY(run.wait(30000));
+    QVERIFY2(run.outcome.failure == Failure::Server, run.describe().constData());
+    QVERIFY2(run.outcome.why.contains(QStringLiteral("after 3 resume(s)")), run.describe().constData());
+    QCOMPARE(run.outcome.resumes, MAX_RESUMES);
+    QCOMPARE(server.requests(), MAX_RESUMES + 1);
+    QVERIFY(filesInFolder().isEmpty());
+}
+
+void UpdaterFetchTests::testCheckNeverResumes() {
+    Scenario s;
+    s.body = QByteArray(64 * KiB, 'x');   // a feed-sized answer, closed part way
+    s.dropAfter = 16 * KiB;
+    s.dropConnections = 1;
+    s.honourRange = true;                 // the server would resume; the check must not ask
+    TlsServer server(g_server, s);
+    QVERIFY(server.listening());
+    Run run;
+    run.job->startCheck(checkRequest(server));
+    QVERIFY(run.wait(20000));
+    QVERIFY2(run.outcome.failure == Failure::Server, run.describe().constData());
+    QCOMPARE(run.outcome.resumes, 0);
+    QTest::qWait(500);   // a resume would come at once
+    QCOMPARE(server.requests(), 1);
+    QCOMPARE(rangeStart(server.lastRequest()), qint64(-1));
 }
 
 void UpdaterFetchTests::testDeletedJobLeavesNoFile() {

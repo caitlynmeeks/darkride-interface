@@ -74,6 +74,21 @@ QString prefix(bool testChannel) {
     return testChannel ? QStringLiteral("/test") : QString();
 }
 
+// A strong entity tag as HTTP writes it: a quoted string of visible characters (no quote, no space, no control
+// character), at most 128 bytes in all. Only such a tag is ever sent back (If-Range); a weak W/ tag or odd bytes never.
+bool strongETag(const QByteArray& tag) {
+    if (tag.size() < 2 || tag.size() > 128 || tag.front() != '"' || tag.back() != '"') {
+        return false;
+    }
+    for (qsizetype i = 1; i < tag.size() - 1; ++i) {
+        const auto c = static_cast<unsigned char>(tag[i]);
+        if (c == '"' || c < 0x21 || c > 0x7E) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 // SHA-256 as bytes arrive, never a second pass (P3).
@@ -243,6 +258,8 @@ public:
         host = _test.host;
         port = _test.port;
 #endif
+        _host = host;   // a resume checks the URL against these again
+        _port = port;
         if (_kind == Kind::Check) {
             _url = feedUrl(host, port, _testChannel);
         } else {
@@ -272,6 +289,34 @@ public:
         // No answer to a 401 or 407 is ever given: authenticationRequired and proxyAuthenticationRequired stay
         // unconnected, so Qt ends such a reply with an error (Server).
 
+        _tick = new QTimer(this);   // coarse (the default): the bucket below absorbs a late tick
+        _tick->setInterval(TICK_MS);
+        connect(_tick, &QTimer::timeout, this, [this] { onTick(); });
+        _noProgress = new QTimer(this);
+        _noProgress->setSingleShot(true);
+        _noProgress->setInterval(NO_PROGRESS_MS);
+        connect(_noProgress, &QTimer::timeout, this, [this] { onNoProgress(); });
+
+        const QString what = _kind == Kind::Check ? QStringLiteral("check start")
+                                                  : QStringLiteral("download start %1").arg(_download.file.name);
+        qCInfo(updaterFetchLog).noquote() << what << (_byHand ? "(by hand)" : "(automatic)")
+            << QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+
+        sendGet();
+
+        _refillClock.restart();
+        _tokens = AUTOMATIC_TICK_BYTES;
+        _noProgress->start();
+        if (_capped) {
+            _tick->start();
+        }
+        pausedNow();   // a job started while the gate is closed waits from its first byte
+    }
+
+private:
+    // The one GET, first or a resume (security's terms a-c): the made URL (checked before every GET), the same
+    // headers and TLS. A resume adds Range from the bytes taken and If-Range with the first reply's strong ETag.
+    void sendGet() {
         QNetworkRequest request(_url);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);   // perf M3, sec M3
@@ -282,6 +327,12 @@ public:
         request.setRawHeader("User-Agent", "Darkride/" + _runningVersion.toLatin1());
         request.setRawHeader("Accept-Encoding", "identity");
         request.setRawHeader("Accept-Language", "*");
+        if (_resumeFrom > 0) {
+            request.setRawHeader("Range", "bytes=" + QByteArray::number(_resumeFrom) + "-");
+            if (!_etag.isEmpty()) {
+                request.setRawHeader("If-Range", _etag);   // only a checked strong tag (strongETag)
+            }
+        }
         // Our own timers decide (they stop while paused); Qt's transfer timeout would fire during a pause.
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
         request.setTransferTimeout(std::chrono::milliseconds::zero());
@@ -298,19 +349,6 @@ public:
 #endif
         request.setSslConfiguration(ssl);
 
-        _tick = new QTimer(this);   // coarse (the default): the bucket below absorbs a late tick
-        _tick->setInterval(TICK_MS);
-        connect(_tick, &QTimer::timeout, this, [this] { onTick(); });
-        _noProgress = new QTimer(this);
-        _noProgress->setSingleShot(true);
-        _noProgress->setInterval(NO_PROGRESS_MS);
-        connect(_noProgress, &QTimer::timeout, this, [this] { onNoProgress(); });
-
-        const QString what = _kind == Kind::Check ? QStringLiteral("check start")
-                                                  : QStringLiteral("download start %1").arg(_download.file.name);
-        qCInfo(updaterFetchLog).noquote() << what << (_byHand ? "(by hand)" : "(automatic)")
-            << QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-
         _reply = _manager->get(request);
         _reply->setReadBufferSize(_kind == Kind::Check ? AUTOMATIC_READ_BUFFER
                                                        : (_capped ? AUTOMATIC_READ_BUFFER : BY_HAND_READ_BUFFER));
@@ -318,17 +356,8 @@ public:
         connect(_reply, &QNetworkReply::readyRead, this, [this] { onReadyRead(); });
         connect(_reply, &QNetworkReply::finished, this, [this] { onReplyFinished(); });
         connect(_reply, &QNetworkReply::sslErrors, this, [this](const QList<QSslError>& errors) { onSslErrors(errors); });
-
-        _refillClock.restart();
-        _tokens = AUTOMATIC_TICK_BYTES;
-        _noProgress->start();
-        if (_capped) {
-            _tick->start();
-        }
-        pausedNow();   // a job started while the gate is closed waits from its first byte
     }
 
-private:
     bool prepareFile() {
         const UpdaterFeed::File& f = _download.file;
         const QString folder = _download.folder;
@@ -450,7 +479,15 @@ private:
         if (status >= 300 && status < 400) {
             return fail(Failure::Refused, QStringLiteral("redirect (%1)").arg(status));
         }
-        if (status != 200) {
+        if (_resumeFrom > 0) {
+            if (status == 200) {   // the server sends the whole file again: never taken (no silent restart)
+                return fail(Failure::Server, QStringLiteral("the server would not resume (200 to a Range request)") +
+                                                 thrownAway());
+            }
+            if (status != 206) {
+                return fail(Failure::Server, QStringLiteral("status %1 to a Range request").arg(status) + thrownAway());
+            }
+        } else if (status != 200) {
             return fail(Failure::Server, QStringLiteral("status %1").arg(status));
         }
         const QByteArray encoding = _reply->rawHeader("Content-Encoding").trimmed().toLower();
@@ -458,6 +495,33 @@ private:
             return fail(Failure::Refused, QStringLiteral("content-encoding"));
         }
         const QVariant lengthHeader = _reply->header(QNetworkRequest::ContentLengthHeader);
+        if (_resumeFrom > 0) {
+            // security (b): the range is exactly the one asked for, against the SIGNED size (a string built from our
+            // own numbers: no sign, space, leading zero or overflow can match); the length exactly the rest; one part.
+            const qint64 size = _download.file.size;
+            const QByteArray wanted = "bytes " + QByteArray::number(_resumeFrom) + "-" + QByteArray::number(size - 1) +
+                                      "/" + QByteArray::number(size);
+            if (_reply->rawHeader("Content-Type").trimmed().toLower().startsWith("multipart/")) {
+                return fail(Failure::Refused, QStringLiteral("a multipart answer to a Range request"));
+            }
+            if (_reply->rawHeader("Content-Range").trimmed() != wanted) {
+                return fail(Failure::Refused, QStringLiteral("content-range"));
+            }
+            if (!lengthHeader.isValid() || lengthHeader.toLongLong() != size - _resumeFrom) {
+                return fail(Failure::Refused, QStringLiteral("length of the resumed part"));
+            }
+            // Some hosts ignore If-Range (our updates host did, metaverse 12-08): the tag is compared here too, so
+            // bytes of a file that changed between connections are never joined to the first ones.
+            if (!_etag.isEmpty() && _reply->rawHeader("ETag").trimmed() != _etag) {
+                return fail(Failure::Server, QStringLiteral("the file changed between connections (ETag)") +
+                                                 thrownAway());
+            }
+            return pump();
+        }
+        const QByteArray etag = _reply->rawHeader("ETag").trimmed();
+        if (_kind == Kind::Download && strongETag(etag)) {
+            _etag = etag;   // sent back as If-Range by a resume, so a changed file is never joined to this one
+        }
         if (lengthHeader.isValid()) {
             const qint64 length = lengthHeader.toLongLong();
             if (_kind == Kind::Check && length > UpdaterFeed::MAX_FEED_BYTES) {
@@ -495,14 +559,14 @@ private:
             if (status >= 300 && status < 400) {
                 return fail(Failure::Refused, QStringLiteral("redirect (%1)").arg(status));
             }
-            QString why = QStringLiteral("network error %1").arg(int(error));
-            if (status != 0) {
-                why += QStringLiteral(", status %1").arg(status);
+            _replyError = int(error);
+            _replyStatus = status;
+            if (_kind == Kind::Download && _headersSeen) {
+                // The body had begun: what the reply still holds was received already, so it is taken first (the
+                // pause and the cap still apply); afterReplyEnd decides once nothing is left.
+                return pump();
             }
-            if (_kind == Kind::Download && _taken > 0) {
-                why += QStringLiteral(", %1 bytes thrown away (the next check starts again)").arg(_taken);   // N4
-            }
-            return fail(failureForNetworkError(error), why);
+            return failNetwork();
         }
         if (!_headersSeen) {
             onHeaders();
@@ -510,6 +574,66 @@ private:
         if (!_done) {
             pump();   // what is still buffered; completes when nothing is left (or at the resume)
         }
+    }
+
+    // The reply ended and everything it held is taken (never while paused: pump's end check).
+    void afterReplyEnd() {
+        if (_replyError == QNetworkReply::NoError) {
+            return complete();
+        }
+        // A download's connection ended with an error after its body began (a check's error never gets here:
+        // onReplyFinished fails it at once).
+        if (_kind == Kind::Download && _taken == _download.file.size) {
+            return complete();   // every signed byte came before the error: the size and the SHA-256 decide
+        }
+        // security (h): only a package resumes, as only it has a signed size and SHA-256 to catch a splice (begin()
+        // refuses a download without them); a feed check never does.
+        const bool signedPackage =
+            _kind == Kind::Download && _download.file.size > 0 && _download.file.sha256.size() == 32;
+        if (signedPackage && _replyError == QNetworkReply::RemoteHostClosedError && _taken > 0 &&
+            _resumes < MAX_RESUMES) {
+            return resume();
+        }
+        failNetwork();
+    }
+
+    // The rest of the signed file, from the same made URL (security's terms a-f): same file, same SHA-256 state, same
+    // running cap and no-progress timer (one time budget for the whole download).
+    void resume() {
+        ++_resumes;
+        _resumeFrom = _taken;
+        qCInfo(updaterFetchLog).noquote() << "the connection closed after" << _taken << "of" << _download.file.size
+                                          << "bytes: resume" << _resumes << "of" << MAX_RESUMES;
+        if (!urlAllowed(_url, _host, _port)) {
+            return fail(Failure::Refused, QStringLiteral("url"));
+        }
+        QNetworkReply* old = _reply;
+        _reply = nullptr;
+        QObject::disconnect(old, nullptr, this, nullptr);
+        old->abort();
+        old->deleteLater();
+        _headersSeen = false;
+        _replyEnded = false;
+        _replyError = QNetworkReply::NoError;
+        _replyStatus = 0;
+        sendGet();
+    }
+
+    void failNetwork() {
+        QString why = QStringLiteral("network error %1").arg(_replyError);
+        if (_replyStatus != 0) {
+            why += QStringLiteral(", status %1").arg(_replyStatus);
+        }
+        if (_resumes > 0) {
+            why += QStringLiteral(", after %1 resume(s)").arg(_resumes);
+        }
+        fail(failureForNetworkError(_replyError), why + thrownAway());
+    }
+
+    QString thrownAway() const {   // N4
+        return _kind == Kind::Download && _taken > 0
+                   ? QStringLiteral(", %1 bytes thrown away (the next check starts again)").arg(_taken)
+                   : QString();
     }
 
     // The one place bytes are taken.
@@ -555,7 +679,7 @@ private:
         }
         sampleBuffered();
         if (!_done && _replyEnded && !_pausedHere && _reply->bytesAvailable() == 0) {
-            complete();
+            afterReplyEnd();
         }
     }
 
@@ -653,6 +777,7 @@ private:
         _done = true;
         outcome.bytes = _taken;
         outcome.runningMs = runningMsNow();
+        outcome.resumes = _resumes;
         if (_tick) {
             _tick->stop();
         }
@@ -670,7 +795,8 @@ private:
         const QString what = _kind == Kind::Check ? QStringLiteral("check end:")
                                                   : QStringLiteral("download end %1:").arg(_download.file.name);
         qCInfo(updaterFetchLog).noquote() << what << NAMES[int(outcome.failure)] << QStringLiteral("(%1)").arg(outcome.why)
-                                          << outcome.bytes << "bytes in" << outcome.runningMs << "ms running"
+                                          << outcome.bytes << "bytes in" << outcome.runningMs << "ms running,"
+                                          << outcome.resumes << "resume(s)"
                                           << QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
         _outcome = outcome;
         _hasOutcome = true;
@@ -690,6 +816,8 @@ private:
     QString _runningVersion;
     qint64 _runningCap { 0 };
     QUrl _url;
+    QString _host;            // the URL rules' host and port, checked again before a resume
+    int _port { -1 };
 
     QNetworkAccessManager* _manager { nullptr };
     QNetworkReply* _reply { nullptr };
@@ -698,8 +826,13 @@ private:
 
     bool _headersSeen { false };
     bool _replyEnded { false };
+    int _replyError { 0 };    // QNetworkReply::NetworkError of the reply that ended (0: none)
+    int _replyStatus { 0 };
     bool _done { false };
     bool _pausedHere { false };
+    int _resumes { 0 };
+    qint64 _resumeFrom { 0 };  // 0: the first GET; else the Range start of the current one
+    QByteArray _etag;          // the first reply's strong ETag, if it had one
 
     QElapsedTimer _runningClock;   // unpaused time = _runningMsBefore + this, while running
     qint64 _runningMsBefore { 0 };

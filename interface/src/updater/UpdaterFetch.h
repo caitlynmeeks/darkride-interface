@@ -33,6 +33,17 @@
 // version and file name, never a URL. Headers set: User-Agent "Darkride/<version>", Accept-Encoding identity,
 // Accept-Language * (Qt would otherwise send this computer's language). No cookies, no cache, HTTP/2 off, redirects
 // manual (any 3xx is Refused), no answer to a 401 or 407, TLS errors end the job (never ignored).
+//
+// Resuming (security's terms a-h). Only a package (a signed size and SHA-256) ever resumes; a feed check never does.
+// When a download's connection closes after its body began, everything the
+// reply still holds is taken first (the pause and the cap still apply). If that is every signed byte, the download ends
+// as any other (exact size, then the SHA-256). Otherwise, only after a close (RemoteHostClosed), the same made URL is
+// checked again and asked for the rest: "Range: bytes=<taken>-", plus If-Range with the first reply's strong ETag. Only
+// 206 with Content-Range exactly "bytes <taken>-<size-1>/<size>" (size = the signed size) and Content-Length exactly
+// the rest is taken, into the same file and the same SHA-256; a 200 (the server won't resume) ends the job as Server,
+// never a silent restart; any other Content-Range, length, encoding, a multipart body or a redirect is Refused. The
+// resumed reply's ETag must equal the first one's when the first had a strong one (some hosts ignore If-Range), else
+// Server. At most MAX_RESUMES; the running cap and the no-progress timer cover the whole download, resumes included.
 
 #pragma once
 
@@ -77,6 +88,10 @@ inline constexpr qint64 DOWNLOAD_SLOWEST_BYTES_PER_SECOND = 16 * 1024;
 // Free space needed beyond the signed size, so a download never fills the disk to its last byte.
 inline constexpr qint64 FREE_SPACE_MARGIN = 64 * 1024 * 1024;
 inline constexpr int PROGRESS_MS = 1000;                     // R4: at most one progress a second
+// A download whose connection closes after its body began takes what it already received, then asks for the rest
+// with a Range request, at most this many times (a close seen before Qt handed every byte over: Windows' TLS loses
+// up to two read buffers' worth when the server closes first).
+inline constexpr int MAX_RESUMES = 3;
 
 enum class Failure {
     None,
@@ -94,6 +109,7 @@ struct Outcome {
     UpdaterFeed::Result feed;  // a check whose failure is None: readFeed's answer (its own verdict may be Refused)
     qint64 bytes { 0 };        // bytes taken from the network (P8; a dropped download logs them as thrown away, N4)
     qint64 runningMs { 0 };    // unpaused time
+    int resumes { 0 };         // downloads: Range requests made after a close (at most MAX_RESUMES)
 };
 
 #ifdef DARKRIDE_UPDATER_FETCH_TEST

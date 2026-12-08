@@ -50,7 +50,16 @@ private slots:
     void testBytePastSignedSizeIsRefused();
     void testShortFileIsRefused();
     void testWrongHashIsRefused();
-    void testDroppedDownloadFails();
+    void testDroppedDownloadFails();             // its server ignores Range: the resume gets a 200 = failure
+
+    // resumes after a close (what the reply held is taken first, then a Range request for the rest)
+    void testResumeAfterCloseCapped();           // a close at 3.5 MiB, then a good 206: verified
+    void testResumeAfterCloseByHand();
+    void testResumeRefusedWith200EndsSafely();
+    void testResumeLiesAreRefused();             // wrong start / total / length, gzip, multipart, redirect
+    void testResumeChangedFileFails();           // another ETag on the 206 (a host that ignores If-Range)
+    void testFourthCloseFails();
+    void testCheckNeverResumes();                // security (h): a feed closed mid-body = a plain failure
     void testDeletedJobLeavesNoFile();
     void testNoProgressTimesOut();               // 30 s by design
     void testAutomaticPauseResumesWithoutBurst(); // performance M1: 5 s paused
