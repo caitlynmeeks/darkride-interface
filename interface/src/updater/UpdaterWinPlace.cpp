@@ -704,7 +704,7 @@ bool startPreparedHandOver(QString* why) {
     const bool knowsJob = IsProcessInJob(GetCurrentProcess(), nullptr, &inJob) != FALSE;
     if (!outside) {
         *why = QStringLiteral("Update.exe started inside the job Darkride was started in (that job doesn't allow "
-                              "leaving it: if the program that started Darkride closes first, the update won't "
+                              "leaving it: if the program that started Darkride closes first, the update may not "
                               "install)");
     } else if (knowsJob && inJob) {
         *why = QStringLiteral("Update.exe started outside the job Darkride was started in");
