@@ -1117,6 +1117,8 @@ void cappedDownload(Scenario::Close close) {
     qInfo() << "server end:" << serverEnd.constData();
     qInfo() << "client end:" << run.describe().constData() << "after" << run.outcome.runningMs << "ms";
     QVERIFY2(run.outcome.failure == Failure::None, (run.describe() + "; server end: " + serverEnd).constData());
+    // performance P1: a server that closes after its last byte on every connection (Now) costs at most 2 resumes
+    QVERIFY2(run.outcome.resumes <= 2, run.describe().constData());
     QCOMPARE(run.outcome.bytes, qint64(data.size()));
     const double rate = double(run.outcome.bytes) * 1000.0 / double(std::max<qint64>(run.outcome.runningMs, 1));
     qInfo() << "automatic download:" << run.outcome.bytes << "bytes in" << run.outcome.runningMs << "ms ="

@@ -92,6 +92,10 @@ inline constexpr int PROGRESS_MS = 1000;                     // R4: at most one 
 // with a Range request, at most this many times (a close seen before Qt handed every byte over: Windows' TLS loses
 // up to two read buffers' worth when the server closes first).
 inline constexpr int MAX_RESUMES = 3;
+// A resumed rest this small is let into memory whole (the read buffer grows to it): nothing is then left inside Qt's
+// TLS socket when the server closes after its last byte, so that close can't cost the same bytes again (performance
+// P1: a host that closes every connection at its end would otherwise risk every resume).
+inline constexpr qint64 WHOLE_TAIL_BYTES = 1024 * 1024;
 
 enum class Failure {
     None,

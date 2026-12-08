@@ -349,9 +349,13 @@ private:
 #endif
         request.setSslConfiguration(ssl);
 
+        qint64 buffer =
+            _kind == Kind::Check ? AUTOMATIC_READ_BUFFER : (_capped ? AUTOMATIC_READ_BUFFER : BY_HAND_READ_BUFFER);
+        if (_resumeFrom > 0 && _download.file.size - _resumeFrom <= WHOLE_TAIL_BYTES) {
+            buffer = std::max(buffer, _download.file.size - _resumeFrom);   // the whole rest (performance P1)
+        }
         _reply = _manager->get(request);
-        _reply->setReadBufferSize(_kind == Kind::Check ? AUTOMATIC_READ_BUFFER
-                                                       : (_capped ? AUTOMATIC_READ_BUFFER : BY_HAND_READ_BUFFER));
+        _reply->setReadBufferSize(buffer);
         connect(_reply, &QNetworkReply::metaDataChanged, this, [this] { onHeaders(); });
         connect(_reply, &QNetworkReply::readyRead, this, [this] { onReadyRead(); });
         connect(_reply, &QNetworkReply::finished, this, [this] { onReplyFinished(); });
