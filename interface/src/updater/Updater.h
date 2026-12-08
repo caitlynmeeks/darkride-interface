@@ -97,10 +97,14 @@ public:
                           // signature or hash, an older feed than one seen before, a feed for another channel, a
                           // package whose own version isn't the signed one, a file the feed doesn't name, a redirect
                           // to another host). Never shown as up to date. The log line says which check.
-        InstallFailed     // "Couldn't install Darkride <updateVersion>, so nothing changed. Darkride will try again
+        InstallFailed,    // "Couldn't install Darkride <updateVersion>, so nothing changed. Darkride will try again
                           // by itself." Set at start when the last
                           // run quit with <updateVersion> ready and this run is still older; or when restartToUpdate()
                           // can't hand over to the installer.
+        Expired           // Windows: the staged update passed its signed feed's expiry before it could install, so
+                          // nothing changed and its files are removed; Check for Updates gets the current one (mary's
+                          // line). Set by restartToUpdate()'s check, or at the next start after a quit that refused it.
+                          // Kept last so the values before it keep their numbers.
     };
     Q_ENUM(FailureKind)
 
@@ -115,9 +119,17 @@ public:
     // C++ only.
 
     // Ready only: quit through the app's normal quit (the shutdown order, P9) and let the installer put the new version in
-    // place and open it. Called only by editor-ui's helper, after it writes the come-back marker (D5). Does nothing in
-    // any other state.
+    // place and open it. Called only by editor-ui's helper. Does nothing in any other state. On Windows it first checks,
+    // off the main thread, that the staged update is still good (not past its feed's expiry, its files unchanged):
+    // restartApproved() then, and the helper writes the come-back marker (D5) and asks the quit; or Failed (Expired or
+    // Refused) with its files removed, and Darkride stays open. On the Mac it marks the restart at once.
     void restartToUpdate();
+
+    // True where restartToUpdate() itself makes the app quit (macOS: Sparkle sends the app a quit event, which QuitCheck
+    // asks about as the Dock's Quit); false where the caller must ask for the quit (Windows: restartToUpdate() only
+    // marks the restart, and the hand-over to the installer happens at the quit itself). editor-ui's SoftwareUpdate
+    // reads it, so it never needs to know which updater it has.
+    bool quitsByItself() const;
 
     // Called by the app's quit check (QuitCheck) when the person keeps Darkride open at its unsaved-work question
     // (Cancel). If a restartToUpdate() was under way, the update stays Ready and restartCancelled() is sent; a later
@@ -171,6 +183,9 @@ signals:
     // After restartToUpdate(), the quit was cancelled (see quitWasCancelled()): Darkride stays open, still Ready. The
     // Settings section puts Restart to Update back and its helper clears the come-back marker.
     void restartCancelled();
+    // Windows: restartToUpdate()'s check passed and the restart is marked; editor-ui's helper asks the quit now
+    // (quitsByItself() false). Never sent on the Mac.
+    void restartApproved();
 
 protected:
     Updater();

@@ -91,8 +91,8 @@ QByteArray feedOf(const QJsonObject& payload, EVP_PKEY* key = nullptr) {
 }
 
 Result readAt(const QByteArray& feed, const QDateTime& newestSeen = QDateTime(), const QString& channel = "stable",
-              const QDateTime& now = NOW) {
-    return readFeed(feed, publicKey(g_key), channel, newestSeen, now, RUNNING);
+              const QDateTime& now = NOW, const QString& packId = "Darkride") {
+    return readFeed(feed, publicKey(g_key), packId, channel, newestSeen, now, RUNNING);
 }
 
 QJsonObject with(QJsonObject p, const char* key, const QJsonValue& value) {
@@ -120,6 +120,7 @@ void UpdaterFeedTests::testGoodFeedIsAnUpdate() {
     QCOMPARE(r.version, QStringLiteral("1.1.5.4"));
     QCOMPARE(r.package, QStringLiteral("1.1.504"));
     QCOMPARE(r.published, QDateTime::fromString(QStringLiteral("2026-12-06T12:00:00Z"), Qt::ISODate));
+    QCOMPARE(r.expires, QDateTime::fromString(QStringLiteral("2027-03-06T12:00:00Z"), Qt::ISODate));   // code read 1, item 1
     QCOMPARE(r.files.size(), 2);
     QCOMPARE(r.files[0].name, QStringLiteral("Darkride-1.1.504-full.nupkg"));
     QCOMPARE(r.files[0].size, qint64(212345678));
@@ -152,7 +153,8 @@ void UpdaterFeedTests::testAllZeroKeyIsRefused() {
     QVERIFY(!verifyEd25519(QByteArray(32, '\0'), payload, sign(g_key, payload)));
     QVERIFY(!verifyEd25519(QByteArray(32, '\0'), payload, QByteArray(64, '\0')));
     QVERIFY(verifyEd25519(publicKey(g_key), payload, sign(g_key, payload)));   // the control
-    const Result r = readFeed(feedOf(goodPayload()), QByteArray(32, '\0'), "stable", QDateTime(), NOW, RUNNING);
+    const Result r = readFeed(feedOf(goodPayload()), QByteArray(32, '\0'), "Darkride", "stable", QDateTime(), NOW,
+                              RUNNING);
     QCOMPARE(r.verdict, Verdict::Refused);
 }
 
@@ -261,6 +263,40 @@ void UpdaterFeedTests::testFileRulesAreRefused() {
         QVERIFY2(r.verdict == Verdict::Refused, qPrintable(QJsonDocument(files).toJson(QJsonDocument::Compact)));
         QVERIFY(r.published.isValid());   // ours, so the time is kept (M2)
     }
+}
+
+// The build's package id names the package (Darkride, or DarkrideLab in a lab build): each build takes only its own
+// package, and an id that isn't 1-32 ASCII letters and digits refuses every feed before it is read.
+void UpdaterFeedTests::testPackageIdNamesThePackage() {
+    QJsonObject lab = goodPayload();
+    QJsonArray files = lab.value("files").toArray();
+    files[1] = with(files[1].toObject(), "name", "DarkrideLab-1.1.504-full.nupkg");
+    lab.insert("files", files);
+    Result r = readAt(feedOf(lab), QDateTime(), "stable", NOW, "DarkrideLab");
+    QCOMPARE(r.why, QStringLiteral("update"));
+    QCOMPARE(r.verdict, Verdict::Update);
+    QCOMPARE(r.files[0].name, QStringLiteral("DarkrideLab-1.1.504-full.nupkg"));
+    // a lab build never takes a real install's package, and a real build never takes a lab one
+    r = readAt(feedOf(goodPayload()), QDateTime(), "stable", NOW, "DarkrideLab");
+    QCOMPARE(r.verdict, Verdict::Refused);
+    QCOMPARE(r.why, QStringLiteral("files: name, size or sha256"));
+    r = readAt(feedOf(lab), QDateTime(), "stable", NOW, "Darkride");
+    QCOMPARE(r.verdict, Verdict::Refused);
+    QCOMPARE(r.why, QStringLiteral("files: name, size or sha256"));
+    // not 1-32 ASCII letters and digits: refused before the feed is read
+    const QStringList bad{ QString(), QStringLiteral("Darkride Lab"), QStringLiteral("Dark-ride"),
+                           QStringLiteral("..\\Darkride"), QStringLiteral("Darkride/"), QStringLiteral("Darkride\n"),
+                           QString(33, QLatin1Char('a')), QStringLiteral("Darkrid\u00e9") };
+    for (const QString& id : bad) {
+        QVERIFY2(!packIdOk(id), qPrintable(id));
+        r = readAt(feedOf(goodPayload()), QDateTime(), "stable", NOW, id);
+        QCOMPARE(r.verdict, Verdict::Refused);
+        QCOMPARE(r.why, QStringLiteral("package id"));
+        QVERIFY(!r.published.isValid());
+    }
+    QVERIFY(packIdOk(QString(32, QLatin1Char('a'))));   // the longest
+    QVERIFY(packIdOk(QStringLiteral("Darkride")));
+    QVERIFY(packIdOk(QStringLiteral("DarkrideLab")));
 }
 
 void UpdaterFeedTests::testNotesLinkIsFiltered() {

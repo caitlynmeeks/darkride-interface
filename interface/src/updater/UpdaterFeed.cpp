@@ -104,8 +104,17 @@ bool verifyEd25519(const QByteArray& publicKey, const QByteArray& message, const
     return good;
 }
 
-Result readFeed(const QByteArray& feed, const QByteArray& publicKey, const QString& channel, const QDateTime& newestSeen,
-                const QDateTime& now, const QString& runningVersion) {
+bool packIdOk(const QString& packId) {
+    static const QRegularExpression ID(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9]{1,32}")));
+    return ID.match(packId).hasMatch();
+}
+
+Result readFeed(const QByteArray& feed, const QByteArray& publicKey, const QString& packId, const QString& channel,
+                const QDateTime& newestSeen, const QDateTime& now, const QString& runningVersion) {
+    // the build's own package id (CMake checked it; a bad one would name no file)
+    if (!packIdOk(packId)) {
+        return refused(QStringLiteral("package id"));
+    }
     // m4: the size first, before any parsing
     if (feed.size() > MAX_FEED_BYTES) {
         return refused(QStringLiteral("feed over 256 KB"));
@@ -153,6 +162,7 @@ Result readFeed(const QByteArray& feed, const QByteArray& publicKey, const QStri
     }
     Result r;
     r.published = published;
+    r.expires = expires;
 
     // 4. expired: quiet
     if (now > expires) {
@@ -203,7 +213,7 @@ Result readFeed(const QByteArray& feed, const QByteArray& publicKey, const QStri
         r.why = QStringLiteral("files: not exactly two");
         return r;
     }
-    const QString nupkg = QStringLiteral("Darkride-%1-full.nupkg").arg(r.package);
+    const QString nupkg = QStringLiteral("%1-%2-full.nupkg").arg(packId, r.package);
     const QString releases = QStringLiteral("releases.win.json");
     static const QRegularExpression SHA256(QStringLiteral("^[0-9a-f]{64}$"));
     QList<File> files;

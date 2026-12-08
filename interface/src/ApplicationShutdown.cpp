@@ -16,6 +16,10 @@
 #include "make/MakeDock.h"
 #include "make/MakeLink.h"
 #include "updater/Updater.h"
+#ifdef DARKRIDE_UPDATER_VELOPACK
+#include "graphics/QtCardVariable.h"   // putBack, before the installer copies the environment
+#include "updater/UpdaterWinPlace.h"   // startPreparedHandOver, at the very end of ~Application
+#endif
 #include "Application.h"
 #include "ApplicationConstants.h"
 #include "graphics/GraphicsBackendChoice.h"
@@ -411,6 +415,24 @@ Application::~Application() {
     // still runs after this on a clean quit.
     Setting::saveBeforeQtTeardown();
     qCDebug(interfaceapp) << "Quit: settings saved at the end of the app's own shutdown";
+
+#ifdef DARKRIDE_UPDATER_VELOPACK
+    // The Windows updater: a staged update whose checks passed at aboutToQuit (UpdaterWin.cpp, atQuit) is handed to
+    // Velopack's Update.exe here, as late as the quit allows: the settings are on disk and the process ends right after.
+    // Update.exe waits for this process to end (60 s at most, then applies anyway), so nothing slow may follow this.
+    // Update.exe, and the app it opens again after Restart to Update, copy this process's environment: the graphics
+    // card a Vulkan launch pinned for Qt (graphics/QtCardVariable.h) is put back first, so the next launch chooses its
+    // own card as if it were started by hand (security's code read 3)
+    {
+        graphics::qtcard::putBack();
+        QString why;
+        if (UpdaterWinPlace::startPreparedHandOver(&why)) {
+            qCInfo(interfaceapp).noquote() << "Quit: the update was handed to the installer:" << why;
+        } else if (!why.isEmpty()) {
+            qCWarning(interfaceapp).noquote() << "Quit: the update wasn't handed to the installer:" << why;
+        }
+    }
+#endif
 
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     // still logging to the file here; the exit code main() set on the app after the event loop (0 if none was set)

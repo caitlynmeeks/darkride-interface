@@ -16,10 +16,13 @@
 class UpdateFailedBannerTests : public QObject {
     Q_OBJECT
 private slots:
-    // mary's words (SOFTWARE-UPDATE-WORDS.md draft 8)
+    // mary's words (SOFTWARE-UPDATE-WORDS.md draft 8; Expired from draft 9)
     void testWordsWithVersion();
     void testWordsWithoutVersion();
-    // the banner says what Settings says: SoftwareUpdateSection.qml's InstallFailed line and its named(false)
+    void testExpiredWords();
+    void testRefusedWords();
+    // the banner says what Settings says: SoftwareUpdateSection.qml's InstallFailed, Expired and Refused lines and its
+    // named(false)
     void testSettingsLineIsTheSame();
 };
 
