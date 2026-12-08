@@ -672,20 +672,45 @@ bool startPreparedHandOver(QString* why) {
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process;
     ZeroMemory(&process, sizeof(process));
-    std::vector<wchar_t> line(p.commandLine.begin(), p.commandLine.end());
-    line.push_back(L'\0');   // CreateProcessW may write into the line
     // the program by its full path (no search), no shell, no handle passed on (the held ones close with this process),
-    // no console window, this process's environment, and <root> as its folder: never current\, which it renames
-    const BOOL started = CreateProcessW(p.program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
-                                        nullptr, p.workingFolder.c_str(), &startup, &process);
+    // no console window, this process's environment, and <root> as its folder: never current\, which it renames.
+    // First outside any job Darkride was started in: a terminal, an IDE or another program's launcher may hold it in a
+    // job that ends every process in it when that program closes, which would end Update.exe before it installs. A job
+    // that doesn't allow leaving it refuses with ERROR_ACCESS_DENIED; then, once, the same start inside it, as before
+    // (security's T1-T3: this is the only start that asks to leave a job; nothing here makes or changes one).
+    auto start = [&](DWORD flags, DWORD* error) {
+        std::vector<wchar_t> line(p.commandLine.begin(), p.commandLine.end());
+        line.push_back(L'\0');   // CreateProcessW may write into the line: a fresh copy for each call
+        ZeroMemory(&process, sizeof(process));
+        const BOOL ok = CreateProcessW(p.program.c_str(), line.data(), nullptr, nullptr, FALSE, flags, nullptr,
+                                       p.workingFolder.c_str(), &startup, &process);
+        *error = ok ? 0 : GetLastError();   // read straight after the call
+        return ok != FALSE;
+    };
+    DWORD error = 0;
+    bool outside = start(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB, &error);
+    bool started = outside;
+    if (!started && error == ERROR_ACCESS_DENIED) {
+        started = start(CREATE_NO_WINDOW, &error);
+    }
     if (!started) {
-        const DWORD error = GetLastError();
         *why = QStringLiteral("Update.exe didn't start (Windows error %1)").arg(error);
         return false;
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    *why = QStringLiteral("Update.exe started");
+    // one plain line for the log (security's T5), never a path: which way it started
+    BOOL inJob = FALSE;
+    const bool knowsJob = IsProcessInJob(GetCurrentProcess(), nullptr, &inJob) != FALSE;
+    if (!outside) {
+        *why = QStringLiteral("Update.exe started inside the job Darkride was started in (that job doesn't allow "
+                              "leaving it: if the program that started Darkride closes first, the update won't "
+                              "install)");
+    } else if (knowsJob && inJob) {
+        *why = QStringLiteral("Update.exe started outside the job Darkride was started in");
+    } else {
+        *why = QStringLiteral("Update.exe started");
+    }
     return true;
 }
 

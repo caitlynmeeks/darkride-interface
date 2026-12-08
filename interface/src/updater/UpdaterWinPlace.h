@@ -111,7 +111,10 @@ HandOver prepareHandOver(const QString& root, const QString& folder, const QStri
 // starts what prepareHandOver() made: <root>\Update.exe by its full path (never a search, never a shell), in <root> (not
 // current\, which Velopack renames), with 'apply --silent --waitPid <this process> --package "<staged package>"' and
 // '--norestart' unless relaunch. Velopack waits for this process to end (60 s at most; then it applies anyway), so it
-// is started as late as possible. false with why when nothing was prepared (why empty) or it didn't start.
+// is started as late as possible. It is started outside any job Darkride was started in (CREATE_BREAKAWAY_FROM_JOB:
+// a launcher's job may end its processes when the launcher closes), and inside it only when that job doesn't allow
+// leaving it (one retry, on ERROR_ACCESS_DENIED). why says which, for the log. false with why when nothing was
+// prepared (why empty) or it didn't start.
 bool startPreparedHandOver(QString* why);
 
 } // namespace UpdaterWinPlace
