@@ -57,8 +57,8 @@ struct Result {
 // (32 zero bytes is a degenerate key some verifiers mishandle; security 02:08:35).
 bool verifyEd25519(const QByteArray& publicKey, const QByteArray& message, const QByteArray& signature);
 
-// The Windows install's package id, compiled in (CMake's DARKRIDE_WIN_PACK_ID): "Darkride", or "DarkrideLab" in a lab
-// build. Velopack installs into %LOCALAPPDATA%\<id> and names the package <id>-<package>-full.nupkg; the private
+// The Windows install's package id, compiled in (CMake's DARKRIDE_WIN_PACK_ID): "DarkrideApp", or "DarkrideLab" in a
+// lab build. Velopack installs into %LOCALAPPDATA%\<id> and names the package <id>-<package>-full.nupkg; the private
 // updates folder is %LOCALAPPDATA%\<id>\updates. So a lab build never takes a real feed's package or touches a real
 // install's folder. True for 1 to 32 ASCII letters and digits.
 bool packIdOk(const QString& packId);

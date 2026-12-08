@@ -368,11 +368,13 @@ if (DARKRIDE_UPDATER)
     endif ()
     # The install's Velopack package id (DARKRIDE_WIN_PACK_ID, compiled in only): Velopack installs into
     # %LOCALAPPDATA%\<id> and names the package <id>-<version>-full.nupkg; the updater's private folder is
-    # %LOCALAPPDATA%\<id>\updates. 1 to 32 ASCII letters and digits. An allow-list: the id Darkride (in any letter case,
-    # as Windows folders ignore it) builds only with the real feed key pinned below, and the real key builds only
-    # Darkride; any other key is a test key and builds only another id (lab builds: DarkrideLab). So a test build never
-    # installs over, takes the package of, or reads the updates folder of a real one. Until the real key is pinned,
-    # the id Darkride isn't built with the updater on.
+    # %LOCALAPPDATA%\<id>\updates. 1 to 32 ASCII letters and digits. The real install's id is DarkrideApp (people never
+    # see it: the title 'Darkride' names the shortcuts, the window and the uninstall entry). An allow-list, every
+    # compare in any letter case (Windows folders ignore case): DarkrideApp builds only with the real feed key pinned
+    # below, and the real key builds only DarkrideApp; any other key is a test key and builds only another id (lab
+    # builds: DarkrideLab). The id Darkride is never built: Velopack's installer replaces an existing
+    # %LOCALAPPDATA%\<id> folder, and one named Darkride may hold someone's own files. Until the real key is pinned,
+    # DarkrideApp isn't built with the updater on.
     set(DARKRIDE_WIN_REAL_ED_KEY "")
     string(LENGTH "${DARKRIDE_WIN_PACK_ID}" WIN_PACK_ID_LENGTH)
     if (NOT DARKRIDE_WIN_PACK_ID MATCHES "^[A-Za-z0-9]+$" OR WIN_PACK_ID_LENGTH GREATER 32)
@@ -380,17 +382,22 @@ if (DARKRIDE_UPDATER)
     endif ()
     string(TOLOWER "${DARKRIDE_WIN_PACK_ID}" WIN_PACK_ID_LOWER)
     if (WIN_PACK_ID_LOWER STREQUAL "darkride")
+      message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID Darkride is never built: a folder %LOCALAPPDATA%\\Darkride may hold "
+                          "someone's own files, and Velopack's installer would replace it. The real id is DarkrideApp; "
+                          "a test build uses another id (DarkrideLab).")
+    elseif (WIN_PACK_ID_LOWER STREQUAL "darkrideapp")
       if (DARKRIDE_WIN_REAL_ED_KEY STREQUAL "")
-        message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID Darkride is the real install's id: it needs the real feed key, which "
-                            "isn't pinned in interface/CMakeLists.txt yet. A test build uses another id (DarkrideLab).")
+        message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID DarkrideApp is the real install's id: it needs the real feed key, "
+                            "which isn't pinned in interface/CMakeLists.txt yet. A test build uses another id "
+                            "(DarkrideLab).")
       elseif (NOT DARKRIDE_WIN_PUBLIC_ED_KEY STREQUAL DARKRIDE_WIN_REAL_ED_KEY)
-        message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID Darkride builds only with the real feed key; this key is a test key, "
-                            "so use another id (DarkrideLab).")
-      elseif (NOT DARKRIDE_WIN_PACK_ID STREQUAL "Darkride")
-        message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID: the real install's id is spelled Darkride.")
+        message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID DarkrideApp builds only with the real feed key; this key is a test "
+                            "key, so use another id (DarkrideLab).")
+      elseif (NOT DARKRIDE_WIN_PACK_ID STREQUAL "DarkrideApp")
+        message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID: the real install's id is spelled DarkrideApp.")
       endif ()
     elseif (NOT DARKRIDE_WIN_REAL_ED_KEY STREQUAL "" AND DARKRIDE_WIN_PUBLIC_ED_KEY STREQUAL DARKRIDE_WIN_REAL_ED_KEY)
-      message(FATAL_ERROR "The real feed key builds only DARKRIDE_WIN_PACK_ID Darkride "
+      message(FATAL_ERROR "The real feed key builds only DARKRIDE_WIN_PACK_ID DarkrideApp "
                           "(given: '${DARKRIDE_WIN_PACK_ID}').")
     endif ()
     message(STATUS "Windows updater: package id ${DARKRIDE_WIN_PACK_ID}")

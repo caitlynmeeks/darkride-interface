@@ -73,8 +73,8 @@ QByteArray windowsKey() {
     return QByteArray::fromBase64(QByteArrayLiteral(DARKRIDE_WIN_PUBLIC_ED_KEY));
 }
 
-// The install's package id, compiled in: Darkride, or DarkrideLab in a lab build (CMake pairs it with the key, so a lab
-// build never takes a real package or touches a real install's updates folder).
+// The install's package id, compiled in: DarkrideApp, or DarkrideLab in a lab build (CMake pairs it with the key, so
+// a lab build never takes a real package or touches a real install's updates folder).
 QString packId() {
     return QStringLiteral(DARKRIDE_WIN_PACK_ID);
 }
