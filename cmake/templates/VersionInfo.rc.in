@@ -5,6 +5,8 @@
 // More information about the format of this file can be found at
 // https://msdn.microsoft.com/en-us/library/windows/desktop/aa381058(v=vs.85).aspx
 1 VERSIONINFO
+FILEVERSION     @BUILD_VERSION_RC@
+PRODUCTVERSION  @BUILD_VERSION_RC@
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
