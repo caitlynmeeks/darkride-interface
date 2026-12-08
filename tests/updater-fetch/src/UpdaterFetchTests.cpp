@@ -1489,6 +1489,10 @@ void UpdaterFetchTests::testAutomaticPauseResumesWithoutBurst() {
     const QByteArray data = content(6 * MiB, 14);
     Scenario s;
     s.body = data;
+    // As cappedDownload: a capped download can lose the reply's last bytes when the server closes (seen on Windows),
+    // and our updates host answers the resume's Range request, so this server does too.
+    s.honourRange = true;
+    s.etag = "\"pause-1\"";
     TlsServer server(g_server, s);
     QVERIFY(server.listening());
     Run run;
@@ -1519,7 +1523,9 @@ void UpdaterFetchTests::testAutomaticPauseResumesWithoutBurst() {
     QVERIFY2(takenIn <= elapsed * AUTOMATIC_BYTES_PER_SECOND / 1000 + 3 * AUTOMATIC_TICK_BYTES, "no burst after a pause");
 
     QVERIFY(run.wait(30000));
+    qInfo() << "client end:" << run.describe().constData() << "after" << run.outcome.runningMs << "ms";
     QVERIFY2(run.outcome.failure == Failure::None, run.describe().constData());
+    QVERIFY2(run.outcome.resumes <= 2, run.describe().constData());   // performance P1, as cappedDownload
     QVERIFY(fileMatches(QDir(folder()).filePath(NUPKG), data.size(), sha256(data)));
     QVERIFY(run.outcome.runningMs <= wall.elapsed() - 4500);   // paused time isn't running time
 }
