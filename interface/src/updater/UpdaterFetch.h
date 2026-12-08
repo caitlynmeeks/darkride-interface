@@ -131,6 +131,7 @@ struct CheckRequest {
     bool testChannel { false };  // the test feed's path (private/updater/testChannel, read once at start)
     QString runningVersion;      // this app's version, compiled in: the User-Agent's, and readFeed's
     QByteArray publicKey;        // the compiled Windows key (32 bytes)
+    QString packId;              // the compiled package id (UpdaterFeed::packIdOk): the package's file name
     QString channel;             // "stable" or "test"
     QDateTime newestSeen;        // this channel's newest published time seen before (private/updater/newestSeen/...)
     bool byHand { false };       // for the log line only (a check is never rate capped)

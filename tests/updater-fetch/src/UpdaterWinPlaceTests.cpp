@@ -38,6 +38,7 @@ using namespace UpdaterWinPlace;
 namespace {
 
 const QString NUPKG = QStringLiteral("Darkride-1.1.504-full.nupkg");
+const QString PACK_ID = QStringLiteral("Darkride");
 const QString RELEASES = QStringLiteral("releases.win.json");
 const QString PACKAGE = QStringLiteral("1.1.504");
 
@@ -342,34 +343,40 @@ void UpdaterWinPlaceTests::testPrepareHandOverChecks() {
     QVERIFY(install.isValid());
     const UpdaterFeed::Result r = stagedFolder();
     QString why;
-    QCOMPARE(prepareHandOver(QString(), g_dir->path(), r, false, &why), HandOver::NotStarted);
+    // the build's package id names the private folder: one that isn't 1-32 letters and digits stops it first
+    for (const QString& id : { QString(), QStringLiteral("..\\Darkride"), QStringLiteral("Darkride/updates") }) {
+        QCOMPARE(prepareHandOver(install.path(), g_dir->path(), id, r, false, &why), HandOver::NotStarted);
+        QCOMPARE(why, QStringLiteral("no package id"));
+    }
+    QCOMPARE(prepareHandOver(QString(), g_dir->path(), PACK_ID, r, false, &why), HandOver::NotStarted);
     QCOMPARE(why, QStringLiteral("nothing staged"));
-    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), UpdaterFeed::Result(), false, &why), HandOver::NotStarted);
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), PACK_ID, UpdaterFeed::Result(), false, &why),
+             HandOver::NotStarted);
     QCOMPARE(why, QStringLiteral("nothing staged"));
     QVERIFY(rootWritable(install.path()));
     QCOMPARE(QDir(install.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot),
              QStringList());   // the probe is gone
     QString none = QStringLiteral("x");
-    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), r, false, &why), HandOver::NotStarted);
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), PACK_ID, r, false, &why), HandOver::NotStarted);
     QCOMPARE(why, QStringLiteral("the installer (Update.exe) isn't in the install folder"));
     QVERIFY(writeFile(QDir(install.path()).filePath("Update.exe"), "MZ"));
 #ifdef Q_OS_WIN
-    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), r, false, &why), HandOver::FilesChanged);
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), PACK_ID, r, false, &why), HandOver::FilesChanged);
     QCOMPARE(why, QStringLiteral("folder: not the private folder"));
 #else
-    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), r, true, &why), HandOver::NotStarted);
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), PACK_ID, r, true, &why), HandOver::NotStarted);
     QCOMPARE(why, QStringLiteral("Windows only"));   // every check passed
     // a staged file changed
     const QByteArray nupkg = readFile(path(NUPKG));
     QByteArray changed = nupkg;
     changed[0] = char(changed.at(0) ^ 0x01);
     QVERIFY(writeFile(path(NUPKG), changed));
-    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), r, false, &why), HandOver::FilesChanged);
+    QCOMPARE(prepareHandOver(install.path(), g_dir->path(), PACK_ID, r, false, &why), HandOver::FilesChanged);
     QCOMPARE(why, QStringLiteral("the staged package changed since it was checked"));
     // the install folder no longer writable: refused before the files are looked at
     QFile::setPermissions(install.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
     const bool writable = rootWritable(install.path());
-    const HandOver locked = prepareHandOver(install.path(), g_dir->path(), r, false, &why);
+    const HandOver locked = prepareHandOver(install.path(), g_dir->path(), PACK_ID, r, false, &why);
     QFile::setPermissions(install.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     QVERIFY(!writable);
     QCOMPARE(locked, HandOver::CannotWriteHere);

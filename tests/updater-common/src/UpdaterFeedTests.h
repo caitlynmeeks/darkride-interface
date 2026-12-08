@@ -37,6 +37,7 @@ private slots:
     void testPackageMismatchIsRefused();
     // files (security M3)
     void testFileRulesAreRefused();
+    void testPackageIdNamesThePackage();
     void testNotesLinkIsFiltered();
 };
 

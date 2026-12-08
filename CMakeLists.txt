@@ -114,6 +114,7 @@ option(DARKRIDE_UPDATER "Build the software updater (Sparkle 2 on the Mac, Velop
 set(DARKRIDE_SPARKLE_DIR "" CACHE PATH "The folder holding Sparkle.framework (2.10.1), for DARKRIDE_UPDATER on the Mac")
 set(DARKRIDE_SPARKLE_PUBLIC_ED_KEY "" CACHE STRING "The Mac feed's Ed25519 public key (base64), for DARKRIDE_UPDATER")
 set(DARKRIDE_WIN_PUBLIC_ED_KEY "" CACHE STRING "The Windows feed's Ed25519 public key (base64), for DARKRIDE_UPDATER")
+set(DARKRIDE_WIN_PACK_ID "Darkride" CACHE STRING "The Windows Velopack package id: Darkride (real key) or a lab id")
 
 # ensure prebuild.py doesnt download qt if it's unneccesary
 if (DEFINED QT_CMAKE_PREFIX_PATH)

@@ -274,9 +274,6 @@ std::wstring native(const QString& path) {
     return QDir::toNativeSeparators(path).toStdWString();
 }
 
-const char* const REMOVE_IT_YOURSELF =
-    "; remove the updates folder in Darkride's folder in the local app data folder, then check for updates again";
-
 // What prepareHandOver() made, for startPreparedHandOver() at the very end of the quit. Written on the quit's helper
 // thread, read on the main thread after that thread was waited for. The held handles stay open until the process ends.
 struct Prepared {
@@ -471,9 +468,9 @@ const char* makeOwnerOnlyAgain(const QString& folder, PSID user, const QString& 
 
 // At the hand-over (security's code read 1, item 6): the folder is still the private one makePrivateFolder made: the
 // same path, no folder on the way a reparse point, the owner-only descriptor.
-bool folderStillPrivate(const QString& folder, QString* why) {
+bool folderStillPrivate(const QString& folder, const QString& packId, QString* why) {
     const QString base = localAppData();
-    const QString darkride = base + QStringLiteral("/Darkride");
+    const QString darkride = base + QLatin1Char('/') + packId;
     const QString updates = darkride + QStringLiteral("/updates");
     if (base.isEmpty() || QDir::cleanPath(folder).compare(QDir::cleanPath(updates), Qt::CaseInsensitive) != 0) {
         *why = QStringLiteral("folder: not the private folder");
@@ -495,14 +492,19 @@ bool folderStillPrivate(const QString& folder, QString* why) {
 
 } // namespace
 
-Folder makePrivateFolder() {
+Folder makePrivateFolder(const QString& packId) {
     Folder result;
+    if (!UpdaterFeed::packIdOk(packId)) {
+        result.refused = true;
+        result.why = QStringLiteral("no package id");
+        return result;
+    }
     const QString base = localAppData();
     if (base.isEmpty()) {
         result.why = QStringLiteral("no LocalAppData");
         return result;
     }
-    const QString darkride = base + QStringLiteral("/Darkride");
+    const QString darkride = base + QLatin1Char('/') + packId;
     const QString updates = darkride + QStringLiteral("/updates");
     PSID user = nullptr;
     const QString sid = userSid(&user);
@@ -519,15 +521,15 @@ Folder makePrivateFolder() {
     // the app's own folder: made if missing (an ordinary one); never a reparse point
     Look l = look(darkride);
     if (l == Look::NotPlain) {
-        return refuse("folder: the Darkride folder isn't a plain folder");
+        return refuse("folder: the app's folder (named by the package id) isn't a plain folder");
     }
     if (l == Look::Missing && !CreateDirectoryW(native(darkride).c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
-        result.why = QStringLiteral("folder: can't make the Darkride folder");
+        result.why = QStringLiteral("folder: can't make the app's folder (named by the package id)");
         LocalFree(user);
         return result;
     }
     if (look(darkride) != Look::PlainFolder) {
-        return refuse("folder: the Darkride folder isn't a plain folder");
+        return refuse("folder: the app's folder (named by the package id) isn't a plain folder");
     }
     // the updates folder: made with its descriptor given at CreateDirectory (no moment with an inherited one)
     l = look(updates);
@@ -558,10 +560,12 @@ Folder makePrivateFolder() {
     if (look(updates) != Look::PlainFolder) {
         return refuse("folder: the updates folder isn't a plain folder");
     }
-    // a refusal the person can clear: the reason, then what to do (mary's error guidelines; security's item 5)
+    // a refusal the person can clear: the reason, then what to do (mary's error guidelines; security's item 5); the
+    // folder is named by the package id, as the path is
     auto refuseWithStep = [&](const char* why) {
         refuse(why);
-        result.why += QLatin1String(REMOVE_IT_YOURSELF);
+        result.why += QStringLiteral("; remove the updates folder in %1's folder in the local app data folder, "
+                                     "then check for updates again").arg(packId);
         return result;
     };
     if (!ownerOnly(updates, user)) {
@@ -581,22 +585,26 @@ Folder makePrivateFolder() {
     return result;
 }
 
-void clearPrivateFolder() {
+void clearPrivateFolder(const QString& packId) {
     const QString base = localAppData();
-    if (base.isEmpty()) {
+    if (base.isEmpty() || !UpdaterFeed::packIdOk(packId)) {
         return;
     }
-    const QString darkride = base + QStringLiteral("/Darkride");
+    const QString darkride = base + QLatin1Char('/') + packId;
     const QString updates = darkride + QStringLiteral("/updates");
     if (look(darkride) == Look::PlainFolder && look(updates) == Look::PlainFolder) {
         clearFolder(updates);   // plain files and links only, never through one
     }
 }
 
-HandOver prepareHandOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch,
-                         QString* why) {
+HandOver prepareHandOver(const QString& root, const QString& folder, const QString& packId,
+                         const UpdaterFeed::Result& found, bool relaunch, QString* why) {
     Prepared& p = prepared();
     p.release();   // only one hand-over a run; a leftover never starts
+    if (!UpdaterFeed::packIdOk(packId)) {
+        *why = QStringLiteral("no package id");
+        return HandOver::NotStarted;
+    }
     if (root.isEmpty() || folder.isEmpty() || found.files.size() != 2) {
         *why = QStringLiteral("nothing staged");
         return HandOver::NotStarted;
@@ -629,7 +637,7 @@ HandOver prepareHandOver(const QString& root, const QString& folder, const Updat
         p.held.push_back(file);
     }
     // now that nothing can change them: the folder is still the private one, and both files hash as signed
-    if (!folderStillPrivate(folder, why) || !stagedFilesUnchanged(folder, found, why)) {
+    if (!folderStillPrivate(folder, packId, why) || !stagedFilesUnchanged(folder, found, why)) {
         p.release();
         return HandOver::FilesChanged;
     }
@@ -683,19 +691,25 @@ bool startPreparedHandOver(QString* why) {
 
 #else
 
-Folder makePrivateFolder() {
+Folder makePrivateFolder(const QString& packId) {
+    Q_UNUSED(packId);
     Folder result;
     result.why = QStringLiteral("folder: Windows only");
     return result;
 }
 
-void clearPrivateFolder() {
+void clearPrivateFolder(const QString& packId) {
+    Q_UNUSED(packId);
 }
 
 // The checks that aren't Windows API, in the same order, for the unit tests; nothing is ever started.
-HandOver prepareHandOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch,
-                         QString* why) {
+HandOver prepareHandOver(const QString& root, const QString& folder, const QString& packId,
+                         const UpdaterFeed::Result& found, bool relaunch, QString* why) {
     Q_UNUSED(relaunch);
+    if (!UpdaterFeed::packIdOk(packId)) {
+        *why = QStringLiteral("no package id");
+        return HandOver::NotStarted;
+    }
     if (root.isEmpty() || folder.isEmpty() || found.files.size() != 2) {
         *why = QStringLiteral("nothing staged");
         return HandOver::NotStarted;

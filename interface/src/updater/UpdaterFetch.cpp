@@ -735,8 +735,8 @@ private:
             }
 #endif
             // The signature check runs here, on this thread (physics 2, performance M2).
-            outcome.feed = UpdaterFeed::readFeed(_feedBytes, _check.publicKey, _check.channel, _check.newestSeen, now,
-                                                 _check.runningVersion);
+            outcome.feed = UpdaterFeed::readFeed(_feedBytes, _check.publicKey, _check.packId, _check.channel,
+                                                 _check.newestSeen, now, _check.runningVersion);
             outcome.why = outcome.feed.why;
             return finish(outcome);
         }

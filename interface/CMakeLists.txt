@@ -366,8 +366,37 @@ if (DARKRIDE_UPDATER)
       message(FATAL_ERROR "DARKRIDE_WIN_PUBLIC_ED_KEY is the all-zero key (the compile tests' stand-in), not a feed's "
                           "key: no build carries it. Give a real public key.")
     endif ()
+    # The install's Velopack package id (DARKRIDE_WIN_PACK_ID, compiled in only): Velopack installs into
+    # %LOCALAPPDATA%\<id> and names the package <id>-<version>-full.nupkg; the updater's private folder is
+    # %LOCALAPPDATA%\<id>\updates. 1 to 32 ASCII letters and digits. An allow-list: the id Darkride (in any letter case,
+    # as Windows folders ignore it) builds only with the real feed key pinned below, and the real key builds only
+    # Darkride; any other key is a test key and builds only another id (lab builds: DarkrideLab). So a test build never
+    # installs over, takes the package of, or reads the updates folder of a real one. Until the real key is pinned,
+    # the id Darkride isn't built with the updater on.
+    set(DARKRIDE_WIN_REAL_ED_KEY "")
+    string(LENGTH "${DARKRIDE_WIN_PACK_ID}" WIN_PACK_ID_LENGTH)
+    if (NOT DARKRIDE_WIN_PACK_ID MATCHES "^[A-Za-z0-9]+$" OR WIN_PACK_ID_LENGTH GREATER 32)
+      message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID '${DARKRIDE_WIN_PACK_ID}' isn't 1 to 32 ASCII letters and digits.")
+    endif ()
+    string(TOLOWER "${DARKRIDE_WIN_PACK_ID}" WIN_PACK_ID_LOWER)
+    if (WIN_PACK_ID_LOWER STREQUAL "darkride")
+      if (DARKRIDE_WIN_REAL_ED_KEY STREQUAL "")
+        message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID Darkride is the real install's id: it needs the real feed key, which "
+                            "isn't pinned in interface/CMakeLists.txt yet. A test build uses another id (DarkrideLab).")
+      elseif (NOT DARKRIDE_WIN_PUBLIC_ED_KEY STREQUAL DARKRIDE_WIN_REAL_ED_KEY)
+        message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID Darkride builds only with the real feed key; this key is a test key, "
+                            "so use another id (DarkrideLab).")
+      elseif (NOT DARKRIDE_WIN_PACK_ID STREQUAL "Darkride")
+        message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID: the real install's id is spelled Darkride.")
+      endif ()
+    elseif (NOT DARKRIDE_WIN_REAL_ED_KEY STREQUAL "" AND DARKRIDE_WIN_PUBLIC_ED_KEY STREQUAL DARKRIDE_WIN_REAL_ED_KEY)
+      message(FATAL_ERROR "The real feed key builds only DARKRIDE_WIN_PACK_ID Darkride "
+                          "(given: '${DARKRIDE_WIN_PACK_ID}').")
+    endif ()
+    message(STATUS "Windows updater: package id ${DARKRIDE_WIN_PACK_ID}")
     target_compile_definitions(${TARGET_NAME} PRIVATE DARKRIDE_UPDATER_BACKEND DARKRIDE_UPDATER_VELOPACK
-                               DARKRIDE_UPDATER_FEED "DARKRIDE_WIN_PUBLIC_ED_KEY=\"${DARKRIDE_WIN_PUBLIC_ED_KEY}\"")
+                               DARKRIDE_UPDATER_FEED "DARKRIDE_WIN_PUBLIC_ED_KEY=\"${DARKRIDE_WIN_PUBLIC_ED_KEY}\""
+                               "DARKRIDE_WIN_PACK_ID=\"${DARKRIDE_WIN_PACK_ID}\"")
     target_quazip()
   else ()
     message(FATAL_ERROR "DARKRIDE_UPDATER=ON: the updater is built for the Mac and Windows only.")

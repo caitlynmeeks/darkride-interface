@@ -57,10 +57,16 @@ struct Result {
 // (32 zero bytes is a degenerate key some verifiers mishandle; security 02:08:35).
 bool verifyEd25519(const QByteArray& publicKey, const QByteArray& message, const QByteArray& signature);
 
-// Reads one feed file. publicKey: the app's built-in key (32 bytes); channel: "stable" or "test"; newestSeen: this
-// channel's newest published time seen before (invalid if none); now: the current UTC time; runningVersion: this app's
-// version ("1.1.5.3").
-Result readFeed(const QByteArray& feed, const QByteArray& publicKey, const QString& channel, const QDateTime& newestSeen,
-                const QDateTime& now, const QString& runningVersion);
+// The Windows install's package id, compiled in (CMake's DARKRIDE_WIN_PACK_ID): "Darkride", or "DarkrideLab" in a lab
+// build. Velopack installs into %LOCALAPPDATA%\<id> and names the package <id>-<package>-full.nupkg; the private
+// updates folder is %LOCALAPPDATA%\<id>\updates. So a lab build never takes a real feed's package or touches a real
+// install's folder. True for 1 to 32 ASCII letters and digits.
+bool packIdOk(const QString& packId);
+
+// Reads one feed file. publicKey: the app's built-in key (32 bytes); packId: the package id above (the package's file
+// name must be <packId>-<package>-full.nupkg); channel: "stable" or "test"; newestSeen: this channel's newest published
+// time seen before (invalid if none); now: the current UTC time; runningVersion: this app's version ("1.1.5.3").
+Result readFeed(const QByteArray& feed, const QByteArray& publicKey, const QString& packId, const QString& channel,
+                const QDateTime& newestSeen, const QDateTime& now, const QString& runningVersion);
 
 } // namespace UpdaterFeed

@@ -46,6 +46,9 @@
 #ifndef DARKRIDE_WIN_PUBLIC_ED_KEY
 #error "DARKRIDE_UPDATER_VELOPACK needs DARKRIDE_WIN_PUBLIC_ED_KEY, the Windows feed's Ed25519 public key (CMake)"
 #endif
+#ifndef DARKRIDE_WIN_PACK_ID
+#error "DARKRIDE_UPDATER_VELOPACK needs DARKRIDE_WIN_PACK_ID, the install's Velopack package id (CMake)"
+#endif
 
 Q_LOGGING_CATEGORY(updaterLog, "darkride.updater")
 
@@ -68,6 +71,12 @@ QString newestSeenKey(const QString& channel) {
 // The Windows feed's key, compiled in (CMake refuses an all-zero key and the compile tests' stand-in).
 QByteArray windowsKey() {
     return QByteArray::fromBase64(QByteArrayLiteral(DARKRIDE_WIN_PUBLIC_ED_KEY));
+}
+
+// The install's package id, compiled in: Darkride, or DarkrideLab in a lab build (CMake pairs it with the key, so a lab
+// build never takes a real package or touches a real install's updates folder).
+QString packId() {
+    return QStringLiteral(DARKRIDE_WIN_PACK_ID);
 }
 
 QString now() {
@@ -223,6 +232,7 @@ struct Updater::Private {
         request.testChannel = testChannel;
         request.runningVersion = BuildInfo::VERSION;
         request.publicKey = windowsKey();
+        request.packId = packId();
         request.channel = channel();
         request.newestSeen = newestSeen;   // S4: the value in memory, never only the stored one
         request.byHand = hand;
@@ -409,7 +419,7 @@ struct Updater::Private {
         qCInfo(updaterLog) << "download start" << updateVersion << (byHand ? "(by hand)" : "(gate open 60 s)") << now();
         setState(State::Downloading);
         gateLook.start();
-        offMain<UpdaterWinPlace::Folder>([] { return UpdaterWinPlace::makePrivateFolder(); },
+        offMain<UpdaterWinPlace::Folder>([] { return UpdaterWinPlace::makePrivateFolder(packId()); },
                                          [this](const UpdaterWinPlace::Folder& f) {
                                              if (!downloading) {
                                                  return;
@@ -548,7 +558,7 @@ struct Updater::Private {
         const bool expired = !found.expires.isValid() || QDateTime::currentDateTimeUtc() > found.expires;
         QThread* thread = QThread::create([&result, &why, place, where, what, relaunch, expired] {
             if (!expired) {
-                result = UpdaterWinPlace::prepareHandOver(place, where, what, relaunch, &why);
+                result = UpdaterWinPlace::prepareHandOver(place, where, packId(), what, relaunch, &why);
             }
             if (expired || result == HandOver::FilesChanged || result == HandOver::CannotWriteHere) {
                 UpdaterWinPlace::clearFolder(where);
@@ -634,7 +644,7 @@ void Updater::start() {
     _d->offMain<UpdaterWinPlace::InstallPlace>(
         [exe, handedOver] {
             if (handedOver) {
-                UpdaterWinPlace::clearPrivateFolder();
+                UpdaterWinPlace::clearPrivateFolder(packId());
             }
             return UpdaterWinPlace::findInstallPlace(exe);
         },

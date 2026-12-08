@@ -707,6 +707,7 @@ CheckRequest checkRequest(const TlsServer& server) {
     CheckRequest r;
     r.runningVersion = RUNNING;
     r.publicKey = rawPublicKey(g_feedKey);
+    r.packId = QStringLiteral("Darkride");
     r.channel = QStringLiteral("stable");
     r.byHand = true;
     r.test = endpointOf(server);

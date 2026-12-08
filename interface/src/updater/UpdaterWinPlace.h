@@ -48,21 +48,22 @@ struct Folder {
     QString why;              // for the log line only, never a path; where the person can act, it says what to do
 };
 
-// %LOCALAPPDATA%\Darkride\updates (never %TEMP%), made with an owner-only protected DACL given at CreateDirectory
+// %LOCALAPPDATA%\<packId>\updates (Darkride's, or DarkrideLab's in a lab build; UpdaterFeed::packIdOk; never %TEMP%),
+// made with an owner-only protected DACL given at CreateDirectory
 // (O:<user>D:P(A;OICI;FA;;;<user>)), read back and compared whole; no folder from LocalAppData down may be a reparse
 // point, each looked at without following it (security's S2). Leftovers in it are removed: plain files, links (never
 // what they name) and empty folders. An existing folder this account owns whose descriptor isn't the owner-only one (a
 // profile restore) is emptied, given the owner-only descriptor again through a handle opened without following links,
 // and read back (security's code read 1, item 5); a folder owned by another account, or a non-empty folder inside, is
-// refused with a line that says what to do.
-Folder makePrivateFolder();
+// refused with a line that says what to do. A package id packIdOk refuses is Refused.
+Folder makePrivateFolder(const QString& packId);
 
 // Removes the plain files in the private folder (never through a link); the folder stays.
 void clearFolder(const QString& folder);
 
 // At the start after a hand-over: the staged package (as big as the app) isn't needed any more, installed or not, so
 // the private folder is emptied as clearFolder empties it, if it is there and no folder on the way is a reparse point.
-void clearPrivateFolder();
+void clearPrivateFolder(const QString& packId);
 
 struct Staged {
     bool ok { false };
@@ -101,9 +102,10 @@ enum class HandOver {
 // private folder looked at again (no reparse point, the owner-only descriptor) and both files hashed again (security's
 // M5, code read 1 items 4 and 6). Passed: Velopack's command line is made and kept for startPreparedHandOver(). Its
 // arguments are compiled constants, this process's id and the staged package's path; nothing from the feed reaches it
-// (security's M6, S6). why: the check that decided, for the log line only, never a path.
-HandOver prepareHandOver(const QString& root, const QString& folder, const UpdaterFeed::Result& found, bool relaunch,
-                         QString* why);
+// (security's M6, S6). packId: the build's package id, which names the private folder. why: the check that decided, for
+// the log line only, never a path.
+HandOver prepareHandOver(const QString& root, const QString& folder, const QString& packId,
+                         const UpdaterFeed::Result& found, bool relaunch, QString* why);
 
 // At the very end of the quit (ApplicationShutdown.cpp: after the settings' last save, right before the process ends):
 // starts what prepareHandOver() made: <root>\Update.exe by its full path (never a search, never a shell), in <root> (not
