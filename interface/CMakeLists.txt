@@ -375,7 +375,7 @@ if (DARKRIDE_UPDATER)
     # builds: DarkrideLab). The id Darkride is never built: Velopack's installer replaces an existing
     # %LOCALAPPDATA%\<id> folder, and one named Darkride may hold someone's own files. Until the real key is pinned,
     # DarkrideApp isn't built with the updater on.
-    set(DARKRIDE_WIN_REAL_ED_KEY "")
+    set(DARKRIDE_WIN_REAL_ED_KEY "rqVLOwiHGluhS82I/3oDYqY7hUfiwqPj0XIM5jVlLIw=")
     string(LENGTH "${DARKRIDE_WIN_PACK_ID}" WIN_PACK_ID_LENGTH)
     if (NOT DARKRIDE_WIN_PACK_ID MATCHES "^[A-Za-z0-9]+$" OR WIN_PACK_ID_LENGTH GREATER 32)
       message(FATAL_ERROR "DARKRIDE_WIN_PACK_ID '${DARKRIDE_WIN_PACK_ID}' isn't 1 to 32 ASCII letters and digits.")
