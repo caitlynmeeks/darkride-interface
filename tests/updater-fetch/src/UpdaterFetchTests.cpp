@@ -14,8 +14,13 @@
 
 #ifdef _WIN32
 #include <winsock2.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "ws2_32.lib")   // the test server's own socket calls (the record of how a connection ended)
+#endif
 #else
+#include <cerrno>
 #include <csignal>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #endif
 
@@ -65,6 +70,10 @@ const QDateTime NOW = QDateTime::fromString(QStringLiteral("2026-12-10T12:00:00Z
 
 void sleepMs(int ms) {
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
+qint64 msSince(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
 }
 
 // ---- keys and certificates (memory only) ----
@@ -232,6 +241,34 @@ QByteArray sha256(const QByteArray& data) {
 
 // ---- the local TLS server ----
 
+// The socket layer's last error, read right after a failed call (WSAGetLastError on Windows, errno elsewhere).
+int socketErrorNow() {
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+bool wouldBlock(int socketError) {
+#ifdef _WIN32
+    return socketError == WSAEWOULDBLOCK;
+#else
+    return socketError == EAGAIN || socketError == EWOULDBLOCK;
+#endif
+}
+
+// Bytes the client sent that the server has not read (a close with unread bytes is a reset, not a FIN); -1 unknown.
+long unreadBytes(int fd) {
+#ifdef _WIN32
+    u_long n = 0;
+    return ioctlsocket(SOCKET(fd), FIONREAD, &n) == 0 ? long(n) : -1;
+#else
+    int n = 0;
+    return ioctl(fd, FIONREAD, &n) == 0 ? long(n) : -1;
+#endif
+}
+
 struct Scenario {
     QByteArray status { "200 OK" };
     QByteArray body;
@@ -239,6 +276,42 @@ struct Scenario {
     QList<QByteArray> headers;
     qint64 dropAfter { -1 };   // close without a TLS goodbye after this many body bytes (the length stays the full one)
     qint64 holdAfter { -1 };   // send this many body bytes, then wait for release()
+    // After the last byte: Now = one close_notify try, then close (every row but two); KeepOpen = wait for the
+    // client to close first; HalfClose = close_notify + FIN, then wait for the client to close.
+    enum class Close { Now, KeepOpen, HalfClose } close { Close::Now };
+};
+
+// How the server ended its last connection (names the side that ended a download early).
+struct ServerEnd {
+    qint64 sent { 0 };              // body bytes written on this connection
+    qint64 of { 0 };                // body bytes the scenario meant to write
+    QByteArray how { "not served" };
+    int sslError { 0 };             // SSL_get_error of the call that failed (0: none failed)
+    unsigned long err { 0 };        // ERR_peek_last_error then
+    int socketError { 0 };          // socketErrorNow() then
+    int shutdownResult { 0 };       // SSL_shutdown's return (0 also when not tried)
+    long unreadAtClose { -1 };      // unreadBytes() just before the close
+    QByteArray clientEnd;           // KeepOpen / HalfClose: how the client's side ended
+    qint64 ms { 0 };                // from the accept to the end
+
+    QByteArray describe() const {
+        char text[256] = { 0 };
+        if (err != 0) {
+            ERR_error_string_n(err, text, sizeof text);
+        }
+        QByteArray d = how + ", sent " + QByteArray::number(sent) + " of " + QByteArray::number(of) +
+                       " body bytes in " + QByteArray::number(ms) + " ms";
+        if (sslError != 0) {
+            d += ", SSL_get_error " + QByteArray::number(sslError) + ", socket error " +
+                 QByteArray::number(socketError) + ", ERR " + (err != 0 ? QByteArray(text) : QByteArray("none"));
+        }
+        d += ", SSL_shutdown " + QByteArray::number(shutdownResult) + ", unread at close " +
+             QByteArray::number(qint64(unreadAtClose));
+        if (!clientEnd.isEmpty()) {
+            d += ", client " + clientEnd;
+        }
+        return d;
+    }
 };
 
 class TlsServer {
@@ -299,6 +372,11 @@ public:
         std::lock_guard<std::mutex> lock(_mutex);
         return _lastRequest;
     }
+    int served() const { return _served; }   // connections ended (end() describes the last one)
+    ServerEnd end() const {
+        std::lock_guard<std::mutex> lock(_mutex);
+        return _end;
+    }
 
 private:
     void run() {
@@ -318,12 +396,78 @@ private:
 
     // true: try the same call again (non-blocking I/O not ready); false: the connection is done
     bool again(SSL* ssl, int result) {
+        const int socketError = socketErrorNow();   // first: the calls below may change it
         const int error = SSL_get_error(ssl, result);
         if ((error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) && !_stop) {
             sleepMs(1);
             return true;
         }
+        _failSslError = error;
+        _failErr = ERR_peek_last_error();
+        _failSocketError = socketError;
         return false;
+    }
+
+    // KeepOpen: read until the client ends the connection (or 20 s, or the test ends); says how it ended.
+    QByteArray waitForClientClose(SSL* ssl) {
+        const auto start = std::chrono::steady_clock::now();
+        constexpr int READ_BYTES = 4096;
+        char buffer[READ_BYTES];
+        qint64 bytes = 0;
+        while (!_stop && msSince(start) < 20000) {
+            ERR_clear_error();
+            const int result = SSL_read(ssl, buffer, READ_BYTES);
+            if (result > 0) {
+                bytes += result;
+                continue;
+            }
+            const int socketError = socketErrorNow();
+            const int error = SSL_get_error(ssl, result);
+            if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
+                sleepMs(1);
+                continue;
+            }
+            return "closed " + QByteArray::number(msSince(start)) + " ms after the last byte (SSL_read " +
+                   QByteArray::number(result) + ", SSL_get_error " + QByteArray::number(error) + ", socket error " +
+                   QByteArray::number(socketError) + ", " + QByteArray::number(bytes) + " bytes read)";
+        }
+        return _stop ? "still open when the test ended" : "still open 20 s after the last byte";
+    }
+
+    // HalfClose: our FIN after the close_notify, then raw reads until the client closes (or 20 s, or the test ends).
+    QByteArray halfCloseAndWait(int fd) {
+#ifdef _WIN32
+        const SOCKET sock = SOCKET(fd);
+        const int writeSide = SD_SEND;
+#else
+        const int sock = fd;
+        const int writeSide = SHUT_WR;
+#endif
+        if (::shutdown(sock, writeSide) != 0) {
+            return "not waited for: our FIN failed, socket error " + QByteArray::number(socketErrorNow());
+        }
+        const auto start = std::chrono::steady_clock::now();
+        constexpr int READ_BYTES = 4096;
+        char buffer[READ_BYTES];
+        qint64 bytes = 0;
+        while (!_stop && msSince(start) < 20000) {
+            const int n = int(::recv(sock, buffer, READ_BYTES, 0));
+            if (n > 0) {
+                bytes += n;
+                continue;
+            }
+            const int socketError = n < 0 ? socketErrorNow() : 0;
+            if (n < 0 && wouldBlock(socketError)) {
+                sleepMs(1);
+                continue;
+            }
+            const QByteArray how =
+                n == 0 ? QByteArray("closed (FIN) ")
+                       : QByteArray("ended by socket error ") + QByteArray::number(socketError) + " ";
+            return how + QByteArray::number(msSince(start)) + " ms after our FIN, " + QByteArray::number(bytes) +
+                   " raw bytes read";
+        }
+        return _stop ? "still open when the test ended" : "still open 20 s after our FIN";
     }
 
     bool writeAll(SSL* ssl, const QByteArray& data) {
@@ -342,6 +486,26 @@ private:
     }
 
     void serve(int fd) {
+        const auto start = std::chrono::steady_clock::now();
+        _failSslError = 0;
+        _failErr = 0;
+        _failSocketError = 0;
+        ServerEnd e;
+        // Every way out: record how this connection ended, then free it (run() closes the socket right after).
+        auto finish = [&](SSL* ssl, const QByteArray& how) {
+            e.how = how;
+            e.sslError = _failSslError;
+            e.err = _failErr;
+            e.socketError = _failSocketError;
+            e.unreadAtClose = unreadBytes(fd);
+            e.ms = msSince(start);
+            SSL_free(ssl);
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                _end = e;
+            }
+            ++_served;
+        };
         SSL* ssl = SSL_new(_ctx);
         SSL_set_fd(ssl, fd);
         int result = 0;
@@ -352,7 +516,7 @@ private:
                 break;
             }
             if (!again(ssl, result)) {
-                SSL_free(ssl);
+                finish(ssl, "handshake failed");
                 return;
             }
         }
@@ -364,7 +528,7 @@ private:
             if (result > 0) {
                 request.append(buffer, result);
             } else if (!again(ssl, result)) {
-                SSL_free(ssl);
+                finish(ssl, "request read failed");
                 return;
             }
         }
@@ -383,14 +547,18 @@ private:
             head += line + "\r\n";
         }
         head += "Connection: close\r\n\r\n";
-        bool good = writeAll(ssl, head);
+        const bool headGood = writeAll(ssl, head);
+        bool good = headGood;
 
         const qint64 end = s.dropAfter >= 0 ? std::min<qint64>(s.dropAfter, s.body.size()) : s.body.size();
+        e.of = end;
         qint64 offset = 0;
         int pending = 0;   // a write that must be repeated with the same length
+        bool stoppedHolding = false;
         while (good && offset < end) {
             if (pending == 0 && s.holdAfter >= 0 && offset >= s.holdAfter && !_released) {
                 if (_stop) {
+                    stoppedHolding = true;
                     break;
                 }
                 sleepMs(2);
@@ -416,11 +584,29 @@ private:
                 good = false;
             }
         }
-        if (good && s.dropAfter < 0) {
-            ERR_clear_error();
-            SSL_shutdown(ssl);   // one try: our close_notify (the client may be gone)
+        e.sent = offset;
+        QByteArray how = "sent all";
+        if (!headGood) {
+            how = "head write failed";
+        } else if (!good) {
+            how = _stop ? "stopped while writing" : "body write failed";
+        } else if (stoppedHolding) {
+            how = "stopped while holding";
+        } else if (s.dropAfter >= 0) {
+            how = "dropped by the scenario";
         }
-        SSL_free(ssl);
+        if (good && s.dropAfter < 0) {
+            if (s.close == Scenario::Close::KeepOpen) {
+                e.clientEnd = waitForClientClose(ssl);
+            } else {
+                ERR_clear_error();
+                e.shutdownResult = SSL_shutdown(ssl);   // one try: our close_notify (the client may be gone)
+                if (s.close == Scenario::Close::HalfClose) {
+                    e.clientEnd = halfCloseAndWait(fd);
+                }
+            }
+        }
+        finish(ssl, how);
     }
 
     Scenario _scenario;
@@ -433,8 +619,13 @@ private:
     std::atomic<qint64> _sent { 0 };
     std::atomic<int> _requests { 0 };
     std::atomic<int> _connections { 0 };
+    std::atomic<int> _served { 0 };
+    int _failSslError { 0 };          // the server thread's own: the last call again() gave up on
+    unsigned long _failErr { 0 };
+    int _failSocketError { 0 };
     mutable std::mutex _mutex;
     QByteArray _lastRequest;
+    ServerEnd _end;
 };
 
 // ---- jobs ----
@@ -849,16 +1040,27 @@ void UpdaterFetchTests::testWrongHostCertificateFails() {
 
 // ---- downloads ----
 
-void UpdaterFetchTests::testAutomaticDownloadIsCappedAndVerified() {
+namespace {
+
+// The capped (automatic) download, with the server ending the connection as `close` says. The server's own record of
+// how it ended is printed whatever the outcome (a capped download on Windows lost its last 0.5 MiB when the
+// server closed; this names the side).
+void cappedDownload(Scenario::Close close) {
     const QByteArray data = content(4 * MiB, 1);
     Scenario s;
     s.body = data;
+    s.close = close;
     TlsServer server(g_server, s);
     QVERIFY(server.listening());
     Run run;
     run.job->startDownload(downloadRequest(server, data, false));
     QVERIFY(run.wait(30000));
-    QVERIFY2(run.outcome.failure == Failure::None, run.describe().constData());
+    // KeepOpen/HalfClose: the server waits for the client's close before it records its end
+    const bool served = QTest::qWaitFor([&server] { return server.served() > 0; }, 25000);
+    const QByteArray serverEnd = served ? server.end().describe() : QByteArray("still serving after 25 s");
+    qInfo() << "server end:" << serverEnd.constData();
+    qInfo() << "client end:" << run.describe().constData() << "after" << run.outcome.runningMs << "ms";
+    QVERIFY2(run.outcome.failure == Failure::None, (run.describe() + "; server end: " + serverEnd).constData());
     QCOMPARE(run.outcome.bytes, qint64(data.size()));
     const double rate = double(run.outcome.bytes) * 1000.0 / double(std::max<qint64>(run.outcome.runningMs, 1));
     qInfo() << "automatic download:" << run.outcome.bytes << "bytes in" << run.outcome.runningMs << "ms ="
@@ -871,6 +1073,20 @@ void UpdaterFetchTests::testAutomaticDownloadIsCappedAndVerified() {
     for (int i = 1; i < run.progressMs.size(); ++i) {
         QVERIFY2(run.progressMs[i] - run.progressMs[i - 1] >= 900, "progress at most once a second");
     }
+}
+
+} // namespace
+
+void UpdaterFetchTests::testAutomaticDownloadIsCappedAndVerified() {
+    cappedDownload(Scenario::Close::Now);
+}
+
+void UpdaterFetchTests::testAutomaticDownloadServerKeepsOpen() {
+    cappedDownload(Scenario::Close::KeepOpen);
+}
+
+void UpdaterFetchTests::testAutomaticDownloadServerHalfCloses() {
+    cappedDownload(Scenario::Close::HalfClose);
 }
 
 void UpdaterFetchTests::testByHandDownloadIsNotCapped() {

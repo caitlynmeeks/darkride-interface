@@ -39,7 +39,9 @@ private slots:
     void testWrongHostCertificateFails();
 
     // downloads
-    void testAutomaticDownloadIsCappedAndVerified();
+    void testAutomaticDownloadIsCappedAndVerified();   // the server closes right after the last byte
+    void testAutomaticDownloadServerKeepsOpen();       // the server waits for the client to close first
+    void testAutomaticDownloadServerHalfCloses();      // close_notify + FIN, then the server waits
     void testByHandDownloadIsNotCapped();
     void testNotEnoughFreeSpace();
     void testLeftoversAreReplaced();
