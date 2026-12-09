@@ -135,8 +135,10 @@ void RenderScriptingInterface::forceRenderMethod(RenderMethod renderMethod) {
     const bool forwardOnly = graphics::viewDrawsForwardOnly();
     const int appliedMethod = graphics::appliedRenderMethod((int)renderMethod, forwardOnly, (int)RenderMethod::FORWARD);
     if (appliedMethod != (int)renderMethod) {
-        qCInfo(interfaceapp) << "Render method: Deferred is the stored choice; this run's graphics have only the "
-                                "Forward renderer, so the view draws Forward. The choice is kept.";
+        // qCDebug: the app turns its info lines off unless Developer > Verbose Logging is on
+        // (Application::updateVerboseLogging), and this line is one a support read looks for
+        qCDebug(interfaceapp) << "Render method: Deferred is the stored choice; this run's graphics have only the "
+                                 "Forward renderer, so the view draws Forward. The choice is kept.";
     }
     _renderSettingLock.withWriteLock([&] {
         _renderMethod = (int)renderMethod;
