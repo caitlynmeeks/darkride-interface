@@ -19,8 +19,11 @@
 #include <QtCore/QVariantList>
 
 #include <ViewFrustum.h>
+#include <render/Args.h>
 #include <render/ViewRange.h>
 #include <render/ViewResetNotice.h>
+
+#include "graphics/ForwardOnlyView.h"   // interface/src: the applied render method's rule (a header alone)
 
 using render::usableFieldOfView;
 using render::usableNearClip;
@@ -213,11 +216,48 @@ void ViewRangeTests::theStoredRenderMethodIsTested() {
     const int forceAt = source.indexOf(QStringLiteral("void RenderScriptingInterface::forceRenderMethod(RenderMethod renderMethod) {"));
     const int refuseAt = source.indexOf(QStringLiteral("if (!isValidRenderMethod(renderMethod)) {"));
     const int storeAt = source.indexOf(QStringLiteral("_renderMethodSetting.set((int)renderMethod);"));
-    const int branchAt = source.indexOf(QStringLiteral("setBranch((int)renderMethod)"));
+    const int branchAt = source.indexOf(QStringLiteral("setBranch(appliedMethod)"));
     QVERIFY(forceAt >= 0);
     QVERIFY(refuseAt > forceAt);
     QVERIFY(storeAt > refuseAt);
     QVERIFY(branchAt > refuseAt);
+}
+
+void ViewRangeTests::theAppliedRenderMethodIsForwardOnAForwardOnlyBackend() {
+    // the rule: the chosen method is applied, except where the run's graphics have only the forward renderer
+    const int deferred = (int)render::Args::RenderMethod::DEFERRED;
+    const int forward = (int)render::Args::RenderMethod::FORWARD;
+    QCOMPARE(graphics::appliedRenderMethod(deferred, false, forward), deferred);
+    QCOMPARE(graphics::appliedRenderMethod(forward, false, forward), forward);
+    QCOMPARE(graphics::appliedRenderMethod(deferred, true, forward), forward);
+    QCOMPARE(graphics::appliedRenderMethod(forward, true, forward), forward);
+
+    // by source: the force function stores the CHOSEN method and gives every task's branch the APPLIED one (the
+    // main view, the second view, the mirror slots: three places and no branch set from the chosen method); the
+    // applied one comes from the rule and the backend's own answer; build mode re-applies the applied one too
+    const QString source = appSource(QStringLiteral("interface/src/scripting/RenderScriptingInterface.cpp"));
+    const QString editor = appSource(QStringLiteral("interface/src/editor/Editor.cpp"));
+    if (source.isEmpty() || editor.isEmpty()) {
+        QSKIP("the app's source is not beside this build");
+    }
+    QCOMPARE(source.count(QStringLiteral("_renderMethodSetting.set((int)renderMethod);")), 1);
+    QCOMPARE(source.count(QStringLiteral("_renderMethodSetting.set(")), 1);
+    QCOMPARE(source.count(QStringLiteral("setBranch(appliedMethod)")), 3);
+    QCOMPARE(source.count(QStringLiteral("setBranch(")), 3);
+    QCOMPARE(source.count(QStringLiteral("const bool forwardOnly = graphics::viewDrawsForwardOnly();")), 1);
+    QCOMPARE(source.count(QStringLiteral(
+        "const int appliedMethod = graphics::appliedRenderMethod((int)renderMethod, forwardOnly, (int)RenderMethod::FORWARD);")), 1);
+    const int forceAt = source.indexOf(QStringLiteral("void RenderScriptingInterface::forceRenderMethod(RenderMethod renderMethod) {"));
+    const int appliedAt = source.indexOf(QStringLiteral("const int appliedMethod = graphics::appliedRenderMethod("));
+    const int firstBranchAt = source.indexOf(QStringLiteral("setBranch(appliedMethod)"));
+    QVERIFY(forceAt >= 0);
+    QVERIFY(appliedAt > forceAt);
+    QVERIFY(firstBranchAt > appliedAt);
+    QCOMPARE(editor.count(QStringLiteral("DeferredForwardSwitch")), 1);
+    QCOMPARE(editor.count(QStringLiteral("setBranch(")), 1);
+    QCOMPARE(editor.count(QStringLiteral(
+        "config->setBranch((uint8_t)graphics::appliedRenderMethod(chosenMethod, graphics::viewDrawsForwardOnly(),")), 1);
+    QCOMPARE(editor.count(QStringLiteral("getRenderMethod()")), 1);
 }
 
 void ViewRangeTests::theBannerNamesWhatWasPutBack() {

@@ -30,6 +30,7 @@ private slots:
     void theLoadAndTheSettersUseTheTests();
     void buildModesStoredFieldOfViewIsTested();
     void theStoredRenderMethodIsTested();
+    void theAppliedRenderMethodIsForwardOnAForwardOnlyBackend();
     void theBannerNamesWhatWasPutBack();
     void theBannersWordsAreTheAgreedOnes();
     void theLoadRecordsWhatItPutBack();

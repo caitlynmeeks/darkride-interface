@@ -64,6 +64,12 @@ public:
     /// object, in QML only: no script name is added for it.
     Q_INVOKABLE bool headsetsLeftOut() const;
 
+    /// whether this launch's view is drawn Forward+ whatever Renderer is stored: the deferred renderer draws with OpenGL
+    /// alone, so while another graphics backend draws the view the method applied is forward and the stored choice is
+    /// kept as it is (graphics::viewDrawsForwardOnly). The same for the whole launch; the Settings panel marks Forward+,
+    /// greys the choice and says why. In QML only, like headsetsLeftOut: no script name is added for it.
+    Q_INVOKABLE bool rendererFixedForward() const;
+
 signals:
     void changed();
 

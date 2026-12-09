@@ -19,6 +19,7 @@
 #include <QtQml/qqml.h>
 
 #include "InterfaceLogging.h"
+#include "graphics/ForwardOnlyView.h"
 #include <plugins/PluginManager.h>
 
 const QStringList PanelTheme::COLOR_KEYS {
@@ -51,6 +52,10 @@ void PanelTheme::registerWithQml() {
 
 bool PanelTheme::headsetsLeftOut() const {
     return !PluginManager::getInstance()->getDisplayPluginNamesLeftOut().isEmpty();
+}
+
+bool PanelTheme::rendererFixedForward() const {
+    return graphics::viewDrawsForwardOnly();
 }
 
 void PanelTheme::setSkin(const QVariantMap& skin) {

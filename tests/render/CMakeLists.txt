@@ -1,6 +1,9 @@
 
 # Declare dependencies
 macro (setup_testcase_dependencies)
+  # ViewRangeTests reads one header of the app (interface/src/graphics/ForwardOnlyView.h: the applied render
+  # method's rule, inline, needing only the gpu library); no source of the app is compiled into the tests
+  target_include_directories(${TARGET_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/interface/src")
   link_hifi_libraries(shared test-utils gpu shaders graphics render render-utils)
   package_libraries_for_deployment()
 endmacro ()

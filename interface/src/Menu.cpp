@@ -75,6 +75,7 @@
 #include "InterfaceLogging.h"
 #include "LocationBookmarks.h"
 #include "DeferredLightingEffect.h"
+#include "graphics/ForwardOnlyView.h"
 #include "PickManager.h"
 #include "RenderLocalShadowTask.h"
 
@@ -798,16 +799,29 @@ Menu::Menu() {
     // Developer > Render > Forward Rendering: the forward path (Forward+: the point and spot lights with their shadows
     // and cookies, and the sun's cascades, shaded in one multisampled pass), the default since 2026-10-16; off,
     // deferred, for what it alone has (ambient occlusion, temporal antialiasing, scattering). The item shows the
-    // method in use, whoever set it (a preset, a script, the setting)
-    action = addCheckableActionToQMenuAndActionHash(renderOptionsMenu, MenuOption::RenderForward, 0,
-        RenderScriptingInterface::getInstance()->getRenderMethod() == RenderScriptingInterface::RenderMethod::FORWARD);
-    connect(action, &QAction::triggered, [action] {
+    // method in use, whoever set it (a preset, a script, the setting). While this launch's view is drawn by a backend
+    // with only the forward renderer (Vulkan; graphics/ForwardOnlyView.h) the view draws forward whatever is stored:
+    // the item is ticked and greyed, and the stored method is kept for the next launch on OpenGL. The tick is not
+    // saved with the menus' ticks: Render keeps the method in its own setting, and a tick saved by such a launch
+    // would be triggered at the next start (Menu::loadAction) and store Forward over a stored Deferred
+    auto drawsForward = [] {
+        return graphics::viewDrawsForwardOnly() ||
+            RenderScriptingInterface::getInstance()->getRenderMethod() == RenderScriptingInterface::RenderMethod::FORWARD;
+    };
+    action = addCheckableActionToQMenuAndActionHash(renderOptionsMenu, MenuOption::RenderForward, 0, drawsForward());
+    action->setProperty(TICK_NOT_SAVED, true);
+    action->setEnabled(!graphics::viewDrawsForwardOnly());
+    connect(action, &QAction::triggered, [action, drawsForward] {
+        if (graphics::viewDrawsForwardOnly()) {
+            action->setChecked(drawsForward());   // a script's trigger: nothing is stored, the view still draws forward
+            return;
+        }
         RenderScriptingInterface::getInstance()->setRenderMethod(action->isChecked() ?
             RenderScriptingInterface::RenderMethod::FORWARD : RenderScriptingInterface::RenderMethod::DEFERRED);
     });
-    connect(RenderScriptingInterface::getInstance(), &RenderScriptingInterface::settingsChanged, action, [action] {
-        // the method changed by another road (a preset, a script): the item follows
-        action->setChecked(RenderScriptingInterface::getInstance()->getRenderMethod() == RenderScriptingInterface::RenderMethod::FORWARD);
+    connect(RenderScriptingInterface::getInstance(), &RenderScriptingInterface::settingsChanged, action, [action, drawsForward] {
+        // the method changed by another road (a preset, a script): the item follows what draws
+        action->setChecked(drawsForward());
     });
 
     // Developer > Render > Vsync: the swap waits for the display's refresh. Off by default: the frames are paced at the
