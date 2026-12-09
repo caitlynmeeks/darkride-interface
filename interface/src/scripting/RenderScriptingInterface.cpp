@@ -7,6 +7,7 @@
 //
 #include "RenderScriptingInterface.h"
 #include "InterfaceLogging.h"
+#include "graphics/ForwardOnlyView.h"
 #include <plugins/DisplayPlugin.h>
 
 #include "LightingModel.h"
@@ -127,6 +128,16 @@ void RenderScriptingInterface::forceRenderMethod(RenderMethod renderMethod) {
     if (!isValidRenderMethod(renderMethod)) {
         return;
     }
+    // THE CHOSEN METHOD IS KEPT AND STORED AS IT IS; THE APPLIED ONE MAY DIFFER. A backend that has only the forward
+    // renderer draws a deferred view black, so while one draws the view every task's branch is forward
+    // (graphics/ForwardOnlyView.h). The choice comes back by itself in a run drawn by OpenGL. One test of a kept
+    // value, here where a method is set (the load, a click, a script); nothing per frame.
+    const bool forwardOnly = graphics::viewDrawsForwardOnly();
+    const int appliedMethod = graphics::appliedRenderMethod((int)renderMethod, forwardOnly, (int)RenderMethod::FORWARD);
+    if (appliedMethod != (int)renderMethod) {
+        qCInfo(interfaceapp) << "Render method: Deferred is the stored choice; this run's graphics have only the "
+                                "Forward renderer, so the view draws Forward. The choice is kept.";
+    }
     _renderSettingLock.withWriteLock([&] {
         _renderMethod = (int)renderMethod;
         _renderMethodSetting.set((int)renderMethod);
@@ -136,14 +147,14 @@ void RenderScriptingInterface::forceRenderMethod(RenderMethod renderMethod) {
                 "RenderMainView.DeferredForwardSwitch"
             )
         );
-        if (config) config->setBranch((int)renderMethod);
+        if (config) config->setBranch(appliedMethod);
 
         auto secondaryConfig = dynamic_cast<render::SwitchConfig*>(
             qApp->getRenderEngine()->getConfiguration()->getConfig(
                 "RenderSecondView.DeferredForwardSwitch"
             )
         );
-        if (secondaryConfig) secondaryConfig->setBranch((int)renderMethod);
+        if (secondaryConfig) secondaryConfig->setBranch(appliedMethod);
 
         // the mirror views render by the frame's method too: left on the switch's first branch, they drew deferred
         // under the forward default, and their reflections lost the zone's ambient light (MIRRORS.md section 5)
@@ -153,7 +164,7 @@ void RenderScriptingInterface::forceRenderMethod(RenderMethod renderMethod) {
                     "RenderMirrors.MirrorView" + QString::number(slot) + ".DeferredForwardSwitch"
                 )
             );
-            if (mirrorConfig) mirrorConfig->setBranch((int)renderMethod);
+            if (mirrorConfig) mirrorConfig->setBranch(appliedMethod);
         }
     });
 }

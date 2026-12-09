@@ -96,6 +96,7 @@
 #include "EditorCreate.h"
 #include "DropPoint.h"
 #include "ImpostorBakeLine.h"
+#include "graphics/ForwardOnlyView.h"
 #include "graphics/GraphicsBackendChoice.h"
 #include "SizeNoticeLine.h"
 #include "WornNoticeLine.h"
@@ -572,7 +573,11 @@ void Editor::updateRenderMethod() {
     if (!config) {
         return;
     }
-    config->setBranch((uint8_t)RenderScriptingInterface::getInstance()->getRenderMethod());
+    // the APPLIED method, not the chosen one: they differ while this run's graphics have only the forward renderer
+    // (graphics/ForwardOnlyView.h; the same rule RenderScriptingInterface::forceRenderMethod sets the branches by)
+    const int chosenMethod = (int)RenderScriptingInterface::getInstance()->getRenderMethod();
+    config->setBranch((uint8_t)graphics::appliedRenderMethod(chosenMethod, graphics::viewDrawsForwardOnly(),
+                                                             (int)RenderScriptingInterface::RenderMethod::FORWARD));
 }
 
 void Editor::setGridVisible(bool visible) {
