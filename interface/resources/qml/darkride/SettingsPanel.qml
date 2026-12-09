@@ -699,8 +699,14 @@ Page {
         }
 
         Section {
+            id: renderingSection
             title: "Rendering"
-            readonly property bool forward: Render.renderMethod === 1
+            // while this launch's view is drawn with Vulkan it draws Forward+ whatever is stored (Deferred draws with
+            // OpenGL alone): Forward+ marked, the choice greyed, the stored one kept for the next launch on OpenGL; the
+            // rows under it follow what draws. A build without the answer draws what is stored
+            readonly property bool fixedForward: PanelTheme.rendererFixedForward !== undefined
+                                                 && PanelTheme.rendererFixedForward()
+            readonly property bool forward: fixedForward || Render.renderMethod === 1
             footer: forward
                 ? "Forward+ shades every light in one multisampled pass, with point and spot light shadows. "
                   + "MSAA smooths edges: more samples, smoother and slower."
@@ -708,14 +714,17 @@ Page {
 
             ListRow {
                 label: "Renderer"
+                detail: renderingSection.fixedForward ? "Deferred needs OpenGL" : ""
+                enabled: !renderingSection.fixedForward
                 Segmented {
+                    enabled: !renderingSection.fixedForward
                     model: [{ text: "Forward+", value: 1 }, { text: "Deferred", value: 0 }]
-                    current: Render.renderMethod
+                    current: renderingSection.fixedForward ? 1 : Render.renderMethod
                     onChosen: Render.renderMethod = value
                 }
             }
             ListRow {
-                visible: Render.renderMethod === 1
+                visible: renderingSection.forward
                 label: "Antialiasing"
                 detail: "MSAA"
                 Segmented {
@@ -726,7 +735,7 @@ Page {
                 }
             }
             ListRow {
-                visible: Render.renderMethod !== 1
+                visible: !renderingSection.forward
                 label: "Antialiasing"
                 Segmented {
                     model: [{ text: "None", value: 0 }, { text: "TAA", value: 1 }, { text: "FXAA", value: 2 }]
@@ -740,10 +749,10 @@ Page {
             }
             ListRow {
                 label: "Ambient occlusion"
-                detail: Render.renderMethod === 1 ? "Deferred only" : ""
-                enabled: Render.renderMethod !== 1
+                detail: renderingSection.forward ? "Deferred only" : ""
+                enabled: !renderingSection.forward
                 Toggle {
-                    enabled: Render.renderMethod !== 1
+                    enabled: !renderingSection.forward
                     checked: Render.ambientOcclusionEnabled
                     onToggled: Render.ambientOcclusionEnabled = checked
                 }
