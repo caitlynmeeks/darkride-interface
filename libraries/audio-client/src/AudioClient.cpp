@@ -57,6 +57,28 @@
 #include <QtAndroidExtras/QAndroidJniObject>
 #endif
 
+#if defined(DARKRIDE_ECHO_CANCELLER)
+// Echo cancelling on Apple-chip Macs (EchoCanceller.h; audio, 2026-12-10). One per run: made on the audio thread, in
+// a step of its own, the first time the microphone opens with echo cancelling on; deleted in stop() after the
+// microphone and the output have stopped. Only the two callbacks use it, and neither calls it while the microphone is
+// closed or muted or the setting is off.
+#include "EchoCanceller.h"
+static std::atomic<EchoCanceller*> echoCanceller { nullptr };
+static std::atomic<bool> echoMicrophoneOpen { false };
+static bool echoCancellerDidntStart = false;  // the audio thread's: after one failed start, no more tries this run
+
+static void makeEchoCancellerIfWanted(bool isAECEnabled, int inputSampleRate, int inputChannels, int outputSampleRate,
+                                      int outputChannels) {
+    if (!isAECEnabled || echoCancellerDidntStart || !echoMicrophoneOpen.load(std::memory_order_acquire) ||
+        echoCanceller.load(std::memory_order_acquire)) {
+        return;
+    }
+    EchoCanceller* canceller = EchoCanceller::create(inputSampleRate, inputChannels, outputSampleRate, outputChannels);
+    echoCancellerDidntStart = (canceller == nullptr);
+    echoCanceller.store(canceller, std::memory_order_release);
+}
+#endif
+
 const int AudioClient::MIN_BUFFER_FRAMES = 1;
 
 const int AudioClient::MAX_BUFFER_FRAMES = 20;
@@ -875,6 +897,15 @@ void AudioClient::stop() {
     qCDebug(audioclient) << "AudioClient::stop(), requesting switchOutputToAudioDevice() to shut down";
     switchOutputToAudioDevice(HifiAudioDeviceInfo(), true);
 
+#if defined(DARKRIDE_ECHO_CANCELLER)
+    // the microphone and the output have stopped, so neither callback can be in it
+    if (EchoCanceller* canceller = echoCanceller.exchange(nullptr, std::memory_order_acq_rel)) {
+        qCDebug(audioclient) << "Echo cancelling took" << canceller->farEndBlocks() << "output blocks and"
+                             << canceller->nearEndBlocks() << "microphone blocks of 10 ms this run.";
+        delete canceller;
+    }
+#endif
+
     // Stop triggering the checks
     QObject::disconnect(_checkPeakValuesTimer, &QTimer::timeout, nullptr, nullptr);
     QObject::disconnect(_checkDevicesTimer, &QTimer::timeout, nullptr, nullptr);
@@ -1532,6 +1563,14 @@ void AudioClient::handleMicAudioInput() {
                                  _inputFormat.channelCount(), _inputFormat.sampleRate());
         }
 #endif
+#if defined(DARKRIDE_ECHO_CANCELLER)
+        if (_isAECEnabled && !_muted) {
+            if (EchoCanceller* canceller = echoCanceller.load(std::memory_order_acquire)) {
+                canceller->processNearEnd(inputAudioSamples.get(), inputSamplesRequired / _inputFormat.channelCount(),
+                                          _inputFormat.channelCount(), _inputFormat.sampleRate());
+            }
+        }
+#endif
 
         float loudness = computeLoudness(inputAudioSamples.get(), inputSamplesRequired);
         _lastRawInputLoudness = loudness;
@@ -2132,6 +2171,15 @@ void AudioClient::setWarnWhenMuted(bool enable, bool emitSignal) {
 void AudioClient::setAcousticEchoCancellation(bool enable, bool emitSignal) {
     if (_isAECEnabled != enable) {
         _isAECEnabled = enable;
+#if defined(DARKRIDE_ECHO_CANCELLER)
+        if (enable) {
+            // the microphone may be open already: the canceller is made on the audio thread, never on the caller's
+            QMetaObject::invokeMethod(this, [this] {
+                makeEchoCancellerIfWanted(_isAECEnabled, _inputFormat.sampleRate(), _inputFormat.channelCount(),
+                                          _outputFormat.sampleRate(), OUTPUT_CHANNEL_COUNT);
+            }, Qt::QueuedConnection);
+        }
+#endif
         if (emitSignal) {
             emit acousticEchoCancellationChanged(_isAECEnabled);
         }
@@ -2218,6 +2266,9 @@ bool AudioClient::switchInputToAudioDevice(const HifiAudioDeviceInfo inputDevice
 
     // cleanup any previously initialized device
     if (_audioInput) {
+#if defined(DARKRIDE_ECHO_CANCELLER)
+        echoMicrophoneOpen.store(false, std::memory_order_release);
+#endif
         // The call to stop() causes _inputDevice to be destructed.
         // That in turn causes it to be disconnected (see for example
         // http://stackoverflow.com/questions/9264750/qt-signals-and-slots-object-disconnect).
@@ -2330,6 +2381,18 @@ bool AudioClient::switchInputToAudioDevice(const HifiAudioDeviceInfo inputDevice
                 if (_inputDevice) {
                     connect(_inputDevice, SIGNAL(readyRead()), this, SLOT(handleMicAudioInput()));
                     supportedFormat = true;
+#if defined(DARKRIDE_ECHO_CANCELLER)
+                    echoMicrophoneOpen.store(true, std::memory_order_release);
+                    if (_isAECEnabled && !echoCanceller.load(std::memory_order_acquire)) {
+                        // made in its own step on this thread once this switch has returned: whoever waits on the
+                        // switch (the settings page's device choice) doesn't wait on it
+                        QMetaObject::invokeMethod(this, [this] {
+                            makeEchoCancellerIfWanted(_isAECEnabled, _inputFormat.sampleRate(),
+                                                      _inputFormat.channelCount(), _outputFormat.sampleRate(),
+                                                      OUTPUT_CHANNEL_COUNT);
+                        }, Qt::QueuedConnection);
+                    }
+#endif
                 } else {
                     qCDebug(audioclient) << "Error starting audio input -" << _audioInput->error();
                     _audioInput->deleteLater();
@@ -2829,6 +2892,13 @@ qint64 AudioClient::AudioOutputIODevice::readData(char * data, qint64 maxSize) {
 #if defined(WEBRTC_ENABLED)
     if (_audio->_isAECEnabled) {
         _audio->processWebrtcFarEnd(scratchBuffer, framesPopped, OUTPUT_CHANNEL_COUNT, _audio->_outputFormat.sampleRate());
+    }
+#endif
+#if defined(DARKRIDE_ECHO_CANCELLER)
+    if (_audio->_isAECEnabled && !_audio->_muted && echoMicrophoneOpen.load(std::memory_order_acquire)) {
+        if (EchoCanceller* canceller = echoCanceller.load(std::memory_order_acquire)) {
+            canceller->processFarEnd(scratchBuffer, framesPopped, OUTPUT_CHANNEL_COUNT, _audio->_outputFormat.sampleRate());
+        }
     }
 #endif
 
