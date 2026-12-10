@@ -57,8 +57,9 @@ void addTime(Clock::time_point start, std::atomic<int64_t>& total, std::atomic<i
 }
 
 // one log line for each format a side can't take (the key changes with the format), as the 2019 path does
-bool isNewWarning(int32_t& lastKey, int sampleRate, int numChannels, int numFrames) {
-    const int32_t key = (sampleRate << 8) ^ (numChannels << 4) ^ (numFrames << 12);
+bool isNewWarning(uint32_t& lastKey, int sampleRate, int numChannels, int numFrames) {
+    // unsigned, so any rate or length a device gives shifts without overflow
+    const uint32_t key = ((uint32_t)sampleRate << 8) ^ ((uint32_t)numChannels << 4) ^ ((uint32_t)numFrames << 12);
     if (key == lastKey) {
         return false;
     }
@@ -75,10 +76,10 @@ struct EchoCanceller::Private {
     int farEndFrames { 0 };
     int farEndSampleRate { 0 };
     int farEndChannels { 0 };
-    int32_t lastFarEndWarning { 0 };
+    uint32_t lastFarEndWarning { 0 };
 
     // the microphone callback's alone
-    int32_t lastNearEndWarning { 0 };
+    uint32_t lastNearEndWarning { 0 };
 };
 
 EchoCanceller::EchoCanceller() : _private(new Private()) {
@@ -99,8 +100,11 @@ EchoCanceller* EchoCanceller::create(int nearSampleRate, int nearChannels, int f
 
     // as the 2019 path's configureWebrtc (AudioClient.cpp), on the library's newer echo canceller (AEC3); the high-pass
     // filter it needs is on through echo_canceller.enforce_high_pass_filtering. The residual echo detector is off:
-    // it only feeds statistics, and nothing reads them.
+    // it only feeds statistics, and nothing reads them. A stereo microphone (the stereo input setting) stays stereo;
+    // the output is taken as its mono mix for the echo model.
     webrtc::AudioProcessing::Config config;
+    config.pipeline.multi_channel_capture = true;
+    config.pipeline.multi_channel_render = false;
     config.pre_amplifier.enabled = false;
     config.high_pass_filter.enabled = false;
     config.echo_canceller.enabled = true;

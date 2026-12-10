@@ -69,6 +69,10 @@ static std::atomic<bool> echoMicrophoneOpen { false };
 // the output callbacks inside the canceller now: stop() waits for none before deleting it, whichever thread the
 // output's readData runs on (Qt 5's pull mode calls it from the audio thread's fill timer; the guard doesn't rely on it)
 static std::atomic<int> echoOutputCallsInside { 0 };
+struct EchoOutputCall {  // counts the call in for its whole scope, so no early return can leave stop() waiting
+    EchoOutputCall() { echoOutputCallsInside.fetch_add(1, std::memory_order_seq_cst); }
+    ~EchoOutputCall() { echoOutputCallsInside.fetch_sub(1, std::memory_order_release); }
+};
 static bool echoCancellerDidntStart = false;  // the audio thread's: after one failed start, no more tries this run
 
 static void makeEchoCancellerIfWanted(bool isAECEnabled, int inputSampleRate, int inputChannels, int outputSampleRate,
@@ -2907,11 +2911,10 @@ qint64 AudioClient::AudioOutputIODevice::readData(char * data, qint64 maxSize) {
 #endif
 #if defined(DARKRIDE_ECHO_CANCELLER)
     if (_audio->_isAECEnabled && !_audio->_muted && echoMicrophoneOpen.load(std::memory_order_acquire)) {
-        echoOutputCallsInside.fetch_add(1, std::memory_order_seq_cst);
+        EchoOutputCall countedIn;
         if (EchoCanceller* canceller = echoCanceller.load(std::memory_order_seq_cst)) {
             canceller->processFarEnd(scratchBuffer, framesPopped, OUTPUT_CHANNEL_COUNT, _audio->_outputFormat.sampleRate());
         }
-        echoOutputCallsInside.fetch_sub(1, std::memory_order_release);
     }
 #endif
 
