@@ -163,21 +163,29 @@ void EchoCancellerTests::nearEndOnlyTenMilliseconds() {
     QVERIFY(!canceller->hasFailed());
 }
 
+void EchoCancellerTests::echoTakenOut_data() {
+    QTest::addColumn<int>("micChannels");
+    QTest::newRow("mono microphone") << 1;
+    QTest::newRow("stereo microphone") << 2;
+}
+
 void EchoCancellerTests::echoTakenOut() {
-    auto canceller = makeCanceller();
+    QFETCH(int, micChannels);
+    auto canceller = makeCanceller(RATE, micChannels);
     if (!canceller) {
         QSKIP("no echo canceller library on this platform");
     }
 
-    // The output plays noise; the microphone hears only its echo: the mono mix, half as loud, 20 ms late (a room and
-    // a speaker). After 4 s to adapt, the next second's echo must be at least 10 dB quieter than it came in.
+    // The output plays noise; the microphone hears only its echo: the mono mix, half as loud (a stereo microphone's
+    // right channel 0.4), 20 ms late (a room and a speaker). After 4 s to adapt, the next second's echo must be at least
+    // 10 dB quieter than it came in. The per-block times are performance's line (a): means together under 0.5 ms.
     const int ECHO_DELAY_FRAMES = RATE / 50;
     const int ADAPT_BLOCKS = 400;
     const int MEASURE_BLOCKS = 100;
     Noise noise;
     std::vector<int16_t> played;  // mono mix of everything played, for the echo
     std::vector<int16_t> farBlock(BLOCK * 2);
-    std::vector<int16_t> nearBlock(BLOCK);
+    std::vector<int16_t> nearBlock(BLOCK * micChannels);
     double energyIn = 0.0;
     double energyOut = 0.0;
 
@@ -194,20 +202,24 @@ void EchoCancellerTests::echoTakenOut() {
         const int start = b * BLOCK - ECHO_DELAY_FRAMES;
         for (int i = 0; i < BLOCK; i++) {
             const int at = start + i;
-            nearBlock[i] = at >= 0 ? (int16_t)(played[at] / 2) : 0;
+            const int echo = at >= 0 ? played[at] : 0;
+            nearBlock[i * micChannels] = (int16_t)(echo / 2);
+            if (micChannels == 2) {
+                nearBlock[i * 2 + 1] = (int16_t)(echo * 2 / 5);
+            }
         }
         const bool measuring = b >= ADAPT_BLOCKS;
         if (measuring) {
-            energyIn += energy(nearBlock.data(), BLOCK);
+            energyIn += energy(nearBlock.data(), BLOCK * micChannels);
         }
-        QVERIFY(canceller->processNearEnd(nearBlock.data(), BLOCK, 1, RATE));
+        QVERIFY(canceller->processNearEnd(nearBlock.data(), BLOCK, micChannels, RATE));
         if (measuring) {
-            energyOut += energy(nearBlock.data(), BLOCK);
+            energyOut += energy(nearBlock.data(), BLOCK * micChannels);
         }
     }
 
     const double reductionDb = 10.0 * std::log10(energyIn / std::max(energyOut, 1.0));
-    qDebug() << "echo taken out by" << reductionDb << "dB; output blocks mean" << canceller->farEndMeanMsecs()
+    qDebug() << micChannels << "channel microphone: echo taken out by" << reductionDb << "dB; output blocks mean" << canceller->farEndMeanMsecs()
              << "ms, slowest" << canceller->farEndSlowestMsecs() << "ms; microphone blocks mean"
              << canceller->nearEndMeanMsecs() << "ms, slowest" << canceller->nearEndSlowestMsecs() << "ms";
     QVERIFY2(reductionDb >= 10.0, qPrintable(QString("only %1 dB").arg(reductionDb)));

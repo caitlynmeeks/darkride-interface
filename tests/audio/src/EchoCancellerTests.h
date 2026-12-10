@@ -22,6 +22,7 @@ private slots:
     void farEndBlocks();
     void farEndFormatChange();
     void nearEndOnlyTenMilliseconds();
+    void echoTakenOut_data();
     void echoTakenOut();
 };
 

@@ -21,11 +21,17 @@ macro(TARGET_WEBRTC)
         set(WEBRTC_AUDIO_PROCESSING_FOUND FALSE)
         find_library(WEBRTC_AUDIO_PROCESSING_LIBRARY webrtc-audio-processing-1 PATHS ${VCPKG_INSTALL_ROOT}/lib NO_DEFAULT_PATH)
         find_package(absl CONFIG QUIET PATHS ${VCPKG_INSTALL_ROOT}/share/absl NO_DEFAULT_PATH)
+        find_library(WEBRTC_FOUNDATION_FRAMEWORK Foundation)
         if (WEBRTC_AUDIO_PROCESSING_LIBRARY AND absl_FOUND)
             set(WEBRTC_AUDIO_PROCESSING_FOUND TRUE)
             target_include_directories(${TARGET_NAME} SYSTEM PRIVATE "${VCPKG_INSTALL_ROOT}/include/webrtc-audio-processing-1")
-            target_link_libraries(${TARGET_NAME} ${WEBRTC_AUDIO_PROCESSING_LIBRARY} absl::base absl::flags absl::strings
-                absl::synchronization absl::bad_optional_access)
+            # the library's webrtc-audio-processing-1.pc (release's proof d2, 12-10): Libs -lwebrtc-audio-processing-1
+            # -framework Foundation; Requires absl_base, absl_flags, absl_strings, absl_synchronization (their own
+            # dependencies come through absl's CMake config). The absl:: names are imported in this directory only;
+            # programs in other directories that link this library still find them through its link list (checked
+            # with CMake 4.2.1, 12-10).
+            target_link_libraries(${TARGET_NAME} ${WEBRTC_AUDIO_PROCESSING_LIBRARY} ${WEBRTC_FOUNDATION_FRAMEWORK}
+                absl::base absl::flags absl::strings absl::synchronization)
         else()
             message(STATUS "webrtc-audio-processing not found in ${VCPKG_INSTALL_ROOT}: no echo cancelling on Apple-chip Macs")
         endif()

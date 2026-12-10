@@ -18,8 +18,10 @@ else ()
     target_webrtc()
     if (WEBRTC_AUDIO_PROCESSING_FOUND)
       set_property(SOURCE src/AudioClient.cpp APPEND PROPERTY COMPILE_DEFINITIONS DARKRIDE_ECHO_CANCELLER=1)
+      # the library's .pc Cflags (WEBRTC_LIBRARY_IMPL, WEBRTC_POSIX); none of the headers EchoCanceller.cpp reaches
+      # reads WEBRTC_MAC
       set_property(SOURCE src/EchoCanceller.cpp APPEND PROPERTY COMPILE_DEFINITIONS
-        DARKRIDE_ECHO_CANCELLER=1 WEBRTC_LIBRARY_IMPL WEBRTC_POSIX WEBRTC_MAC)
+        DARKRIDE_ECHO_CANCELLER=1 WEBRTC_LIBRARY_IMPL WEBRTC_POSIX)
     endif ()
   endif ()
 endif ()
