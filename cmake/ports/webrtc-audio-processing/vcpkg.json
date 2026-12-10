@@ -1,0 +1,10 @@
+{
+  "name": "webrtc-audio-processing",
+  "version-string": "1.1",
+  "description": "WebRTC's audio processing (echo cancelling, noise suppression) as packaged by freedesktop.org (BSD-3-Clause). Only for Apple-chip Macs; Windows, Intel Macs and Linux use the webrtc port.",
+  "homepage": "https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing",
+  "supports": "osx & arm64",
+  "dependencies": [
+    "abseil"
+  ]
+}

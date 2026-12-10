@@ -33,6 +33,10 @@
     {
       "name": "tensorflow-lite",
       "platform": "osx | windows"
+    },
+    {
+      "name": "webrtc-audio-processing",
+      "platform": "osx & arm64"
     }
   ]
 }

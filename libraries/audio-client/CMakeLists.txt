@@ -12,6 +12,15 @@ else ()
   # The prebuilt WebRTC audio-processing library only exists for x86_64 (see shared/WebRTC.h).
   if (NOT CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
     target_webrtc()
+  elseif (APPLE)
+    # Apple chips: the newer library, kept private to AudioClient.cpp and EchoCanceller.cpp (shared/WebRTC.h and
+    # AudioClient.h stay as they are; physics' frozen answer 22:08 12-10, team/audio/ECHO-PLAN.md)
+    target_webrtc()
+    if (WEBRTC_AUDIO_PROCESSING_FOUND)
+      set_property(SOURCE src/AudioClient.cpp APPEND PROPERTY COMPILE_DEFINITIONS DARKRIDE_ECHO_CANCELLER=1)
+      set_property(SOURCE src/EchoCanceller.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        DARKRIDE_ECHO_CANCELLER=1 WEBRTC_LIBRARY_IMPL WEBRTC_POSIX WEBRTC_MAC)
+    endif ()
   endif ()
 endif ()
 

@@ -1,0 +1,7 @@
+{
+  "name": "abseil",
+  "version-string": "20230125.1",
+  "description": "Abseil, Google's C++ common libraries (Apache-2.0). Only for webrtc-audio-processing on Apple-chip Macs.",
+  "homepage": "https://github.com/abseil/abseil-cpp",
+  "supports": "osx & arm64"
+}
