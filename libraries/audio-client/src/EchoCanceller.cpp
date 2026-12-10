@@ -16,6 +16,16 @@ const int MAX_CHANNELS = 2;
 const int BLOCKS_PER_SECOND = 100;  // the library works in 10 ms blocks
 }
 
+double EchoCanceller::farEndMeanMsecs() const {
+    const int blocks = farEndBlocks();
+    return blocks > 0 ? _farEndTotalNsecs.load(std::memory_order_relaxed) / 1.0e6 / blocks : 0.0;
+}
+
+double EchoCanceller::nearEndMeanMsecs() const {
+    const int blocks = nearEndBlocks();
+    return blocks > 0 ? _nearEndTotalNsecs.load(std::memory_order_relaxed) / 1.0e6 / blocks : 0.0;
+}
+
 bool EchoCanceller::isSupportedFormat(int sampleRate, int numChannels) {
     return sampleRate >= MIN_SAMPLE_RATE && sampleRate <= MAX_SAMPLE_RATE && sampleRate % BLOCKS_PER_SECOND == 0 &&
         numChannels >= 1 && numChannels <= MAX_CHANNELS;
@@ -24,6 +34,7 @@ bool EchoCanceller::isSupportedFormat(int sampleRate, int numChannels) {
 #if defined(DARKRIDE_ECHO_CANCELLER)
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 #include <modules/audio_processing/include/audio_processing.h>
@@ -34,6 +45,16 @@ static_assert(webrtc::AudioProcessing::kChunkSizeMs * BLOCKS_PER_SECOND == 1000,
 
 namespace {
 const int MAX_BLOCK_FRAMES = MAX_SAMPLE_RATE / BLOCKS_PER_SECOND;
+
+// the time one library call took; each side's totals are written by its own callback only
+using Clock = std::chrono::steady_clock;
+void addTime(Clock::time_point start, std::atomic<int64_t>& total, std::atomic<int64_t>& slowest) {
+    const int64_t nsecs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+    total.fetch_add(nsecs, std::memory_order_relaxed);
+    if (nsecs > slowest.load(std::memory_order_relaxed)) {
+        slowest.store(nsecs, std::memory_order_relaxed);
+    }
+}
 
 // one log line for each format a side can't take (the key changes with the format), as the 2019 path does
 bool isNewWarning(int32_t& lastKey, int sampleRate, int numChannels, int numFrames) {
@@ -67,6 +88,7 @@ EchoCanceller::~EchoCanceller() {
 }
 
 EchoCanceller* EchoCanceller::create(int nearSampleRate, int nearChannels, int farSampleRate, int farChannels) {
+    const Clock::time_point start = Clock::now();
     std::unique_ptr<EchoCanceller> canceller(new EchoCanceller());
     canceller->_private->apm = webrtc::AudioProcessingBuilder().Create();
     webrtc::AudioProcessing* apm = canceller->_private->apm.get();
@@ -112,8 +134,10 @@ EchoCanceller* EchoCanceller::create(int nearSampleRate, int nearChannels, int f
         }
     }
 
+    const double setUpMsecs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count() / 1.0e3;
     qCDebug(audioclient) << "Echo cancelling on: microphone" << nearSampleRate << "Hz," << nearChannels
-                         << "channels; output" << farSampleRate << "Hz," << farChannels << "channels.";
+                         << "channels; output" << farSampleRate << "Hz," << farChannels << "channels; set up in"
+                         << setUpMsecs << "ms.";
     return canceller.release();
 }
 
@@ -156,11 +180,13 @@ void EchoCanceller::processFarEnd(const int16_t* samples, int numFrames, int num
         if (p.farEndFrames == blockFrames) {
             p.farEndFrames = 0;
             // the block is the library's to read (and, unused, to write): what plays was copied out of it above
+            const Clock::time_point start = Clock::now();
             const int error = p.apm->ProcessReverseStream(p.farEndBlock, farConfig, farConfig, p.farEndBlock);
             if (error != webrtc::AudioProcessing::kNoError) {
                 fail("output", error);
                 return;
             }
+            addTime(start, _farEndTotalNsecs, _farEndSlowestNsecs);
             _farEndBlocks.fetch_add(1, std::memory_order_relaxed);
         }
     }
@@ -181,11 +207,13 @@ bool EchoCanceller::processNearEnd(int16_t* samples, int numFrames, int numChann
 
     const webrtc::StreamConfig nearConfig(sampleRate, numChannels);
     // in place; on an error the library writes nothing back, so the block is as the microphone gave it
+    const Clock::time_point start = Clock::now();
     const int error = p.apm->ProcessStream(samples, nearConfig, nearConfig, samples);
     if (error != webrtc::AudioProcessing::kNoError) {
         fail("microphone", error);
         return false;
     }
+    addTime(start, _nearEndTotalNsecs, _nearEndSlowestNsecs);
     _nearEndBlocks.fetch_add(1, std::memory_order_relaxed);
     return true;
 }

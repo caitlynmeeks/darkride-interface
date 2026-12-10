@@ -62,9 +62,13 @@
 // a step of its own, the first time the microphone opens with echo cancelling on; deleted in stop() after the
 // microphone and the output have stopped. Only the two callbacks use it, and neither calls it while the microphone is
 // closed or muted or the setting is off.
+#include <thread>
 #include "EchoCanceller.h"
 static std::atomic<EchoCanceller*> echoCanceller { nullptr };
 static std::atomic<bool> echoMicrophoneOpen { false };
+// the output callbacks inside the canceller now: stop() waits for none before deleting it, whichever thread the
+// output's readData runs on (Qt 5's pull mode calls it from the audio thread's fill timer; the guard doesn't rely on it)
+static std::atomic<int> echoOutputCallsInside { 0 };
 static bool echoCancellerDidntStart = false;  // the audio thread's: after one failed start, no more tries this run
 
 static void makeEchoCancellerIfWanted(bool isAECEnabled, int inputSampleRate, int inputChannels, int outputSampleRate,
@@ -898,10 +902,17 @@ void AudioClient::stop() {
     switchOutputToAudioDevice(HifiAudioDeviceInfo(), true);
 
 #if defined(DARKRIDE_ECHO_CANCELLER)
-    // the microphone and the output have stopped, so neither callback can be in it
-    if (EchoCanceller* canceller = echoCanceller.exchange(nullptr, std::memory_order_acq_rel)) {
-        qCDebug(audioclient) << "Echo cancelling took" << canceller->farEndBlocks() << "output blocks and"
-                             << canceller->nearEndBlocks() << "microphone blocks of 10 ms this run.";
+    // the microphone and the output have stopped: the microphone's callback runs on this thread, and an output call
+    // that loaded the canceller before the exchange is waited out (one 10 ms block at most); later ones find none
+    if (EchoCanceller* canceller = echoCanceller.exchange(nullptr, std::memory_order_seq_cst)) {
+        while (echoOutputCallsInside.load(std::memory_order_seq_cst) != 0) {
+            std::this_thread::yield();
+        }
+        qCDebug(audioclient) << "Echo cancelling took" << canceller->farEndBlocks() << "output blocks (mean"
+                             << canceller->farEndMeanMsecs() << "ms, slowest" << canceller->farEndSlowestMsecs()
+                             << "ms) and" << canceller->nearEndBlocks() << "microphone blocks (mean"
+                             << canceller->nearEndMeanMsecs() << "ms, slowest" << canceller->nearEndSlowestMsecs()
+                             << "ms) of 10 ms this run.";
         delete canceller;
     }
 #endif
@@ -2896,9 +2907,11 @@ qint64 AudioClient::AudioOutputIODevice::readData(char * data, qint64 maxSize) {
 #endif
 #if defined(DARKRIDE_ECHO_CANCELLER)
     if (_audio->_isAECEnabled && !_audio->_muted && echoMicrophoneOpen.load(std::memory_order_acquire)) {
-        if (EchoCanceller* canceller = echoCanceller.load(std::memory_order_acquire)) {
+        echoOutputCallsInside.fetch_add(1, std::memory_order_seq_cst);
+        if (EchoCanceller* canceller = echoCanceller.load(std::memory_order_seq_cst)) {
             canceller->processFarEnd(scratchBuffer, framesPopped, OUTPUT_CHANNEL_COUNT, _audio->_outputFormat.sampleRate());
         }
+        echoOutputCallsInside.fetch_sub(1, std::memory_order_release);
     }
 #endif
 

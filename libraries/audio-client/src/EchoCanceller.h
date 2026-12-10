@@ -43,9 +43,14 @@ public:
     // A library error turns echo cancelling off for the rest of the run, with one log line.
     bool hasFailed() const { return _failed.load(std::memory_order_relaxed); }
 
-    // for the unit tests: the 10 ms blocks given to the library on each side
+    // the 10 ms blocks given to the library on each side, and the time the library took for them (for the unit tests
+    // and the count AudioClient logs when it stops); read them after the callbacks have stopped
     int farEndBlocks() const { return _farEndBlocks.load(std::memory_order_relaxed); }
     int nearEndBlocks() const { return _nearEndBlocks.load(std::memory_order_relaxed); }
+    double farEndMeanMsecs() const;
+    double farEndSlowestMsecs() const { return _farEndSlowestNsecs.load(std::memory_order_relaxed) / 1.0e6; }
+    double nearEndMeanMsecs() const;
+    double nearEndSlowestMsecs() const { return _nearEndSlowestNsecs.load(std::memory_order_relaxed) / 1.0e6; }
 
     // the formats it takes: 8 to 192 kHz in whole 10 ms blocks (the rate a multiple of 100), one or two channels
     static bool isSupportedFormat(int sampleRate, int numChannels);
@@ -59,6 +64,10 @@ private:
     std::atomic<bool> _failed { false };
     std::atomic<int> _farEndBlocks { 0 };
     std::atomic<int> _nearEndBlocks { 0 };
+    std::atomic<int64_t> _farEndTotalNsecs { 0 };
+    std::atomic<int64_t> _farEndSlowestNsecs { 0 };
+    std::atomic<int64_t> _nearEndTotalNsecs { 0 };
+    std::atomic<int64_t> _nearEndSlowestNsecs { 0 };
 };
 
 #endif // hifi_EchoCanceller_h

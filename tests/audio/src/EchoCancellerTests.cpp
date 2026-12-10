@@ -207,7 +207,9 @@ void EchoCancellerTests::echoTakenOut() {
     }
 
     const double reductionDb = 10.0 * std::log10(energyIn / std::max(energyOut, 1.0));
-    qDebug() << "echo taken out by" << reductionDb << "dB";
+    qDebug() << "echo taken out by" << reductionDb << "dB; output blocks mean" << canceller->farEndMeanMsecs()
+             << "ms, slowest" << canceller->farEndSlowestMsecs() << "ms; microphone blocks mean"
+             << canceller->nearEndMeanMsecs() << "ms, slowest" << canceller->nearEndSlowestMsecs() << "ms";
     QVERIFY2(reductionDb >= 10.0, qPrintable(QString("only %1 dB").arg(reductionDb)));
     QCOMPARE(canceller->farEndBlocks(), ADAPT_BLOCKS + MEASURE_BLOCKS);
     QCOMPARE(canceller->nearEndBlocks(), ADAPT_BLOCKS + MEASURE_BLOCKS);
