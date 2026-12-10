@@ -26,6 +26,15 @@ vcpkg_extract_source_archive_ex(
 # no fallback to a downloaded abseil: our port's, or the build stops
 file(REMOVE_RECURSE ${SOURCE_PATH}/subprojects)
 
+# Reproducible builds, no build-Mac paths in the app: __FILE__
+# in the library's checks (RTC_CHECK) starts at webrtc-audio-processing/ instead of this port's build tree, and in
+# abseil's headers (included from the installed tree) at vcpkg-installed/. Only __FILE__ changes: the compiled code is
+# the same. vcpkg's meson helper takes these through the toolchain's detected flags.
+string(APPEND VCPKG_C_FLAGS " -fmacro-prefix-map=${CURRENT_BUILDTREES_DIR}=webrtc-audio-processing")
+string(APPEND VCPKG_CXX_FLAGS " -fmacro-prefix-map=${CURRENT_BUILDTREES_DIR}=webrtc-audio-processing")
+string(APPEND VCPKG_C_FLAGS " -fmacro-prefix-map=${CURRENT_INSTALLED_DIR}=vcpkg-installed")
+string(APPEND VCPKG_CXX_FLAGS " -fmacro-prefix-map=${CURRENT_INSTALLED_DIR}=vcpkg-installed")
+
 vcpkg_configure_meson(
     SOURCE_PATH ${SOURCE_PATH}
     OPTIONS

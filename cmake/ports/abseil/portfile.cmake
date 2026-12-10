@@ -22,6 +22,20 @@ vcpkg_extract_source_archive_ex(
     ARCHIVE ${ABSEIL_ARCHIVE}
 )
 
+# This release's Apple branch adds -Xarch_x86_64 -msse4.1 to its random-number code even for an arm64-only build,
+# and Xcode 26's clang rejects that (release's proof d1, 12-10). Later abseil releases fixed it; this port is
+# Apple-chip only, so only the arm64 flags are kept.
+vcpkg_replace_string("${SOURCE_PATH}/absl/copts/AbseilConfigureCopts.cmake"
+    [[foreach(_arch IN ITEMS "x86_64" "arm64")]]
+    [[foreach(_arch IN ITEMS "arm64")]]
+)
+
+# Reproducible builds, no build-Mac paths in the app: __FILE__
+# in abseil's raw logging and checks starts at abseil/ instead of this port's build tree. Only __FILE__ changes: the
+# compiled code is the same.
+string(APPEND VCPKG_C_FLAGS " -fmacro-prefix-map=${CURRENT_BUILDTREES_DIR}=abseil")
+string(APPEND VCPKG_CXX_FLAGS " -fmacro-prefix-map=${CURRENT_BUILDTREES_DIR}=abseil")
+
 vcpkg_configure_cmake(
     SOURCE_PATH ${SOURCE_PATH}
     PREFER_NINJA
